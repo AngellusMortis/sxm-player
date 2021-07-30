@@ -1,17 +1,36 @@
-FROM python:3.9.6-slim-buster
+# Stages, in the order they share layers:
+#   base  the Python image plus the system packages (ffmpeg, build tools)
+#   deps  the locked dependencies (all extras), built into the /app virtualenv
+#   dev   what the dev container runs: no source, the repo is mounted at /workspaces/sxm-player
+FROM ghcr.io/astral-sh/uv:0.13 AS uv
 
-RUN apt-get update \
-    && apt-get install -y git ffmpeg build-essential vim procps curl \
-    # cleaning up unused files
-    && apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false \
-    && rm -rf /var/lib/apt/lists/*
+FROM python:3.9-slim AS base
+ENV UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/app
+ENV PATH=/app/bin:$PATH
 
-COPY dev-requirements.txt /dev-requirements.txt
-RUN pip install --no-cache-dir -U pip \
-    && pip install --no-cache-dir -r /dev-requirements.txt \
-    && rm /dev-requirements.txt \
-    && echo 'export PS1="\[$(tput setaf 6)\]\w \[$(tput setaf 7)\]\\$ \[$(tput sgr0)\]"' >> /root/.bashrc
+# ffmpeg is needed to process SXM HLS streams
+# the apt lists live in cache mounts, so they never land in the image layer
+RUN --mount=type=cache,mode=0755,id=apt-cache-$TARGETPLATFORM,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,mode=0755,id=apt-data-$TARGETPLATFORM,target=/var/lib/apt,sharing=locked \
+    apt-get update \
+    && apt-get install -y --no-install-recommends git ffmpeg build-essential vim procps curl
 
-ENV PATH /workspaces/sxm-player/.bin:$PATH
-ENV PYTHONPATH /workspaces/sxm-player/:/workspaces/sxm-client/
-ENV FLIT_ROOT_INSTALL=1
+FROM base AS deps
+COPY pyproject.toml uv.lock /_lock/
+# uv is mounted for the build only, so it never lands in an image layer
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,mode=0755,id=uv-$TARGETPLATFORM,target=/root/.cache/uv \
+    cd /_lock && uv sync --frozen --all-extras --no-install-project
+
+FROM deps AS dev
+# the repo is bind mounted here, so only the dependencies are baked in
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/workspaces/sxm-player/:/workspaces/sxm-client/
+RUN useradd --create-home --uid 1000 sxm \
+    && mkdir -p /workspaces/sxm-player /workspaces/sxm-client \
+    && chown -R sxm:sxm /app /workspaces
+USER sxm
+WORKDIR /workspaces/sxm-player

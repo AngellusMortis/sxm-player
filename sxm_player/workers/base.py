@@ -10,11 +10,11 @@ from ..signals import default_signal_handler, init_signals, interupt_signal_hand
 
 __all__ = [
     "BaseWorker",
+    "HLSStatusSubscriber",
     "InterruptableWorker",
     "LoopedWorker",
-    "SXMStatusSubscriber",
-    "HLSStatusSubscriber",
     "SXMLoopedWorker",
+    "SXMStatusSubscriber",
 ]
 
 
@@ -51,10 +51,7 @@ class BaseWorker:
 
     def init_signals(self):
         self._log.debug("Entering init_signals")
-        signal_object = init_signals(
-            self.shutdown_event, self.int_handler, self.term_handler
-        )
-        return signal_object
+        return init_signals(self.shutdown_event, self.int_handler, self.term_handler)
 
     def start(self):
         self.init_signals()
@@ -131,8 +128,7 @@ class EventedWorker(LoopedWorker):
 
                     if event:
                         self._log.debug(
-                            f"Received event: {event.msg_src}, "
-                            f"{event.msg_type.name}"
+                            f"Received event: {event.msg_src}, {event.msg_type.name}"
                         )
                         self._handle_event(event)
 

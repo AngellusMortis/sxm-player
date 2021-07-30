@@ -11,4 +11,6 @@ class DebugPlayer(BasePlayer):
     def get_worker_args(
         runner: Runner, state: PlayerState, **kwargs
     ) -> Optional[Tuple[Type[BaseWorker], str, dict]]:
-        return (DebugWorker, "debug", {})
+        # DebugWorker is only None when the debug module failed to import,
+        # in which case DebugPlayer is never reached
+        return (DebugWorker, "debug", {})  # type: ignore[ty:invalid-explicit-return]

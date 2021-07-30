@@ -1,4 +1,4 @@
-from typing import List, Optional, Tuple, Type
+from typing import ClassVar, List, Optional, Tuple, Type
 
 import click
 
@@ -9,7 +9,7 @@ from sxm_player.workers import BaseWorker, CLIPlayerWorker
 
 
 class CLIPlayer(BasePlayer):
-    params: List[click.Parameter] = [
+    params: ClassVar[List[click.Parameter]] = [
         Option(
             "--channel-id",
             required=True,

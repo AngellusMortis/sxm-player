@@ -1,7 +1,8 @@
 import os
+import pathlib
 from datetime import datetime, timedelta, timezone
 from time import monotonic
-from typing import Dict, Optional, Tuple, Union
+from typing import ClassVar, Dict, Optional, Tuple, Union
 
 from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.utils import create_fs_datetime, get_files, splice_file
@@ -19,7 +20,7 @@ class ArchiveWorker(HLSLoopedWorker):
 
     stream_folder: str
     archive_folder: str
-    last_size: Dict[str, int] = {}
+    last_size: ClassVar[Dict[str, int]] = {}
 
     _delay: float = ARCHIVE_CHUNK.total_seconds()
 
@@ -33,8 +34,8 @@ class ArchiveWorker(HLSLoopedWorker):
         self.stream_folder = stream_folder
         self.archive_folder = archive_folder
 
-        os.makedirs(self.stream_folder, exist_ok=True)
-        os.makedirs(self.archive_folder, exist_ok=True)
+        pathlib.Path(self.stream_folder).mkdir(exist_ok=True, parents=True)
+        pathlib.Path(self.archive_folder).mkdir(exist_ok=True, parents=True)
 
     def loop(self) -> None:
         if self._state.stream_channel is None or self.stream_folder is None:
@@ -50,9 +51,7 @@ class ArchiveWorker(HLSLoopedWorker):
             archived, removed = self._process_file(abs_path)
             deleted += removed
 
-        self._log.info(
-            f"archived: deleted files: {deleted}, " f"archived file: {archived}"
-        )
+        self._log.info(f"archived: deleted files: {deleted}, archived file: {archived}")
 
     def _process_file(self, abs_path) -> Tuple[Optional[str], int]:
         archived = None
@@ -70,7 +69,7 @@ class ArchiveWorker(HLSLoopedWorker):
         stream_file = os.path.basename(stream_file)
         file_parts = stream_file.split(".")
         if file_parts[-1] != "mp3" or file_parts[0] != self._state.stream_channel:
-            os.remove(stream_file)
+            pathlib.Path(stream_file).unlink()
             return False
         return True
 
@@ -82,7 +81,7 @@ class ArchiveWorker(HLSLoopedWorker):
         return True
 
     def _check_size(self, abs_path: str) -> bool:
-        current = os.path.getsize(abs_path)
+        current = pathlib.Path(abs_path).stat().st_size
         if (
             self.last_size.get(abs_path) is not None
             and self.last_size[abs_path] == current
@@ -103,22 +102,22 @@ class ArchiveWorker(HLSLoopedWorker):
         removed: int = 0
         for archive_file in archive_files:
             abs_path = os.path.join(archive_folder, archive_file)
-            access_time = datetime.fromtimestamp(os.path.getatime(abs_path)).replace(
-                tzinfo=timezone.utc
-            )
+            access_time = datetime.fromtimestamp(
+                pathlib.Path(abs_path).stat().st_atime
+            ).replace(tzinfo=timezone.utc)
 
             age = now - access_time
             if (
                 archive_file.startswith(archive_base) and archive_file != current_file
             ) or age > ARCHIVE_DROPOFF:
-
                 self._log.debug(f"deleted old archive: {abs_path}")
-                os.remove(abs_path)
+                pathlib.Path(abs_path).unlink()
                 removed += 1
         return removed
 
     def _process_stream_file(self, abs_path: str) -> Tuple[Union[str, None], int]:
-        """Processes stream file by creating an archive from
+        """
+        Processes stream file by creating an archive from
         it if necessary"""
 
         channel_id = self._state.stream_channel
@@ -128,7 +127,7 @@ class ArchiveWorker(HLSLoopedWorker):
 
         now = self._state.radio_time or datetime.now(timezone.utc)
         start_time = self._state.start_time or datetime.fromtimestamp(
-            os.path.getatime(abs_path)
+            pathlib.Path(abs_path).stat().st_atime
         ).replace(tzinfo=timezone.utc)
 
         max_archive_cutoff = now - ARCHIVE_BUFFER
@@ -137,7 +136,7 @@ class ArchiveWorker(HLSLoopedWorker):
         time_elapsed = max_archive_cutoff - creation_time
         archive_chunks = int(time_elapsed / ARCHIVE_CHUNK)
         if archive_chunks > 0:
-            os.makedirs(channel_archive, exist_ok=True)
+            pathlib.Path(channel_archive).mkdir(exist_ok=True, parents=True)
             time_elapsed = archive_chunks * ARCHIVE_CHUNK
             archive_cutoff = creation_time + time_elapsed
 
@@ -146,7 +145,7 @@ class ArchiveWorker(HLSLoopedWorker):
                 f"{archive_base}.{create_fs_datetime(archive_cutoff)}.mp3"
             )
             archive_output = os.path.join(channel_archive, archive_filename)
-            if os.path.exists(archive_output):
+            if pathlib.Path(archive_output).exists():
                 return (None, 0)
 
             removed = self._delete_old_archives(

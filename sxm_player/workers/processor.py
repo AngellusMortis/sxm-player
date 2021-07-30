@@ -1,4 +1,5 @@
 import os
+import pathlib
 from datetime import timedelta
 from time import monotonic
 from typing import Dict, List, Optional, Union
@@ -48,10 +49,10 @@ class ProcessorWorker(HLSLoopedWorker):
         self._state.db_reset = reset_songs
 
         # force db initialization
-        self._state.db
+        _ = self._state.db
 
-        os.makedirs(self.processed_folder, exist_ok=True)
-        os.makedirs(self.archive_folder, exist_ok=True)
+        pathlib.Path(self.processed_folder).mkdir(exist_ok=True, parents=True)
+        pathlib.Path(self.archive_folder).mkdir(exist_ok=True, parents=True)
 
     def loop(self) -> None:
         self._delay = ARCHIVE_CHUNK.total_seconds()
@@ -61,10 +62,10 @@ class ProcessorWorker(HLSLoopedWorker):
             or self._state.live is None
             or self.archive_folder is None
         ):
-            return None
+            return
 
         channel_archive = os.path.join(self.archive_folder, self._state.stream_channel)
-        os.makedirs(channel_archive, exist_ok=True)
+        pathlib.Path(channel_archive).mkdir(exist_ok=True, parents=True)
 
         archives = {}
         archive_files = get_files(channel_archive)
@@ -80,7 +81,8 @@ class ProcessorWorker(HLSLoopedWorker):
         self._log.info(f"processed: {processed_songs} songs, {processed_shows} shows")
 
     def _path_filter(self, word: str) -> str:
-        """Filters out known words to call issues for creating
+        """
+        Filters out known words to call issues for creating
         names for folders/files"""
 
         return (
@@ -98,7 +100,8 @@ class ProcessorWorker(HLSLoopedWorker):
     def _process_cut(
         self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
     ) -> bool:
-        """Processes `archives` to splice out an
+        """
+        Processes `archives` to splice out an
         instance of `XMMarker` if it exists"""
 
         if (
@@ -148,7 +151,7 @@ class ProcessorWorker(HLSLoopedWorker):
                     album_url = get_art_thumb_url(cut.episode.show.arts)
 
                 filename = (
-                    f'{title}.{cut.time.strftime("%Y-%m-%d-%H.%M")}' f".{cut.guid}.mp3"
+                    f"{title}.{cut.time.strftime('%Y-%m-%d-%H.%M')}.{cut.guid}.mp3"
                 )
                 folder = os.path.join(folder, "shows")
             elif isinstance(cut.cut, XMSong):
@@ -167,7 +170,7 @@ class ProcessorWorker(HLSLoopedWorker):
             if album_or_show is not None:
                 folder = os.path.join(folder, album_or_show)
 
-            os.makedirs(folder, exist_ok=True)
+            pathlib.Path(folder).mkdir(exist_ok=True, parents=True)
             path: Optional[str] = os.path.join(folder, filename)
             self._log.debug(f"{cut.duration}: {path}")
             if path is not None:
@@ -183,11 +186,11 @@ class ProcessorWorker(HLSLoopedWorker):
                 )
 
             if path is not None:
-                if os.path.getsize(path) < 1000:
+                if pathlib.Path(path).stat().st_size < 1000:
                     self._log.error(
                         f"spliced file too small, deleting {path}: {archive}"
                     )
-                    os.remove(path)
+                    pathlib.Path(path).unlink()
                     return False
 
                 is_song = False
@@ -227,7 +230,8 @@ class ProcessorWorker(HLSLoopedWorker):
         archives: Dict[str, str],
         cuts: Union[List[XMCutMarker], List[XMEpisodeMarker]],
     ) -> int:
-        """Processes `archives` to splice out any
+        """
+        Processes `archives` to splice out any
         instance of `XMMarker` if it exists"""
 
         if self._state.live is None or self._state.db is None:
@@ -266,9 +270,7 @@ class ProcessorWorker(HLSLoopedWorker):
 
             if title is None:
                 title = "unknown"
-            self._log.debug(
-                f"processing {title}: " f"{cut.time}: {cut.duration}" f"{cut.guid}"
-            )
+            self._log.debug(f"processing {title}: {cut.time}: {cut.duration}{cut.guid}")
             success = self._process_cut(archives, cut)
 
             if success:

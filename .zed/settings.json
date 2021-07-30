@@ -1,0 +1,36 @@
+{
+    "languages": {
+        "Python": {
+            "language_servers": [
+                "ty",
+                "ruff",
+                "!pyright",
+                "!basedpyright",
+                "!pylsp",
+                "..."
+            ],
+            "formatter": [
+                { "code_action": "source.organizeImports.ruff" },
+                { "language_server": { "name": "ruff" } }
+            ],
+            "format_on_save": "on",
+            "tab_size": 4
+        }
+    },
+    "lsp": {
+        "ruff": {
+            "initialization_options": {
+                "settings": { "lineLength": 88 }
+            }
+        }
+    },
+    "private_files": ["**/.env"],
+    "file_scan_exclusions": [
+        "**/.git",
+        "**/.venv",
+        "**/__pycache__",
+        "**/.pytest_cache",
+        "**/.ruff_cache",
+        "**/*.egg-info"
+    ]
+}

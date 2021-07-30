@@ -22,13 +22,13 @@ class EventTypes(Enum):
 
 
 class EventMessage:
-    id: float  # noqa: A003
+    id: float
     msg_src: str
-    msg_relay: str
+    msg_relay: Optional[str]
     msg_type: EventTypes
     msg: Any
 
-    def __init__(self, msg_src, msg_type, msg, msg_relay=None):
+    def __init__(self, msg_src, msg_type, msg, msg_relay: Optional[str] = None):
         self.id = time.monotonic()
         self.msg_src = msg_src
         self.msg_relay = msg_relay
@@ -56,8 +56,7 @@ class Queue(mpq.Queue):
         try:
             if timeout is None:
                 return self.get(block=False)
-            else:
-                return self.get(block=True, timeout=timeout)
+            return self.get(block=True, timeout=timeout)
         except Empty:
             return None
 
@@ -66,9 +65,10 @@ class Queue(mpq.Queue):
     ) -> bool:
         try:
             self.put(item, block=False, timeout=timeout)
-            return True
         except Full:
             return False
+        else:
+            return True
 
     def drain(self):
         item = self.safe_get()

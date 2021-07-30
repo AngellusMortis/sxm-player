@@ -1,5 +1,6 @@
 import importlib
 import inspect
+import pathlib
 from typing import List, Optional, Type, Union
 
 import typer
@@ -18,24 +19,22 @@ class ConfigCommandClass(TyperCommand):
             config = self.load_config(config_file)
             extra["default_map"] = config
 
-        response = super().make_context(info_name, args, parent, **extra)
-        return response
+        return super().make_context(info_name, args, parent, **extra)
 
-    def parse_args(self, context, args):
-        parser = self.make_parser(context)
+    def parse_args(self, ctx, args):
+        parser = self.make_parser(ctx)
         options, _, _ = parser.parse_args(args=args.copy())
 
         extra_args: List[str] = []
         if "player_class" in options:
-            player_class = self.get_player_class(context, options)
+            player_class = self.get_player_class(ctx, options)
             if player_class is not None:
                 player_params = player_class.get_params()
                 self.params = self.params + player_params
                 extra_args = [p.name for p in player_params]
 
-        super().parse_args(context, args)
-        self.map_extra_args(context, extra_args)
-        return
+        super().parse_args(ctx, args)
+        self.map_extra_args(ctx, extra_args)
 
     def map_extra_args(self, context, extra_args: List[str]):
         for arg in extra_args:
@@ -77,7 +76,7 @@ class ConfigCommandClass(TyperCommand):
         return config_file
 
     def load_config(self, config_file: str) -> dict:
-        with open(config_file) as f:
+        with pathlib.Path(config_file).open() as f:
             return yaml.safe_load(f)
 
 
@@ -87,27 +86,29 @@ def _get_module(class_name):
     if "." in class_name:
         try:
             module_path, class_name = class_name.rsplit(".", 1)
-        except ValueError:
-            raise typer.BadParameter(f"{class_name} is not a Python path")
+        except ValueError as err:
+            raise typer.BadParameter(f"{class_name} is not a Python path") from err
 
     return (module_path, class_name)
 
 
 def validate_player(value: Union[str, Type[BasePlayer]]):
-    if value is None or not isinstance(value, str) and issubclass(value, BasePlayer):
+    if value is None or (not isinstance(value, str) and issubclass(value, BasePlayer)):
         return value
 
     module_path, class_name = _get_module(value)
 
     try:
         module = importlib.import_module(module_path)
-    except ModuleNotFoundError:
-        raise typer.BadParameter(f"{module_path} is not a Python module")
+    except ModuleNotFoundError as err:
+        raise typer.BadParameter(f"{module_path} is not a Python module") from err
 
     try:
         klass = getattr(module, class_name)
-    except AttributeError:
-        raise typer.BadParameter(f"{class_name} does not inside in {module_path}")
+    except AttributeError as err:
+        raise typer.BadParameter(
+            f"{class_name} does not inside in {module_path}"
+        ) from err
 
     if not inspect.isclass(klass):
         raise typer.BadParameter(f"{class_name} is not a class")

@@ -283,7 +283,7 @@ class PlayerState(BaseModel):
             extra_seconds = self.increase_cooldown()
 
             logger.info(
-                "Attempting to connect SXM Client (next in " f"{extra_seconds} seconds)"
+                f"Attempting to connect SXM Client (next in {extra_seconds} seconds)"
             )
             return True
         return False

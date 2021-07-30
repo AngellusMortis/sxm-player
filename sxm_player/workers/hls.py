@@ -1,4 +1,5 @@
 import os
+import pathlib
 import tempfile
 import time
 from typing import Optional, Tuple
@@ -10,7 +11,7 @@ from .base import SXMLoopedWorker
 __all__ = ["HLSWorker"]
 
 
-FFMPEG_COMMAND = "ffmpeg -loglevel warning -f hls -i {} " "-f mpegts {} "
+FFMPEG_COMMAND = "ffmpeg -loglevel warning -f hls -i {} -f mpegts {} "
 FFMPEG_PROTOCOLS = [
     "udp",
     # "rtsp",
@@ -55,8 +56,8 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         if stream_folder is not None:
             self.stream_file = os.path.join(stream_folder, f"{channel_id}.mp3")
 
-            if os.path.exists(self.stream_file):
-                os.remove(self.stream_file)
+            if pathlib.Path(self.stream_file).exists():
+                pathlib.Path(self.stream_file).unlink()
 
             log_message += f" ({self.stream_file})"
 
@@ -71,7 +72,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
     ) -> Tuple[str, str]:
         if stream_protocol not in FFMPEG_PROTOCOLS:
             self._log.warning(
-                f"Unknown stream protocol: {stream_protocol}, " "defaulting to udp"
+                f"Unknown stream protocol: {stream_protocol}, defaulting to udp"
             )
             stream_protocol = "udp"
 
@@ -87,8 +88,8 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         #     output_options = f"-listen 1 {playback_url}"
         else:
             socket_file = os.path.join(tempfile.gettempdir(), f"{channel_id}.sock")
-            if os.path.exists(socket_file):
-                os.remove(socket_file)
+            if pathlib.Path(socket_file).exists():
+                pathlib.Path(socket_file).unlink()
 
             playback_url = f"unix:/{socket_file}"
             output_options = f"-listen 1 {playback_url}"
@@ -113,14 +114,14 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             self._log.info(f"SXM Client is dead, stopping {self.name}")
             self.local_shutdown_event.set()
             return
-        elif not self.check_process():
+        if not self.check_process():
             self._log.info(f"ffmpeg process is not active, stopping {self.name}")
             self.local_shutdown_event.set()
             return
-        elif (
+        if (
             now - self._start > 5
             and self.stream_file is not None
-            and not os.path.exists(self.stream_file)
+            and not pathlib.Path(self.stream_file).exists()
         ):
             self._log.info(f"stream file missing, stopping {self.name}")
             self.local_shutdown_event.set()

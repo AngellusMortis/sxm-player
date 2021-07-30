@@ -4,6 +4,8 @@ from multiprocessing import Event, Process, synchronize
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Type, TypeVar
 
+from typing_extensions import Self
+
 from sxm_player.queue import Queue
 from sxm_player.signals import default_signal_handler, init_signals
 from sxm_player.utils import configure_root_logger
@@ -128,8 +130,8 @@ class Worker:
     def terminate(self):
         self.log.debug(f"Terminating: {self.name}")
 
-        NUM_TRIES = 3
-        tries = NUM_TRIES
+        num_tries = 3
+        tries = num_tries
         while tries and self.process.is_alive():
             self.process.terminate()
             time.sleep(0.01)
@@ -137,14 +139,11 @@ class Worker:
 
         if self.process.is_alive():
             self.log.error(
-                f"Failed to terminate {self.name} after {NUM_TRIES} attempts"
+                f"Failed to terminate {self.name} after {num_tries} attempts"
             )
             return False
-        else:
-            self.log.info(
-                f"Terminated {self.name} after {NUM_TRIES - tries} attempt(s)"
-            )
-            return True
+        self.log.info(f"Terminated {self.name} after {num_tries - tries} attempt(s)")
+        return True
 
 
 RunnerType = TypeVar("RunnerType", bound="Runner")
@@ -174,7 +173,7 @@ class Runner:
         self.log_level = log_level
         self.log_file = log_file
 
-    def __enter__(self: RunnerType) -> RunnerType:
+    def __enter__(self) -> Self:
         init_signals(
             self.shutdown_event, default_signal_handler, default_signal_handler
         )
@@ -206,7 +205,7 @@ class Runner:
 
         still_running: Dict[str, Worker] = {}
         while len(self.workers.keys()) > 0:
-            first_key = list(self.workers.keys())[0]
+            first_key = next(iter(self.workers.keys()))
             worker = self.workers.pop(first_key)
             terminated, failed, running = self.stop_worker(worker)
 
@@ -231,9 +230,7 @@ class Runner:
         else:
             exitcode = worker.process.exitcode
             if exitcode:
-                self.log.error(
-                    (f"Process {worker.name} ended with " f"exitcode {exitcode}")
-                )
+                self.log.error(f"Process {worker.name} ended with exitcode {exitcode}")
                 terminated = 2
             else:
                 self.log.debug(f"Process {worker.name} stopped successfully")

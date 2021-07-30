@@ -48,10 +48,12 @@ class ServerWorker(InterruptableWorker):
         )
 
         self.sxm.authenticate()
-        self.sxm.configuration
+        # force the configuration object to be fetched and cached
+        _ = self.sxm.configuration
 
     def _make_update_handler(self) -> Callable[[dict], None]:
-        """Returns update handler to be called by
+        """
+        Returns update handler to be called by
         `SXMClient.get_playlist` when a HLS playlist updates"""
 
         def update_handler(data: dict) -> None:
@@ -70,8 +72,9 @@ class ServerWorker(InterruptableWorker):
         self.send_channel_list()
 
         request_logger = logging.getLogger("sxm_player.server.request")
-        request_logger._info = request_logger.info  # type: ignore
-        request_logger.info = request_logger.debug  # type: ignore
+        # aiohttp 3.7 guards `print` with `if print:`; its annotation predates that
+        request_logger._info = request_logger.info  # type: ignore[ty:missing-attribute]
+        request_logger.info = request_logger.debug
 
         app = web.Application()
         app.router.add_get(
@@ -85,7 +88,7 @@ class ServerWorker(InterruptableWorker):
                 host=self._ip,
                 port=self._port,
                 access_log=request_logger,
-                print=None,  # type: ignore
+                print=None,  # type: ignore[ty:invalid-argument-type]
             )
         except (KeyboardInterrupt, TerminateInterrupt):
             pass

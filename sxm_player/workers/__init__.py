@@ -21,7 +21,7 @@ from .base import (
 try:
     from sxm_player.debug.worker import DebugWorker
 except ImportError:
-    DebugWorker = None  # type: ignore
+    DebugWorker = None
 
 __all__ = [
     "ArchiveWorker",
@@ -36,8 +36,8 @@ __all__ = [
     "InterruptableWorker",
     "LoopedWorker",
     "ProcessorWorker",
-    "ServerWorker",
-    "StatusWorker",
     "SXMLoopedWorker",
     "SXMStatusSubscriber",
+    "ServerWorker",
+    "StatusWorker",
 ]

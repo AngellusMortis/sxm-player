@@ -1,0 +1,15 @@
+[
+    { "label": "test", "command": "just test", "reveal": "always" },
+    {
+        "label": "test: current file",
+        "command": "just test $ZED_FILE",
+        "reveal": "always",
+    },
+    { "label": "lint", "command": "just lint", "reveal": "always" },
+    {
+        "label": "lint: check only",
+        "command": "just lint-check",
+        "reveal": "always",
+    },
+    { "label": "lock", "command": "just lock", "reveal": "always" },
+]

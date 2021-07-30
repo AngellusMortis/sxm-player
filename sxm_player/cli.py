@@ -1,6 +1,5 @@
-# -*- coding: utf-8 -*-
-
 """Console script for sxm_player."""
+
 import os
 from multiprocessing import set_start_method
 from pathlib import Path
@@ -100,7 +99,8 @@ def main(
 
     klass: Optional[Type[BasePlayer]] = None
     if player_class is not None:
-        klass = player_class  # type: ignore
+        # typer validates the class string into a BasePlayer downstream
+        klass = player_class  # type: ignore[ty:invalid-assignment]
 
     with Runner(log_file, verbose) as runner:
         state = PlayerState()
@@ -150,9 +150,8 @@ def spawn_sxm_worker(
 
 
 def event_loop(runner: Runner, state: PlayerState, **kwargs):
-    if not state.is_connected:
-        if state.mark_attempt(runner.log):
-            spawn_sxm_worker(runner, **kwargs)
+    if not state.is_connected and state.mark_attempt(runner.log):
+        spawn_sxm_worker(runner, **kwargs)
 
     event = runner.event_queue.safe_get()
 
@@ -168,13 +167,10 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
     handle_event(event=event, runner=runner, state=state, **kwargs)
 
     if was_connected is False and state.is_connected:
-        if not was_connected and state.is_connected:
-            runner.log.info(
-                f"SXM Client started. {len(state.channels)} channels available"
-            )
+        runner.log.info(f"SXM Client started. {len(state.channels)} channels available")
 
-            state.sxm_running = True
-            handlers.sxm_status_event(runner, EventTypes.SXM_STATUS, state.sxm_running)
+        state.sxm_running = True
+        handlers.sxm_status_event(runner, EventTypes.SXM_STATUS, state.sxm_running)
 
     check_player(runner, state)
 

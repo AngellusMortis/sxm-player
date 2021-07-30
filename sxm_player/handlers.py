@@ -101,7 +101,7 @@ def handle_reset_sxm_event(
         cooldown = state.increase_cooldown()
 
         runner.log.warning(
-            "SXM Client acting up, restarting it (cooldown: " f"{cooldown} seconds)"
+            f"SXM Client acting up, restarting it (cooldown: {cooldown} seconds)"
         )
 
         del runner.workers[ServerWorker.NAME]
@@ -161,7 +161,7 @@ def handle_trigger_hls_stream_event(
         state.stream_channel = event.msg
     else:
         runner.log.warning(
-            f"Could not start new {HLSWorker.NAME}, invalid " f"channel id: {event.msg}"
+            f"Could not start new {HLSWorker.NAME}, invalid channel id: {event.msg}"
         )
 
 
@@ -260,7 +260,8 @@ def handle_hls_stderror_lines_event(
 def handle_debug_start_player_event(
     event: EventMessage, runner: Runner, state: PlayerState, **kwargs
 ):
-    """event.msg ==
+    """
+    event.msg ==
     (player_name: str,
      channel_id: str,
      filename: str,
@@ -273,7 +274,7 @@ def handle_debug_start_player_event(
 
     if state.stream_channel is not None and channel_id not in state.stream_channel:
         runner.log.warning(
-            "Cannot start player, different HLS stream " f"playing: {state.stream_url}"
+            f"Cannot start player, different HLS stream playing: {state.stream_url}"
         )
     else:
         runner.create_worker(

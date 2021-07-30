@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Union
 
-import coloredlogs  # type: ignore
+import coloredlogs
 import psutil
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -44,13 +44,13 @@ def init_db(
 
     from .models import Base
 
-    os.makedirs(base_folder, exist_ok=True)
+    Path(base_folder).mkdir(exist_ok=True, parents=True)
 
     song_db = os.path.join(base_folder, "songs.db")
 
-    if reset and os.path.exists(song_db):
+    if reset and Path(song_db).exists():
         logger.info("Reseting database...")
-        os.remove(song_db)
+        Path(song_db).unlink()
 
     db_engine = create_engine(f"sqlite:///{song_db}")
     Base.metadata.create_all(db_engine)
@@ -59,17 +59,17 @@ def init_db(
     if cleanup:
         removed = 0
         for song in db_session.query(DBSong).all():
-            if not os.path.exists(song.file_path):
+            if not Path(song.file_path).exists():
                 removed += 1
                 db_session.delete(song)
 
         for show in db_session.query(DBEpisode).all():
-            if not os.path.exists(show.file_path):
+            if not Path(show.file_path).exists():
                 removed += 1
                 db_session.delete(show)
 
         if removed > 0:
-            logger.warn(f"deleted missing songs/shows: {removed}")
+            logger.warning(f"deleted missing songs/shows: {removed}")
             db_session.commit()
 
     logger.info("Database initalized")
@@ -99,7 +99,7 @@ def get_art_thumb_url(arts: List[XMArt]) -> Optional[str]:
                 thumb = art.url
                 break
             # but it is not always there, so fallback image
-            elif art.name == "image":
+            if art.name == "image":
                 thumb = art.url
 
     return thumb
@@ -113,7 +113,7 @@ def get_files(folder: str) -> List[str]:
     files = []
     for dir_item in dir_list:
         abs_path = os.path.join(folder, dir_item)
-        if os.path.isfile(abs_path):
+        if Path(abs_path).is_file():
             files.append(dir_item)
 
     return files
@@ -129,12 +129,12 @@ def splice_file(
         ffmpeg_command.format(input_file, start_time, end_time, output_file)
     )
 
-    os.makedirs(os.path.dirname(output_file), exist_ok=True)
+    Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
 
     try:
         subprocess.run(args, check=True)  # nosec
-    except subprocess.CalledProcessError as e:
-        logger.error(f"failed to split file: {e}")
+    except subprocess.CalledProcessError:
+        logger.exception("failed to split file")
         return None
     else:
         logger.info(f"spliced file: {output_file}")

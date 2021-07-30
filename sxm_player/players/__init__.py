@@ -5,6 +5,6 @@ from .cli import CLIPlayer
 try:
     from sxm_player.debug.player import DebugPlayer
 except ImportError:
-    DebugPlayer = None  # type: ignore
+    DebugPlayer = None
 
 __all__ = ["BasePlayer", "CLIPlayer", "DebugPlayer", "Option"]
