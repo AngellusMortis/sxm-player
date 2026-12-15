@@ -5,11 +5,12 @@ personal use only (see README.md).
 
 ## Commands
 
-- `just install` / `just lint` (ruff fix + format, then ty) / `just lint-check` /
+- `just install` / `just lint` (ruff fix + format, then ty + Dockerfile build checks) /
+  `just lint-check` /
   `just test` (no tests yet; collects nothing) / `just build` (sdist + wheel) /
   `just lock` (recreate `uv.lock` + `pylock.toml`).
-- Before finishing a change, `ruff check .`, `ruff format --check .` and `ty check`
-  must all pass.
+- Before finishing a change, `ruff check .`, `ruff format --check .`, `ty check`
+  and `just docker-lint` must all pass.
 - Do not commit or push unless asked.
 
 ## Layout
@@ -37,7 +38,9 @@ personal use only (see README.md).
 - Lint is `ruff` (select ALL + a documented ignore list for the legacy code), format
   is `ruff format`, 88 columns. Type check is `ty`, with `import-not-found`
   ignored until the deps are modernized; remaining suppressions use coded
-  `# type: ignore[ty:...]` comments with a reason.
+  `# type: ignore[ty:...]` comments with a reason. Warning-severity ty
+  diagnostics fail the check (`ty check --error-on-warning`), including
+  unused suppressions (`unused-type-ignore-comment`).
 - Packaging is hatch/hatchling (PEP 621 `[project]` metadata); the version comes
   from `__version__` in `sxm_player/__init__.py` — keep the manual bump flow.
 - Root documentation is markdown (README/CONTRIBUTING/HISTORY/AUTHORS.md).

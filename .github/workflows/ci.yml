@@ -48,4 +48,7 @@ jobs:
               run: uv run ruff format --check .
 
             - name: 🔍 ty type check
-              run: uv run ty check --output-format github
+              run: uv run ty check --error-on-warning --output-format github
+
+            - name: 🔍 Dockerfile build checks
+              run: docker buildx build --check --file .devcontainer/Dockerfile .

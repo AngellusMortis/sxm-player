@@ -5,10 +5,12 @@
 FROM ghcr.io/astral-sh/uv:0.13 AS uv
 
 FROM python:3.9-slim AS base
-ENV UV_LINK_MODE=copy \
-    UV_COMPILE_BYTECODE=1 \
-    UV_PYTHON_DOWNLOADS=never \
-    UV_PROJECT_ENVIRONMENT=/app
+# keeps cache mount ids per-platform; BuildKit fills this in automatically
+ARG TARGETPLATFORM
+ENV UV_LINK_MODE=copy
+ENV UV_COMPILE_BYTECODE=1
+ENV UV_PYTHON_DOWNLOADS=never
+ENV UV_PROJECT_ENVIRONMENT=/app
 ENV PATH=/app/bin:$PATH
 
 # ffmpeg is needed to process SXM HLS streams
@@ -19,6 +21,8 @@ RUN --mount=type=cache,mode=0755,id=apt-cache-$TARGETPLATFORM,target=/var/cache/
     && apt-get install -y --no-install-recommends git ffmpeg build-essential vim procps curl
 
 FROM base AS deps
+# keeps cache mount ids per-platform; BuildKit fills this in automatically
+ARG TARGETPLATFORM
 COPY pyproject.toml uv.lock /_lock/
 # uv is mounted for the build only, so it never lands in an image layer
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
@@ -27,8 +31,8 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
 
 FROM deps AS dev
 # the repo is bind mounted here, so only the dependencies are baked in
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONPATH=/workspaces/sxm-player/:/workspaces/sxm-client/
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONPATH=/workspaces/sxm-player/:/workspaces/sxm-client/
 RUN useradd --create-home --uid 1000 sxm \
     && mkdir -p /workspaces/sxm-player /workspaces/sxm-client \
     && chown -R sxm:sxm /app /workspaces
