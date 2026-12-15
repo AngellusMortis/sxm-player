@@ -22,7 +22,7 @@ import os
 import sys
 from typing import Dict
 
-sys.path.insert(0, os.path.abspath(".."))
+sys.path.insert(0, os.path.abspath("../src"))
 
 import sxm  # pylint: disable=import-error  # noqa: E402
 

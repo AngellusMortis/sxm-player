@@ -15,11 +15,11 @@ Designed for personal use only (see README.md).
 
 ## Layout
 
-- `sxm/`: package. `client.py` the SXM API clients (sync `SXMClient` and
+- `src/sxm/`: package. `client.py` the SXM API clients (sync `SXMClient` and
   `SXMClientAsync`); `http.py` the HLS proxy server; `models.py` pydantic models;
   `cli.py` typer CLI and `__main__.py` builds it (`sxm` entry point).
-- `tests/`: pytest suite + sample SXM API JSON fixtures (fixtures live in the
-  root `conftest.py`).
+- `test/`: pytest suite + sample SXM API JSON fixtures (fixtures live in
+  `test/conftest.py`).
 - `docs/`: Sphinx docs — legacy rst; will move to GitHub Pages in a later pass
   (references to the converted root markdown files are broken there on purpose).
 
@@ -39,6 +39,8 @@ Designed for personal use only (see README.md).
   `# type: ignore[ty:...]` comments with a reason. Warning-severity ty
   diagnostics fail the check (`ty check --error-on-warning`), including
   unused suppressions (`unused-type-ignore-comment`).
+- Commits follow [Conventional Commits](https://www.conventionalcommits.org):
+  `feat:`, `fix:`, `docs:`, `chore:`, etc.
 - Packaging is hatch/hatchling (PEP 621 `[project]` metadata); the version comes
-  from `__version__` in `sxm/__init__.py` — keep the manual bump flow.
+  from `__version__` in `src/sxm/__init__.py` — keep the manual bump flow.
 - Root documentation is markdown (README/CONTRIBUTING/HISTORY/AUTHORS.md).

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from sxm.models import XMLiveChannel
+from sxm.models import XMLiveChannel, XMSong
 
 
 def test_channel(sxm_client):
@@ -63,9 +63,16 @@ def test_live_channel(sxm_client):
         )
         cut = channel.get_latest_cut()
 
-    assert cut.cut.title == "Ten Thousand Fists"
-    assert cut.cut.cut_type == "Song"
-    assert cut.cut.itunes_id is None
-    assert cut.cut.album.title == "Ten Thousand Fists"
-    assert len(cut.cut.artists) == 1
-    assert cut.cut.artists[0].name == "Disturbed"
+    # get_latest_cut's episode/cut marker lists are Optional; the sample's
+    # latest marker is a Song, so narrow it to XMSong for the song fields
+    assert cut is not None
+    song = cut.cut
+    assert isinstance(song, XMSong)
+
+    assert song.title == "Ten Thousand Fists"
+    assert song.cut_type == "Song"
+    assert song.itunes_id is None
+    assert song.album is not None
+    assert song.album.title == "Ten Thousand Fists"
+    assert len(song.artists) == 1
+    assert song.artists[0].name == "Disturbed"

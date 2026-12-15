@@ -67,30 +67,29 @@ dev = [
 # the version lives in the package; keep the manual `__version__` bump flow
 [tool.hatch.version]
 source = "regex"
-path = "sxm/__init__.py"
+path = "src/sxm/__init__.py"
 
 [tool.hatch.build.targets.sdist]
 only-include = [
-    "sxm",
+    "src/sxm",
     "docs",
-    "tests",
+    "test",
     "AUTHORS.md",
     "CONTRIBUTING.md",
     "HISTORY.md",
     "LICENSE.md",
     "README.md",
-    "conftest.py",
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["sxm"]
+packages = ["src/sxm"]
 
 [tool.ruff]
 exclude = [".*", "dist", "venv", "docs"]
 line-length = 88
 # practical floor for the toolchain; the package itself still supports >=3.7
 target-version = "py39"
-src = ["sxm"]
+src = ["src", "test"]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -163,12 +162,12 @@ known-first-party = ["sxm"]
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-# The fixtures live at the repo root next to the pytest config, not in a package.
-"conftest.py" = ["INP001"]
+# The fixtures live in the test folder, not in a package.
+"test/conftest.py" = ["INP001"]
 # Command line entry points print their output.
 "**/__main__.py" = ["T201"]
-"sxm/cli.py" = ["T201"]
-"tests/**/*.py" = [
+"src/sxm/cli.py" = ["T201"]
+"test/**/*.py" = [
     "FBT",
     "D",
     "SLF001",
@@ -181,7 +180,9 @@ max-complexity = 10
 ]
 
 [tool.ty.src]
-include = ["sxm"]
+# the suite's own imports (MagicMock patch targets, fixture shapes) drift from
+# the package stubs; check it against the same environment as the package
+include = ["src/sxm", "test"]
 
 [tool.ty.rules]
 # pinned py3.9-era deps ship imprecise stubs on modern local interpreters;
@@ -189,4 +190,5 @@ include = ["sxm"]
 import-not-found = "ignore"
 
 [tool.pytest.ini_options]
+testpaths = ["test"]
 addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm --cov-append"

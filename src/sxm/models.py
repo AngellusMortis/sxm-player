@@ -333,7 +333,7 @@ class XMHLSInfo(BaseModel):
 
 
 class XMChannel(BaseModel):
-    """See `tests/sample_data/xm_channel.json` for sample"""
+    """See `test/sample_data/xm_channel.json` for sample"""
 
     guid: str
     id: str
@@ -386,7 +386,7 @@ class XMChannel(BaseModel):
 
 
 class XMLiveChannel(BaseModel):
-    """See `tests/sample_data/xm_live_channel.json` for sample"""
+    """See `test/sample_data/xm_live_channel.json` for sample"""
 
     id: str
     hls_infos: List[XMHLSInfo]
