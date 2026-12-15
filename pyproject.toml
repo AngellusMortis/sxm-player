@@ -1,163 +1,192 @@
 [build-system]
-requires = ["flit_core >=3,<4"]
-build-backend = "flit_core.buildapi"
+requires = ["hatchling", "wheel"]
+build-backend = "hatchling.build"
 
-[tool.flit.metadata]
-module = "sxm"
-author = "AngellusMortis"
-author-email = "cbailey@mort.is"
-home-page = "https://github.com/AngellusMortis/sxm-client"
-requires-python='>=3.7'
-requires=[
-  'aiohttp',
-  'fake-useragent',
-  'httpx',
-  'make-it-sync',
-  'pydantic',
-  'python-dotenv',
-  'tenacity',
-  'typer',
-  'ua-parser',
+[project]
+name = "sxm"
+description = "A Python client for the SiriusXM internet radio service"
+readme = "README.md"
+keywords = ["sxm", "SiriusXM", "XM Radio"]
+requires-python = ">=3.7"
+license = "MIT"
+license-files = ["LICENSE.md"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Natural Language :: English",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.7",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
 ]
+dependencies = [
+    "aiohttp",
+    "fake-useragent",
+    "httpx",
+    "make-it-sync",
+    "pydantic",
+    "python-dotenv",
+    "tenacity",
+    "typer",
+    "ua-parser",
+]
+dynamic = ["version"]
 
-description-file='README.rst'
-classifiers=[
-  "Development Status :: 4 - Beta",
-  "Intended Audience :: Developers",
-  "License :: OSI Approved :: MIT License",
-  "Natural Language :: English",
-  "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.7",
-  "Programming Language :: Python :: 3.8",
-  "Programming Language :: Python :: 3.9",
-]
-keywords = "sxm,SiriusXM,XM Radio"
-license="MIT license"
+[[project.authors]]
+name = "Christopher Bailey"
+email = "cbailey@mort.is"
 
-[tool.flit.metadata.requires-extra]
-test = [
-  'pytest',
-  'pytest-cov',
-  'pytest-socket',
-  'pytest-sugar',
-  'pytest-clarity',
-  'tox',
-  'coverage',
-]
-doc = [
-  'furo',
-  'snooty-lextudio',
-  'sphinx',
-]
-dev = [
-  'bandit',
-  'black',
-  'flake8-bugbear',
-  'flake8-builtins',
-  'flake8-commas',
-  'flake8-comprehensions',
-  'flake8',
-  'flit',
-  'isort',
-  'mypy',
-  'pip-tools',
-  'pylint',
-  # 'pylint-pydantic',  # 3.9+
-  'pyproject-flake8',
-  'rstcheck',
-  'typing-extensions~=3.7.4.1',
-]
 
-[tool.flit.metadata.urls]
-Documentation = "https://sxm-client.readthedocs.io/en/latest/"
+[project.urls]
+Homepage = "https://github.com/AngellusMortis/sxm-client"
 
-[tool.flit.scripts]
+[project.scripts]
 sxm = "sxm.__main__:start"
 
-[tool.flit.sdist]
-include = [
-  "AUTHORS.rst",
-  "CONTRIBUTING.rst",
-  "HISTORY.rst",
-  "LICENSE",
-  "README.rst",
-  "sxm/*",
-  "tests/*",
-  "docs/*.rst",
-  "docs/conf.py",
-  "docs/Makefile",
-  "docs/make.bat",
-  "docs/*.jpg",
-  "docs/*.png",
-  "docs/*.gif",
+[project.optional-dependencies]
+test = [
+    "coverage",
+    "pytest",
+    "pytest-clarity",
+    "pytest-cov",
+    "pytest-socket",
+    "pytest-sugar",
 ]
-exclude = [
-  "__pycache__",
-  "*.py",
-  "*.pyc",
-  "*.pyo"
+# snooty-lextudio was yanked upstream ("use just snooty"); the legacy rst docs
+# get replaced in the upcoming docs pass — revisit the doc tooling then
+doc = ["furo", "sphinx"]
+dev = [
+    "ruff>=0.8; python_version >= '3.9'",
+    "rstcheck",
+    "ty>=1.0; python_version >= '3.9'",
+]
+# the dev tools themselves only run on the 3.9 dev toolchain; the package
+# still supports >=3.7 until the dependency freeze lifts
+
+## build backend metadata
+# the version lives in the package; keep the manual `__version__` bump flow
+[tool.hatch.version]
+source = "regex"
+path = "sxm/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "sxm",
+    "docs",
+    "tests",
+    "AUTHORS.md",
+    "CONTRIBUTING.md",
+    "HISTORY.md",
+    "LICENSE.md",
+    "README.md",
+    "conftest.py",
 ]
 
-[tool.black]
+[tool.hatch.build.targets.wheel]
+packages = ["sxm"]
+
+[tool.ruff]
+exclude = [".*", "dist", "venv", "docs"]
 line-length = 88
-target-versions = 'py39'
-include = '\.pyi?$'
-exclude = '''
+# practical floor for the toolchain; the package itself still supports >=3.7
+target-version = "py39"
+src = ["sxm"]
 
-(
-  /(
-      \.eggs         # exclude a few common directories in the
-    | \.git          # root of the project
-    | \.hg
-    | \.mypy_cache
-    | \.tox
-    | \.venv
-    | _build
-    | buck-out
-    | build
-    | dist
-  )/
-)
-'''
+[tool.ruff.lint]
+select = ["ALL"]
 
-[tool.flake8]
-exclude = ".eggs, .git, .tox, dist"
-ignore = "C812, W503, C816, C815, B008"
-max-line-length = 88
+# only the rules listed in `extend-select` are taken from ruff's preview
+preview = true
+explicit-preview-rules = true
 
-[tool.pylint.format]
-max-line = 88
-disable='all'
-enable='F,unreachable,duplicate-key,unnecessary-semicolon,global-variable-not-assigned,unused-variable,unused-wildcard-import,binary-op-exception,bad-format-string,anomalous-backslash-in-string,bad-open-mode,E0001,E0011,E0012,E0100,E0101,E0102,E0103,E0104,E0105,E0107,E0108,E0110,E0111,E0112,E0113,E0114,E0115,E0116,E0117,E0118,E0202,E0203,E0211,E0213,E0236,E0237,E0238,E0239,E0240,E0241,E0301,E0302,E0303,E0401,E0402,E0601,E0602,E0603,E0604,E0611,E0632,E0633,E0701,E0702,E0703,E0704,E0710,E0711,E0712,E1003,E1101,E1102,E1111,E1120,E1121,E1123,E1124,E1125,E1126,E1127,E1128,E1129,E1130,E1131,E1132,E1133,E1134,E1135,E1136,E1137,E1138,E1139,E1200,E1201,E1205,E1206,E1300,E1301,E1302,E1303,E1304,E1305,E1306,E1310,E1700,E1701'
-# load-plugins = "pylint_pydantic"
+# the numpy docstring convention turns the D rules off; they stay on
+extend-select = [
+    "D213", # multi-line summary on the second line
+    "D413", # blank line after the last section
+]
+# NOTE: D417 (every parameter documented) is held back with the other D rules
+# until the docstring pass that goes with the planned docs rewrite, and the
+# DOC201/202/402/403/501/502 docstring-lint rules are held back for the same
+# reason; the legacy docstrings need real Returns/Parameters sections first
+ignore = [
+    "D202",   # prefer empty line after docstring
+    "D203",   # incompatible with D211
+    "D212",   # incompatible with D213
+    "COM812", # incompatible ruff format
+    "ISC001", # incompatible ruff format
+    "FIX002", # do not enforce
+    "TD",
+    "CPY001",
+    # --- legacy codebase: frozen py3.7-era deps, revisit when the freeze lifts ---
+    "ANN",      # the codebase is largely unannotated; typing lands with the dep update
+    "D",        # docstrings are sparse; documenting the codebase is a dedicated pass
+    "A005",     # sxm/http.py shadows the stdlib http module; renaming is an API break
+    "FA100",    # PEP 585/604 rewrites need the py3.9+ target or a future import
+    "UP006",    # List/Dict -> list/dict needs PEP 585 at runtime, not just annotations
+    "UP007",    # Union[X, Y] -> X | Y ditto
+    "UP035",    # deprecated typing imports (List, Dict, ...) move with UP006
+    "UP045",    # Optional[X] -> X | None ditto
+    "ICN001",   # `import datetime` is aliased `dt` by convention; aliasing churns every call site
+    "PTH",      # os.path/open() -> pathlib is a real refactor of the file handling
+    "FBT",      # positional booleans would change the CLI/client signatures
+    "PLR2004",  # magic values in comparisons; naming them is a refactor
+    "PLR0913",  # the client/CLI signatures are wide by design
+    "PLR0917",  # ditto
+    "TRY003",   # long messages in raise() move with the exception-style pass
+    "TRY301",   # raising inside try feeds the shared request-error logging path
+    "EM101",    # string literals in raise() ditto
+    "SLF001",   # the sync client reaches into the async client's privates by design
+    "PGH003",   # blanket type: ignore needs the pinned old stubs to narrow
+    "BLE001",   # blanket excepts guard the HTTP/session error paths
+    "C901",     # the playlist URL builder and segment cache are inherently branchy
+    "PLR0911",  # the branchy playlist/segment routines return early by design
+    "PLR0912",  # ditto
+    "PLR0915",  # make_http_handler is a closure factory with all handlers nested
+    "S104",     # binding 0.0.0.0 is the documented HLS proxy default, behind nosec
+    "DTZ",      # naive datetimes are baked into the stream timing; correcting changes behavior
+    "N818",     # renaming *Exception subclasses is a public API break
+    "ASYNC110", # the AAC cache trim loop predates asyncio.Event; converting changes timing
+    "RUF006",   # the fire-and-forget precache task is the legacy caching behavior
+]
 
-[tool.isort]
-profile = "black"
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
 
-[tool.tox]
-legacy_tox_ini = """
-[tox]
-isolated_build = True
-envlist = lint
+[tool.ruff.lint.pydoclint]
+# one-line docstrings stay one line; longer ones document what they return, yield and raise
+ignore-one-line-docstrings = true
 
-[testenv:lint]
-basepython = python
-setenv =
-  PYTHONPATH = {toxinidir}
-deps =
-  -r{toxinidir}/dev-requirements.txt
-commands =
-  {toxinidir}/.bin/lint-code
+[tool.ruff.lint.isort]
+known-first-party = ["sxm"]
 
-[testenv]
-setenv =
-  PYTHONPATH = {toxinidir}
-deps =
-  -r{toxinidir}/dev-requirements.txt
-commands =
-  pip install -U pip
-  py.test --basetemp={envtmpdir}
-"""
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+# The fixtures live at the repo root next to the pytest config, not in a package.
+"conftest.py" = ["INP001"]
+# Command line entry points print their output.
+"**/__main__.py" = ["T201"]
+"sxm/cli.py" = ["T201"]
+"tests/**/*.py" = [
+    "FBT",
+    "D",
+    "SLF001",
+    "PLR2004",
+    "RUF029",
+    "S",
+    "E501",
+    "E402",
+    "INP001",
+]
+
+[tool.ty.src]
+include = ["sxm"]
+
+[tool.ty.rules]
+# pinned py3.9-era deps ship imprecise stubs on modern local interpreters;
+# resolve again when the dependency freeze lifts
+import-not-found = "ignore"
 
 [tool.pytest.ini_options]
 addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm --cov-append"

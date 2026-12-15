@@ -1,6 +1,8 @@
 """HTTP Server module for sxm"""
+
 import json
 import logging
+import sys
 from asyncio import get_event_loop, sleep
 from time import monotonic
 from typing import Any, Callable, Coroutine, Dict, List, Optional
@@ -26,6 +28,7 @@ def make_http_handler(
     ----------
     sxm : :class:`SXMClient`
         SXM client to use
+
     """
 
     aac_cache: Dict[str, bytes] = {}
@@ -33,7 +36,8 @@ def make_http_handler(
     active_channel_id: Optional[str] = None
 
     def set_active(channel_id: Optional[str], initial_playlist: Optional[str] = None):
-        active_channel_id = channel_id  # pylint: disable=unused-variable  # noqa
+        # assigns a dead local (no `nonlocal`); kept for the legacy signature
+        active_channel_id = channel_id  # noqa: F841
 
         if precache and channel_id is not None and initial_playlist is not None:
             loop = get_event_loop()
@@ -160,8 +164,9 @@ def run_http_server(
     sxm: SXMClient,
     port: int,
     ip="0.0.0.0",  # nosec
-    logger: logging.Logger = None,
-    precache: bool = True,
+    logger: Optional[logging.Logger] = None,
+    # never plumbed through to make_http_handler (legacy); kept for API compat
+    precache: bool = True,  # noqa: ARG001
 ) -> None:
     """
     Creates and runs an instance of :class:`http.server.HTTPServer` to proxy
@@ -176,23 +181,24 @@ def run_http_server(
         Port number to bind SXM Proxy server on
     ip : :class:`str`
         IP address to bind SXM Proxy server on
+
     """
 
     if logger is None:
-        logger = logging.getLogger(__file__)
+        logger = logging.getLogger(__name__)
 
     if not sxm.authenticate():
         logging.fatal("Could not log into SXM")
-        exit(1)
+        sys.exit(1)
 
     if not sxm.configuration:
         logging.fatal("Could not get SXM configuration")
-        exit(1)
+        sys.exit(1)
 
     app = web.Application()
     app.router.add_get("/{_:.*}", make_http_handler(sxm.async_client))
     try:
-        logger.info(f"running SXM proxy server on http://{ip}:{port}")
+        logger.info("running SXM proxy server on http://%s:%s", ip, port)
         web.run_app(
             app,
             host=ip,

@@ -13,7 +13,7 @@ SAMPLE_DIR = BASE_DIR / "tests" / "sample_data"
 
 @pytest.fixture
 def xm_channels_response():
-    with open(SAMPLE_DIR / "xm_channels.json", "r") as json_file:
+    with open(SAMPLE_DIR / "xm_channels.json") as json_file:
         xm_channels_response = json.load(json_file)
 
     return xm_channels_response["moduleList"]["modules"][0]["moduleResponse"][
@@ -23,10 +23,8 @@ def xm_channels_response():
 
 @pytest.fixture
 def xm_live_channel_response():
-    with open(SAMPLE_DIR / "xm_live_channel.json", "r") as json_file:
-        xm_live_channel_response = json.load(json_file)
-
-    return xm_live_channel_response
+    with open(SAMPLE_DIR / "xm_live_channel.json") as json_file:
+        return json.load(json_file)
 
 
 @pytest.fixture

@@ -9,18 +9,18 @@ import urllib.parse
 from typing import Any, Callable, Dict, List, Optional, Union
 
 import httpx
-from fake_useragent import UserAgent  # type: ignore
-from make_it_sync import make_sync  # type: ignore
+from fake_useragent import UserAgent
+from make_it_sync import make_sync
 from tenacity import retry, stop_after_attempt, wait_fixed
-from ua_parser import user_agent_parser  # type: ignore
+from ua_parser import user_agent_parser
 
 from sxm.models import QualitySize, RegionChoice, XMChannel, XMLiveChannel
 
 __all__ = [
     "HLS_AES_KEY",
+    "AuthenticationError",
     "SXMClient",
     "SXMClientAsync",
-    "AuthenticationError",
     "SegmentRetrievalException",
 ]
 
@@ -49,17 +49,14 @@ class ConfigurationError(SXMError):
 class AuthenticationError(SXMError):
     """SXM Authentication failed, renew session"""
 
-    pass
-
 
 class SegmentRetrievalException(SXMError):
     """failed to get HLS segment, renew session"""
 
-    pass
-
 
 class SXMClientAsync:
-    """Class to interface with SXM api and access HLS
+    """
+    Class to interface with SXM api and access HLS
     live streams of audio
 
     Parameters
@@ -95,6 +92,7 @@ class SXMClientAsync:
         Retrieves and returns a full list of all :class:`XMChannel`
         available to the logged in account that are marked
         as favorite
+
     """
 
     last_renew: Optional[float]
@@ -124,7 +122,7 @@ class SXMClientAsync:
         update_handler: Optional[Callable[[dict], None]] = None,
     ):
 
-        self._log = logging.getLogger(__file__)
+        self._log = logging.getLogger(__name__)
 
         if user_agent is None:
             try:
@@ -221,7 +219,7 @@ class SXMClientAsync:
         if self._configuration is None:
             data = await self.get_configuration()
             if data is None:
-                raise ConfigurationError()
+                raise ConfigurationError
             self._configuration = self._extract_configuration(data)
 
         return self._configuration
@@ -290,12 +288,14 @@ class SXMClientAsync:
 
     @retry(wait=wait_fixed(3), stop=stop_after_attempt(10))
     async def authenticate(self) -> bool:
-        """Attempts to create a valid session for use with the client
+        """
+        Attempts to create a valid session for use with the client
 
         Raises
         ------
         AuthenticationError
             If login failed and session now needs to be reset
+
         """
 
         if not self.is_logged_in and not await self.login():
@@ -331,7 +331,8 @@ class SXMClientAsync:
     async def get_playlist(
         self, channel_id: str, use_cache: bool = True
     ) -> Union[str, None]:
-        """Gets playlist of HLS stream URLs for given channel ID
+        """
+        Gets playlist of HLS stream URLs for given channel ID
 
         Parameters
         ----------
@@ -339,6 +340,7 @@ class SXMClientAsync:
             ID of SXM channel to retrieve playlist for
         use_cache : :class:`bool`
             Use cached playlists for force new retrival. Defaults to `True`
+
         """
 
         url = await self._get_playlist_url(channel_id, use_cache)
@@ -354,9 +356,8 @@ class SXMClientAsync:
                 return await self.get_playlist(channel_id, False)
 
             if response.is_error:
-                self._log.warn(
-                    f"Received status code {response.status_code} on "
-                    f"playlist variant"
+                self._log.warning(
+                    f"Received status code {response.status_code} on playlist variant"
                 )
                 response = None
 
@@ -369,8 +370,8 @@ class SXMClientAsync:
         # add base path to segments
         playlist_entries = []
         aac_path = re.findall("AAC_Data.*", url)[0]
-        for line in response.text.split("\n"):
-            line = line.strip()
+        for raw_line in response.text.split("\n"):
+            line = raw_line.strip()
             if line.endswith(".aac"):
                 playlist_entries.append(re.sub(r"[^\/]\w+\.m3u8", line, aac_path))
             else:
@@ -380,7 +381,8 @@ class SXMClientAsync:
 
     @retry(wait=wait_fixed(1), stop=stop_after_attempt(5))
     async def get_segment(self, path: str) -> Union[bytes, None]:
-        """Gets raw HLS segment for given path
+        """
+        Gets raw HLS segment for given path
 
         Parameters
         ----------
@@ -392,6 +394,7 @@ class SXMClientAsync:
         SegmentRetrievalException
             If segments are starting to come back forbidden and session
             needs reset
+
         """
 
         url = urllib.parse.urljoin(await self.get_hls_root(), path)
@@ -403,13 +406,14 @@ class SXMClientAsync:
             )
 
         if res.is_error:
-            self._log.warn(f"Received status code {res.status_code} on segment")
+            self._log.warning(f"Received status code {res.status_code} on segment")
             return None
 
         return res.content
 
     async def get_channels(self) -> List[dict]:
-        """Gets raw list of channel dictionaries from SXM. Each channel
+        """
+        Gets raw list of channel dictionaries from SXM. Each channel
         dict can be pass into the constructor of :class:`XMChannel` to turn it
         into an object"""
 
@@ -433,7 +437,7 @@ class SXMClientAsync:
             data = await self._post("get", postdata, channel_list=True)
 
         if not data:
-            self._log.warn("Unable to get channel list")
+            self._log.warning("Unable to get channel list")
             return channels
 
         try:
@@ -447,12 +451,14 @@ class SXMClientAsync:
         return channels
 
     async def get_channel(self, name: str) -> Union[XMChannel, None]:
-        """Retrieves a specific channel from `self.channels`
+        """
+        Retrieves a specific channel from `self.channels`
 
         Parameters
         ----------
         name : :class:`str`
             name, id, or channel number of SXM channel to get
+
         """
 
         name = name.lower()
@@ -466,7 +472,8 @@ class SXMClientAsync:
         return None
 
     async def get_now_playing(self, channel: XMChannel) -> Union[Dict[str, Any], None]:
-        """Gets raw dictionary of response data for the live channel.
+        """
+        Gets raw dictionary of response data for the live channel.
 
         `data['messages'][0]['code']`
             will have the status response code from SXM
@@ -479,6 +486,7 @@ class SXMClientAsync:
         ----------
         channel : :class:`XMChannel`
             SXM channel to look up live channel data for
+
         """
 
         now = time.time()
@@ -493,7 +501,7 @@ class SXMClientAsync:
             "hls_output_mode": "custom",
             "marker_mode": "all_separate_cue_points",
             "result-template": "web",
-            "time": str(int(round(now * 1000.0))),
+            "time": str(round(now * 1000.0)),
             "timestamp": now_dt.isoformat("T") + "Z",
         }
 
@@ -502,7 +510,9 @@ class SXMClientAsync:
     async def close_session(self):
         if self._session is not None:
             await self._session.aclose()
-            self._session = None
+            # the attribute genuinely holds None while closed; widening the
+            # annotation ripples Optional through every request call site
+            self._session = None  # type: ignore[ty:invalid-assignment]
 
     def reset_session(self) -> None:
         """Resets session used by client"""
@@ -525,9 +535,9 @@ class SXMClientAsync:
 
         browser_version = self._ua["user_agent"]["major"]
         if self._ua["user_agent"]["minor"] is not None:
-            browser_version = f'{browser_version}.{self._ua["user_agent"]["minor"]}'
+            browser_version = f"{browser_version}.{self._ua['user_agent']['minor']}"
         if self._ua["user_agent"]["patch"] is not None:
-            browser_version = f'{browser_version}.{self._ua["user_agent"]["patch"]}'
+            browser_version = f"{browser_version}.{self._ua['user_agent']['patch']}"
 
         return {
             "resultTemplate": "web",
@@ -552,10 +562,7 @@ class SXMClientAsync:
         params: Dict[str, Any],
         url_format: str = REST_V2_FORMAT,
     ) -> httpx.Response:
-        if path.startswith("http"):
-            url = path
-        else:
-            url = url_format.format(path)
+        url = path if path.startswith("http") else url_format.format(path)
 
         try:
             if method == "GET":
@@ -566,16 +573,15 @@ class SXMClientAsync:
                 raise httpx.RequestError("only GET and POST")
         except httpx.RequestError as e:
             self._log.error(
-                f"An Exception occurred when trying to perform "
-                f"the {method} request!"
+                f"An Exception occurred when trying to perform the {method} request!"
             )
             self._log.error(f"Params: {params}")
             self._log.error(f"Method: {method}")
             self._log.error(f"Request: {e.request}")
 
             if isinstance(e, httpx.HTTPStatusError):
-                self._log.error(f"Response: {e.response}")  # pylint: disable=no-member
-            raise (e)
+                self._log.error(f"Response: {e.response}")
+            raise
 
         return response
 
@@ -599,17 +605,16 @@ class SXMClientAsync:
                 self.reset_session()
 
             if not self.is_session_authenticated and not await self.authenticate():
-
                 self._log.error("Unable to authenticate")
                 return None
 
         response = await self._make_request(method, path, params, url_format=url_format)
 
         if response.is_error:
-            self._log.warn(
-                f"Received status code {response.status_code} for " f"path '{path}'"
+            self._log.warning(
+                f"Received status code {response.status_code} for path '{path}'"
             )
-            self._log.warn(f"Response: {response.text}")
+            self._log.warning(f"Response: {response.text}")
             return None
 
         try:
@@ -643,7 +648,8 @@ class SXMClientAsync:
         postdata = {"moduleList": {"modules": [{"moduleRequest": postdata}]}}
 
         if channel_list:
-            postdata["moduleList"]["modules"][0].update(
+            # the chained dict literal defeats the pinned py3.9-era stubs' inference
+            postdata["moduleList"]["modules"][0].update(  # type: ignore[ty:no-matching-overload]
                 {
                     "moduleArea": "Discovery",
                     "moduleType": "ChannelListing",
@@ -674,7 +680,6 @@ class SXMClientAsync:
                 self.last_renew is None
                 or (now - self.last_renew) > self.update_interval
             ):
-
                 del self._playlists[channel.id]
             else:
                 return self._playlists[channel.id]
@@ -694,7 +699,7 @@ class SXMClientAsync:
             return None
 
         # login if session expired
-        if message_code == 201 or message_code == 208:
+        if message_code in {201, 208}:
             if max_attempts > 0:
                 self._log.info("Session expired, logging in and authenticating")
                 if await self.authenticate():
@@ -702,14 +707,12 @@ class SXMClientAsync:
                     return await self._get_playlist_url(
                         channel.id, use_cache, max_attempts - 1
                     )
-                else:
-                    self._log.error("Failed to authenticate")
-                    return None
-            else:
-                self._log.warn("Reached max attempts for playlist")
+                self._log.error("Failed to authenticate")
                 return None
-        elif message_code == 204:
-            self._log.warn("Multiple login error received, reseting session")
+            self._log.warning("Reached max attempts for playlist")
+            return None
+        if message_code == 204:
+            self._log.warning("Multiple login error received, reseting session")
             await self.close_session()
             self.reset_session()
             if await self.authenticate():
@@ -717,11 +720,10 @@ class SXMClientAsync:
                 return await self._get_playlist_url(
                     channel.id, use_cache, max_attempts - 1
                 )
-            else:
-                self._log.error("Failed to authenticate")
-                return None
-        elif message_code != 100:
-            self._log.warn(f"Received error {message_code} {message}")
+            self._log.error("Failed to authenticate")
+            return None
+        if message_code != 100:
+            self._log.warning(f"Received error {message_code} {message}")
             return None
 
         live_channel_raw = data["moduleList"]["modules"][0]
@@ -752,9 +754,8 @@ class SXMClientAsync:
         res = await self._session.get(url, params=self._token_params())
 
         if res.is_error:
-            self._log.warn(
-                f"Received status code {res.status_code} on playlist "
-                f"variant retrieval"
+            self._log.warning(
+                f"Received status code {res.status_code} on playlist variant retrieval"
             )
             return None
 
@@ -767,7 +768,8 @@ class SXMClientAsync:
 
 
 class SXMClient:
-    """Sync wrapper class around SXMClientAsync
+    """
+    Sync wrapper class around SXMClientAsync
 
     Parameters
     ----------
@@ -803,6 +805,7 @@ class SXMClient:
         Retrieves and returns a full list of all :class:`XMChannel`
         available to the logged in account that are marked
         as favorite
+
     """
 
     def __init__(
@@ -901,7 +904,7 @@ class SXMClient:
         if self.async_client._configuration is None:
             data = self.get_configuration()
             if data is None:
-                raise ConfigurationError()
+                raise ConfigurationError
 
             self.async_client._configuration = self.async_client._extract_configuration(
                 data

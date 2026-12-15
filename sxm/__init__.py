@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 """Top-level package for sxm."""
 
 from sxm.client import (
@@ -16,13 +14,13 @@ __author__ = """AngellusMortis"""
 __email__ = "cbailey@mort.is"
 __version__ = "0.2.8"
 __all__ = [
-    "AuthenticationError",
     "HLS_AES_KEY",
-    "make_http_handler",
-    "run_http_server",
-    "SegmentRetrievalException",
+    "AuthenticationError",
+    "QualitySize",
+    "RegionChoice",
     "SXMClient",
     "SXMClientAsync",
-    "RegionChoice",
-    "QualitySize",
+    "SegmentRetrievalException",
+    "make_http_handler",
+    "run_http_server",
 ]

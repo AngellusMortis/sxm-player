@@ -1,6 +1,5 @@
-# -*- coding: utf-8 -*-
-
 """Console script for sxm."""
+
 import logging
 
 import typer

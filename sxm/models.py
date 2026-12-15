@@ -4,27 +4,27 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import List, Optional, Tuple, Union
 
-from pydantic import BaseModel, PrivateAttr  # pylint: disable=no-name-in-module
+from pydantic import BaseModel, PrivateAttr
 
 __all__ = [
-    "XMArt",
-    "XMImage",
-    "XMCategory",
-    "XMMarker",
-    "XMShow",
-    "XMEpisode",
-    "XMEpisodeMarker",
-    "XMArtist",
-    "XMAlbum",
-    "XMCut",
-    "XMSong",
-    "XMCutMarker",
-    "XMPosition",
-    "XMHLSInfo",
-    "XMChannel",
-    "XMLiveChannel",
     "QualitySize",
     "RegionChoice",
+    "XMAlbum",
+    "XMArt",
+    "XMArtist",
+    "XMCategory",
+    "XMChannel",
+    "XMCut",
+    "XMCutMarker",
+    "XMEpisode",
+    "XMEpisodeMarker",
+    "XMHLSInfo",
+    "XMImage",
+    "XMLiveChannel",
+    "XMMarker",
+    "XMPosition",
+    "XMShow",
+    "XMSong",
 ]
 
 
@@ -39,7 +39,7 @@ def parse_xm_datetime(dt_string: str):
 
 
 def parse_xm_timestamp(timestamp: int):
-    return datetime.utcfromtimestamp(timestamp / 1000).replace(tzinfo=timezone.utc)
+    return datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc)
 
 
 class QualitySize(str, Enum):
@@ -61,7 +61,7 @@ class XMArt(BaseModel):
     @staticmethod
     def from_dict(data: dict) -> XMArt:
         return XMArt(
-            name=data.get("name", None),
+            name=data.get("name"),
             url=data["url"],
             art_type=data["type"],
         )
@@ -76,13 +76,13 @@ class XMImage(XMArt):
     @staticmethod
     def from_dict(data: dict) -> XMImage:
         return XMImage(
-            name=data.get("name", None),
+            name=data.get("name"),
             url=data["url"],
             art_type="IMAGE",
-            platform=data.get("platform", None),
-            height=data.get("height", None),
-            width=data.get("width", None),
-            size=data.get("size", None),
+            platform=data.get("platform"),
+            height=data.get("height"),
+            width=data.get("width"),
+            size=data.get("size"),
         )
 
 
@@ -132,10 +132,11 @@ class XMShow(BaseModel):
 
     @staticmethod
     def from_dict(data: dict) -> XMShow:
-        arts: List[XMArt] = []
-        for art in data.get("creativeArts", []):
-            if art["type"] == "IMAGE":
-                arts.append(XMImage.from_dict(art))
+        arts: List[XMArt] = [
+            XMImage.from_dict(art)
+            for art in data.get("creativeArts", [])
+            if art["type"] == "IMAGE"
+        ]
 
         return XMShow(
             guid=data["showGUID"],
@@ -197,12 +198,13 @@ class XMAlbum(BaseModel):
 
     @staticmethod
     def from_dict(data: dict) -> XMAlbum:
-        arts: List[XMArt] = []
-        for art in data.get("creativeArts", []):
-            if art["type"] == "IMAGE":
-                arts.append(XMImage.from_dict(art))
+        arts: List[XMArt] = [
+            XMImage.from_dict(art)
+            for art in data.get("creativeArts", [])
+            if art["type"] == "IMAGE"
+        ]
 
-        return XMAlbum(title=data.get("title", None), arts=arts)
+        return XMAlbum(title=data.get("title"), arts=arts)
 
 
 class XMCut(BaseModel):
@@ -212,13 +214,13 @@ class XMCut(BaseModel):
 
     @staticmethod
     def from_dict(data: dict) -> XMCut:
-        artists: List[XMArtist] = []
-        for artist in data["artists"]:
-            artists.append(XMArtist.from_dict(artist))
+        artists: List[XMArtist] = [
+            XMArtist.from_dict(artist) for artist in data["artists"]
+        ]
 
         return XMCut(
             title=data["title"],
-            cut_type=data.get("cutContentType", None),
+            cut_type=data.get("cutContentType"),
             artists=artists,
         )
 
@@ -239,13 +241,13 @@ class XMSong(XMCut):
             if external_id["id"] == "iTunes":
                 itunes_id = external_id["value"]
 
-        artists: List[XMArtist] = []
-        for artist in data["artists"]:
-            artists.append(XMArtist.from_dict(artist))
+        artists: List[XMArtist] = [
+            XMArtist.from_dict(artist) for artist in data["artists"]
+        ]
 
         return XMSong(
             title=data["title"],
-            cut_type=data.get("cutContentType", None),
+            cut_type=data.get("cutContentType"),
             artists=artists,
             album=album,
             itunes_id=itunes_id,
@@ -334,7 +336,7 @@ class XMChannel(BaseModel):
     """See `tests/sample_data/xm_channel.json` for sample"""
 
     guid: str
-    id: str  # noqa A003
+    id: str
     name: str
     streaming_name: str
     sort_order: int
@@ -351,13 +353,14 @@ class XMChannel(BaseModel):
 
     @staticmethod
     def from_dict(data: dict):
-        images: List[XMImage] = []
-        for image in data["images"]["images"]:
-            images.append(XMImage.from_dict(image))
+        images: List[XMImage] = [
+            XMImage.from_dict(image) for image in data["images"]["images"]
+        ]
 
-        categories: List[XMCategory] = []
-        for category in data["categories"]["categories"]:
-            categories.append(XMCategory.from_dict(category))
+        categories: List[XMCategory] = [
+            XMCategory.from_dict(category)
+            for category in data["categories"]["categories"]
+        ]
 
         return XMChannel(
             guid=data["channelGuid"],
@@ -385,7 +388,7 @@ class XMChannel(BaseModel):
 class XMLiveChannel(BaseModel):
     """See `tests/sample_data/xm_live_channel.json` for sample"""
 
-    id: str  # noqa A003
+    id: str
     hls_infos: List[XMHLSInfo]
     custom_hls_infos: List[XMHLSInfo]
     episode_markers: List[XMEpisodeMarker]
@@ -402,9 +405,10 @@ class XMLiveChannel(BaseModel):
     def from_dict(
         data: dict,
     ) -> XMLiveChannel:
-        hls_infos: List[XMHLSInfo] = []
-        for info in data["moduleResponse"]["liveChannelData"]["hlsAudioInfos"]:
-            hls_infos.append(XMHLSInfo.from_dict(info))
+        hls_infos: List[XMHLSInfo] = [
+            XMHLSInfo.from_dict(info)
+            for info in data["moduleResponse"]["liveChannelData"]["hlsAudioInfos"]
+        ]
 
         custom_hls_infos = XMLiveChannel._get_custom_hls_infos(
             data["moduleResponse"]["liveChannelData"]["customAudioInfos"]
@@ -462,10 +466,10 @@ class XMLiveChannel(BaseModel):
     def _get_custom_hls_infos(
         custom_infos,
     ) -> List[XMHLSInfo]:
-        custom_hls_infos: List[XMHLSInfo] = []
 
-        for info in custom_infos:
-            custom_hls_infos.append(XMHLSInfo.from_dict(info))
+        custom_hls_infos: List[XMHLSInfo] = [
+            XMHLSInfo.from_dict(info) for info in custom_infos
+        ]
 
         return custom_hls_infos
 
@@ -485,24 +489,21 @@ class XMLiveChannel(BaseModel):
 
     @staticmethod
     def _get_episodes(markers) -> List[XMEpisodeMarker]:
-        episode_markers: List[XMEpisodeMarker] = []
 
-        for marker in markers:
-            episode_markers.append(XMEpisodeMarker.from_dict(marker))
+        episode_markers: List[XMEpisodeMarker] = [
+            XMEpisodeMarker.from_dict(marker) for marker in markers
+        ]
 
-        episode_markers = XMLiveChannel.sort_markers(episode_markers)  # type: ignore
-        return episode_markers
+        return XMLiveChannel.sort_markers(episode_markers)  # type: ignore
 
     @staticmethod
     def _get_cuts(markers) -> List[XMCutMarker]:
-        cut_markers: List[XMCutMarker] = []
 
-        for marker in markers:
-            if "cut" in marker:
-                cut_markers.append(XMCutMarker.from_dict(marker))
+        cut_markers: List[XMCutMarker] = [
+            XMCutMarker.from_dict(marker) for marker in markers if "cut" in marker
+        ]
 
-        cut_markers = XMLiveChannel.sort_markers(cut_markers)  # type: ignore
-        return cut_markers
+        return XMLiveChannel.sort_markers(cut_markers)  # type: ignore
 
     @property
     def song_cuts(self) -> List[XMCutMarker]:
@@ -544,23 +545,27 @@ class XMLiveChannel(BaseModel):
     def get_latest_episode(
         self, now: Optional[datetime] = None
     ) -> Union[XMEpisodeMarker, None]:
-        """Returns the latest :class:`XMEpisodeMarker` based
+        """
+        Returns the latest :class:`XMEpisodeMarker` based
         on type relative to now
 
         Parameters
         ----------
         now : Optional[:class:`datetime`]
+
         """
         return self._latest_marker("episode_markers", now)  # type: ignore
 
     def get_latest_cut(
         self, now: Optional[datetime] = None
     ) -> Union[XMCutMarker, None]:
-        """Returns the latest :class:`XMCutMarker` based
+        """
+        Returns the latest :class:`XMCutMarker` based
         on type relative to now
 
         Parameters
         ----------
         now : Optional[:class:`datetime`]
+
         """
         return self._latest_marker("cut_markers", now)  # type: ignore

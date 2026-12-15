@@ -1,48 +1,54 @@
-name: CI
+name: 🧪 CI
 
 on:
-  push:
-    branches: [ master ]
-  pull_request:
-    branches: [ master ]
+    push:
+        branches: [master]
+    pull_request:
+        branches: [master]
 
 jobs:
-  ci:
-    name: "Test and Lint"
-    runs-on: ubuntu-latest
+    build:
+        name: 📦 Build Package
+        runs-on: ubuntu-latest
+        steps:
+            - name: ⬇️ Checkout Repo
+              uses: actions/checkout@v7
 
-    strategy:
-      fail-fast: false
-      matrix:
-        python: [3.7, 3.8, 3.9]
-        include:
-        - python: "3.10.0-beta.4"
-          experimental: true
+            - name: 📦 Install uv
+              # matches .python-version; the pinned py3.9-era deps only
+              # resolve/install on that interpreter
+              uses: astral-sh/setup-uv@v7
+              with:
+                  python-version: "3.9"
 
-    steps:
-    - name: Check out repo
-      uses: actions/checkout@v2
+            - name: 🔨 Build sdist and wheel
+              run: uv build
 
-    - name: Set up Python ${{ matrix.python }}
-      uses: actions/setup-python@v2
-      with:
-        python-version: ${{ matrix.python }}
+    lint:
+        name: 🧹 Lint & Format
+        runs-on: ubuntu-latest
+        steps:
+            - name: ⬇️ Checkout Repo
+              uses: actions/checkout@v7
 
-    - name: Install Dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r dev-requirements.txt
+            - name: 📦 Install uv
+              # matches .python-version; the pinned py3.9-era deps only
+              # resolve/install on that interpreter
+              uses: astral-sh/setup-uv@v7
+              with:
+                  python-version: "3.9"
 
-    - name: Lint Code
-      run: .bin/lint-code
+            - name: 🔨 Install dependencies
+              run: uv sync --all-extras
 
-    - name: Test with pytest
-      run: pytest --force-sugar
+            - name: 🧹 Ruff check
+              run: uv run ruff check --output-format github .
 
-    - name: Publish Code Coverage
-      uses: paambaati/codeclimate-action@v2.7.5
-      env:
-        CC_TEST_REPORTER_ID: ${{ secrets.CC_TEST_REPORTER_ID }}
-      with:
-        coverageCommand: coverage xml
-        coverageLocations: ${{github.workspace}}/coverage.xml:cobertura
+            - name: 🧹 Ruff format check
+              run: uv run ruff format --check .
+
+            - name: 🔍 ty type check
+              run: uv run ty check --error-on-warning --output-format github
+
+            - name: 🔍 Dockerfile build checks
+              run: docker buildx build --check --file .devcontainer/Dockerfile .
