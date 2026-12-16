@@ -35,7 +35,7 @@ build *ARGS:
 # Run the HLS proxy server; prompts for credentials unless SXM_USERNAME/SXM_PASSWORD
 # are set (extra args pass through: `just serve --port 8888 --region ca`)
 serve *ARGS:
-    uv run sxm {{ ARGS }}
+    uv run sxm server {{ ARGS }}
 
 # Verify the HLS proxy by recording a channel to output.mp3 (assumes `just serve`
 # is running); CHANNEL is the channel's id, name, number, or GUID, and extra args
