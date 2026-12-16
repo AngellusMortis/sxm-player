@@ -316,9 +316,15 @@ Segments are AES-128 encrypted; players decrypt them with the shared
 `HLS_AES_KEY` from `sxm`, which the proxy also serves at its `/key/1` route.
 
 Sessions are cached: the channel list, configuration, and playlists are only
-re-downloaded when missing or after `set_primary()` toggles the HLS root.
+re-downloaded when missing or after `set_primary()` toggles the HLS root
+(pass `reset_playlists=False` to keep buffered playlists across the switch).
 `is_logged_in` and `is_session_authenticated` report the underlying session
 state.
+
+Segment and playlist fetches fail over to the other HLS root automatically
+when one root misbehaves, and a playlist refresh that fails mid-stream
+degrades to the buffered playlist instead of erroring out. A 403 is treated
+as an authentication problem on both roots and still raises.
 
 ### Async Client
 

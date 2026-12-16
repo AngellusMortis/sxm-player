@@ -100,6 +100,8 @@ class FakeSXM:
       * `resume_body_queue` -- resume payloads served in order; a `None`
         entry means the default successful response
       * `error_paths` -- paths that respond with a server error
+      * `error_hosts` -- hosts that respond with a given HTTP status for
+        every request, simulating a dead CDN edge
       * `browse_body` -- replacement catalog page body
       * `browse_statuses` -- HTTP statuses served in order for catalog
         page requests (falls back to 200)
@@ -130,6 +132,7 @@ class FakeSXM:
         self.resume_body = None
         self.resume_body_queue = []
         self.error_paths = set()
+        self.error_hosts = {}
         self.browse_body = None
         self.browse_statuses = []
         self.filters_seen = []
@@ -169,6 +172,9 @@ class FakeSXM:
         self.urls.append(str(request.url))
         self.user_agents.append(request.headers.get("user-agent"))
         path = request.url.path
+
+        if request.url.host in self.error_hosts:
+            return httpx.Response(self.error_hosts[request.url.host])
 
         if path in self.error_paths:
             return httpx.Response(500)
@@ -1594,13 +1600,37 @@ def test_playlist_transport_error(fake_sxm):
 
 
 def test_playlist_master_unavailable(fake_sxm):
-    fake_sxm.playlist_statuses = [500]
+    # both HLS roots' masters failing leaves no playlist to fetch
+    fake_sxm.playlist_statuses = [500, 500]
 
     async def scenario():
         client = make_async_client(fake_sxm)
         return await client.get_playlist("octane")
 
     assert run(scenario()) is None
+
+
+def test_playlist_fails_over_between_hls_roots(fake_sxm):
+    # the primary HLS root failing during variant resolution cuts over to
+    # the secondary root without killing the stream
+    fake_sxm.error_hosts = {urllib.parse.urlparse(PRIMARY_HLS_URL).hostname: 500}
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        playlist = await client.get_playlist("octane")
+        await client.close_session()
+        return client, playlist
+
+    client, playlist = run(scenario())
+
+    assert playlist is not None
+    assert "chunk_1.aac" in playlist
+    # the working root took over seamlessly
+    assert client.primary is False
+    hosts = {urllib.parse.urlparse(url).hostname for url in fake_sxm.urls}
+    assert urllib.parse.urlparse(PRIMARY_HLS_URL).hostname in hosts
+    assert urllib.parse.urlparse(SECONDARY_HLS_URL).hostname in hosts
 
 
 def test_playlist_master_without_variants(fake_sxm):
@@ -1626,6 +1656,48 @@ def test_segment_unavailable(fake_sxm):
         return await client.get_segment("AAC_Data/octane/0001.aac")
 
     assert run(scenario()) is None
+
+
+def test_segment_fails_over_between_hls_roots(fake_sxm):
+    # a dead primary CDN edge on a segment cuts over to the secondary root
+    # mid-stream without dropping buffered playlists
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        playlist = await client.get_playlist("octane")
+
+        fake_sxm.error_hosts = {urllib.parse.urlparse(PRIMARY_HLS_URL).hostname: 500}
+        segment = await client.get_segment("AAC_Data/octane/0001.aac")
+        await client.close_session()
+        return client, playlist, segment
+
+    client, playlist, segment = run(scenario())
+
+    assert "chunk_1.aac" in playlist
+    assert segment == SEGMENT_BODY
+    # the working root took over seamlessly
+    assert client.primary is False
+
+
+def test_segment_forbidden_raises_before_failover(fake_sxm):
+    # 403 is an auth problem on both roots: it must raise so the caller
+    # renews the session, not silently fail over
+    fake_sxm.segment_status = 403
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        try:
+            await client.get_segment("AAC_Data/octane/0001.aac")
+        finally:
+            await client.close_session()
+
+    with pytest.raises(RetryError):
+        run(scenario())
+
+    # every retry stayed on the primary root
+    hosts = {urllib.parse.urlparse(url).hostname for url in fake_sxm.urls}
+    assert urllib.parse.urlparse(SECONDARY_HLS_URL).hostname not in hosts
 
 
 def test_playlist_recovers_from_expired_session(fake_sxm):
@@ -1738,6 +1810,31 @@ def test_playlist_cache_expires_after_update_interval(fake_sxm):
 
     assert first == second
     assert fake_sxm.count(NOW_PLAYING_PATH) == 2
+
+
+def test_stale_playlist_served_when_refresh_fails(fake_sxm):
+    # an outage mid-stream degrades to the buffered playlist instead of
+    # erroring, both when the now-playing lookup fails outright and when
+    # SXM declines it with an error message
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        fresh = await client.get_playlist("octane")
+
+        fake_sxm.error_paths.add(NOW_PLAYING_PATH)
+        outage = await client.get_playlist("octane", use_cache=False)
+
+        fake_sxm.error_paths.clear()
+        fake_sxm.now_playing_queue.append(_status_message(300))
+        declined = await client.get_playlist("octane", use_cache=False)
+        await client.close_session()
+        return fresh, outage, declined
+
+    fresh, outage, declined = run(scenario())
+
+    assert "chunk_1.aac" in fresh
+    assert outage == fresh
+    assert declined == fresh
 
 
 def test_set_primary_switches_hls_root(fake_sxm):

@@ -646,9 +646,17 @@ class SXMClientAsync:
             return await self.get_primary_hls_root()
         return await self.get_secondary_hls_root()
 
-    def set_primary(self, value: bool):
+    def set_primary(self, value: bool, reset_playlists: bool = True):
+        """
+        Switches the HLS root used for playlists and segments.
+
+        Buffered playlists are dropped unless `reset_playlists` is false,
+        which lets a failover cut over seamlessly.
+        """
+
         self._use_primary = value
-        self._playlists = {}
+        if reset_playlists:
+            self._playlists = {}
 
     async def login(self) -> bool:
         """Attempts to log into SXM with stored username/password"""
@@ -817,6 +825,10 @@ class SXMClientAsync:
         """
         Gets raw HLS segment for given path
 
+        Paths resolve against the current HLS root first, then the other
+        root, so a bad CDN edge does not kill the stream. A 403 is an auth
+        problem on both roots and still raises.
+
         Parameters
         ----------
         path : str
@@ -843,12 +855,48 @@ class SXMClientAsync:
 
             res = await self._session.get(f"{base}/{parts[2]}")
         else:
-            root = await self.get_hls_root()
-            base = root if root.endswith("/") else root + "/"
-            # root-relative join keeps the HLS root's own path when the
-            # segment path is absolute
-            url = urllib.parse.urljoin(base, path.lstrip("/"))
-            res = await self._session.get(url, params=self._token_params())
+            current_primary = self._use_primary
+            roots = [await self.get_hls_root()]
+            other_root = (
+                await self.get_secondary_hls_root()
+                if current_primary
+                else await self.get_primary_hls_root()
+            )
+            if other_root not in roots:
+                roots.append(other_root)
+
+            for idx, root in enumerate(roots):
+                base = root if root.endswith("/") else root + "/"
+                # root-relative join keeps the HLS root's own path when the
+                # segment path is absolute
+                url = urllib.parse.urljoin(base, path.lstrip("/"))
+
+                try:
+                    res = await self._session.get(url, params=self._token_params())
+                except httpx.RequestError as e:
+                    self._log.error(f"Error getting segment {path} from {url}: {e}")
+                    continue
+
+                if res.status_code == 403:
+                    raise SegmentRetrievalException(
+                        "Received status code 403 on segment, renew session"
+                    )
+
+                if res.is_error:
+                    self._log.warning(
+                        f"Received status code {res.status_code} on segment"
+                    )
+                    if idx < len(roots) - 1:
+                        continue
+                    return None
+
+                if idx > 0:
+                    # the root that answered takes over without discarding
+                    # the playlists buffered for the old one
+                    self.set_primary(not current_primary, reset_playlists=False)
+                return res.content
+
+            return None
 
         if res.status_code == 403:
             raise SegmentRetrievalException(
@@ -1250,20 +1298,28 @@ class SXMClientAsync:
             return None
 
         now = time.monotonic()
-        if use_cache and channel.id in self._playlists:
-            if (
-                self.last_renew is None
-                or (now - self.last_renew) > self.update_interval
-            ):
-                del self._playlists[channel.id]
-            else:
-                return self._playlists[channel.id]
+        # a stale copy stays buffered so an outage can degrade to it
+        # instead of erroring out mid-stream
+        cached_playlist = self._playlists.get(channel.id)
+        if (
+            use_cache
+            and cached_playlist is not None
+            and self.last_renew is not None
+            and (now - self.last_renew) <= self.update_interval
+        ):
+            return cached_playlist
 
         data = await self.get_now_playing(channel)
         if data is None:
             self._log.warning(
                 f"Unable to get now playing data for channel {channel_id}"
             )
+            if cached_playlist is not None:
+                self._log.info(
+                    "Live channel data unavailable, serving cached playlist"
+                    f" for channel {channel_id}"
+                )
+                return cached_playlist
             return None
 
         # parse response
@@ -1308,6 +1364,9 @@ class SXMClientAsync:
                 f"{channel.pretty_name} (tuned with channelId={channel.id}, "
                 f"assetGUID={channel.guid})"
             )
+            if cached_playlist is not None:
+                self._log.info(f"Serving cached playlist for channel {channel_id}")
+                return cached_playlist
             return None
 
         live_channel_raw = data["moduleList"]["modules"][0]
@@ -1320,28 +1379,58 @@ class SXMClientAsync:
         self.update_interval = int(data["moduleList"]["modules"][0]["updateFrequency"])
 
         # get m3u8 url
+        selected_primary = self._use_primary
         url = live_channel.primary_hls.url
-        if not self._use_primary:
+        if not selected_primary:
             url = live_channel.secondary_hls.url
         self._log.debug(f"Live channel HLS url for {channel.pretty_name}: {url}")
 
         playlist = await self._get_playlist_variant_url(url)
+        if playlist is None:
+            # bad CDN edge or a poisoned variant: try the other HLS root
+            alt_url = live_channel.secondary_hls.url
+            if not selected_primary:
+                alt_url = live_channel.primary_hls.url
+            self._log.warning(
+                f"Playlist fetch failed on "
+                f"{'primary' if selected_primary else 'secondary'} HLS for "
+                f"channel {channel.pretty_name}, trying the other endpoint"
+            )
+            playlist = await self._get_playlist_variant_url(alt_url)
+            if playlist is not None:
+                selected_primary = not selected_primary
+
         if playlist is not None:
+            if selected_primary != self._use_primary:
+                # the working root takes over without discarding buffered
+                # playlists so the cutover is seamless
+                self.set_primary(selected_primary, reset_playlists=False)
             self._playlists[channel.id] = playlist
             self.last_renew = time.monotonic()
 
             if self.update_handler is not None:
                 self.update_handler(live_channel_raw)
             return self._playlists[channel.id]
+
         self._log.warning(
             f"Unable to get playlist variant url for channel {channel.pretty_name}"
         )
+        if cached_playlist is not None:
+            self._log.info(
+                f"Failed to refresh playlist for channel {channel_id},"
+                " serving cached playlist"
+            )
+            return cached_playlist
         return None
 
     async def _get_playlist_variant_url(self, url: str) -> Union[str, None]:
         self._ensure_metronome_task()
 
-        res = await self._session.get(url, params=self._token_params())
+        try:
+            res = await self._session.get(url, params=self._token_params())
+        except httpx.RequestError as e:
+            self._log.error(f"Error retrieving playlist variant url from {url}: {e}")
+            return None
 
         if res.is_error:
             self._log.warning(
@@ -2100,8 +2189,8 @@ class SXMClient:
     def get_hls_root(self) -> str:
         return make_sync(self.async_client.get_hls_root)()
 
-    def set_primary(self, value: bool):
-        self.async_client.set_primary(value)
+    def set_primary(self, value: bool, reset_playlists: bool = True):
+        self.async_client.set_primary(value, reset_playlists=reset_playlists)
 
     def login(self) -> bool:
         return make_sync(self.async_client.login)()

@@ -205,6 +205,15 @@ second succeeds) and assert playback continues; assert re-auth still runs on
 403 before any failover; assert stale cached playlists are served during a
 refresh outage instead of surfacing an error.
 
+_Item 5 is **implemented** (pending the live smoke test). Adaptations beyond
+the fork: a 403 on a segment raises immediately — auth is authoritative on
+both roots, so no failover on 403 (per the plan above, failover only fires
+after upstream's recovery paths decline); a `RequestError` on a segment
+degrades to `None` instead of propagating; the sync `SXMClient` wrapper got
+the `reset_playlists` parameter for parity; stale playlists are kept in the
+cache rather than deleted so outages can degrade to them, and variant
+resolution catches `RequestError` so a dead edge counts as a failed fetch._
+
 ### 6. Event-Loop Helper, Context Managers, Session Guards
 
 Source: `4ebc145d251e53fae4b970edb8c1bb8a27880c59`,
