@@ -3185,6 +3185,13 @@ sdist = { url = "https://files.pythonhosted.org/packages/0b/4e/60fed105549297ba1
 wheels = [{ url = "https://files.pythonhosted.org/packages/87/d5/81d38a91c1fdafb6711f053f5a9b92ff788013b19821257c2c38c1e132df/pytest_sugar-1.1.1-py3-none-any.whl", upload-time = 2025-08-23T12:19:34Z, size = 11440, hashes = { sha256 = "2f8319b907548d5b9d03a171515c1d43d2e38e32bd8182a1781eb20b43344cc8" } }]
 
 [[packages]]
+name = "pytest-timeout"
+version = "2.4.0"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/ac/82/4c9ecabab13363e72d880f2fb504c5f750433b2b6f16e99f4ec21ada284c/pytest_timeout-2.4.0.tar.gz", upload-time = 2025-05-05T19:44:34Z, size = 17973, hashes = { sha256 = "7e68e90b01f9eff71332b25001f85c75495fc4e3a836701876183c4bcfd0540a" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/fa/b6/3127540ecdf1464a00e5a01ee60a1b09175f6913f0644ac748494d9c4b21/pytest_timeout-2.4.0-py3-none-any.whl", upload-time = 2025-05-05T19:44:33Z, size = 14382, hashes = { sha256 = "c42667e5cdadb151aeb5b26d114aff6bdf5a907f176a007a30b940d3d865b5c2" } }]
+
+[[packages]]
 name = "python-dotenv"
 version = "0.21.1"
 marker = "python_full_version < '3.8'"
