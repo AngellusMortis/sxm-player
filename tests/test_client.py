@@ -8,9 +8,13 @@ real client code fully offline and only through the public API.
 
 import asyncio
 import base64
+import contextlib
+import email.utils
 import json
 import time as _time
 import urllib.parse
+from asyncio.exceptions import CancelledError
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -61,6 +65,7 @@ EDGE_IDENTITY_PATH = "/identity/v1/identities/authenticate/password"
 EDGE_AUTH_SESSION_PATH = "/session/v1/sessions/authenticated"
 EDGE_TUNE_PATH = "/playback/play/v1/tuneSource"
 EDGE_PEEK_PATH = "/playback/play/v1/peek"
+EDGE_METRONOME_PATH = "/time/v1/metronome"
 EDGE_KEY_PREFIX = "/playback/key/v1/"
 XTRA_KEY_ID = "deadbeef-0000-0000-0000-000000000000"
 EDGE_KEY_PATH = EDGE_KEY_PREFIX + XTRA_KEY_ID
@@ -196,6 +201,19 @@ class FakeSXM:
         if path == EDGE_AUTH_SESSION_PATH:
             return self._raw_json(
                 {"accessToken": "auth-token", "accessTokenExpiresAt": EDGE_TOKEN_EXPIRY}
+            )
+
+        if path == EDGE_METRONOME_PATH:
+            # the body's epoch-ms timestamp and the Date header are built
+            # from the same instant, so the measured drift is sub-second
+            now = _time.time()
+            return httpx.Response(
+                200,
+                content=json.dumps({"time": int(now * 1000)}).encode(),
+                headers={
+                    "Content-Type": "application/json",
+                    "Date": email.utils.formatdate(now, usegmt=True),
+                },
             )
 
         if path == BROWSE_PATH:
@@ -1197,7 +1215,12 @@ def test_del_inside_running_loop_cleans_up(fake_sxm):
         await client.authenticate()
 
         client.__del__()
-        await asyncio.sleep(0)  # let the scheduled teardown task run
+        # let the scheduled teardown task run; it now cancels and joins the
+        # metronome task before closing the session, so it takes a few hops
+        for _ in range(10):
+            if client._session is None:
+                break
+            await asyncio.sleep(0)
 
         return client._session is None
 
@@ -1617,3 +1640,103 @@ def test_sync_client_hls_roots(fake_sxm):
     assert client.get_primary_hls_root() == PRIMARY_HLS_URL
     assert client.get_secondary_hls_root() == SECONDARY_HLS_URL
     assert client.get_hls_root() == PRIMARY_HLS_URL
+
+
+# ------------------------------------------------------------
+# metronome clock-offset tracking
+# ------------------------------------------------------------
+
+
+def test_get_offset_measures_drift(fake_sxm):
+    async def scenario():
+        # metronome off so the explicit call is the only measurement
+        client = attach_fake(
+            SXMClientAsync("user", "password", user_agent=TEST_UA, _metronome=False),
+            fake_sxm,
+        )
+        await client.authenticate()
+
+        offset = await client.get_offset()
+        await client.close_session()
+        return offset
+
+    offset = run(scenario())
+
+    # the fake builds the body timestamp and Date header from the same
+    # instant, so the true drift is 0 modulo the header's 1s resolution
+    assert offset is not None
+    assert timedelta(0) <= offset < timedelta(seconds=1)
+    assert fake_sxm.count(EDGE_METRONOME_PATH) == 1
+
+
+def test_metronome_background_task_runs(fake_sxm):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        # the first API call spawned the metronome task; pump the loop
+        # until the first measurement lands
+        for _ in range(100):
+            if client.offset is not None:
+                break
+            await asyncio.sleep(0)
+
+        task = client._metronome_task
+        task_running = task is not None and not task.done()
+        offset = client.offset
+        await client.close_session()
+        return task, task_running, offset
+
+    task, task_running, offset = run(scenario())
+
+    assert task is not None
+    assert task_running
+    assert offset is not None
+    assert timedelta(0) <= offset < timedelta(seconds=1)
+    assert fake_sxm.count(EDGE_METRONOME_PATH) >= 1
+
+
+def test_metronome_task_restarts(fake_sxm):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        for _ in range(100):
+            if client._metronome_task is not None:
+                break
+            await asyncio.sleep(0)
+
+        old_task = client._metronome_task
+        old_task.cancel()
+        with contextlib.suppress(CancelledError):
+            await old_task
+
+        # any later API call notices the dead task and restarts it
+        await client.get_configuration()
+        new_task = client._metronome_task
+        new_task_running = new_task is not None and not new_task.done()
+        await client.close_session()
+        return old_task, new_task, new_task_running
+
+    old_task, new_task, new_task_running = run(scenario())
+
+    assert old_task.done()
+    assert new_task is not old_task
+    assert new_task_running
+
+
+def test_metronome_disabled_for_sync_client(fake_sxm):
+    client = make_sync_client(fake_sxm)
+    assert client.authenticate() is True
+
+    # the sync client cannot keep a loop alive between calls, so the
+    # background task must never start for the async client it owns
+    assert client.async_client._metronome_enabled is False
+    assert client.async_client._metronome_task is None
+    assert client.offset is None
+
+    # the offset can still be measured on demand
+    offset = client.get_offset()
+    assert offset is not None
+    assert timedelta(0) <= offset < timedelta(seconds=1)
+    assert client.async_client._metronome_task is None

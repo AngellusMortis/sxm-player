@@ -10,6 +10,14 @@ import time
 import traceback
 import urllib.parse
 from collections import deque
+
+# ty's stubs miss asyncio's CancelledError re-export; import it from the
+# exceptions submodule instead (py3.8+), falling back to where py3.7 keeps it
+try:
+    from asyncio.exceptions import CancelledError
+except ImportError:
+    from concurrent.futures import CancelledError
+from email.utils import parsedate_to_datetime
 from enum import Enum
 from typing import (
     Any,
@@ -58,6 +66,11 @@ FALLBACK_UA = (
 )
 REST_V2_FORMAT = "https://player.siriusxm.com/rest/v2/experience/modules/{}"
 SESSION_MAX_LIFE = 14400
+
+# metronome clock-sync endpoint and the refresh cadence the web player
+# settles into after its startup burst
+METRONOME_PATH = "/time/v1/metronome"
+METRONOME_INTERVAL = 15 * 60
 
 # edge-gateway api (the newer api behind the SXM web player) that serves
 # the unified channel catalog and XTRA channel playback
@@ -349,6 +362,9 @@ class SXMClientAsync:
         Retrieves and returns a full list of all `XMChannel`
         available to the logged in account that are marked
         as favorite
+    offset : Optional[datetime.timedelta]
+        Latest clock offset measured by the metronome background
+        task; None until the first measurement completes
 
     """
 
@@ -378,6 +394,13 @@ class SXMClientAsync:
     _xtra_bases: Dict[str, str]
     # AES-128 keys for XTRA clip segments, keyed by key id
     _xtra_keys: Dict[str, bytes]
+    # latest clock offset measured by the metronome background task;
+    # None until the first measurement completes
+    _offset: Optional[datetime.timedelta]
+    # background task refreshing `_offset`; disabled for clients the sync
+    # client owns (they cannot keep a loop alive between calls)
+    _metronome_enabled: bool
+    _metronome_task: Optional["asyncio.Task[None]"]
 
     def __init__(
         self,
@@ -387,7 +410,37 @@ class SXMClientAsync:
         quality: QualitySize = QualitySize.LARGE_256k,
         user_agent: Optional[str] = None,
         update_handler: Optional[Callable[[dict], None]] = None,
+        *,
+        _metronome: bool = True,
     ):
+        """
+        Parameters
+        ----------
+        username : str
+            Username for the SXM account
+        password : str
+            Password for the SXM account
+        region : RegionChoice
+            Region of the SXM account
+        quality : QualitySize
+            Quality of the HLS streams
+        user_agent : str
+            User agent to send to SXM. If not specified, generates one
+        update_handler : Callable[[dict], None]
+            Function to call on playlist updates
+        _metronome : bool
+            Whether to run the metronome background task that tracks
+            the server clock offset. Only enable this for directly-owned
+            async clients; wrappers that cannot keep an event loop alive
+            between calls (such as `SXMClient`) must pass False
+
+        Attributes
+        ----------
+        offset : Optional[datetime.timedelta]
+            Latest clock offset measured by the metronome background
+            task; None until the first measurement completes
+
+        """
 
         self._log = logging.getLogger(__name__)
 
@@ -409,6 +462,12 @@ class SXMClientAsync:
         self._xtra_states = {}
         self._xtra_bases = {}
         self._xtra_keys = {}
+
+        # metronome clock-offset tracking; the background task only runs
+        # for directly-owned async clients
+        self._metronome_enabled = _metronome
+        self._metronome_task = None
+        self._offset = None
 
         self.username = username
         self.password = password
@@ -715,6 +774,8 @@ class SXMClientAsync:
 
         """
 
+        self._ensure_metronome_task()
+
         if path.startswith("xtra/"):
             # XTRA clip segment; the stream's base url was recorded when its
             # manifest was stitched, and clip fetches need no auth params
@@ -937,6 +998,11 @@ class SXMClientAsync:
 
     async def close_session(self):
         if self._session is not None:
+            if self._metronome_task is not None:
+                self._metronome_task.cancel()
+                with contextlib.suppress(CancelledError):
+                    await self._metronome_task
+                self._metronome_task = None
             await self._session.aclose()
             # the attribute genuinely holds None while closed; widening the
             # annotation ripples Optional through every request call site
@@ -994,6 +1060,8 @@ class SXMClientAsync:
         params: Dict[str, Any],
         url_format: str = REST_V2_FORMAT,
     ) -> httpx.Response:
+        self._ensure_metronome_task()
+
         url = path if path.startswith("http") else url_format.format(path)
 
         try:
@@ -1183,6 +1251,8 @@ class SXMClientAsync:
         return None
 
     async def _get_playlist_variant_url(self, url: str) -> Union[str, None]:
+        self._ensure_metronome_task()
+
         res = await self._session.get(url, params=self._token_params())
 
         if res.is_error:
@@ -1210,6 +1280,8 @@ class SXMClientAsync:
         max_attempts: int = 3,
     ) -> Optional[httpx.Response]:
         """Makes an authenticated request to the edge-gateway api"""
+
+        self._ensure_metronome_task()
 
         for _ in range(max_attempts):
             token = await self._get_edge_token()
@@ -1339,6 +1411,61 @@ class SXMClientAsync:
             return token, expiry
 
         return auth_token, _parse_edge_expiry(auth_data.get("accessTokenExpiresAt"))
+
+    async def get_offset(self) -> Optional[datetime.timedelta]:
+        """
+        Measures the drift between the edge-gateway metronome clock and
+        the server's HTTP `Date` response header.
+
+        Returns the signed difference (metronome - Date header); positive
+        means the metronome is ahead. The `Date` header only has second
+        resolution, so the result is quantized to ~1s. Returns None if
+        the measurement could not be made.
+        """
+
+        response = await self._edge_api("GET", METRONOME_PATH)
+        if response is None or "Date" not in response.headers:
+            return None
+
+        try:
+            metronome_time = datetime.datetime.fromtimestamp(
+                response.json()["time"] / 1000.0, tz=datetime.timezone.utc
+            )
+            header_time = parsedate_to_datetime(response.headers["Date"])
+            return metronome_time - header_time
+        except (KeyError, TypeError, ValueError):
+            self._log.warning("Could not parse the metronome response")
+            return None
+
+    @property
+    def offset(self) -> Optional[datetime.timedelta]:
+        """Latest clock offset measured by the metronome background task"""
+        return self._offset
+
+    def _ensure_metronome_task(self) -> None:
+        """Starts the metronome refresh task if it is not already running"""
+
+        # never restart after close_session; the gone session is the signal
+        if not self._metronome_enabled or self._session is None:
+            return
+
+        if self._metronome_task is None or self._metronome_task.done():
+            self._metronome_task = asyncio.ensure_future(self._metronome_loop())
+
+    async def _metronome_loop(self) -> None:
+        """Periodically refreshes `_offset` at the web player's cadence"""
+
+        while self._session is not None:
+            try:
+                offset = await self.get_offset()
+                if offset is not None:
+                    self._offset = offset
+            except Exception:
+                # transient network/API failures must not kill the loop;
+                # cancellation (a BaseException) still propagates
+                self._log.warning("Metronome offset refresh failed", exc_info=True)
+
+            await asyncio.sleep(METRONOME_INTERVAL)
 
     async def _fetch_browse_page(
         self,
@@ -1499,6 +1626,8 @@ class SXMClientAsync:
         """
         Fetches one clip's manifests and appends its segments to the
         stitched timeline"""
+
+        self._ensure_metronome_task()
 
         stream_id = stream.get("id")
         urls = stream.get("urls") or []
@@ -1742,6 +1871,10 @@ class SXMClient:
         Retrieves and returns a full list of all `XMChannel`
         available to the logged in account that are marked
         as favorite
+    offset : Optional[datetime.timedelta]
+        Clock offset from the underlying async client's metronome, if it
+        ever ran one. The sync client never runs a metronome task; call
+        `get_offset()` to measure the offset on demand
 
     """
 
@@ -1762,6 +1895,7 @@ class SXMClient:
             quality=quality,
             user_agent=user_agent,
             update_handler=update_handler,
+            _metronome=False,
         )
 
     @property
@@ -1807,6 +1941,11 @@ class SXMClient:
     @property
     def gup_id(self) -> Union[str, None]:
         return self.async_client.gup_id
+
+    @property
+    def offset(self) -> Optional[datetime.timedelta]:
+        """Clock offset from the async client's metronome, if it ran one"""
+        return self.async_client.offset
 
     @property
     def channels(self) -> List[XMChannel]:
@@ -1856,6 +1995,10 @@ class SXMClient:
 
     def get_segment(self, path: str) -> Union[bytes, None]:
         return make_sync(self.async_client.get_segment)(path=path)
+
+    def get_offset(self) -> Optional[datetime.timedelta]:
+        """Sync counterpart of `SXMClientAsync.get_offset`; see there"""
+        return make_sync(self.async_client.get_offset)()
 
     def get_channels(
         self,
