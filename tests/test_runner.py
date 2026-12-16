@@ -55,6 +55,17 @@ class QuietStreamWorker(HLSLoopedWorker):
         self.local_shutdown_event.set()
 
 
+def _wait_until_dead(process, timeout=5.0):
+    # bounded poll: the process may still be alive when create_worker returns
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not process.is_alive():
+            process.join()
+            return True
+        time.sleep(0.01)
+    return False
+
+
 @pytest.fixture
 def no_signals(monkeypatch):
     # Runner.__enter__ installs SIGINT/SIGTERM handlers; the in-process
@@ -201,6 +212,77 @@ def test_subscriber_workers_get_dedicated_queues():
     assert status_worker.hls_stream_queue is None
     assert stream_worker.hls_stream_queue is not None
     assert stream_worker.sxm_status_queue is None
+
+    assert runner.stop_workers() == (0, 0)
+    assert runner.stop_queues() >= 0
+
+
+def test_check_dead_workers_prunes_crashed_worker():
+    runner = Runner(None, False)
+    worker = runner.create_worker(CrashingWorker, CrashingWorker.NAME)
+
+    assert _wait_until_dead(worker.process)
+    dead = runner.check_dead_workers()
+
+    # the dead entry is reaped and its spawn spec returned so the caller
+    # can decide what to do next
+    assert dead == {CrashingWorker.NAME: (CrashingWorker, (), {})}
+    assert CrashingWorker.NAME not in runner.workers
+
+    # the sweep is throttled: a second call within the interval is a no-op
+    assert runner.check_dead_workers() == {}
+
+    assert runner.stop_queues() >= 0
+
+
+def test_check_dead_workers_releases_subscriber_queues():
+    runner = Runner(None, False)
+    worker = runner.create_worker(
+        QuietStatusWorker, QuietStatusWorker.NAME, sxm_status=True
+    )
+    queue = worker.sxm_status_queue
+    assert queue is not None
+    assert queue in runner.queues
+
+    assert _wait_until_dead(worker.process)
+    assert runner.check_dead_workers().keys() == {QuietStatusWorker.NAME}
+
+    # the dead worker's queue is closed and untracked so events stop
+    # flowing to a reader that no longer exists
+    assert queue not in runner.queues
+
+    assert runner.stop_queues() >= 0
+
+
+def test_restart_worker_respawns_from_spec_and_enforces_cooldown():
+    runner = Runner(None, False)
+    worker = runner.create_worker(SleepyWorker, SleepyWorker.NAME)
+    spec = worker.spec
+    assert spec == (SleepyWorker, (), {})
+
+    worker.full_stop()
+    worker.process.join(5)
+    assert not worker.process.is_alive()
+    assert runner.check_dead_workers().keys() == {SleepyWorker.NAME}
+
+    assert runner.restart_worker(SleepyWorker.NAME, spec) is True
+    replacement = runner.workers[SleepyWorker.NAME]
+    assert replacement is not worker
+    assert replacement.process.is_alive()
+
+    # die again immediately: the respawn is refused inside the cooldown
+    replacement.full_stop()
+    replacement.process.join(5)
+    assert not replacement.process.is_alive()
+    runner._next_check = 0.0  # backdate the sweep throttle
+    assert runner.check_dead_workers().keys() == {SleepyWorker.NAME}
+    assert runner.restart_worker(SleepyWorker.NAME, spec) is False
+    assert SleepyWorker.NAME not in runner.workers
+
+    # once the cooldown elapses (simulated), the spec respawns again
+    runner._restarts[SleepyWorker.NAME] = 0.0
+    assert runner.restart_worker(SleepyWorker.NAME, spec) is True
+    assert runner.workers[SleepyWorker.NAME].process.is_alive()
 
     assert runner.stop_workers() == (0, 0)
     assert runner.stop_queues() >= 0

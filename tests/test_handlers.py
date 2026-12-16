@@ -3,13 +3,19 @@ from typing import List, Tuple
 
 from sxm_player.handlers import (
     handle_kill_hls_stream_event,
+    handle_reset_sxm_event,
     handle_trigger_hls_stream_event,
     handle_update_offset_event,
 )
 from sxm_player.models import PlayerState
 from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.runner import STOP_WAIT_SECS, Runner, Worker
-from sxm_player.workers import ArchiveWorker, HLSWorker, ProcessorWorker
+from sxm_player.workers import (
+    ArchiveWorker,
+    HLSWorker,
+    ProcessorWorker,
+    ServerWorker,
+)
 
 
 class FakeWorker(Worker):
@@ -63,6 +69,49 @@ def _kill(runner, state):
     handle_kill_hls_stream_event(
         EventMessage("main", EventTypes.KILL_HLS_STREAM, None), runner, state
     )
+
+
+def _reset(runner, state):
+    handle_reset_sxm_event(
+        EventMessage(ServerWorker.NAME, EventTypes.RESET_SXM, None), runner, state
+    )
+
+
+def _seed_active_stream(state: PlayerState) -> None:
+    state.stream_url = "http://localhost:9999/stream.m3u8"
+    state.stream_channel = "octane"
+    state.sxm_running = True
+
+
+def test_reset_sxm_terminates_worker_and_resets_state(monkeypatch):
+    # FakeWorker never spawns a process, so terminate() has nothing to signal
+    monkeypatch.setattr(FakeWorker, "terminate", lambda self: True)
+
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    runner.workers[ServerWorker.NAME] = FakeWorker(ServerWorker.NAME)
+    _seed_active_stream(state)
+
+    _reset(runner, state)
+
+    assert ServerWorker.NAME not in runner.workers
+    assert state.stream_url is None
+    assert state.stream_channel is None
+    assert state.sxm_running is False
+
+
+def test_reset_sxm_resets_state_even_without_worker(monkeypatch):
+    # the supervisor prunes a crashed server worker before emitting the
+    # reset, so the state reset must not depend on the worker entry existing
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    _seed_active_stream(state)
+
+    _reset(runner, state)
+
+    assert state.stream_url is None
+    assert state.stream_channel is None
+    assert state.sxm_running is False
 
 
 def test_update_offset_event_updates_state(monkeypatch):

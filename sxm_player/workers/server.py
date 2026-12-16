@@ -57,10 +57,6 @@ class ServerWorker(InterruptableWorker):
             update_handler=self._make_update_handler(),
         )
 
-        self.sxm.authenticate()
-        # force the configuration object to be fetched and cached
-        _ = self.sxm.configuration
-
     def _make_update_handler(self) -> Callable[[dict], None]:
         """
         Returns update handler to be called by
@@ -78,10 +74,11 @@ class ServerWorker(InterruptableWorker):
 
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_CHANNELS, channels))
 
-    async def _metronome_ctx(self, app: web.Application) -> AsyncIterator[None]:
+    async def _sxm_client_ctx(self, app: web.Application) -> AsyncIterator[None]:
         """
         aiohttp cleanup context running the metronome offset poller
-        alongside the HTTP server and cancelling it on shutdown.
+        alongside the HTTP server, then releasing the SXM client session
+        while the event loop is still alive.
         """
 
         task = asyncio.ensure_future(self._metronome_loop())
@@ -91,6 +88,10 @@ class ServerWorker(InterruptableWorker):
             task.cancel()
             with contextlib.suppress(CancelledError):
                 await task
+
+            # close inside the still-running loop; the sync `close()` shim
+            # would run on the already-closed loop after `run_app` returns
+            await self.sxm.async_client.close()
 
     async def _metronome_loop(self) -> None:
         """
@@ -120,6 +121,17 @@ class ServerWorker(InterruptableWorker):
     def run(self) -> None:
         """Runs SXM proxy server"""
 
+        # authenticate post-startup (run() is called after startup_event is
+        # set) so a slow/failing auth does not trip the parent's 10s startup
+        # wait; the supervisor owns the failure from here on
+        try:
+            self.sxm.authenticate()
+            # force the configuration object to be fetched and cached
+            _ = self.sxm.configuration
+        except Exception:
+            self._log.exception("SXM authentication failed")
+            raise
+
         self.send_channel_list()
 
         request_logger = logging.getLogger("sxm_player.server.request")
@@ -128,7 +140,7 @@ class ServerWorker(InterruptableWorker):
         request_logger.info = request_logger.debug
 
         app = web.Application()
-        app.cleanup_ctx.append(self._metronome_ctx)
+        app.cleanup_ctx.append(self._sxm_client_ctx)
         app.router.add_get(
             "/{_:.*}",
             make_http_handler(self.sxm.async_client, precache=self._precache),
@@ -144,7 +156,3 @@ class ServerWorker(InterruptableWorker):
             )
         except (KeyboardInterrupt, TerminateInterrupt):
             pass
-        finally:
-            # release the HTTP session cleanly; without this the client
-            # prints unclosed-session warnings during teardown
-            self.sxm.close()

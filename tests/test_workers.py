@@ -256,6 +256,9 @@ def test_evented_worker_contains_exceptions(runtime, clock, queues, caplog):
 
     assert worker.cleaned_up
     assert "boom" in caplog.text
+    # the traceback is logged (exc_info=True) so the supervisor's exitcode
+    # report has the failure story alongside it
+    assert any(record.exc_info for record in caplog.records)
 
 
 def test_sxm_looped_worker_tracks_status(runtime, clock, queues, caplog):

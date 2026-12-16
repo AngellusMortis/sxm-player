@@ -14,9 +14,9 @@ from sxm_player.command import validate_player
 from sxm_player.models import PlayerState
 from sxm_player.players import BasePlayer
 from sxm_player.queue import EventMessage, EventTypes
-from sxm_player.runner import Runner
+from sxm_player.runner import Runner, WorkerSpec
 from sxm_player.utils import ACTIVE_PROCESS_STATUSES
-from sxm_player.workers import ServerWorker, StatusWorker
+from sxm_player.workers import HLSWorker, ServerWorker, StatusWorker
 
 # same flags, prompts, and env vars as the `sxm` CLI, but defined locally:
 # sxm-client's `sxm.cli` option constants are not part of its documented API
@@ -192,7 +192,17 @@ def spawn_sxm_worker(
 
 def event_loop(runner: Runner, state: PlayerState, **kwargs):
     if not state.is_connected and state.mark_attempt(runner.log):
-        spawn_sxm_worker(runner, **kwargs)
+        try:
+            spawn_sxm_worker(runner, **kwargs)
+        except RuntimeError as e:
+            # the worker never finished starting up (and was already
+            # terminated by the runner); record the failure so the
+            # cooldown ladder paces the next attempt
+            runner.log.warning(f"Failed to start SXM worker: {e}")
+            state.mark_failure()
+            state.increase_cooldown()
+
+    check_workers(runner, state, **kwargs)
 
     event = runner.event_queue.safe_get()
 
@@ -205,7 +215,12 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
     if event.msg_src == ServerWorker.NAME:
         was_connected = state.is_connected
 
-    handle_event(event=event, runner=runner, state=state, **kwargs)
+    try:
+        handle_event(event=event, runner=runner, state=state, **kwargs)
+    except RuntimeError:
+        # a failed spawn (e.g. missing ffmpeg) must not take down the
+        # main loop with it; log and keep serving events
+        runner.log.exception(f"Error while handling {event.msg_type.name} event")
 
     if was_connected is False and state.is_connected:
         runner.log.info(f"SXM Client started. {len(state.channels)} channels available")
@@ -227,6 +242,58 @@ def handle_event(event: EventMessage, **kwargs):
         getattr(handlers, handler_name)(event, **kwargs)
     else:
         runner.log.warning(f"Unknown event received: {event.msg_src}, {event.msg_type}")
+
+
+def check_workers(runner: Runner, state: PlayerState, **kwargs):
+    """
+    Supervises the runner's workers: reaps dead ones and recovers.
+
+    Recovery policy per pruned worker: the server worker's reset is
+    synthesized (the event_loop's own connect/cooldown machinery owns
+    respawning it); the HLS worker's teardown is synthesized so the
+    archiver/processor come down and the next player trigger rebuilds the
+    stream; a dead player worker is left pruned so `check_player` sees a
+    clean "Player has stopped" shutdown; anything else is restarted from
+    its spawn spec.
+    """
+
+    for name, spec in runner.check_dead_workers().items():
+        _supervise_dead_worker(runner, state, name, spec, **kwargs)
+
+
+def _supervise_dead_worker(
+    runner: Runner,
+    state: PlayerState,
+    name: str,
+    spec: Optional[WorkerSpec],
+    **kwargs,
+):
+    """
+    Recovery for one reaped worker; see `check_workers` for the policy.
+    """
+
+    try:
+        if name == ServerWorker.NAME:
+            handle_event(
+                event=EventMessage("supervisor", EventTypes.RESET_SXM, None),
+                runner=runner,
+                state=state,
+                **kwargs,
+            )
+        elif name == HLSWorker.NAME:
+            handle_event(
+                event=EventMessage("supervisor", EventTypes.KILL_HLS_STREAM, None),
+                runner=runner,
+                state=state,
+                **kwargs,
+            )
+        elif name == state.player_name:
+            # check_player observes the pruned entry and shuts down
+            pass
+        elif spec is not None:
+            runner.restart_worker(name, spec)
+    except RuntimeError:
+        runner.log.exception(f"Supervision recovery for {name} failed")
 
 
 def check_player(runner: Runner, state: PlayerState):

@@ -1,11 +1,36 @@
 import re
+from typing import Any, Dict, List
 
 import pytest
 from typer.testing import CliRunner
 
 from sxm_player import __main__ as sxm_player_main
+from sxm_player.cli import check_workers
+from sxm_player.models import PlayerState
+from sxm_player.runner import Runner, Worker
+from sxm_player.workers import (
+    ArchiveWorker,
+    HLSWorker,
+    ProcessorWorker,
+    ServerWorker,
+    StatusWorker,
+)
 
 runner = CliRunner()
+
+
+class FakeWorker(Worker):
+    """In-process Worker stand-in for the supervision flow: no process is
+    spawned, `full_stop` only flips a flag the tests can observe."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self.stopped = False
+        self.sxm_status_queue = None
+        self.hls_stream_queue = None
+
+    def full_stop(self, wait_time: float = 3.0) -> None:
+        self.stopped = True
 
 
 def _flat(output: str) -> str:
@@ -204,3 +229,99 @@ def test_player_class_from_config_file_registers_params(app, monkeypatch, tmp_pa
     assert result.exit_code == 2
     assert "--region" in _flat(result.output)
     assert "No such option" not in _flat(result.output)
+
+
+@pytest.fixture
+def supervisor(monkeypatch):
+    """
+    In-process stand-ins for the supervision flow: no processes are spawned,
+    `check_dead_workers` returns whatever the test seeded, and `create_worker`
+    records FakeWorker spawns instead of building real ones.
+    """
+
+    monkeypatch.setattr(
+        "sxm_player.runner.configure_root_logger", lambda *args, **kwargs: None
+    )
+    fake_runner = Runner(log_file=None, debug=False)
+    created: List[FakeWorker] = []
+    dead: Dict[str, Any] = {}
+
+    def fake_create_worker(worker_class, name, *args, **kwargs):
+        worker = FakeWorker(name)
+        fake_runner.workers[name] = worker
+        created.append(worker)
+        return worker
+
+    monkeypatch.setattr(fake_runner, "create_worker", fake_create_worker)
+    monkeypatch.setattr(fake_runner, "check_dead_workers", lambda: dict(dead))
+
+    return fake_runner, PlayerState(), created, dead
+
+
+def test_check_workers_resets_sxm_when_server_dies(supervisor):
+    # the server worker is never restarted from its spec; its death is
+    # turned into the standard reset so the event loop's own
+    # connect/cooldown machinery owns respawning it
+    fake_runner, state, _, dead = supervisor
+    state.stream_url = "http://localhost:9999/stream.m3u8"
+    state.stream_channel = "octane"
+    state.sxm_running = True
+
+    dead[ServerWorker.NAME] = (ServerWorker, (), {})
+
+    check_workers(fake_runner, state, verbose=False)
+
+    assert state.stream_url is None
+    assert state.stream_channel is None
+    assert state.sxm_running is False
+
+
+def test_check_workers_tears_down_stream_when_hls_dies(supervisor):
+    # a dead HLS worker is turned into the stream-kill teardown so its
+    # archiver/processor siblings come down too; the next player trigger
+    # rebuilds the stream
+    fake_runner, state, _, dead = supervisor
+    state.stream_url = "http://localhost:9999/stream.m3u8"
+    state.stream_channel = "octane"
+    siblings = {
+        name: FakeWorker(name) for name in (ArchiveWorker.NAME, ProcessorWorker.NAME)
+    }
+    fake_runner.workers.update(siblings)
+
+    dead[HLSWorker.NAME] = (HLSWorker, (), {})
+
+    check_workers(fake_runner, state, verbose=False)
+
+    assert fake_runner.workers == {}
+    assert all(worker.stopped for worker in siblings.values())
+    assert state.stream_channel is None
+    assert state.stream_url is None
+
+
+def test_check_workers_leaves_dead_player_to_check_player(supervisor):
+    # a dead player worker must not be restarted or torn down; pruning it
+    # is enough for check_player to see a clean "Player has stopped"
+    fake_runner, state, created, dead = supervisor
+    state.player_name = "my_player"
+
+    dead["my_player"] = (None, (), {})
+
+    check_workers(fake_runner, state, verbose=False)
+
+    assert created == []
+    assert fake_runner.workers == {}
+    assert not fake_runner.shutdown_event.is_set()
+
+
+def test_check_workers_restarts_other_workers_from_spec(supervisor):
+    # anything else (status, archiver, processor) is respawned from the
+    # stashed spawn spec, subject to the restart cooldown in the runner
+    fake_runner, state, created, dead = supervisor
+    spec = (StatusWorker, (), {"port": 8000, "ip": "127.0.0.1", "sxm_status": False})
+
+    dead[StatusWorker.NAME] = spec
+
+    check_workers(fake_runner, state, verbose=False)
+
+    assert [worker.name for worker in created] == [StatusWorker.NAME]
+    assert list(fake_runner.workers) == [StatusWorker.NAME]

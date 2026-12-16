@@ -139,8 +139,10 @@ class EventedWorker(LoopedWorker):
                 if time.monotonic() > (self._last_loop + self._delay):
                     self.loop()
                     self._last_loop = time.monotonic()
-        except Exception as e:
-            self._log.error(f"Exception occurred in {self.name}: {e}")
+        except Exception:
+            # the supervisor in cli.py restarts this worker; the traceback
+            # says why it died
+            self._log.exception(f"Exception occurred in {self.name}")
 
         self.cleanup()
 

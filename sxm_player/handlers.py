@@ -112,17 +112,20 @@ def handle_reset_sxm_event(
     sxm_worker = runner.workers.get(ServerWorker.NAME)
     if sxm_worker is not None:
         sxm_worker.terminate()
-        state.update_channels(None)
-        cooldown = state.increase_cooldown()
-
-        runner.log.warning(
-            f"SXM Client acting up, restarting it (cooldown: {cooldown} seconds)"
-        )
-
         del runner.workers[ServerWorker.NAME]
 
-        state.sxm_running = False
-        sxm_status_event(runner, EventTypes.SXM_STATUS, state.sxm_running)
+    # the state reset must also run when the worker entry is already gone
+    # (crashed and pruned by the supervisor), which is why it lives outside
+    # the `if` above
+    state.update_channels(None)
+    cooldown = state.increase_cooldown()
+
+    runner.log.warning(
+        f"SXM Client acting up, restarting it (cooldown: {cooldown} seconds)"
+    )
+
+    state.sxm_running = False
+    sxm_status_event(runner, EventTypes.SXM_STATUS, state.sxm_running)
 
 
 def handle_trigger_hls_stream_event(

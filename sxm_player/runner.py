@@ -2,7 +2,7 @@ import logging
 import time
 from multiprocessing import Event, Process, synchronize
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Type, TypeVar
+from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
 
 from sxm_player.queue import Queue
 from sxm_player.signals import default_signal_handler, init_signals
@@ -11,6 +11,12 @@ from sxm_player.workers import BaseWorker, HLSStatusSubscriber, SXMStatusSubscri
 
 STOP_WAIT_SECS = 3.0
 STARTUP_WAIT_SECS = 10.0
+RESTART_COOLDOWN = 30.0
+DEAD_CHECK_INTERVAL = 1.0
+
+# how to spawn a worker again from scratch: (class, args, kwargs). Queues are
+# deliberately absent -- create_worker builds fresh ones for the new process
+WorkerSpec = Tuple[Type[BaseWorker], Tuple[Any, ...], Dict[str, Any]]
 
 
 def _sleep_secs(max_sleep, end_time=999_999_999_999_999.9):
@@ -59,6 +65,7 @@ class Worker:
     name: str
     sxm_status_queue: Optional[Queue] = None
     hls_stream_queue: Optional[Queue] = None
+    spec: Optional[WorkerSpec] = None
 
     def __init__(
         self,
@@ -161,6 +168,8 @@ class Runner:
         self.queues = []
         self.shutdown_event = Event()
         self.event_queue = self.create_queue()
+        self._next_check = 0.0
+        self._restarts: Dict[str, float] = {}
 
         log_level = "INFO"
         if debug:
@@ -293,5 +302,61 @@ class Runner:
             *args,
             **kwargs,
         )
+        worker.spec = (worker_class, args, kwargs)
         self.workers[name] = worker
         return worker
+
+    def check_dead_workers(self) -> Dict[str, Optional[WorkerSpec]]:
+        """
+        Reaps dead workers, releasing their queues and pruning them from
+        the registry; returns the spawn specs of the reaped workers so the
+        caller can decide what to do next.
+        """
+
+        now = time.monotonic()
+        if now < self._next_check:
+            return {}
+        self._next_check = now + DEAD_CHECK_INTERVAL
+
+        dead: Dict[str, Optional[WorkerSpec]] = {}
+        for name, worker in list(self.workers.items()):
+            if worker.process.is_alive():
+                continue
+
+            # the process is dead; joining only reaps the zombie
+            worker.process.join()
+            self.log.error(
+                f"Worker {name} died unexpectedly (exitcode {worker.process.exitcode})"
+            )
+
+            # its subscriber queues are now unread; close and untrack them
+            # so events stop being delivered to a ghost reader
+            for queue in (worker.sxm_status_queue, worker.hls_stream_queue):
+                if queue is not None:
+                    queue.safe_close()
+                    if queue in self.queues:
+                        self.queues.remove(queue)
+
+            dead[name] = worker.spec
+            del self.workers[name]
+
+        return dead
+
+    def restart_worker(self, name: str, spec: WorkerSpec) -> bool:
+        """
+        Respawns a worker from its spawn spec, at most once per
+        `RESTART_COOLDOWN` seconds per worker name.
+        """
+
+        if time.monotonic() - self._restarts.get(name, 0.0) < RESTART_COOLDOWN:
+            self.log.debug(
+                f"Not restarting {name}: died again within the "
+                f"{RESTART_COOLDOWN} second restart cooldown"
+            )
+            return False
+
+        worker_class, args, kwargs = spec
+        self._restarts[name] = time.monotonic()
+        self.log.warning(f"Restarting {name} after it died unexpectedly")
+        self.create_worker(worker_class, name, *args, **kwargs)
+        return True
