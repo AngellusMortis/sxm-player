@@ -145,6 +145,16 @@ Tests: fixture-driven — feed `FakeSXM` playlists with absolute URLs, query
 strings, missing `AAC_Data`, and multi-variant entries, assert resolved
 segment URLs. Keep fixtures in `tests/conftest.py`.
 
+_Item 3 is **implemented** (pending the live smoke test). Tests live in
+`tests/test_client.py` (where the playlist fixtures already lived) and cover
+multi-variant master playlists, absolute variant URLs carrying query
+strings, relative and absolute segment lines when the playlist URL lacks
+`AAC_Data`, and `get_segment` keeping the HLS root's own path. Adaptations:
+upstream's 403→renew branch and retry decorators stayed authoritative, the
+fork's `.warn` calls stayed `.warning`, its in-function `urllib.parse`
+imports use the module-level one, and absolute segment lines are reduced to
+their path even when the playlist URL carries `AAC_Data`._
+
 ### 4. Harden `XMHLSInfo.url` Placeholder Handling
 
 Source: `1ed20fd90c12ac443c72e8d3a2854ce49223e112` (the models.py portion).

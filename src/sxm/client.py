@@ -776,13 +776,37 @@ class SXMClientAsync:
         if response is None:
             return None
 
-        # add base path to segments
+        # rewrite segment paths to be HLS-root-relative so segment requests
+        # keep flowing through the proxy instead of straight to the CDN
         playlist_entries = []
-        aac_path = re.findall("AAC_Data.*", url)[0]
+        url_path = urllib.parse.urlparse(url).path
+        aac_path_matches = re.findall("AAC_Data.*", url_path)
+        aac_path = aac_path_matches[0] if aac_path_matches else None
+        base_dir = url_path.rsplit("/", 1)[0]
+
         for raw_line in response.text.split("\n"):
             line = raw_line.strip()
-            if line.endswith(".aac"):
-                playlist_entries.append(re.sub(r"[^\/]\w+\.m3u8", line, aac_path))
+            if not line:
+                continue
+
+            if line.split("?", 1)[0].endswith(".aac"):
+                if line.startswith("http"):
+                    # absolute segment url: keep only its path so the client
+                    # still controls which HLS root and auth it is fetched with
+                    playlist_entries.append(
+                        urllib.parse.urlparse(line).path.lstrip("/")
+                    )
+                elif aac_path is not None:
+                    # swap the variant's .m3u8 filename for the segment name
+                    playlist_entries.append(
+                        re.sub(r"[^/]+\.m3u8$", line.lstrip("/"), aac_path)
+                    )
+                else:
+                    # no AAC_Data in the playlist url: anchor relative
+                    # segments on the playlist's own directory
+                    playlist_entries.append(
+                        f"{base_dir.lstrip('/')}/{line.lstrip('/')}"
+                    )
             else:
                 playlist_entries.append(line)
 
@@ -819,7 +843,11 @@ class SXMClientAsync:
 
             res = await self._session.get(f"{base}/{parts[2]}")
         else:
-            url = urllib.parse.urljoin(await self.get_hls_root(), path)
+            root = await self.get_hls_root()
+            base = root if root.endswith("/") else root + "/"
+            # root-relative join keeps the HLS root's own path when the
+            # segment path is absolute
+            url = urllib.parse.urljoin(base, path.lstrip("/"))
             res = await self._session.get(url, params=self._token_params())
 
         if res.status_code == 403:
@@ -1323,10 +1351,18 @@ class SXMClientAsync:
             self._log.warning(f"Variant response body: {res.text[:500]}")
             return None
 
-        for x in res.text.split("\n"):
-            if x.rstrip().endswith(".m3u8"):
-                # first variant should be 256k one
-                return "{}/{}".format(url.rsplit("/", 1)[0], x.rstrip())
+        for raw_line in res.text.split("\n"):
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+
+            if line.split("?", 1)[0].endswith(".m3u8"):
+                # first variant should be the 256k one
+                if line.startswith("http"):
+                    return line
+                # resolve against the master playlist's directory; building
+                # the base through urljoin drops any query string on `url`
+                return urllib.parse.urljoin(urllib.parse.urljoin(url, "./"), line)
 
         self._log.warning(f"No variant playlist (.m3u8) found in response from {url}")
         self._log.warning(f"Variant response body: {res.text[:500]}")

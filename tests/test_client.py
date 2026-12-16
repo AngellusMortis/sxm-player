@@ -111,6 +111,8 @@ class FakeSXM:
       * `playlist_statuses` -- HTTP statuses served in order for HLS
         playlist requests (falls back to 200)
       * `master_playlist` -- replacement master playlist body
+      * `segment_playlist` -- replacement variant playlist body that
+        lists the AAC segments
       * `raise_on_variant_playlist` -- raise a connection error when the
         variant playlist (not the master) is requested
       * `config_raw` -- replacement raw (non-JSON) configuration body
@@ -136,6 +138,7 @@ class FakeSXM:
         self.now_playing_queue = []
         self.playlist_statuses = []
         self.master_playlist = MASTER_PLAYLIST
+        self.segment_playlist = VARIANT_PLAYLIST
         self.raise_on_variant_playlist = False
         self.config_raw = None
         self.segment_status = 200
@@ -272,7 +275,7 @@ class FakeSXM:
             # lists the AAC segments
             if "variant" in path:
                 return httpx.Response(200, content=self.master_playlist)
-            return httpx.Response(200, content=VARIANT_PLAYLIST)
+            return httpx.Response(200, content=self.segment_playlist)
 
         if path.endswith(".aac"):
             if self.segment_status != 200:
@@ -1079,6 +1082,136 @@ def test_playlist_stream(fake_sxm):
 
     # the now-playing data is only fetched once despite two playlist calls
     assert fake_sxm.count(NOW_PLAYING_PATH) == 1
+
+
+def test_playlist_picks_first_variant(fake_sxm):
+    # a master playlist advertising several variants resolves the first one
+    # against the master playlist's own directory, and the segment rewrite
+    # joins paths without a double slash
+    fake_sxm.master_playlist = (
+        b"#EXTM3U\n"
+        b"#EXT-X-STREAM-INF:BANDWIDTH=256000\n"
+        b"HLS_octane_256k_v3.m3u8\n"
+        b"#EXT-X-STREAM-INF:BANDWIDTH=64000\n"
+        b"HLS_octane_64k_v3.m3u8\n"
+    )
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        playlist = await client.get_playlist("octane")
+        await client.close_session()
+        return playlist
+
+    playlist = run(scenario())
+
+    assert playlist is not None
+    assert playlist.split("\n") == [
+        "#EXTM3U",
+        "AAC_Data/octane/media/128k/chunk_1.aac",
+        "AAC_Data/octane/media/128k/chunk_2.aac",
+    ]
+    # the first (256k) variant is the one that got fetched
+    paths = {urllib.parse.urlparse(url).path for url in fake_sxm.urls}
+    assert "/AAC_Data/octane/HLS_octane_256k_v3.m3u8" in paths
+    assert "/AAC_Data/octane/HLS_octane_64k_v3.m3u8" not in paths
+
+
+def test_playlist_absolute_variant_url(fake_sxm):
+    # an absolute variant entry is fetched as-is, and its query string does
+    # not leak into the rewritten segment paths
+    fake_sxm.master_playlist = (
+        b"#EXTM3U\nhttps://other-cdn.test/hls/AAC_Data/octane/hq_v3.m3u8?token=abc\n"
+    )
+    fake_sxm.segment_playlist = b"#EXTM3U\n128k/chunk_1.aac\n"
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        playlist = await client.get_playlist("octane")
+        await client.close_session()
+        return playlist
+
+    playlist = run(scenario())
+
+    assert playlist is not None
+    assert playlist.split("\n") == [
+        "#EXTM3U",
+        "AAC_Data/octane/128k/chunk_1.aac",
+    ]
+
+
+def test_playlist_segments_without_aac_data(fake_sxm, xm_live_channel_response):
+    # a playlist url without AAC_Data (seen on newer CDN layouts) anchors
+    # relative segment lines on the playlist's own directory instead of
+    # crashing, and the rewritten paths resolve back through get_segment
+    live_channel_data = xm_live_channel_response["moduleList"]["modules"][0][
+        "moduleResponse"
+    ]["liveChannelData"]
+    for info in live_channel_data["hlsAudioInfos"]:
+        info["url"] = info["url"].replace("/AAC_Data", "")
+    fake_sxm.now_playing_queue.append(xm_live_channel_response)
+    fake_sxm.segment_playlist = b"#EXTM3U\nmedia/128k/chunk_1.aac\n"
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        playlist = await client.get_playlist("octane")
+        segment = await client.get_segment("octane/media/128k/chunk_1.aac")
+        await client.close_session()
+        return playlist, segment
+
+    playlist, segment = run(scenario())
+
+    assert playlist is not None
+    assert playlist.split("\n") == ["#EXTM3U", "octane/media/128k/chunk_1.aac"]
+    assert segment == SEGMENT_BODY
+
+
+def test_playlist_absolute_segment_lines(fake_sxm):
+    # segment lines that are already absolute urls are reduced to their
+    # path so segment fetching stays rooted on the client's HLS root
+    fake_sxm.segment_playlist = (
+        b"#EXTM3U\nhttps://other-cdn.test/AAC_Data/octane/hq_1.aac?expires=99\n"
+    )
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        playlist = await client.get_playlist("octane")
+        await client.close_session()
+        return playlist
+
+    playlist = run(scenario())
+
+    assert playlist is not None
+    assert playlist.split("\n") == ["#EXTM3U", "AAC_Data/octane/hq_1.aac"]
+
+
+def test_get_segment_preserves_hls_root_path(fake_sxm):
+    # segment paths are root-relative: a root carrying its own path keeps
+    # that path instead of losing it to a leading-slash segment path
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        # inject a root with a path component through the client's url cache
+        client._urls = {
+            "Live_Primary_HLS": "https://cdn.test/hls/",
+            "Live_Secondary_HLS": "https://cdn.test/hls2/",
+        }
+        await client.get_segment("/AAC_Data/octane/0001.aac")
+        await client.close_session()
+
+        return fake_sxm.urls
+
+    urls = run(scenario())
+
+    paths = {urllib.parse.urlparse(url).path for url in urls}
+    assert "/hls/AAC_Data/octane/0001.aac" in paths
+    # the collapsed, rootless shape the old join produced must be gone
+    assert "/AAC_Data/octane/0001.aac" not in paths
 
 
 def test_playlist_unknown_channel(fake_sxm):
