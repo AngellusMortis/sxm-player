@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
+from tenacity import RetryError
 
 from sxm import (
     ConfigurationError,
@@ -719,6 +720,66 @@ def test_del_abandons_session_when_teardown_fails(fake_sxm):
 
     assert client._session is None
     asyncio.set_event_loop(asyncio.new_event_loop())
+
+
+def test_playlist_retries_transient_errors(fake_sxm):
+    # one transient upstream blip should not surface to the caller
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        real = client._get_playlist_url
+        missed = {"yet": True}
+
+        async def flaky_url(channel_id, use_cache=True, max_attempts=5):
+            if missed["yet"]:
+                missed["yet"] = False
+                raise httpx.ConnectError("transient blip")
+            return await real(channel_id, use_cache, max_attempts)
+
+        client._get_playlist_url = flaky_url
+        playlist = await client.get_playlist("octane")
+        await client.close()
+        return playlist
+
+    playlist = run(scenario())
+    assert "chunk_1.aac" in playlist
+
+
+def test_playlist_gives_up_quickly_on_dead_upstream(fake_sxm, monkeypatch):
+    # a dead upstream must exhaust quickly (~4s), not hang for ~25s
+    sleeps = []
+    attempts = []
+
+    async def record_sleep(delay):
+        sleeps.append(float(delay))
+
+    # tenacity attaches the retry controller as a dynamic `.retry` attribute
+    retrying = SXMClientAsync.get_playlist.retry  # type: ignore[ty:missing-attribute]
+    monkeypatch.setattr(retrying, "sleep", record_sleep)
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        async def dead_upstream(_channel_id, _use_cache=True):
+            attempts.append(1)
+            raise httpx.ConnectError("upstream gone")
+
+        client._get_playlist_url = dead_upstream
+        try:
+            await client.get_playlist("octane")
+            raised = False
+        except RetryError:
+            raised = True
+        await client.close()
+        return raised
+
+    assert run(scenario()) is True
+    # five attempts with exponential backoff (0.25s doubling to a 2s cap)
+    assert len(attempts) == 5
+    assert sleeps == [0.25, 0.5, 1.0, 2.0]
+    assert sum(sleeps) < 5
 
 
 def test_sync_client_configuration_error(fake_sxm):

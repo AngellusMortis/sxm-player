@@ -66,17 +66,3 @@ startup with a validation error, and the natural `SXM_QUALITY` does nothing.
 - **Fix:** change the envvar to `SXM_QUALITY`.
 - **Risk:** low; the region flag `--region` still works, and the env var is
   unusable today anyway.
-
-## 4. Dead upstream makes `.m3u8` hang for ~25s
-
-`get_playlist()` retries up to 25 times with a 1s fixed wait. With an
-unreachable/expired upstream the playlist request blocks the handler for
-~25s before returning the 503 instead of failing fast.
-
-- **Where:** `src/sxm/client.py` → `get_playlist()` decorator
-  (`@retry(stop=stop_after_attempt(25), wait=wait_fixed(1))`).
-- **Fix:** lower attempts/shorten waits (or use exponential backoff with a
-  deadline) so the handler responds in a few seconds at most.
-- **Risk:** low for the proxy use case; a genuine transient blip on SXM's
-  side might start returning 503 sooner, which clients handle by retrying
-  the playlist themselves.

@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, Union
 import httpx
 from fake_useragent import UserAgent
 from make_it_sync import make_sync
-from tenacity import retry, stop_after_attempt, wait_fixed
+from tenacity import retry, stop_after_attempt, wait_exponential, wait_fixed
 from ua_parser import user_agent_parser
 
 from sxm.models import QualitySize, RegionChoice, XMChannel, XMLiveChannel
@@ -356,12 +356,20 @@ class SXMClientAsync:
 
         return await self._get("get/configuration", params=params)
 
-    @retry(stop=stop_after_attempt(25), wait=wait_fixed(1))
+    @retry(
+        stop=stop_after_attempt(5),
+        wait=wait_exponential(multiplier=0.25, exp_base=2, max=2),
+    )
     async def get_playlist(
         self, channel_id: str, use_cache: bool = True
     ) -> Union[str, None]:
         """
-        Gets playlist of HLS stream URLs for given channel ID
+        Gets playlist of HLS stream urls for given channel ID
+
+        Transient failures are retried with exponential backoff (waits of
+        0.25s to 2s across 5 attempts, under 4s total) before a
+        `tenacity.RetryError` is raised, so a dead upstream fails fast
+        instead of blocking callers for ~25s.
 
         Parameters
         ----------
