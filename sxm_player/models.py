@@ -121,7 +121,7 @@ class Episode(BaseModel):
             mod = "**"
 
         if air_time is None:
-            f'{mod}"{title}"{mod} ({show})'
+            return f'{mod}"{title}"{mod} ({show})'
         return f'{mod}"{title}"{mod} ({show}) from {air_time}'
 
     @property
@@ -231,7 +231,7 @@ class PlayerState(BaseModel):
                 else:
                     self._start_time = self._live.tune_time
         else:
-            self._time_offset = 0
+            self._time_offset = None
             self._start_time = None
 
     def get_raw_live(
@@ -247,6 +247,7 @@ class PlayerState(BaseModel):
         self._time_offset = live_data[1]
         self._raw_live = live_data[2]
 
+        self._live = None
         if self._raw_live is not None:
             self._live = XMLiveChannel.from_dict(self._raw_live)
 

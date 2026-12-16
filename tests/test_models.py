@@ -195,6 +195,29 @@ def test_radio_time_uses_wall_clock_without_offset(state, xm_live_channel):
     assert abs((state.radio_time - now).total_seconds()) < 5
 
 
+def test_update_live_reset_returns_clean_tuple(state, xm_live_channel):
+    # the reset branch must leave a tuple that survives the trip to a worker
+    # process: a None offset, never a zero of the wrong type
+    state.update_live(xm_live_channel)
+
+    state.update_live(None)
+
+    assert state.get_raw_live() == (None, None, None)
+
+
+def test_set_raw_live_none_clears_live_state(state, xm_live_channel):
+    # a worker restoring `(None, None, None)` must not keep reporting the
+    # previous stream's live data
+    state.update_live(xm_live_channel)
+    assert state.live is not None
+
+    state.set_raw_live((None, None, None))
+
+    assert state.live is None
+    assert state.start_time is None
+    assert state.radio_time is None
+
+
 def test_state_db_lazily_created_under_processed_folder(tmp_path):
     state = PlayerState()
 
@@ -317,3 +340,10 @@ def test_episode_pretty_names():
         episode.bold_name
         == '**"Test Episode"** (Test Show) from 2021-07-15 00:00:00+00:00'
     )
+
+
+def test_episode_pretty_name_without_air_time():
+    # episodes whose air time is unknown drop the "from ..." suffix instead
+    # of rendering it as "from None"
+    assert Episode.get_pretty_name("T", "S", None) == '"T" (S)'
+    assert Episode.get_pretty_name("T", "S", None, bold=True) == '**"T"** (S)'
