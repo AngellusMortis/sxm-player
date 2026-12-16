@@ -1,13 +1,18 @@
 import importlib
 import inspect
 import pathlib
+import sys
 from typing import List, Optional, Type, Union
 
 import typer
-import yaml
 from typer.core import TyperCommand
 
 from sxm_player.players import BasePlayer
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 BASE_PLAYER = "sxm_player.players.BasePlayer "
 
@@ -76,8 +81,8 @@ class ConfigCommandClass(TyperCommand):
         return config_file
 
     def load_config(self, config_file: str) -> dict:
-        with pathlib.Path(config_file).open() as f:
-            return yaml.safe_load(f)
+        with pathlib.Path(config_file).open("rb") as f:
+            return tomllib.load(f)
 
 
 def _get_module(class_name):

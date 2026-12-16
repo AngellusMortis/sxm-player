@@ -27,9 +27,9 @@ dependencies = [
     "ipython",
     "psutil",
     "pydantic<2",
-    "pyyaml",
     "sqlalchemy",
     "sxm>=0.2.8",
+    "tomli; python_version < '3.11'",
     "typer",
 ]
 dynamic = ["version"]

@@ -133,8 +133,8 @@ def test_config_file_feeds_options(app, monkeypatch, tmp_path):
     # options; a bad value surfaces as the normal validation error
     _set_credentials(monkeypatch)
 
-    config_file = tmp_path / "sxm-player.yml"
-    config_file.write_text("region: not-a-region\n")
+    config_file = tmp_path / "sxm-player.toml"
+    config_file.write_text('region = "not-a-region"\n')
 
     result = runner.invoke(app, ["-c", str(config_file)])
 

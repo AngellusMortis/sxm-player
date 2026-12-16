@@ -169,17 +169,17 @@ Found while writing the first test suite (2026-12-16); all reproduce with
 `runner.invoke(app, ...)` against the packaged CLI:
 
 1. **Missing config file crashes with a traceback** instead of a usage
-   error: `ConfigCommandClass.make_context` opens and `yaml.safe_load`s the
+   error: `ConfigCommandClass.make_context` opens and `tomllib.load`s the
    `-c` file _before_ click validates `exists=True`, so `sxm-player -c
-/no/such/file.yml` exits 1 with a raw `FileNotFoundError`. (Probe: exit 1,
+/no/such/file.toml` exits 1 with a raw `FileNotFoundError`. (Probe: exit 1,
    traceback.)
-2. **Bad YAML crashes with a raw `yaml.YAMLError`** (exit 1 traceback) for
-   the same reason — no friendly message pointing at the file.
+2. **Bad TOML crashes with a raw `tomllib.TOMLDecodeError`** (exit 1
+   traceback) for the same reason — no friendly message pointing at the file.
 3. **`SXM_PLAYER_CLASS` env var never registers the player's CLI params.**
    `ConfigCommandClass.parse_args` decides whether to append the player's
    params from a _raw parser_ pass (`parser.parse_args(args)`), which only
    resolves command-line tokens — values arriving via the `SXM_PLAYER_CLASS`
-   envvar (or a `player_class:` key in the config file) are not in that dict,
+   envvar (or a `player_class` key in the config file) are not in that dict,
    so e.g. `SXM_PLAYER_CLASS=sxm_player.players.CLIPlayer` +
    `--channel-id octane` fails with `no such option: --channel-id`.
    Everything still works when the class is passed as the positional
@@ -189,7 +189,7 @@ Found while writing the first test suite (2026-12-16); all reproduce with
   (cases 1-2), `ConfigCommandClass.parse_args`/`get_config_file`
   (case 3).
 - **Fix:** move the config read behind a click-friendly check (catch
-  `OSError`/`yaml.YAMLError` → `typer.BadParameter`/`UsageError`); for the
+  `OSError`/`tomllib.TOMLDecodeError` → `typer.BadParameter`/`UsageError`); for the
   envvar gap, resolve the player param through
   `Parameter.handle_parse_result` on the _raw parse_ result the same way
   `get_player_class` already does, but keyed off the param's envvar too

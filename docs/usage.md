@@ -132,21 +132,21 @@ improving the fit would be appreciated!
 
 ### Config File
 
-`sxm-player` can load any setting from a YAML-style config file. The key for
+`sxm-player` can load any setting from a TOML config file. The key for
 any setting is the same as the long version of the option with `-` replaced
 with `_`:
 
-```yaml
-username: "user@example.com"
-password: "not_a_real_password"
-port: 8000
-host: "0.0.0.0"
-region: "CA"
-output_folder: "/path/to/output"
+```toml
+username = "user@example.com"
+password = "not_a_real_password"
+port = 8000
+host = "0.0.0.0"
+region = "CA"
+output_folder = "/path/to/output"
 ```
 
 ```bash
-sxm-player -c /path/to/config.yml
+sxm-player -c /path/to/config.toml
 ```
 
 ### Player Classes
