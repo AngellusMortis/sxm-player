@@ -3,15 +3,15 @@
 import typer
 from dotenv import load_dotenv
 
-from sxm.cli import main
+from sxm.cli import main as cli_main
 
 
-def start():
+def main():
     """Wrapper around typer entrypoint"""
     load_dotenv()
 
-    typer.run(main)
+    typer.run(cli_main)
 
 
 if __name__ == "__main__":
-    start()
+    main()

@@ -41,9 +41,9 @@ email = "cbailey@mort.is"
 Homepage = "https://github.com/AngellusMortis/sxm-client"
 
 [project.scripts]
-sxm = "sxm.__main__:start"
+sxm = "sxm.__main__:main"
 
-[project.optional-dependencies]
+[dependency-groups]
 test = [
     "coverage",
     "pytest",

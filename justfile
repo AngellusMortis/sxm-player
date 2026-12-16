@@ -1,6 +1,6 @@
-# Install the project and all extras into .venv (creates .venv if needed)
+# Install the project and all dependency groups into .venv (creates .venv if needed)
 install:
-    uv sync --all-extras
+    uv sync --all-groups
 
 # Lint the devcontainer Dockerfile with Docker's build checks (no image is built)
 docker-lint:
@@ -29,4 +29,4 @@ build *ARGS:
 # Recreate the lockfiles (uv.lock + pylock.toml); pass --upgrade to bump versions
 lock *ARGS:
     uv lock {{ ARGS }}
-    uv export --all-extras --format pylock.toml --output-file pylock.toml
+    uv export --all-groups --format pylock.toml --output-file pylock.toml

@@ -27,7 +27,7 @@ COPY pyproject.toml uv.lock /_lock/
 # uv is mounted for the build only, so it never lands in an image layer
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=type=cache,mode=0755,id=uv-$TARGETPLATFORM,target=/root/.cache/uv \
-    cd /_lock && uv sync --frozen --all-extras --no-install-project
+    cd /_lock && uv sync --frozen --all-groups --no-install-project
 
 FROM deps AS dev
 # the repo is bind mounted here, so only the dependencies are baked in
