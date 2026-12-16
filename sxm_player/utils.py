@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 import select
@@ -195,6 +196,13 @@ class FFmpeg:
         if self.process is None:
             return
 
+        if self._stderr_poll is not None and self.process.stderr is not None:
+            # drop the watcher before kill/communicate close the pipe, so
+            # the poll object does not hold a dead fd; read_errors already
+            # releases it when it drains the pipe to EOF
+            with contextlib.suppress(KeyError):
+                self._stderr_poll.unregister(self.process.stderr)
+
         self.process.kill()
         if self.process.poll() is None:
             self.process.communicate()
@@ -207,7 +215,17 @@ class FFmpeg:
 
         lines: List[str] = []
         while self._stderr_poll.poll(0.1):
-            if self.process.stderr is not None:
-                lines.append(self.process.stderr.readline().decode("utf8"))
+            stderr = self.process.stderr
+            if stderr is None:
+                break
+
+            line = stderr.readline().decode("utf8")
+            if not line:
+                # EOF: ffmpeg died and closed the pipe. keep watching the
+                # fd and poll reports a permanent hangup event, spinning
+                # this loop forever — so stop watching it instead
+                self._stderr_poll.unregister(stderr)
+                break
+            lines.append(line)
 
         return lines

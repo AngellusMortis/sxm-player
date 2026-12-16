@@ -13,14 +13,15 @@ Issues are ordered by planned fix order, bottom-up: the last issue to be
 fixed is #1, so start at the highest number when picking the next one.
 
 Fixed and removed (never renumbered): #12 (2026-12-16, `PlayerState`
-live-metadata invariants).
+live-metadata invariants), #11 (2026-12-16, `FFmpeg.read_errors()` EOF
+spin).
 
 Renumbered 2026-12-16 to match the actual fix order (the original numbering
 was by discovery order). Old → new: #4→#7, #5→#8, #6→#9, #7→#10, #8→#11,
 #9→#12, #10→#6, #11→#5, #12→#4; #1-#3 keep their numbers and land together
 as the final lifecycle cluster. Dependencies behind the order:
 
-- **#11-#7:** independent mechanical fixes, any interleaving is safe.
+- **#10-#7:** independent mechanical fixes, any interleaving is safe.
 - **#6-#5:** cleanup bundle first — it renames public-ish names that the
   Tier 2 test pass would otherwise lock in (`plans/testing-tiers.md`);
   CLI entry gaps anytime after.
@@ -319,24 +320,6 @@ archiving for the rest of the run.
 
 - **Fix:** unlink the `abs_path` passed in, before the basename reassignment.
 - **Risk:** low.
-
-## 11. `FFmpeg.read_errors()` hangs forever at stderr EOF
-
-- **Evidence:** reproduced earlier on 2026-12-16 with a subprocess that
-  exits immediately; `read_errors()` never returned and had to be killed
-  (timeout, exit 124).
-
-`utils.py FFmpeg.read_errors` (L204-213) registers stderr with
-`POLLIN` and loops `while self._stderr_poll.poll(0.1)` reading
-`self.process.stderr.readline()`. Once ffmpeg dies and the pipe hits EOF,
-the poll keeps reporting the fd (HUP) and `readline()` returns `b""`
-instantly — an infinite loop appending empty lines. In `HLSWorker` this
-wedges the worker whenever ffmpeg exits between `check_process()` and
-`read_errors()`.
-
-- **Where:** `sxm_player/utils.py` → `FFmpeg.read_errors`.
-- **Fix:** break on empty line, stop polling at EOF, and unregister the fd
-  (also in `stop_ffmpeg`) so the `poll` object doesn't leak.
 
 ---
 

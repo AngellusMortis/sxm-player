@@ -7,12 +7,19 @@ from sxm_player import TerminateInterrupt
 from sxm_player.queue import EventMessage, EventTypes, Queue
 from sxm_player.workers import (
     BaseWorker,
+    CLIPlayerWorker,
     ComboLoopedWorker,
     EventedWorker,
     HLSLoopedWorker,
     LoopedWorker,
     SXMLoopedWorker,
 )
+
+# CLIPlayerWorker mixes in the ffmpeg process manager. These commands stand
+# in for a real ffmpeg invocation: one writes to stderr and dies immediately,
+# the other runs until killed
+DIE_WITH_STDERR = "sh -c 'echo fatal one >&2; echo fatal two >&2'"
+HANG_UNTIL_KILLED = "sh -c 'sleep 30'"
 
 
 class FakeClock:
@@ -367,3 +374,56 @@ def test_combo_looped_worker_subscribes_to_both_feeds(runtime, clock, queues):
     assert worker.hls_stream_queue is stream_queue
     assert worker.sxm_status is False
     assert runtime.local_shutdown_event.is_set()
+
+
+def _build_cli_player_worker(runtime, queues):
+    # an in-process CLI player worker for exercising the ffmpeg process
+    # manager it mixes in; the loop is never started
+    return runtime.build(
+        CLIPlayerWorker,
+        "out.ts",
+        True,
+        ("octane", None),
+        (None, None, None),
+        sxm_status_queue=queues(),
+        hls_stream_queue=queues(),
+    )
+
+
+def test_ffmpeg_error_reader_drains_output_when_child_dies(runtime, queues):
+    # the stream workers read ffmpeg's stderr with a poll loop; once the
+    # child dies, the closed pipe reports readable forever, so the reader
+    # must drain what was written and then return instead of spinning on
+    # the permanent EOF
+    worker = _build_cli_player_worker(runtime, queues)
+
+    worker.command = DIE_WITH_STDERR
+    worker.start_ffmpeg()
+    assert worker.check_process()
+
+    # wait for the child to die on its own, so the pipe is already at EOF
+    process = worker.process
+    assert process is not None
+    process.wait(timeout=5)
+
+    assert worker.read_errors() == ["fatal one\n", "fatal two\n"]
+
+    # a fully stopped reader is inert: no process left, nothing more to read
+    worker.stop_ffmpeg()
+    assert worker.process is None
+    assert worker.read_errors() == []
+
+
+def test_ffmpeg_stop_kills_child_and_is_safe_twice(runtime, queues):
+    worker = _build_cli_player_worker(runtime, queues)
+
+    worker.command = HANG_UNTIL_KILLED
+    worker.start_ffmpeg()
+    assert worker.check_process()
+
+    worker.stop_ffmpeg()
+    worker.stop_ffmpeg()
+
+    assert worker.process is None
+    assert not worker.check_process()
+    assert worker.read_errors() == []
