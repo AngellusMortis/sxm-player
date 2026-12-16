@@ -31,7 +31,7 @@ class ConfigCommandClass(TyperCommand):
             if player_class is not None:
                 player_params = player_class.get_params()
                 self.params = self.params + player_params
-                extra_args = [p.name for p in player_params]
+                extra_args = [p.name for p in player_params if p.name]
 
         super().parse_args(ctx, args)
         self.map_extra_args(ctx, extra_args)

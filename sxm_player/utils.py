@@ -6,7 +6,7 @@ import shlex
 import subprocess  # nosec
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import List, Optional, Union, cast
 
 import coloredlogs
 import psutil
@@ -60,12 +60,14 @@ def init_db(
     if cleanup:
         removed = 0
         for song in db_session.query(DBSong).all():
-            if not Path(song.file_path).exists():
+            # cast: ty sees the declarative Column descriptor type, not the
+            # attribute's runtime value type
+            if not Path(cast(str, song.file_path)).exists():
                 removed += 1
                 db_session.delete(song)
 
         for show in db_session.query(DBEpisode).all():
-            if not Path(show.file_path).exists():
+            if not Path(cast(str, show.file_path)).exists():
                 removed += 1
                 db_session.delete(show)
 

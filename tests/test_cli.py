@@ -1,9 +1,19 @@
+import re
+
 import pytest
 from typer.testing import CliRunner
 
 from sxm_player import __main__ as sxm_player_main
 
 runner = CliRunner()
+
+
+def _flat(output: str) -> str:
+    # rich (used by typer to render error panels) wraps the message at the
+    # terminal width and pads each line with box-drawing characters, so
+    # asserted phrases can be split across panel lines; strip the panel art
+    # and collapse the rest to single-spaced text before matching on it
+    return re.sub(r"[─│╭╮╰╯\s]+", " ", output)
 
 
 def _set_credentials(monkeypatch):
@@ -52,8 +62,8 @@ def test_player_class_missing_module(app, monkeypatch):
     result = runner.invoke(app, ["sxm_player.no_such_module.Foo"])
 
     assert result.exit_code == 2
-    assert "Invalid value for '[PLAYER_CLASS]'" in result.output
-    assert "is not a Python module" in result.output
+    assert "Invalid value for '[PLAYER_CLASS]'" in _flat(result.output)
+    assert "is not a Python module" in _flat(result.output)
 
 
 def test_player_class_unknown_name(app, monkeypatch):
@@ -62,7 +72,7 @@ def test_player_class_unknown_name(app, monkeypatch):
     result = runner.invoke(app, ["Foo"])
 
     assert result.exit_code == 2
-    assert "Foo does not inside in sxm_player.players" in result.output
+    assert "Foo does not inside in sxm_player.players" in _flat(result.output)
 
 
 def test_player_class_not_a_class(app, monkeypatch):
@@ -71,7 +81,7 @@ def test_player_class_not_a_class(app, monkeypatch):
     result = runner.invoke(app, ["sxm_player.command.BASE_PLAYER"])
 
     assert result.exit_code == 2
-    assert "BASE_PLAYER is not a class" in result.output
+    assert "BASE_PLAYER is not a class" in _flat(result.output)
 
 
 def test_player_class_not_a_player(app, monkeypatch):
@@ -80,8 +90,8 @@ def test_player_class_not_a_player(app, monkeypatch):
     result = runner.invoke(app, ["sxm_player.command.ConfigCommandClass"])
 
     assert result.exit_code == 2
-    assert "ConfigCommandClass does not inherit from" in result.output
-    assert "sxm_player.players.BasePlayer" in result.output
+    assert "ConfigCommandClass does not inherit from" in _flat(result.output)
+    assert "sxm_player.players.BasePlayer" in _flat(result.output)
 
 
 def test_cli_player_requires_channel_id(app, monkeypatch):

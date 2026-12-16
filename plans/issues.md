@@ -14,14 +14,15 @@ fixed is #1, so start at the highest number when picking the next one.
 
 Fixed and removed (never renumbered): #12 (2026-12-16, `PlayerState`
 live-metadata invariants), #11 (2026-12-16, `FFmpeg.read_errors()` EOF
-spin), #10 (2026-12-16, archiver wrong-file unlink).
+spin), #10 (2026-12-16, archiver wrong-file unlink), #9 (2026-12-16,
+archiver timestamps: local-as-UTC mislabel and `st_atime` drop-off age).
 
 Renumbered 2026-12-16 to match the actual fix order (the original numbering
 was by discovery order). Old → new: #4→#7, #5→#8, #6→#9, #7→#10, #8→#11,
 #9→#12, #10→#6, #11→#5, #12→#4; #1-#3 keep their numbers and land together
 as the final lifecycle cluster. Dependencies behind the order:
 
-- **#9-#7:** independent mechanical fixes, any interleaving is safe.
+- **#8-#7:** independent mechanical fixes, any interleaving is safe.
 - **#6-#5:** cleanup bundle first — it renames public-ish names that the
   Tier 2 test pass would otherwise lock in (`plans/testing-tiers.md`);
   CLI entry gaps anytime after.
@@ -280,40 +281,13 @@ Two independent bugs in `handlers.py`:
 - **Risk:** low; both are one-liners, but they feed issue #1's stale-entry
   problem, so verify with a start→kill→start cycle.
 
-## 9. Archiver timestamps are mislabeled local-as-UTC and aged by `st_atime`
-
-- **Evidence:** reproduced 2026-12-16 — on this machine (US Central) the
-  pattern used by the archiver is skewed 5 hours:
-  `datetime.fromtimestamp(1764000000).replace(tzinfo=timezone.utc)` →
-  `11:00Z`, while the correct
-  `datetime.fromtimestamp(1764000000, tz=timezone.utc)` → `16:00Z`.
-
-Two consumers:
-
-1. `workers/archiver.py _process_stream_file` (L128-131) and
-   `_delete_old_archives` (L105-107) build "UTC" datetimes via
-   `datetime.fromtimestamp(...).replace(tzinfo=timezone.utc)`, which stamps
-   _local_ wall-clock time as UTC. Archive filenames (`create_fs_datetime`)
-   and the `now - creation_time` chunk math are off by the local UTC offset
-   (up to ±14h).
-2. `_delete_old_archives` purges anything older than 24h using `st_atime`.
-   atime is unreliable as "when archived": `splice_file` and any read or
-   backup touch of the file bumps it on most Linux mounts (relatime), while
-   `noatime` mounts leave it at creation. The 24h drop-off can therefore
-   delete fresh archives or keep stale ones — a data-loss-shaped heuristic.
-
-- **Fix:** `datetime.fromtimestamp(ts, tz=timezone.utc)`; use `st_mtime`
-  for drop-off age.
-- **Risk:** low.
-
 ---
 
 ## Deferred: integrate the metronome server-clock offset (from sxm-client)
 
 Not a bug — a robustness enhancement, investigated 2026-12-16. Tracked here
 because it rides on the exact code paths issues #12 (since fixed and
-removed) and #9 touch, and it should not land until both are fixed (see
-ordering below).
+removed) and #9 (since fixed and removed) touch (see ordering below).
 
 `sxm.SXMClientAsync` now exposes `.offset` (a background metronome task
 measuring `metronome_time - Date header`, quantized to ~1s) and a sync
@@ -348,12 +322,11 @@ measuring `metronome_time - Date header`, quantized to ~1s) and a sync
 
 - **Why deferred:** it fixes no listed issue; the benefit only appears on
   machines whose clock is skewed vs SXM servers (NTP-normal hosts sit at
-  tens of ms); the measurement is quantized to ~1s. And it cannot land
-  correctly until **#9** (the archiver's local-as-UTC bug is an hour-scale
-  error that dwarfs a second-scale correction; "fixing" timing on top of
-  it is meaningless) is done. The `update_live`/`set_raw_live`/
-  `radio_time` invariant prerequisite was #12, fixed 2026-12-16.
-- **Plan:** revisit after #9 and the Tier-2 test pass, before or alongside the
+  tens of ms); the measurement is quantized to ~1s. Its timing
+  prerequisites — the archiver's local-as-UTC bug (#9, an hour-scale error
+  that dwarfs a second-scale correction) and the `update_live`/
+  `set_raw_live`/`radio_time` invariants (#12) — are both fixed 2026-12-16.
+- **Plan:** revisit after the Tier-2 test pass, before or alongside the
   supervision cluster (#1–#3), since that redesign reshapes the worker/event
   plumbing this would ride on.
 

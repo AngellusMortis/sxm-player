@@ -90,7 +90,7 @@ class ServerWorker(InterruptableWorker):
                 host=self._ip,
                 port=self._port,
                 access_log=request_logger,
-                print=None,  # type: ignore[ty:invalid-argument-type]
+                print=None,
             )
         except (KeyboardInterrupt, TerminateInterrupt):
             pass
