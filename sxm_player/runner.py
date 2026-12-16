@@ -4,8 +4,6 @@ from multiprocessing import Event, Process, synchronize
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Type, TypeVar
 
-from typing_extensions import Self
-
 from sxm_player.queue import Queue
 from sxm_player.signals import default_signal_handler, init_signals
 from sxm_player.utils import configure_root_logger
@@ -173,7 +171,9 @@ class Runner:
         self.log_level = log_level
         self.log_file = log_file
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> "Runner":  # noqa: PYI034
+        # "Runner" as a string annotation (not Self): typing_extensions is
+        # pinned below 4.0 in the frozen dependency set, and `Self` is 4.0+
         init_signals(
             self.shutdown_event, default_signal_handler, default_signal_handler
         )

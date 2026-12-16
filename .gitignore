@@ -21,8 +21,8 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 
-# Sphinx documentation
-docs/_build/
+# Documentation build output
+site/
 
 # dotenv
 .env
@@ -34,3 +34,6 @@ venv/
 # ruff / ty
 .ruff_cache/
 .ty_cache/
+
+# agent scratch space
+.cache/

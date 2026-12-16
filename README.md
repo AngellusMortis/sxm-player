@@ -14,19 +14,22 @@
 > attempt to pirate music, or to try to make a profit off your subscription
 > may result in you getting in legal trouble.
 
-A pluggable SXM music player written in Python
+A pluggable SXM music player written in Python, built on
+[sxm-client](https://github.com/AngellusMortis/sxm-client)
+([docs](https://angellusmortis.github.io/sxm-client/)).
 
-* Free software: MIT license
-* Available on [PyPI](https://pypi.org/project/sxm-player/)
+- Free software: MIT license
+- Available on [PyPI](https://pypi.org/project/sxm-player/)
+- Documentation: <https://angellusmortis.github.io/sxm-player/>
 
 ## Features
 
-* Provides a CLI SXM client
-* Can easily provide any SXM client via an anonymous HLS stream that can be
+- Provides a CLI SXM client
+- Can easily provide any SXM client via an anonymous HLS stream that can be
   played on any compatible remote client
-* Provides CLI interface to play SXM channel to a MP3 file on disk
-* Can archive live streams from a channel and process any songs/shows from it
-* Pluggable API to allow you to create your own SXM clients on top of it
+- Provides CLI interface to play SXM channel to a MP3 file on disk
+- Can archive live streams from a channel and process any songs/shows from it
+- Pluggable API to allow you to create your own SXM clients on top of it
 
 ## Docker
 
@@ -38,7 +41,7 @@ If you prefer to use `sxm-player` via a Docker container, check out
 Here are a list of known pluggable player classes you can use to extend
 `sxm-player`:
 
-* [sxm-discord](https://github.com/AngellusMortis/sxm-discord): A Discord bot
+- [sxm-discord](https://github.com/AngellusMortis/sxm-discord): A Discord bot
   that lets you play SXM content
 
 If you have developed your own player class, make a PR to add it here! Or

@@ -12,4 +12,19 @@
         "reveal": "always",
     },
     { "label": "lock", "command": "just lock", "reveal": "always" },
+    {
+        "label": "ffmpeg: record a channel",
+        "command": "just ffmpeg",
+        "reveal": "always",
+    },
+    {
+        "label": "docs: serve with live reload",
+        "command": "just docs",
+        "reveal": "always",
+    },
+    {
+        "label": "docs: build site",
+        "command": "just docs-build",
+        "reveal": "always",
+    },
 ]

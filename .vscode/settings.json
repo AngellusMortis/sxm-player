@@ -1,5 +1,4 @@
 {
-    "restructuredtext.confPath": "${workspaceFolder}/docs",
     "editor.formatOnSave": true,
     "editor.insertSpaces": true,
     "files.insertFinalNewline": true,

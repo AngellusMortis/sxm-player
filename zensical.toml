@@ -1,0 +1,126 @@
+[project]
+site_url = "https://angellusmortis.github.io/sxm-player/"
+site_name = "sxm-player"
+site_description = "A pluggable SXM music player written in Python"
+site_author = "Christopher Bailey"
+copyright = "MIT — Christopher Bailey"
+repo_url = "https://github.com/AngellusMortis/sxm-player"
+repo_name = "AngellusMortis/sxm-player"
+edit_uri = "edit/master/docs/"
+# docs files that are never published with the site
+exclude_docs = """
+macros.py
+"""
+
+nav = [
+    { "Home" = "index.md" },
+    { "Installation" = "installation.md" },
+    { "Usage" = "usage.md" },
+    { "API Reference" = "api.md" },
+    { "Contributing" = "contributing.md" },
+    { "History" = "history.md" },
+    { "Credits" = "authors.md" },
+    { "SXM Projects" = [
+        { "sxm-client" = "https://angellusmortis.github.io/sxm-client/" },
+        { "sxm-player" = "https://angellusmortis.github.io/sxm-player/" },
+    ] },
+]
+
+extra_css = ["stylesheets/monokai.css"]
+
+[project.theme]
+language = "en"
+features = [
+    "content.code.annotate",
+    "content.code.copy",
+    "content.code.select",
+    "content.footnote.tooltips",
+    "content.tooltips",
+    "navigation.footer",
+    "navigation.path",
+    "navigation.top",
+    "navigation.tracking",
+    "search.highlight",
+    "search.suggest",
+]
+
+# light/dark mode follows the system preference; the sun-moon toggle
+# swaps to an explicit scheme until the page reloads
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.arithmatex.generic = true
+pymdownx.betterem = {}
+pymdownx.caret = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.magiclink = {}
+pymdownx.mark = {}
+# GitHub-style callouts (> [!NOTE] blockquotes) render as admonitions
+pymdownx.quotes.callouts = true
+pymdownx.smartsymbols = {}
+# snippet includes resolve from the project root: docs pages pull in the
+# root README/HISTORY markdown
+pymdownx.snippets.base_path = ""
+pymdownx.superfences.custom_fences = [
+    { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.tilde = {}
+
+# hover previews for internal links
+"zensical.extensions.preview" = { targets = { include = ["*"] } }
+
+# zoomable images
+[project.plugins.glightbox]
+
+# Jinja macros defined in docs/macros.py
+[project.plugins.macros]
+module_name = "docs/macros"
+
+# mkdocstrings renders the `::: identifier` blocks in the API reference;
+# docstrings follow the numpy format, so parse them as numpydoc
+[project.markdown_extensions."zensical.extensions.mkdocstrings"]
+enabled = true
+default_handler = "python"
+
+# read the package sources straight from disk: griffe does static analysis,
+# so no installed wheel is involved and edits are always picked up
+[project.markdown_extensions."zensical.extensions.mkdocstrings".handlers.python]
+paths = ["."]
+
+[project.markdown_extensions."zensical.extensions.mkdocstrings".handlers.python.options]
+docstring_style = "numpy"
+members_order = "source"
+separate_signature = true
+show_signature_annotations = true

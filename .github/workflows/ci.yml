@@ -39,7 +39,7 @@ jobs:
                   python-version: "3.9"
 
             - name: 🔨 Install dependencies
-              run: uv sync --all-extras
+              run: uv sync --all-groups
 
             - name: 🧹 Ruff check
               run: uv run ruff check --output-format github .

@@ -12,7 +12,7 @@
     "mounts": [
         "source=${localWorkspaceFolder}/../sxm-client,target=/workspaces/sxm-client,type=bind,consistency=cached",
     ],
-    "onCreateCommand": "uv sync --all-extras",
+    "onCreateCommand": "uv sync --all-groups",
     "customizations": {
         "vscode": {
             "extensions": [
@@ -23,7 +23,6 @@
                 "ryanluker.vscode-coverage-gutters",
                 "bungcip.better-toml",
                 "mikestead.dotenv",
-                "lextudio.restructuredtext",
             ],
             "settings": {
                 // container-specific: the uv-managed environment from the Dockerfile

@@ -43,7 +43,7 @@ Homepage = "https://github.com/AngellusMortis/sxm-player"
 [project.scripts]
 sxm-player = "sxm_player.__main__:start"
 
-[project.optional-dependencies]
+[dependency-groups]
 test = [
     "coverage",
     "pytest",
@@ -52,14 +52,7 @@ test = [
     "pytest-socket",
     "pytest-sugar",
 ]
-# snooty-lextudio was yanked upstream ("use just snooty"); the legacy rst docs
-# get replaced in the upcoming docs pass — revisit the doc tooling then
-doc = ["furo", "sphinx"]
-dev = [
-    "ruff>=0.8; python_version >= '3.9'",
-    "rstcheck",
-    "ty>=1.0; python_version >= '3.9'",
-]
+dev = ["ruff>=0.8; python_version >= '3.9'", "ty>=1.0; python_version >= '3.9'"]
 # the dev tools themselves only run on the 3.9 dev toolchain; the package
 # still supports >=3.7 until the dependency freeze lifts
 
@@ -73,6 +66,7 @@ path = "sxm_player/__init__.py"
 only-include = [
     "sxm_player",
     "docs",
+    "tests",
     "AUTHORS.md",
     "CONTRIBUTING.md",
     "HISTORY.md",
@@ -88,7 +82,7 @@ exclude = [".*", "dist", "venv", "docs"]
 line-length = 88
 # practical floor for the toolchain; the package itself still supports >=3.7
 target-version = "py39"
-src = ["sxm_player"]
+src = ["sxm_player", "tests"]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -165,6 +159,7 @@ max-complexity = 10
 [tool.ruff.lint.per-file-ignores]
 # The debug worker exists to drop into an interactive debugger.
 "sxm_player/debug/**" = ["T100"]
+"tests/conftest.py" = ["INP001"]
 # Command line entry points print their output.
 "**/__main__.py" = ["T201"]
 "sxm_player/cli.py" = ["T201"]
@@ -179,10 +174,13 @@ max-complexity = 10
     "S",
     "E501",
     "E402",
+    "INP001",
 ]
 
 [tool.ty.src]
-include = ["sxm_player"]
+# the suite's own imports (mock patch targets, fixture shapes) drift from
+# the package stubs; check it against the same environment as the package
+include = ["sxm_player", "tests"]
 
 [tool.ty.rules]
 # pinned py3.9-era deps ship imprecise stubs on modern local interpreters;
@@ -190,4 +188,5 @@ include = ["sxm_player"]
 import-not-found = "ignore"
 
 [tool.pytest.ini_options]
-addopts = "--disable-socket --cov-report=term --cov=sxm_player --cov-append"
+testpaths = ["tests"]
+addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm_player --cov-append"

@@ -1,6 +1,6 @@
 # Stages, in the order they share layers:
 #   base  the Python image plus the system packages (ffmpeg, build tools)
-#   deps  the locked dependencies (all extras), built into the /app virtualenv
+#   deps  the locked dependencies (all dependency groups), built into the /app virtualenv
 #   dev   what the dev container runs: no source, the repo is mounted at /workspaces/sxm-player
 FROM ghcr.io/astral-sh/uv:0.13 AS uv
 
@@ -27,12 +27,12 @@ COPY pyproject.toml uv.lock /_lock/
 # uv is mounted for the build only, so it never lands in an image layer
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=type=cache,mode=0755,id=uv-$TARGETPLATFORM,target=/root/.cache/uv \
-    cd /_lock && uv sync --frozen --all-extras --no-install-project
+    cd /_lock && uv sync --frozen --all-groups --no-install-project
 
 FROM deps AS dev
 # the repo is bind mounted here, so only the dependencies are baked in
 ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONPATH=/workspaces/sxm-player/:/workspaces/sxm-client/
+ENV PYTHONPATH=/workspaces/sxm-player/:/workspaces/sxm-client/src
 RUN useradd --create-home --uid 1000 sxm \
     && mkdir -p /workspaces/sxm-player /workspaces/sxm-client \
     && chown -R sxm:sxm /app /workspaces
