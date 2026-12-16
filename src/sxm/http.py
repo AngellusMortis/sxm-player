@@ -4,6 +4,7 @@ import json
 import logging
 import sys
 from asyncio import get_event_loop, sleep
+from http import HTTPStatus
 from time import monotonic
 from typing import Any, Callable, Coroutine, Dict, List, Optional
 
@@ -109,35 +110,40 @@ def make_http_handler(
     async def sxm_handler(request: web.Request):
         """SXM Response handler"""
 
-        response = web.Response(status=404)
+        response = web.Response(status=HTTPStatus.NOT_FOUND)
         if request.path.endswith(".m3u8"):
             channel_id = request.path.rsplit("/", 1)[1][:-5]
+
+            if await sxm.get_channel(channel_id) is None:
+                # an unknown channel is a permanent miss, not a service failure
+                return web.Response(status=HTTPStatus.NOT_FOUND)
+
             playlist = await get_playlist(channel_id)
 
             if playlist:
                 response = web.Response(
-                    status=200,
+                    status=HTTPStatus.OK,
                     body=bytes(playlist, "utf-8"),
                     headers={"Content-Type": "application/x-mpegURL"},
                 )
             else:
                 set_active(None)
-                response = web.Response(status=503)
+                response = web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
         elif request.path.endswith(".aac"):
             segment_path = request.path[1:]
             data = await get_playlist_chunk(segment_path)
 
             if data:
                 response = web.Response(
-                    status=200,
+                    status=HTTPStatus.OK,
                     body=data,
                     headers={"Content-Type": "audio/x-aac"},
                 )
             else:
-                response = web.Response(status=503)
+                response = web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
         elif request.path.endswith("/key/1"):
             response = web.Response(
-                status=200,
+                status=HTTPStatus.OK,
                 body=HLS_AES_KEY,
                 headers={"Content-Type": "text/plain"},
             )
@@ -149,12 +155,14 @@ def make_http_handler(
 
             if len(raw_channels) > 0:
                 response = web.Response(
-                    status=200,
+                    status=HTTPStatus.OK,
                     body=json.dumps(raw_channels).encode("utf-8"),
                     headers={"Content-Type": "application/json; charset=utf-8"},
                 )
             else:
-                response = web.Response(status=403)
+                # an empty list means the SXM session is broken, not that the
+                # requester lacks permission
+                response = web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
 
         return response
 

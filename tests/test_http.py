@@ -1,4 +1,5 @@
 import asyncio
+from http import HTTPStatus
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,6 +14,7 @@ class StubSXM:
     """Async-client stand-in; only the members `make_http_handler` touches"""
 
     def __init__(self):
+        self.get_channel = AsyncMock(return_value=object())
         self.get_playlist = AsyncMock()
         self.get_segment = AsyncMock()
         self.get_channels = AsyncMock()
@@ -40,7 +42,7 @@ def handler(stub_sxm):
 def test_aes_key(handler):
     response = fetch(handler, "/key/1")
 
-    assert response.status == 200
+    assert response.status == HTTPStatus.OK
     assert response.body == HLS_AES_KEY
     assert response.headers["Content-Type"] == "text/plain"
 
@@ -50,7 +52,7 @@ def test_playlist(handler, stub_sxm):
 
     response = fetch(handler, "/octane.m3u8")
 
-    assert response.status == 200
+    assert response.status == HTTPStatus.OK
     assert response.body == b"#EXTM3U\nsegment.aac\n"
     assert response.headers["Content-Type"] == "application/x-mpegURL"
     stub_sxm.get_playlist.assert_awaited_once_with("octane")
@@ -61,7 +63,17 @@ def test_playlist_service_unavailable(handler, stub_sxm):
 
     response = fetch(handler, "/octane.m3u8")
 
-    assert response.status == 503
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_playlist_unknown_channel_404(handler, stub_sxm):
+    # an unknown channel is a permanent miss, not a service failure
+    stub_sxm.get_channel.return_value = None
+
+    response = fetch(handler, "/bogus.m3u8")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+    stub_sxm.get_playlist.assert_not_awaited()
 
 
 def test_segment(handler, stub_sxm):
@@ -69,7 +81,7 @@ def test_segment(handler, stub_sxm):
 
     response = fetch(handler, "/AAC_Data/octane/0001.aac")
 
-    assert response.status == 200
+    assert response.status == HTTPStatus.OK
     assert response.body == b"audio-bytes"
     assert response.headers["Content-Type"] == "audio/x-aac"
     # the leading slash is stripped before hitting the SXM client
@@ -81,7 +93,7 @@ def test_segment_service_unavailable(handler, stub_sxm):
 
     response = fetch(handler, "/AAC_Data/octane/0001.aac")
 
-    assert response.status == 503
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
 def test_segment_reconnects_after_retrieval_error(handler, stub_sxm):
@@ -92,7 +104,7 @@ def test_segment_reconnects_after_retrieval_error(handler, stub_sxm):
 
     response = fetch(handler, "/AAC_Data/octane/0001.aac")
 
-    assert response.status == 200
+    assert response.status == HTTPStatus.OK
     assert response.body == b"audio-bytes"
     stub_sxm.close_session.assert_awaited_once()
     stub_sxm.reset_session.assert_called_once()
@@ -104,17 +116,19 @@ def test_channels(handler, stub_sxm):
 
     response = fetch(handler, "/channels/")
 
-    assert response.status == 200
+    assert response.status == HTTPStatus.OK
     assert b'"channelId": "octane"' in response.body
     assert response.headers["Content-Type"] == "application/json; charset=utf-8"
 
 
-def test_channels_empty(handler, stub_sxm):
+def test_channels_unavailable(handler, stub_sxm):
+    # an empty lineup means the SXM session is broken, so it is a service
+    # failure, not a permission problem
     stub_sxm.get_channels.return_value = []
 
     response = fetch(handler, "/channels/")
 
-    assert response.status == 403
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
 def test_channels_retrieval_error(handler, stub_sxm):
@@ -122,13 +136,13 @@ def test_channels_retrieval_error(handler, stub_sxm):
 
     response = fetch(handler, "/channels/")
 
-    assert response.status == 403
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
-def test_unknown_path_404(handler):
+def test_unknown_path(handler):
     response = fetch(handler, "/does/not/match")
 
-    assert response.status == 404
+    assert response.status == HTTPStatus.NOT_FOUND
 
 
 def test_run_http_server_auth_failure():

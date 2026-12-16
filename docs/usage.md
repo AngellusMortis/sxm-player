@@ -95,8 +95,8 @@ The proxy serves four kinds of requests:
 | `.../key/1`       | The shared HLS decryption key (AES-128)     | `text/plain`            |
 | `/channels/`      | Raw channel lineup JSON, as returned by SXM | `application/json`      |
 
-Failed playlist or segment lookups return `503`, and a failed channel-list
-lookup returns `403`. While a channel is active, the proxy refreshes its
+An unknown channel id returns `404`; failed playlist, segment, and channel-list
+lookups return `503`. While a channel is active, the proxy refreshes its
 playlist in the background and precaches the upcoming AAC segments so players
 see no gaps between playlist rotations.
 
