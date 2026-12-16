@@ -19,6 +19,8 @@ service.
 - Free software: MIT license
 - Available on [PyPI](https://pypi.org/project/sxm/)
 - Documentation: <https://angellusmortis.github.io/sxm-client/>
+- Supported platforms: Linux, macOS, and containers (e.g. Docker) — Windows is
+  not supported
 
 ## Features
 
