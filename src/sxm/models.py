@@ -604,7 +604,7 @@ class XMLiveChannel(BaseModel):
             if hls_info.name == "secondary":
                 self._secondary_hls = hls_info
                 # found the one we really want
-                if hls_info.size == self._stream_quality:
+                if hls_info.size == self._stream_quality.value:
                     break
 
         return self._secondary_hls  # type: ignore

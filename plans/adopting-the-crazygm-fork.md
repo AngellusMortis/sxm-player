@@ -165,7 +165,9 @@ shapes, asserting a single clean URL out.
 _Item 4 is **implemented** (pending the live smoke test)._ Tests cover five
 token casings, token-over-name root selection, the root/path slash seam,
 custom-root cache invalidation, prefix preservation, and absolute-URL
-passthrough.
+passthrough. The same fork commit also fixed a latent `secondary_hls`
+selection bug (compared against the enum instead of its `.value`), adopted
+as its own commit.
 
 ### 5. HLS Failover And Stale-Playlist Fallback
 

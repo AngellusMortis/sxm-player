@@ -226,6 +226,10 @@ def test_live_channel_hls_infos(sxm_client):
     assert channel.primary_hls.size == "SMALL"
     assert channel.primary_hls.url.endswith("small_v3.m3u8")
 
+    # the secondary stream honors the quality selection too
+    assert channel.secondary_hls.size == "SMALL"
+    assert channel.secondary_hls.url.endswith("small_v3.m3u8")
+
     # custom roots swap into the URL template
     channel.set_hls_roots(
         "https://primary.example.com", "https://secondary.example.com"
