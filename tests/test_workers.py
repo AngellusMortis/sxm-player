@@ -1,4 +1,6 @@
 import logging
+import os
+import time
 
 import pytest
 
@@ -68,6 +70,22 @@ def queues():
     for queue in created:
         queue.close()
         queue.join_thread()
+
+
+@pytest.fixture
+def eastern_tz():
+    # pin the machine to a non-UTC zone so tests that compare local and
+    # UTC timestamps fail deterministically everywhere, not just on hosts
+    # that happen to run in a US timezone
+    original = os.environ.get("TZ")
+    os.environ["TZ"] = "America/New_York"
+    time.tzset()
+    yield
+    if original is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = original
+    time.tzset()
 
 
 @pytest.fixture
@@ -465,3 +483,51 @@ def test_archiver_removes_strays_only_from_streams_folder(
 
     assert list(stream_folder.iterdir()) == []
     assert (cwd / "someoneelse.mp3").read_bytes() == b"innocent"
+
+
+def test_archiver_dropoff_ages_by_modification_time(
+    runtime, queues, tmp_path, eastern_tz
+):
+    # archives are pruned by when the file was last written (mtime), not
+    # when it was last read (atime), and the timestamp is interpreted in
+    # UTC rather than local time stamped as UTC:
+    #  * aged.mp3 was written 26 hours ago but read just now — the old
+    #    atime logic kept it alive (and the local-as-UTC stamp made it
+    #    look 5 hours younger on a New York clock), filling the disk
+    #  * fresh.mp3 was written moments ago but not read for 30 hours —
+    #    the old atime logic deleted a fresh recording
+    stream_folder = tmp_path / "streams"
+    archive_folder = tmp_path / "archives"
+    channel_folder = archive_folder / "octane"
+    channel_folder.mkdir(parents=True)
+
+    now = time.time()
+    aged = channel_folder / "aged.mp3"
+    aged.write_bytes(b"aged")
+    os.utime(aged, (now, now - 26 * 3600))
+    fresh = channel_folder / "fresh.mp3"
+    fresh.write_bytes(b"fresh")
+    os.utime(fresh, (now - 30 * 3600, now))
+
+    # a stream file old enough to have a full chunk to archive, so the
+    # pruning pass actually runs (junk bytes: ffmpeg splicing fails and
+    # is swallowed, which is fine — this test is about pruning)
+    stream_folder.mkdir()
+    (stream_folder / "octane.mp3").write_bytes(b"junk")
+    os.utime(stream_folder / "octane.mp3", (now - 20 * 60, now - 20 * 60))
+
+    worker = runtime.build(
+        ArchiveWorker,
+        str(stream_folder),
+        str(archive_folder),
+        stream_data=("octane", None),
+        # an empty listing seeds the channel lookup without wiping the
+        # stream data the way an unset (None) listing does
+        channels=[],
+        hls_stream_queue=queues(),
+    )
+
+    worker.loop()
+
+    assert not aged.exists()
+    assert fresh.exists()

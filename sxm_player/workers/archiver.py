@@ -105,11 +105,13 @@ class ArchiveWorker(HLSLoopedWorker):
         removed: int = 0
         for archive_file in archive_files:
             abs_path = os.path.join(archive_folder, archive_file)
-            access_time = datetime.fromtimestamp(
-                pathlib.Path(abs_path).stat().st_atime
-            ).replace(tzinfo=timezone.utc)
+            # age by modification time, not access time: reading a file
+            # bumps atime, which would keep freshly-read old files alive forever
+            modified_time = datetime.fromtimestamp(
+                pathlib.Path(abs_path).stat().st_mtime, tz=timezone.utc
+            )
 
-            age = now - access_time
+            age = now - modified_time
             if (
                 archive_file.startswith(archive_base) and archive_file != current_file
             ) or age > ARCHIVE_DROPOFF:
@@ -129,9 +131,11 @@ class ArchiveWorker(HLSLoopedWorker):
         channel_archive = os.path.join(self.archive_folder, channel_id)
 
         now = self._state.radio_time or datetime.now(timezone.utc)
+        # mtime, not atime: splice_file reads the stream file every cycle,
+        # which keeps bumping atime forward and would make start_time drift
         start_time = self._state.start_time or datetime.fromtimestamp(
-            pathlib.Path(abs_path).stat().st_atime
-        ).replace(tzinfo=timezone.utc)
+            pathlib.Path(abs_path).stat().st_mtime, tz=timezone.utc
+        )
 
         max_archive_cutoff = now - ARCHIVE_BUFFER
         creation_time = start_time + ARCHIVE_BUFFER
