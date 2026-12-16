@@ -504,7 +504,9 @@ class SXMClientAsync:
                 x.name.lower() == name
                 or x.id.lower() == name
                 or x.guid.lower() == name
-                or x.channel_number == name
+                # channel_number is an int coerced from the lineup's string
+                # siriusChannelNumber, so compare it as its URL path form
+                or str(x.channel_number) == name
             ):
                 return x
         return None

@@ -30,24 +30,3 @@ only appears on session renewal.
   the better indicator anyway since `gup_id` reads from it and is required
   for every playlist/segment request.
 - **Risk:** low; closing GH #4 and #8 falls out of the same change.
-
-## 2. Channel-number lookup never matches
-
-- **Upstream:** [GitHub #7](https://github.com/AngellusMortis/sxm-client/issues/7),
-  [GitHub #14](https://github.com/AngellusMortis/sxm-client/issues/14)
-
-`get_channel()` tests `x.channel_number == name`, but `channel_number` is an
-`int` (pydantic coerces the string `siriusChannelNumber` from the lineup)
-while `name` is the lowercased URL path string, so the comparison is always
-`False`. `/{siriusChannelNumber}.m3u8` (e.g. `/155.m3u8` for Top of the
-Country Radio) returns a 503 even though the docstring advertises number
-lookup. [GitHub #14](https://github.com/AngellusMortis/sxm-client/issues/14)
-also reduces to this — the streaming-only (`ipOnly`) channels it asks for are
-already in the lineup and playable by `channelId`, but players tune them by
-number.
-
-- **Where:** `src/sxm/client.py` → `get_channel()` (and its sync wrapper).
-- **Fix:** compare `str(x.channel_number) == name`, plus a fixture-driven test
-  that resolves a channel by siriusChannelNumber.
-- **Risk:** low; `channelId` values never collide with `siriusChannelNumber`
-  values in the current lineup, so no existing lookup changes behavior.

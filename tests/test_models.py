@@ -135,6 +135,23 @@ def test_get_channel_by_guid(sxm_client):
     assert upper.id == "octane"
 
 
+def test_get_channel_by_number(sxm_client):
+    # players tune channels by siriusChannelNumber (37 = Octane)
+    channel = sxm_client.get_channel("37")
+    assert channel is not None
+    assert channel.id == "octane"
+    assert channel.channel_number == 37
+
+
+def test_numeric_channel_id_lookup(sxm_client):
+    # the lineup has purely numeric channelIds (e.g. 9319) that never
+    # collide with any siriusChannelNumber, so a numeric id lookup still
+    # finds that channel
+    by_id = sxm_client.get_channel("9319")
+    assert by_id is not None
+    assert by_id.id == "9319"
+
+
 def test_live_channel_hls_infos(sxm_client):
     data = sxm_client.get_now_playing("octane")
     channel = XMLiveChannel.from_dict(data["moduleList"]["modules"][0])
