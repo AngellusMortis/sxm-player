@@ -72,7 +72,7 @@ source = "vcs"
 only-include = [
     "src/sxm",
     "docs",
-    "test",
+    "tests",
     "AUTHORS.md",
     "CONTRIBUTING.md",
     "HISTORY.md",
@@ -88,7 +88,7 @@ exclude = [".*", "dist", "venv", "docs"]
 line-length = 88
 # practical floor for the toolchain; the package itself still supports >=3.7
 target-version = "py39"
-src = ["src", "test"]
+src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -161,12 +161,12 @@ known-first-party = ["sxm"]
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-# The fixtures live in the test folder, not in a package.
-"test/conftest.py" = ["INP001"]
+# The fixtures live in the tests folder, not in a package.
+"tests/conftest.py" = ["INP001"]
 # Command line entry points print their output.
 "**/__main__.py" = ["T201"]
 "src/sxm/cli.py" = ["T201"]
-"test/**/*.py" = [
+"tests/**/*.py" = [
     "FBT",
     "D",
     "SLF001",
@@ -181,7 +181,7 @@ max-complexity = 10
 [tool.ty.src]
 # the suite's own imports (MagicMock patch targets, fixture shapes) drift from
 # the package stubs; check it against the same environment as the package
-include = ["src/sxm", "test"]
+include = ["src/sxm", "tests"]
 
 [tool.ty.rules]
 # pinned py3.9-era deps ship imprecise stubs on modern local interpreters;
@@ -189,5 +189,5 @@ include = ["src/sxm", "test"]
 import-not-found = "ignore"
 
 [tool.pytest.ini_options]
-testpaths = ["test"]
+testpaths = ["tests"]
 addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm --cov-append"

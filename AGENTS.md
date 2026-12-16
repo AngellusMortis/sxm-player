@@ -18,8 +18,8 @@ Designed for personal use only (see README.md).
 - `src/sxm/`: package. `client.py` the SXM API clients (sync `SXMClient` and
   `SXMClientAsync`); `http.py` the HLS proxy server; `models.py` pydantic models;
   `cli.py` typer CLI and `__main__.py` builds it (`sxm` entry point).
-- `test/`: pytest suite + sample SXM API JSON fixtures (fixtures live in
-  `test/conftest.py`).
+- `tests/`: pytest suite + sample SXM API JSON fixtures (fixtures live in
+  `tests/conftest.py`).
 - `docs/`: Sphinx docs — legacy rst; will move to GitHub Pages in a later pass
   (references to the converted root markdown files are broken there on purpose).
 
