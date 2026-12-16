@@ -177,6 +177,8 @@ max-complexity = 10
     "E402",
     "INP001",
 ]
+# the live baseline check prints the measured magnitudes for eyeballing
+"tests/test_metronome_baseline.py" = ["T201"]
 
 [tool.ty.src]
 # the suite's own imports (mock patch targets, fixture shapes) drift from
@@ -191,3 +193,4 @@ import-not-found = "ignore"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm_player --cov-append"
+markers = ["live: hits the real SXM API (skipped without credentials)"]
