@@ -3,12 +3,14 @@ from unittest.mock import patch
 
 from sxm import (
     QualitySize,
+    XMArt,
     XMCategory,
     XMCut,
     XMCutMarker,
     XMEpisodeMarker,
     XMHLSInfo,
     XMLiveChannel,
+    XMMarker,
     XMSong,
 )
 
@@ -281,3 +283,30 @@ def test_hls_info_position():
         {"name": "primary", "size": "LARGE", "url": "https://example.com/a.m3u8"}
     )
     assert hls_no_position.position is None
+
+
+def test_art():
+    art = XMArt.from_dict(
+        {"name": "Album Art", "url": "https://example.com/art.jpg", "type": "IMAGE"}
+    )
+
+    assert art.name == "Album Art"
+    assert art.url == "https://example.com/art.jpg"
+    assert art.art_type == "IMAGE"
+
+    # `name` is the only optional field in the raw art dicts
+    unnamed = XMArt.from_dict(
+        {"url": "https://example.com/art.jpg", "type": "SHOW_LOGO"}
+    )
+    assert unnamed.name is None
+
+
+def test_marker():
+    marker = XMMarker.from_dict(
+        {"assetGUID": "marker-guid", "time": 1609459200000, "duration": 30}
+    )
+
+    assert marker.guid == "marker-guid"
+    assert marker.time == datetime(2021, 1, 1, tzinfo=timezone.utc)
+    assert marker.time_seconds == 1609459200
+    assert marker.duration == timedelta(seconds=30)

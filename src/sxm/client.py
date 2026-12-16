@@ -185,6 +185,9 @@ class SXMClientAsync:
 
     @property
     async def channels(self) -> List[XMChannel]:
+        return await self._load_channels()
+
+    async def _load_channels(self) -> List[XMChannel]:
         # download channel list if necessary
         if self._channels is None:
             channels = await self.get_channels()
@@ -202,7 +205,9 @@ class SXMClientAsync:
 
     @property
     async def favorite_channels(self) -> List[XMChannel]:
+        return await self._load_favorite_channels()
 
+    async def _load_favorite_channels(self) -> List[XMChannel]:
         if self._favorite_channels is None:
             self._favorite_channels = [c for c in await self.channels if c.is_favorite]
         return self._favorite_channels
@@ -218,6 +223,9 @@ class SXMClientAsync:
 
     @property
     async def configuration(self) -> dict:
+        return await self._load_configuration()
+
+    async def _load_configuration(self) -> dict:
         if self._configuration is None:
             data = await self.get_configuration()
             if data is None:
@@ -236,6 +244,9 @@ class SXMClientAsync:
 
     @property
     async def urls(self) -> Dict[str, str]:
+        return await self._load_urls()
+
+    async def _load_urls(self) -> Dict[str, str]:
         if self._urls is None:
             urls = (await self.configuration)["relativeUrls"]
             self._urls = self._extract_urls(urls)
@@ -877,50 +888,19 @@ class SXMClient:
 
     @property
     def channels(self) -> List[XMChannel]:
-        # download channel list if necessary
-        if self.async_client._channels is None:
-            channels = self.get_channels()
-
-            if len(channels) == 0:
-                return []
-
-            self.async_client._channels = []
-            for channel in channels:
-                self.async_client._channels.append(XMChannel.from_dict(channel))
-
-            self.async_client._channels = sorted(
-                self.async_client._channels, key=lambda x: int(x.channel_number)
-            )
-
-        return self.async_client._channels
+        return make_sync(self.async_client._load_channels)()
 
     @property
     def favorite_channels(self) -> List[XMChannel]:
-
-        if self.async_client._favorite_channels is None:
-            self.async_client._favorite_channels = [
-                c for c in self.channels if c.is_favorite
-            ]
-        return self.async_client._favorite_channels
+        return make_sync(self.async_client._load_favorite_channels)()
 
     @property
     def configuration(self) -> dict:
-        if self.async_client._configuration is None:
-            data = self.get_configuration()
-            if data is None:
-                raise ConfigurationError
-
-            self.async_client._configuration = self.async_client._extract_configuration(
-                data
-            )
-        return self.async_client._configuration
+        return make_sync(self.async_client._load_configuration)()
 
     @property
     def urls(self) -> Dict[str, str]:
-        if self.async_client._urls is None:
-            urls = self.configuration["relativeUrls"]
-            self.async_client._urls = self.async_client._extract_urls(urls)
-        return self.async_client._urls
+        return make_sync(self.async_client._load_urls)()
 
     @property
     def primary(self) -> bool:
