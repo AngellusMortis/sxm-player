@@ -4,7 +4,9 @@
 #   dev   what the dev container runs: no source, the repo is mounted at /workspaces/sxm-client
 FROM ghcr.io/astral-sh/uv:0.13 AS uv
 
-FROM python:3.9-slim AS base
+# ECR Public's mirror of the official python image; Docker Hub's auth
+# endpoint rejects anonymous metadata requests from CI runner IPs
+FROM public.ecr.aws/docker/library/python:3.9-slim AS base
 # keeps cache mount ids per-platform; BuildKit fills this in automatically
 ARG TARGETPLATFORM
 ENV UV_LINK_MODE=copy
