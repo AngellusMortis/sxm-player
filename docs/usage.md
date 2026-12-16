@@ -71,6 +71,12 @@ name, channel number, channel ID, or GUID — Octane, for example, is reachable
 at {{ stream_url('octane') }}, or equivalently `{{ stream_url('37') }}` or
 `{{ stream_url('Octane') }}`.
 
+XTRA shuffle channels — channel numbers of 1000 and up, like Nitro or
+Octane Top Hits — are part of the lineup and tune like any other channel
+at `<channel>.m3u8`. They play curated clips instead of a live broadcast,
+so they carry no now-playing metadata: archiving still works, but there
+are no cut markers for the processor to splice songs from.
+
 Verify the proxy is working with `ffmpeg`:
 
 ```bash

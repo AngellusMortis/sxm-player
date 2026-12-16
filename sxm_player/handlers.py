@@ -79,6 +79,21 @@ def push_event(runner: Runner, worker: Worker, queue_name: str, event: EventMess
         runner.log.error(f"Could not pass status event to {worker.name}")
 
 
+def _extract_live_channel_data(data: dict) -> Optional[dict]:
+    """
+    Pulls `liveChannelData` out of a raw update-handler payload. XTRA
+    channels deliver raw tune/peek responses instead — a different shape
+    with no live channel data — and yield `None`
+    """
+
+    module_response = data.get("moduleResponse")
+    if isinstance(module_response, dict):
+        live_channel_data = module_response.get("liveChannelData")
+        if isinstance(live_channel_data, dict):
+            return live_channel_data
+    return None
+
+
 def handle_update_channels_event(
     event: EventMessage, runner: Runner, state: PlayerState, **kwargs
 ):
@@ -236,7 +251,14 @@ def handle_update_metadata_event(
 ):
     """event.msg == (state.get_raw_live())"""
 
-    state.stream_channel = event.msg["moduleResponse"]["liveChannelData"]["channelId"]
+    live_channel_data = _extract_live_channel_data(event.msg)
+    if live_channel_data is None:
+        # XTRA channels push raw tune/peek payloads (a different shape with
+        # no liveChannelData); they have no now-playing metadata to track
+        runner.log.debug("Ignoring metadata update without live channel data")
+        return
+
+    state.stream_channel = live_channel_data["channelId"]
     state.update_live(event.msg)
     hls_metadata_event(runner, state.get_raw_live(), src=event.msg_src)
 

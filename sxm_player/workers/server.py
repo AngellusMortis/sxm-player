@@ -62,7 +62,9 @@ class ServerWorker(InterruptableWorker):
         return update_handler
 
     def send_channel_list(self):
-        channels = self.sxm.get_channels()
+        # xtra_channels=True matches what the proxy serves at /channels/,
+        # so the startup lineup and the status worker's refreshes agree
+        channels = self.sxm.get_channels(xtra_channels=True)
 
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_CHANNELS, channels))
 
@@ -92,3 +94,7 @@ class ServerWorker(InterruptableWorker):
             )
         except (KeyboardInterrupt, TerminateInterrupt):
             pass
+        finally:
+            # release the HTTP session cleanly; without this the client
+            # prints unclosed-session warnings during teardown
+            self.sxm.close()
