@@ -173,7 +173,7 @@ def handle_trigger_hls_stream_event(
             stream_protocol=event.msg[1],
             sxm_status=state.sxm_running,
         )
-        state.stream_channel = event.msg
+        state.stream_channel = event.msg[0]
     else:
         runner.log.warning(
             f"Could not start new {HLSWorker.NAME}, invalid channel id: {event.msg}"
@@ -193,7 +193,7 @@ def handle_kill_hls_stream_event(
         ArchiveWorker.NAME,
         ProcessorWorker.NAME,
     ):
-        worker = runner.workers.get(HLSWorker.NAME)
+        worker = runner.workers.get(worker_name)
         if worker is not None:
             worker.full_stop()
 

@@ -15,14 +15,16 @@ fixed is #1, so start at the highest number when picking the next one.
 Fixed and removed (never renumbered): #12 (2026-12-16, `PlayerState`
 live-metadata invariants), #11 (2026-12-16, `FFmpeg.read_errors()` EOF
 spin), #10 (2026-12-16, archiver wrong-file unlink), #9 (2026-12-16,
-archiver timestamps: local-as-UTC mislabel and `st_atime` drop-off age).
+archiver timestamps: local-as-UTC mislabel and `st_atime` drop-off age),
+#8 (2026-12-16, stream lifecycle handlers: kill loop stopped only the HLS
+worker; trigger stored the whole event tuple in `state.stream_channel`).
 
 Renumbered 2026-12-16 to match the actual fix order (the original numbering
 was by discovery order). Old → new: #4→#7, #5→#8, #6→#9, #7→#10, #8→#11,
 #9→#12, #10→#6, #11→#5, #12→#4; #1-#3 keep their numbers and land together
 as the final lifecycle cluster. Dependencies behind the order:
 
-- **#8-#7:** independent mechanical fixes, any interleaving is safe.
+- **#7:** independent mechanical fix, can be picked up anytime.
 - **#6-#5:** cleanup bundle first — it renames public-ish names that the
   Tier 2 test pass would otherwise lock in (`plans/testing-tiers.md`);
   CLI entry gaps anytime after.
@@ -255,33 +257,6 @@ for connection-level failures.
 - **Fix:** wrap the `httpx.get` in `try/except httpx.HTTPError`, treat it
   exactly like `r.is_error` (increment `_failures`, shrink delay).
 - **Risk:** low.
-
-## 8. Stream lifecycle handlers stop/track the wrong workers
-
-Two independent bugs in `handlers.py`:
-
-1. `handle_kill_hls_stream_event` (L191-202) loops over
-   `(HLSWorker.NAME, ArchiveWorker.NAME, ProcessorWorker.NAME)` but the
-   body does `worker = runner.workers.get(HLSWorker.NAME)` every iteration.
-   Net effect: only the HLS worker is stopped and deleted; the archiver and
-   processor keep running (still writing to the killed stream's files), and
-   their stale `Worker` entries linger in `runner.workers`. The next
-   `handle_hls_stream_started_event` calls `create_worker(ArchiveWorker...)`
-   again, which overwrites the dict entry and silently leaks the old
-   worker's queues (they stay open in `runner.queues` until shutdown).
-2. `handle_trigger_hls_stream_event` (L176) does
-   `state.stream_channel = event.msg`, assigning the whole
-   `(channel_id, protocol)` tuple instead of `event.msg[0]`. Every later
-   `state.stream_channel` consumer (archiver name validation, debug player
-   guard, `state.stream_data`) sees a tuple where a channel id belongs.
-
-- **Where:** `sxm_player/handlers.py` → `handle_kill_hls_stream_event`,
-  `handle_trigger_hls_stream_event`.
-- **Fix:** `worker = runner.workers.get(worker_name)`; use `event.msg[0]`.
-- **Risk:** low; both are one-liners, but they feed issue #1's stale-entry
-  problem, so verify with a start→kill→start cycle.
-
----
 
 ## Deferred: integrate the metronome server-clock offset (from sxm-client)
 

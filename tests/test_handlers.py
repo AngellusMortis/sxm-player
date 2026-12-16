@@ -1,0 +1,115 @@
+from typing import List, Tuple
+
+from sxm_player.handlers import (
+    handle_kill_hls_stream_event,
+    handle_trigger_hls_stream_event,
+)
+from sxm_player.models import PlayerState
+from sxm_player.queue import EventMessage, EventTypes
+from sxm_player.runner import STOP_WAIT_SECS, Runner, Worker
+from sxm_player.workers import ArchiveWorker, HLSWorker, ProcessorWorker
+
+
+class FakeWorker(Worker):
+    """In-process Worker stand-in: no process is spawned, `full_stop`
+    only flips a flag the tests can observe."""
+
+    stopped = False
+
+    def __init__(self, name: str):
+        self.name = name
+        self.stopped = False
+        self.hls_stream_queue = None
+
+    def full_stop(self, wait_time=STOP_WAIT_SECS) -> None:
+        self.stopped = True
+
+
+def _make_runner(monkeypatch) -> Tuple[Runner, List[FakeWorker]]:
+    monkeypatch.setattr(
+        "sxm_player.runner.configure_root_logger", lambda *args, **kwargs: None
+    )
+    runner = Runner(log_file=None, debug=False)
+
+    def fake_create_worker(worker_class, name, *args, **kwargs):
+        worker = FakeWorker(name)
+        runner.workers[name] = worker
+        created.append(worker)
+        return worker
+
+    created: List[FakeWorker] = []
+    monkeypatch.setattr(runner, "create_worker", fake_create_worker)
+    return runner, created
+
+
+def _trigger_event(channel_id: str = "octane") -> EventMessage:
+    return EventMessage("main", EventTypes.TRIGGER_HLS_STREAM, (channel_id, "HLS_AAC"))
+
+
+def _trigger(runner, state, channel_id: str = "octane"):
+    handle_trigger_hls_stream_event(
+        _trigger_event(channel_id),
+        runner,
+        state,
+        host="localhost",
+        port=8000,
+        output_folder="/tmp/sxm-player-test",
+    )
+
+
+def _kill(runner, state):
+    handle_kill_hls_stream_event(
+        EventMessage("main", EventTypes.KILL_HLS_STREAM, None), runner, state
+    )
+
+
+def test_trigger_sets_stream_channel_to_id(monkeypatch):
+    state = PlayerState()
+    monkeypatch.setattr(PlayerState, "get_channel", lambda self, name: object())
+    runner, _ = _make_runner(monkeypatch)
+
+    _trigger(runner, state)
+
+    # regression: this was the whole (channel_id, protocol) tuple
+    assert state.stream_channel == "octane"
+    assert HLSWorker.NAME in runner.workers
+
+
+def test_kill_stops_and_removes_all_stream_workers(monkeypatch):
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    workers = {
+        name: FakeWorker(name)
+        for name in (HLSWorker.NAME, ArchiveWorker.NAME, ProcessorWorker.NAME)
+    }
+    runner.workers.update(workers)
+
+    _kill(runner, state)
+
+    # regression: only the HLS worker was looked up/stopped/deleted
+    assert runner.workers == {}
+    assert all(worker.stopped for worker in workers.values())
+    assert state.stream_channel is None
+    assert state.stream_url is None
+
+
+def test_start_kill_start_cycle_leaves_no_stale_workers(monkeypatch):
+    state = PlayerState()
+    monkeypatch.setattr(PlayerState, "get_channel", lambda self, name: object())
+    runner, created = _make_runner(monkeypatch)
+
+    _trigger(runner, state)
+    for name in (ArchiveWorker.NAME, ProcessorWorker.NAME):
+        runner.workers[name] = FakeWorker(name)
+    first_hls = created[0]
+
+    _kill(runner, state)
+    assert runner.workers == {}
+
+    _trigger(runner, state, channel_id="coffee")
+
+    # fresh HLS worker, no stale entries left over from the killed stream
+    assert list(runner.workers) == [HLSWorker.NAME]
+    assert created[1] is not first_hls
+    assert first_hls.stopped
+    assert state.stream_channel == "coffee"
