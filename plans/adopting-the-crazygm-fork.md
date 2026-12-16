@@ -157,8 +157,15 @@ double-slash or empty-path URLs. The fork normalizes both. Pure-`models.py`
 change; adapt against upstream's pydantic v1 models (the fork's pydantic v2
 rewrite is _not_ adopted — do not import its validators or `Config` changes).
 
+_Items 1 and 2 are **implemented** (pending the live smoke test)._
+
 Tests: parametrized substitution cases covering case variants and slash
 shapes, asserting a single clean URL out.
+
+_Item 4 is **implemented** (pending the live smoke test)._ Tests cover five
+token casings, token-over-name root selection, the root/path slash seam,
+custom-root cache invalidation, prefix preservation, and absolute-URL
+passthrough.
 
 ### 5. HLS Failover And Stale-Playlist Fallback
 

@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+import pytest
+
 from sxm import (
     QualitySize,
     XMArt,
@@ -360,6 +362,107 @@ def test_hls_info_position():
         {"name": "primary", "size": "LARGE", "url": "https://example.com/a.m3u8"}
     )
     assert hls_no_position.position is None
+
+
+@pytest.mark.parametrize(
+    ("token", "root"),
+    [
+        (
+            "%Live_Primary_HLS%",
+            "https://siriusxm-priprodlive.akamaized.net",
+        ),
+        (
+            "%live_primary_hls%",
+            "https://siriusxm-priprodlive.akamaized.net",
+        ),
+        (
+            "%LIVE_Primary_HLS%",
+            "https://siriusxm-priprodlive.akamaized.net",
+        ),
+        (
+            "%Live_Secondary_HLS%",
+            "https://siriusxm-secprodlive.akamaized.net",
+        ),
+        (
+            "%live_secondary_hls%",
+            "https://siriusxm-secprodlive.akamaized.net",
+        ),
+    ],
+)
+def test_hls_info_url_token_variants(token, root):
+    # any casing of the token resolves to the matching root
+    hls_info = XMHLSInfo.from_dict(
+        {
+            "name": "primary",
+            "size": "LARGE",
+            "url": f"{token}/AAC_Data/octane/large.m3u8",
+        }
+    )
+
+    assert hls_info.url == f"{root}/AAC_Data/octane/large.m3u8"
+
+
+def test_hls_info_url_root_follows_token_not_name():
+    # a primary hls info carrying the secondary token resolves to the
+    # secondary root
+    hls_info = XMHLSInfo.from_dict(
+        {
+            "name": "primary",
+            "size": "LARGE",
+            "url": "%Live_Secondary_HLS%/AAC_Data/octane/large.m3u8",
+        }
+    )
+
+    assert hls_info.url == (
+        "https://siriusxm-secprodlive.akamaized.net/AAC_Data/octane/large.m3u8"
+    )
+
+
+def test_hls_info_url_slash_seam_and_custom_roots():
+    hls_info = XMHLSInfo.from_dict(
+        {
+            "name": "primary",
+            "size": "LARGE",
+            "url": "%Live_Primary_HLS%//AAC_Data/octane/large.m3u8",
+        }
+    )
+
+    assert hls_info.url == (
+        "https://siriusxm-priprodlive.akamaized.net/AAC_Data/octane/large.m3u8"
+    )
+
+    # swapping roots invalidates the cached URL
+    hls_info.set_hls_roots(
+        "https://primary.example.com/", "https://secondary.example.com/"
+    )
+    assert hls_info.url == ("https://primary.example.com/AAC_Data/octane/large.m3u8")
+
+
+def test_hls_info_url_prefix_preserved():
+    hls_info = XMHLSInfo.from_dict(
+        {
+            "name": "primary",
+            "size": "LARGE",
+            "url": "https://proxy.example.com/%live_primary_hls%/large.m3u8",
+        }
+    )
+
+    assert hls_info.url == (
+        "https://proxy.example.com"
+        "/https://siriusxm-priprodlive.akamaized.net/large.m3u8"
+    )
+
+
+def test_hls_info_url_absolute_passthrough():
+    # URLs without a token are returned untouched
+    hls_info = XMHLSInfo.from_dict(
+        {"name": "primary", "size": "LARGE", "url": "https://example.com/a.m3u8"}
+    )
+    hls_info.set_hls_roots(
+        "https://primary.example.com", "https://secondary.example.com"
+    )
+
+    assert hls_info.url == "https://example.com/a.m3u8"
 
 
 def test_art():

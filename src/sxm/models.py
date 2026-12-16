@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import List, Optional, Tuple, Union
@@ -35,6 +36,9 @@ __all__ = [
 
 LIVE_PRIMARY_HLS = "https://siriusxm-priprodlive.akamaized.net"
 LIVE_SECONDARY_HLS = "https://siriusxm-secprodlive.akamaized.net"
+
+# SXM varies the casing of these tokens in playlist URLs, so match any variant
+HLS_ROOT_TOKEN_RE = re.compile(r"%live_(primary|secondary)_hls%", re.IGNORECASE)
 
 
 def parse_xm_datetime(dt_string: str):
@@ -411,14 +415,23 @@ class XMHLSInfo(BaseModel):
         if self._url_cache is not None:
             return self._url_cache
 
-        if self.name == "primary":
-            self._url_cache = self._url.replace(
-                "%Live_Primary_HLS%", self._primary_root
-            )
+        match = HLS_ROOT_TOKEN_RE.search(self._url)
+        if match is None:
+            # not a templated playlist URL, return it untouched
+            self._url_cache = self._url
         else:
-            self._url_cache = self._url.replace(
-                "%Live_Secondary_HLS%", self._secondary_root
-            )
+            # the token picks the root, even when it disagrees with the
+            # hls info's name
+            if match.group(1).lower() == "primary":
+                root = self._primary_root
+            else:
+                root = self._secondary_root
+
+            # normalize the seam so root and path join with one slash
+            prefix = self._url[: match.start()]
+            path = self._url[match.end() :].lstrip("/")
+            self._url_cache = f"{prefix}{root.rstrip('/')}/{path}"
+
         return self._url_cache
 
     def set_hls_roots(self, primary: str, secondary: str):
