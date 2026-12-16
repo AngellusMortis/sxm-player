@@ -355,12 +355,12 @@ class SXMClientAsync:
     gup_id : str
         Account ID from the SXMDATA cookie; sent with every playlist and
         segment request
-    channels : List[XMChannel]
-        Retrieves and returns a full list of all `XMChannel`
-        available to the logged in account
-    favorite_channels : List[XMChannel]
-        Retrieves and returns a full list of all `XMChannel`
-        available to the logged in account that are marked
+    channels : Dict[str, XMChannel]
+        Retrieves and returns every `XMChannel` available to the logged
+        in account as a dict keyed by channel `guid`, insertion-ordered
+        by channel number
+    favorite_channels : Dict[str, XMChannel]
+        The same guid-keyed dict, filtered down to the channels marked
         as favorite
     offset : Optional[datetime.timedelta]
         Latest clock offset measured by the metronome background
@@ -376,8 +376,8 @@ class SXMClientAsync:
     username: str
     stream_quality: QualitySize
 
-    _channels: Optional[List[XMChannel]]
-    _favorite_channels: Optional[List[XMChannel]]
+    _channels: Optional[Dict[str, XMChannel]]
+    _favorite_channels: Optional[Dict[str, XMChannel]]
     _playlists: Dict[str, str]
     _use_primary: bool
     _ua: Dict[str, Any]
@@ -475,8 +475,13 @@ class SXMClientAsync:
         self.stream_quality = quality
 
         self._playlists = {}
-        self._channels = None
-        self._favorite_channels = None
+        # lineup map of channel guid -> XMChannel, insertion-ordered
+        # by channel number, built once after the catalog first loads
+        self._channels: Optional[Dict[str, XMChannel]] = None
+        self._favorite_channels: Optional[Dict[str, XMChannel]] = None
+        # flat lookup of every channel's `normalized_names` key to the
+        # channel's guid, built once after the channel list first loads
+        self._channel_lookup: Optional[Dict[str, str]] = None
         self._use_primary = True
 
         # vars to manage session cache
@@ -531,35 +536,47 @@ class SXMClientAsync:
             return None
 
     @property
-    async def channels(self) -> List[XMChannel]:
+    async def channels(self) -> Dict[str, XMChannel]:
+        """Cached channel lineup as a dict keyed by channel `guid`"""
         return await self._load_channels()
 
-    async def _load_channels(self) -> List[XMChannel]:
-        # download channel list if necessary
-        if self._channels is None:
-            # includes XTRA channels so `get_channel` can resolve them for
-            # playback too; channel numbers >= 1000 keep them sorted to the
-            # end of the lineup
-            channels = await self.get_channels(xtra_channels=True)
+    async def _load_channels(self) -> Dict[str, XMChannel]:
+        if self._channels is not None:
+            return self._channels
 
-            if len(channels) == 0:
-                return []
+        # includes XTRA channels so `get_channel` can resolve them for
+        # playback too; channel numbers >= 1000 keep them sorted to the
+        # end of the lineup
+        channels = await self.get_channels(xtra_channels=True)
 
-            self._channels = []
-            for channel in channels:
-                self._channels.append(XMChannel.from_dict(channel))
+        # an empty catalog is not cached so a later call can retry
+        if len(channels) == 0:
+            return {}
 
-            self._channels = sorted(self._channels, key=lambda x: int(x.channel_number))
+        parsed = [XMChannel.from_dict(channel) for channel in channels]
+        parsed.sort(key=lambda x: int(x.channel_number))
+
+        # keyed by guid: guids identify a channel across lineup
+        # refreshes in a way ids do not; first channel in lineup order
+        # wins a colliding guid
+        self._channels = {}
+        for channel in parsed:
+            self._channels.setdefault(channel.guid, channel)
 
         return self._channels
 
     @property
-    async def favorite_channels(self) -> List[XMChannel]:
+    async def favorite_channels(self) -> Dict[str, XMChannel]:
+        """Favorite channels as a dict keyed by channel `guid`"""
         return await self._load_favorite_channels()
 
-    async def _load_favorite_channels(self) -> List[XMChannel]:
+    async def _load_favorite_channels(self) -> Dict[str, XMChannel]:
         if self._favorite_channels is None:
-            self._favorite_channels = [c for c in await self.channels if c.is_favorite]
+            self._favorite_channels = {
+                channel.guid: channel
+                for channel in (await self.channels).values()
+                if channel.is_favorite
+            }
         return self._favorite_channels
 
     def _extract_configuration(self, data: dict):
@@ -576,12 +593,14 @@ class SXMClientAsync:
         return await self._load_configuration()
 
     async def _load_configuration(self) -> dict:
-        if self._configuration is None:
-            data = await self.get_configuration()
-            if data is None:
-                raise ConfigurationError
-            self._configuration = self._extract_configuration(data)
+        if self._configuration is not None:
+            return self._configuration
 
+        data = await self.get_configuration()
+        if data is None:
+            raise ConfigurationError
+
+        self._configuration = self._extract_configuration(data)
         return self._configuration
 
     def _extract_urls(self, urls: dict):
@@ -597,9 +616,11 @@ class SXMClientAsync:
         return await self._load_urls()
 
     async def _load_urls(self) -> Dict[str, str]:
-        if self._urls is None:
-            urls = (await self.configuration)["relativeUrls"]
-            self._urls = self._extract_urls(urls)
+        if self._urls is not None:
+            return self._urls
+
+        urls = (await self.configuration)["relativeUrls"]
+        self._urls = self._extract_urls(urls)
         return self._urls
 
     @property
@@ -714,6 +735,10 @@ class SXMClientAsync:
 
         """
 
+        self._log.debug(
+            f"Getting playlist for channel {channel_id} (use_cache={use_cache})"
+        )
+
         channel = await self.get_channel(channel_id)
         if channel is not None and channel.is_xtra:
             # XTRA channels stitch VOD clips into a live-style playlist
@@ -722,6 +747,7 @@ class SXMClientAsync:
 
         url = await self._get_playlist_url(channel_id, use_cache)
         if url is None:
+            self._log.warning(f"Unable to get playlist URL for channel {channel_id}")
             return None
 
         response = None
@@ -734,12 +760,14 @@ class SXMClientAsync:
 
             if response.is_error:
                 self._log.warning(
-                    f"Received status code {response.status_code} on playlist variant"
+                    f"Received status code {response.status_code} on playlist"
+                    f" for channel {channel_id} from {url}"
                 )
+                self._log.warning(f"Playlist response body: {response.text[:500]}")
                 response = None
 
         except httpx.RequestError as e:
-            self._log.error(f"Error getting playlist: {e}")
+            self._log.error(f"Error getting playlist for {channel_id} from {url}: {e}")
 
         if response is None:
             return None
@@ -943,22 +971,31 @@ class SXMClientAsync:
         Parameters
         ----------
         name : str
-            name, id, guid, or channel number of SXM channel to get
+            name, id, guid, or channel number of SXM channel to get.
+            Names also match their dashed form (``siriusxm turbo`` ->
+            ``siriusxm-turbo``) and their `siriusxm`-stripped form
+            (``siriusxm turbo`` -> ``turbo``)
 
         """
 
-        name = name.lower()
-        for x in await self.channels:
-            if (
-                x.name.lower() == name
-                or x.id.lower() == name
-                or x.guid.lower() == name
-                # channel_number is an int coerced from the lineup's string
-                # siriusChannelNumber, so compare it as its URL path form
-                or str(x.channel_number) == name
-            ):
-                return x
-        return None
+        channels = await self.channels
+
+        # the lookup maps every normalized name to a channel guid, and the
+        # guid then resolves through the current lineup, so the cache can
+        # never hold a stale channel object; it is built lazily (not in
+        # `_load_channels`) so it also works for clients whose channel
+        # list was seeded some other way
+        if self._channel_lookup is None:
+            self._channel_lookup = {}
+            for channel in channels.values():
+                for key in channel.normalized_names:
+                    # first channel in lineup order wins a colliding key
+                    self._channel_lookup.setdefault(key, channel.guid)
+
+        guid = self._channel_lookup.get(name.lower())
+        if guid is None:
+            return None
+        return channels.get(guid)
 
     async def get_now_playing(self, channel: XMChannel) -> Union[Dict[str, Any], None]:
         """
@@ -1073,9 +1110,15 @@ class SXMClientAsync:
                 raise httpx.RequestError("only GET and POST")
         except httpx.RequestError as e:
             self._log.error(
-                f"An Exception occurred when trying to perform the {method} request!"
+                f"An Exception occurred when trying to perform the {method} request"
+                f" to {url}!"
             )
-            self._log.error(f"Params: {params}")
+            # token is the sxmak session credential; never log its value
+            logged_params = {
+                key: ("<redacted>" if key == "token" else value)
+                for key, value in params.items()
+            }
+            self._log.error(f"Params: {logged_params}")
             self._log.error(f"Method: {method}")
             self._log.error(f"Request: {e.request}")
 
@@ -1186,6 +1229,9 @@ class SXMClientAsync:
 
         data = await self.get_now_playing(channel)
         if data is None:
+            self._log.warning(
+                f"Unable to get now playing data for channel {channel_id}"
+            )
             return None
 
         # parse response
@@ -1194,7 +1240,9 @@ class SXMClientAsync:
             message_code = data["messages"][0]["code"]
 
         except (KeyError, IndexError):
-            self._log.error("Error parsing json response for playlist")
+            self._log.error(
+                f"Error parsing json response for playlist for channel {channel_id}"
+            )
             self._log.error(traceback.format_exc())
             return None
 
@@ -1239,6 +1287,7 @@ class SXMClientAsync:
         url = live_channel.primary_hls.url
         if not self._use_primary:
             url = live_channel.secondary_hls.url
+        self._log.debug(f"Live channel HLS url for {channel.pretty_name}: {url}")
 
         playlist = await self._get_playlist_variant_url(url)
         if playlist is not None:
@@ -1248,6 +1297,9 @@ class SXMClientAsync:
             if self.update_handler is not None:
                 self.update_handler(live_channel_raw)
             return self._playlists[channel.id]
+        self._log.warning(
+            f"Unable to get playlist variant url for channel {channel.pretty_name}"
+        )
         return None
 
     async def _get_playlist_variant_url(self, url: str) -> Union[str, None]:
@@ -1258,7 +1310,9 @@ class SXMClientAsync:
         if res.is_error:
             self._log.warning(
                 f"Received status code {res.status_code} on playlist variant retrieval"
+                f" from {url}"
             )
+            self._log.warning(f"Variant response body: {res.text[:500]}")
             return None
 
         for x in res.text.split("\n"):
@@ -1266,6 +1320,8 @@ class SXMClientAsync:
                 # first variant should be 256k one
                 return "{}/{}".format(url.rsplit("/", 1)[0], x.rstrip())
 
+        self._log.warning(f"No variant playlist (.m3u8) found in response from {url}")
+        self._log.warning(f"Variant response body: {res.text[:500]}")
         return None
 
     # ------------------------------------------------------------
@@ -1578,7 +1634,11 @@ class SXMClientAsync:
             },
         )
         if response is None or response.is_error:
-            self._log.warning(f"Unable to tune XTRA channel {channel.pretty_name}")
+            status = "no response" if response is None else response.status_code
+            body = "" if response is None else f", body: {response.text[:500]}"
+            self._log.warning(
+                f"Unable to tune XTRA channel {channel.pretty_name} ({status}{body})"
+            )
             return 0
 
         data = response.json()
@@ -1611,7 +1671,11 @@ class SXMClientAsync:
             },
         )
         if response is None or response.is_error:
-            self._log.warning(f"Unable to peek XTRA channel {channel.pretty_name}")
+            status = "no response" if response is None else response.status_code
+            body = "" if response is None else f", body: {response.text[:500]}"
+            self._log.warning(
+                f"Unable to peek XTRA channel {channel.pretty_name} ({status}{body})"
+            )
             return 0
 
         data = response.json()
@@ -1643,7 +1707,9 @@ class SXMClientAsync:
         if res.is_error:
             self._log.warning(
                 f"Received status code {res.status_code} on XTRA clip master"
+                f" for clip {stream_id}"
             )
+            self._log.warning(f"Clip master response body: {res.text[:500]}")
             return False
 
         # pick the variant matching the configured quality; clips ship
@@ -1662,7 +1728,10 @@ class SXMClientAsync:
                     break
         variant_uri = variant_uri or fallback_uri
         if variant_uri is None:
-            self._log.warning("No variants in XTRA clip master playlist")
+            self._log.warning(
+                f"No variants in XTRA clip master playlist for clip {stream_id}"
+            )
+            self._log.warning(f"Clip master response body: {res.text[:500]}")
             return False
 
         # record where the clip's segments live for `get_segment`
@@ -1673,7 +1742,9 @@ class SXMClientAsync:
         if res.is_error:
             self._log.warning(
                 f"Received status code {res.status_code} on XTRA clip playlist"
+                f" for clip {stream_id}"
             )
+            self._log.warning(f"Clip playlist response body: {res.text[:500]}")
             return False
 
         # every segment of a clip is encrypted with the same key; the
@@ -1751,9 +1822,16 @@ class SXMClientAsync:
             self._xtra_states[channel.guid] = state
 
         if not state.tuned and await self._xtra_tune(state, channel) == 0:
+            self._log.warning(
+                f"XTRA playlist unavailable for {channel.pretty_name} (tune failed)"
+            )
             return None
 
         if not await self._xtra_ensure_buffer(state, channel):
+            self._log.warning(
+                f"XTRA playlist unavailable for {channel.pretty_name}"
+                f" (buffering failed)"
+            )
             return None
 
         if state.epoch is None:
@@ -1864,12 +1942,12 @@ class SXMClient:
     gup_id : str
         Account ID from the SXMDATA cookie; sent with every playlist and
         segment request
-    channels : List[XMChannel]
-        Retrieves and returns a full list of all `XMChannel`
-        available to the logged in account
-    favorite_channels : List[XMChannel]
-        Retrieves and returns a full list of all `XMChannel`
-        available to the logged in account that are marked
+    channels : Dict[str, XMChannel]
+        Retrieves and returns every `XMChannel` available to the logged
+        in account as a dict keyed by channel `guid`, insertion-ordered
+        by channel number
+    favorite_channels : Dict[str, XMChannel]
+        The same guid-keyed dict, filtered down to the channels marked
         as favorite
     offset : Optional[datetime.timedelta]
         Clock offset from the underlying async client's metronome, if it
@@ -1948,11 +2026,13 @@ class SXMClient:
         return self.async_client.offset
 
     @property
-    def channels(self) -> List[XMChannel]:
+    def channels(self) -> Dict[str, XMChannel]:
+        """Cached channel lineup as a dict keyed by channel `guid`"""
         return make_sync(self.async_client._load_channels)()
 
     @property
-    def favorite_channels(self) -> List[XMChannel]:
+    def favorite_channels(self) -> Dict[str, XMChannel]:
+        """Favorite channels as a dict keyed by channel `guid`"""
         return make_sync(self.async_client._load_favorite_channels)()
 
     @property

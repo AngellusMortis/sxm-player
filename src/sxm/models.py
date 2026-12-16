@@ -408,15 +408,17 @@ class XMHLSInfo(BaseModel):
 
     @property
     def url(self):
-        if self._url_cache is None:
-            if self.name == "primary":
-                self._url_cache = self._url.replace(
-                    "%Live_Primary_HLS%", self._primary_root
-                )
-            else:
-                self._url_cache = self._url.replace(
-                    "%Live_Secondary_HLS%", self._secondary_root
-                )
+        if self._url_cache is not None:
+            return self._url_cache
+
+        if self.name == "primary":
+            self._url_cache = self._url.replace(
+                "%Live_Primary_HLS%", self._primary_root
+            )
+        else:
+            self._url_cache = self._url.replace(
+                "%Live_Secondary_HLS%", self._secondary_root
+            )
         return self._url_cache
 
     def set_hls_roots(self, primary: str, secondary: str):
@@ -448,6 +450,8 @@ class XMChannel(BaseModel):
     # instead of a live broadcast; playback uses the tune/peek flow
     is_xtra: bool = False
     # ... plus many unused
+
+    _normalized_names: Optional[Tuple[str, ...]] = PrivateAttr(None)
 
     @staticmethod
     def from_dict(data: dict):
@@ -484,6 +488,31 @@ class XMChannel(BaseModel):
     def pretty_name(self) -> str:
         """Returns a formated version of channel number + channel name"""
         return f"#{self.channel_number} {self.name}"
+
+    @property
+    def normalized_names(self) -> Tuple[str, ...]:
+        """
+        Returns every lowercase lookup value `get_channel` can match
+        against for this channel: name, id, guid, channel number, the
+        name with spaces replaced by dashes, and the name with
+        `siriusxm` stripped out
+        """
+        if self._normalized_names is not None:
+            return self._normalized_names
+
+        lowered = self.name.lower()
+        values = [
+            lowered,
+            self.id.lower(),
+            self.guid.lower(),
+            str(self.channel_number),
+            lowered.replace(" ", "-"),
+        ]
+        stripped = lowered.replace("siriusxm", " ").strip()
+        if stripped and stripped not in values:
+            values.append(stripped)
+        self._normalized_names = tuple(values)
+        return self._normalized_names
 
 
 class XMLiveChannel(BaseModel):
@@ -541,25 +570,29 @@ class XMLiveChannel(BaseModel):
 
     @property
     def primary_hls(self) -> XMHLSInfo:
-        if self._primary_hls is None:
-            for hls_info in self.hls_infos:
-                if hls_info.name == "primary":
-                    self._primary_hls = hls_info
-                    # found the one we really want
-                    if hls_info.size == self._stream_quality.value:
-                        break
+        if self._primary_hls is not None:
+            return self._primary_hls
+
+        for hls_info in self.hls_infos:
+            if hls_info.name == "primary":
+                self._primary_hls = hls_info
+                # found the one we really want
+                if hls_info.size == self._stream_quality.value:
+                    break
 
         return self._primary_hls  # type: ignore
 
     @property
     def secondary_hls(self) -> XMHLSInfo:
-        if self._secondary_hls is None:
-            for hls_info in self.hls_infos:
-                if hls_info.name == "secondary":
-                    self._secondary_hls = hls_info
-                    # found the one we really want
-                    if hls_info.size == self._stream_quality:
-                        break
+        if self._secondary_hls is not None:
+            return self._secondary_hls
+
+        for hls_info in self.hls_infos:
+            if hls_info.name == "secondary":
+                self._secondary_hls = hls_info
+                # found the one we really want
+                if hls_info.size == self._stream_quality:
+                    break
 
         return self._secondary_hls  # type: ignore
 
@@ -610,12 +643,12 @@ class XMLiveChannel(BaseModel):
     def song_cuts(self) -> List[XMCutMarker]:
         """Returns a list of all `XMCut` objects that are for songs"""
 
-        if self._song_cuts is None:
-            self._song_cuts = []
-            for cut in self.cut_markers:
-                if isinstance(cut.cut, XMSong):
-                    self._song_cuts.append(cut)
+        if self._song_cuts is not None:
+            return self._song_cuts
 
+        self._song_cuts = [
+            cut for cut in self.cut_markers if isinstance(cut.cut, XMSong)
+        ]
         return self._song_cuts
 
     @staticmethod

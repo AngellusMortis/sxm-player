@@ -73,12 +73,13 @@ def main(
 
     sxm = SXMClient(username, password, region=region, quality=quality)
     if do_list:
-        l1 = max(len(x.id) for x in sxm.channels)
-        l2 = max(len(str(x.channel_number)) for x in sxm.channels)
-        l3 = max(len(x.name) for x in sxm.channels)
+        lineup = list(sxm.channels.values())
+        l1 = max(len(x.id) for x in lineup)
+        l2 = max(len(str(x.channel_number)) for x in lineup)
+        l3 = max(len(x.name) for x in lineup)
 
         typer.echo(f"{'ID'.ljust(l1)} | {'Num'.ljust(l2)} | {'Name'.ljust(l3)}")
-        for channel in sxm.channels:
+        for channel in lineup:
             channel_id = channel.id.ljust(l1)[:l1]
             channel_num = str(channel.channel_number).ljust(l2)[:l2]
             channel_name = channel.name.ljust(l3)[:l3]

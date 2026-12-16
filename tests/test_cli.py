@@ -39,8 +39,10 @@ def app():
 
 def _mock_cli_client(monkeypatch):
     # the CLI only prints from the client; any printable channel works
-    channel = MagicMock(id="octane", channel_number=37, name="Octane")
-    client = MagicMock(return_value=MagicMock(channels=[channel]))
+    channel = MagicMock(
+        id="octane", channel_number=37, name="Octane", guid="guid-octane"
+    )
+    client = MagicMock(return_value=MagicMock(channels={channel.guid: channel}))
     monkeypatch.setattr("sxm.cli.SXMClient", client)
 
 
@@ -94,7 +96,10 @@ def test_main_entry_point(monkeypatch):
 
 def test_list_channels(app, xm_channels, monkeypatch):
     client = MagicMock()
-    client.channels = sorted(xm_channels, key=lambda x: x.channel_number)
+    client.channels = {
+        channel.guid: channel
+        for channel in sorted(xm_channels, key=lambda x: x.channel_number)
+    }
     client_cls = MagicMock(return_value=client)
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
@@ -172,9 +177,10 @@ def test_run_server_options(app, monkeypatch):
 
 
 def test_quality_env_var(app, monkeypatch):
-    client = MagicMock(
-        channels=[MagicMock(id="octane", channel_number=37, name="Octane")]
+    channel = MagicMock(
+        id="octane", channel_number=37, name="Octane", guid="guid-octane"
     )
+    client = MagicMock(channels={channel.guid: channel})
     client_cls = MagicMock(return_value=client)
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
     monkeypatch.setenv("SXM_QUALITY", "SMALL")
@@ -190,9 +196,10 @@ def test_quality_env_var(app, monkeypatch):
 def test_region_env_var_only_feeds_region(app, monkeypatch):
     # SXM_REGION used to leak into --quality as well, so any region value
     # aborted CLI startup with a validation error
-    client = MagicMock(
-        channels=[MagicMock(id="octane", channel_number=37, name="Octane")]
+    channel = MagicMock(
+        id="octane", channel_number=37, name="Octane", guid="guid-octane"
     )
+    client = MagicMock(channels={channel.guid: channel})
     client_cls = MagicMock(return_value=client)
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
     monkeypatch.setenv("SXM_REGION", "CA")

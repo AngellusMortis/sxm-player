@@ -203,17 +203,21 @@ recover.
 Once authenticated, the channel lineup is available as `XMChannel` objects:
 
 ```python
-channels = sxm.channels          # List[XMChannel], sorted by channel number
-favorites = sxm.favorite_channels
+channels = sxm.channels          # Dict[str, XMChannel] keyed by channel
+                                  # GUID, ordered by channel number
+favorites = sxm.favorite_channels  # same mapping, favorites only
 
 octane = sxm.get_channel('octane')
 ```
 
-`get_channel()` accepts a channel's name, channel number, channel ID, or GUID.
-The lineup includes internet-only channels that have no satellite feed;
-`XMChannel.ip_only` flags them. XTRA shuffle channels (channel numbers of
-1000+) are part of the lineup too, flagged by `XMChannel.is_xtra`; see
-[XTRA Channels](#xtra-channels).
+`get_channel()` accepts a channel's name, channel number, channel ID, or
+GUID. Name lookups also match the dashed form of the name (`siriusxm turbo`
+-> `siriusxm-turbo`) and the name with `siriusxm` stripped out
+(`siriusxm turbo` -> `turbo`); `XMChannel.normalized_names` lists every
+lookup key a channel answers to. The lineup includes internet-only channels
+that have no satellite feed; `XMChannel.ip_only` flags them. XTRA shuffle
+channels (channel numbers of 1000+) are part of the lineup too, flagged by
+`XMChannel.is_xtra`; see [XTRA Channels](#xtra-channels).
 
 Raw lineup data is also available: `get_channels()` returns the raw channel
 dictionaries SXM sends, and `iter_channels()` yields them lazily page by

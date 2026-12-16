@@ -593,15 +593,17 @@ def test_browse_channels(fake_sxm):
     channels, by_id, by_name, favorites, miss = run(scenario())
 
     assert len(channels) == 363
-    numbers = [channel.channel_number for channel in channels]
+    numbers = [channel.channel_number for channel in channels.values()]
     assert numbers == sorted(numbers)
+    # the lineup is keyed by channel guid, not channel id
+    assert set(channels) == {channel.guid for channel in channels.values()}
     assert by_id is not None
     assert by_id.id == "octane"
     assert by_id.pretty_name == "#37 Octane"
     assert by_name is not None
     assert by_name.id == "octane"
     # no channel in the sample data is a favorite
-    assert favorites == []
+    assert favorites == {}
     assert miss is None
 
 
@@ -638,7 +640,7 @@ def test_channels_survive_bad_responses(xm_live_channel_response, xm_config_resp
     # a response missing the expected nesting keys yields no channels
     raw, parsed = run(scenario({"unexpected": "payload"}))
     assert raw == []
-    assert parsed == []
+    assert parsed == {}
 
     # so does a server outage
     fake = FakeSXM([], xm_live_channel_response, xm_config_response)
@@ -686,7 +688,7 @@ def test_channels_give_up_after_repeat_expiry(fake_sxm):
         await client.close_session()
         return channels
 
-    assert run(scenario()) == []
+    assert run(scenario()) == {}
 
 
 def test_iter_channels_yields_full_lineup(fake_sxm):
@@ -1157,7 +1159,7 @@ def test_sync_client_end_to_end(fake_sxm):
     channels = client.channels
     assert len(channels) == 363
     assert client.get_channel("octane").pretty_name == "#37 Octane"
-    assert client.favorite_channels == []
+    assert client.favorite_channels == {}
     assert client.get_channel("bogus") is None
 
     assert (

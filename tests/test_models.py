@@ -39,8 +39,9 @@ def test_channels(sxm_client):
 
     assert len(channels) == 363
 
-    channel = channels[0]
-    assert channel.guid == "194adbca-34d6-cb94-b153-3488ee563308"
+    # the lineup is a dict keyed by channel guid; siriushits1 is the
+    # lowest channel number in the sample data, so it sorts first
+    channel = channels["194adbca-34d6-cb94-b153-3488ee563308"]
     assert channel.id == "siriushits1"
     assert channel.streaming_name == "Today's Pop Hits"
     assert channel.sort_order == 10
@@ -54,6 +55,38 @@ def test_channels(sxm_client):
     assert channel.is_favorite is False
     assert channel.is_mature is False
     assert channel.channel_number == 2
+
+
+def test_normalized_names(sxm_client):
+    turbo = sxm_client.get_channel("siriusxm turbo")
+
+    names = turbo.normalized_names
+
+    assert "siriusxm turbo" in names
+    assert "siriusxm-turbo" in names
+    assert "turbo" in names
+    assert "9413" in names
+    assert "41" in names
+    assert "f936a498-89c7-bc15-f158-19a015db0683" in names
+
+    # computed once and cached
+    assert turbo.normalized_names is names
+
+
+def test_get_channel_name_variants(sxm_client):
+    # every normalized lookup form resolves to the same channel
+    for lookup in (
+        "siriusxm turbo",
+        "siriusxm-turbo",
+        "turbo",
+        "TURBO",
+        "9413",
+        "41",
+        "f936a498-89c7-bc15-f158-19a015db0683",
+    ):
+        channel = sxm_client.get_channel(lookup)
+        assert channel is not None, lookup
+        assert channel.id == "9413"
 
 
 def test_live_channel(sxm_client):
