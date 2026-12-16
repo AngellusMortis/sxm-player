@@ -29,4 +29,8 @@ only appears on session renewal.
   (`"SXMDATA" in self._session.cookies`) or land an equivalent; `SXMDATA` is
   the better indicator anyway since `gup_id` reads from it and is required
   for every playlist/segment request.
-- **Risk:** low; closing GH #4 and #8 falls out of the same change.
+- **Risk:** low; closing GH #4 and GH #8 falls out of the same change.
+- **Status note (2026-12-16):** Phase 2 of the edge-gateway modernization
+  ([plan](edge-gateway-modernization.md)) removes Everest login entirely
+  (no cookies in the edge flow), which supersedes this fix. Until Phase 2
+  lands, the one-liner is still the right interim change.

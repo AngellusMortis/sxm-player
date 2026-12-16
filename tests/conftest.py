@@ -32,6 +32,12 @@ def xm_channels_response():
 
 
 @pytest.fixture
+def xtra_channels_response():
+    with open(SAMPLE_DIR / "xtra_channels.json") as json_file:
+        return json.load(json_file)
+
+
+@pytest.fixture
 def xm_live_channel_response():
     with open(SAMPLE_DIR / "xm_live_channel.json") as json_file:
         return json.load(json_file)
@@ -49,8 +55,9 @@ def sxm_client(xm_channels_response, xm_live_channel_response):
     get_channels = MagicMock(return_value=xm_channels_response)
 
     # asyncio.coroutine deprecated this pattern; the plain async wrapper keeps
-    # the same await-callable mock behavior
-    async def get_channels_async():
+    # the same await-callable mock behavior and accepts whatever the real
+    # get_channels signature allows
+    async def get_channels_async(*_args, **_kwargs):
         return get_channels()
 
     sxm.get_channels = get_channels

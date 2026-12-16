@@ -5,6 +5,7 @@ from sxm import (
     QualitySize,
     XMArt,
     XMCategory,
+    XMChannel,
     XMCut,
     XMCutMarker,
     XMEpisodeMarker,
@@ -87,6 +88,22 @@ def test_live_channel(sxm_client):
     assert song.album.title == "Ten Thousand Fists"
     assert len(song.artists) == 1
     assert song.artists[0].name == "Disturbed"
+
+
+def test_channel_ip_only(xm_channels_response):
+    # the fixture lineup marks every channel internet-only
+    raw = xm_channels_response[0]
+
+    channel = XMChannel.from_dict(raw)
+    assert channel.ip_only is True
+
+    # satellite channels carry an explicit false ...
+    raw["ipOnly"] = False
+    assert XMChannel.from_dict(raw).ip_only is False
+
+    # ... or omit the key entirely
+    del raw["ipOnly"]
+    assert XMChannel.from_dict(raw).ip_only is False
 
 
 def test_channel_details(sxm_client):

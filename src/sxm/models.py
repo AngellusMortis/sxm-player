@@ -7,8 +7,13 @@ from typing import List, Optional, Tuple, Union
 from pydantic import BaseModel, PrivateAttr
 
 __all__ = [
+    "ChannelSort",
+    "ChannelType",
+    "MusicChannelType",
     "QualitySize",
     "RegionChoice",
+    "SportsChannelType",
+    "TalkChannelType",
     "XMAlbum",
     "XMArt",
     "XMArtist",
@@ -51,6 +56,94 @@ class QualitySize(str, Enum):
 class RegionChoice(str, Enum):
     US = "US"
     CA = "CA"
+
+
+class ChannelSort(str, Enum):
+    """Lineup sort orders accepted by the SXM browse API"""
+
+    ALPHABETICAL = "ALPHABETICAL_ASC"
+    CHANNEL_NUMBER = "CHANNEL_NUMBER_ASC"
+    RECENTLY_PLAYED = "RECENTLY_PLAYED"
+
+
+class ChannelType(str, Enum):
+    """Top-level lineup filters, mirroring the player's filter bar"""
+
+    ALL = "all"
+    MUSIC = "music"
+    TALK = "talk"
+    SPORTS = "sports"
+    IN_LIBRARY = "in-library"
+
+
+class MusicChannelType(str, Enum):
+    """Music genre filters; values are `music--<id>` browse filter ids"""
+
+    HOLIDAY = "music--holiday"
+    POP = "music--pop"
+    ROCK = "music--rock"
+    HIP_HOP = "music--hip-hop"
+    R_AND_B = "music--r-and-b"
+    DANCE_AND_ELECTRONIC = "music--dance-and-electronic"
+    COUNTRY = "music--country"
+    CHRISTIAN_AND_GOSPEL = "music--christian-and-gospel"
+    CLASSICAL = "music--classical"
+    JAZZ = "music--jazz"
+    STAGE_AND_SCREEN = "music--stage-and-screen"
+    STANDARDS = "music--standards"
+    LATIN = "music--latin"
+    REGGAE = "music--reggae"
+    FAMILY_AND_KIDS = "music--family-and-kids"
+    CANADA_AND_MORE = "music--canada-and-more"
+    JUST_MUSIC = "music--just-music"
+    YEARS_1950S = "music--1950s"
+    YEARS_1960S = "music--1960s"
+    YEARS_1970S = "music--1970s"
+    YEARS_1980S = "music--1980s"
+    YEARS_1990s = "music--1990s"
+    YEARS_2000S = "music--2000s"
+    YEARS_2010S = "music--2010s"
+    TODAYS_HITS = "music--todays-hits"
+    TOP_100 = "music--top-100"
+    NEW_MUSIC_DISCOVERY = "music--new-music-discovery"
+    DEEP_CUTS = "music--deep-cuts"
+    MUSIC_MASH = "music--music-mash"
+    WORKOUT = "music--workout"
+    RELAX = "music--relax"
+    SLEEP = "music--sleep"
+    FOCUS = "music--focus"
+    HAPPY = "music--happy"
+    INSTRUMENTALS = "music--instrumentals"
+    WAKE_UP = "music--wake-up"
+    PARTY = "music--party"
+    INTERNATIONAL = "music--international"
+    PLACES = "music--places"
+
+
+class TalkChannelType(str, Enum):
+    """Talk genre filters; values are `talk--<id>` browse filter ids"""
+
+    HOWARD_STERN = "talk--howard-stern"
+    NEWS_AND_POLITICS = "talk--news-and-politics"
+    TALK_AND_ENTERTAINMENT = "talk--talk-and-entertainment"
+    COMEDY = "talk--comedy"
+    BUSINESS = "talk--business"
+    RELIGION_AND_SPIRITUALITY = "talk--religion-and-spirituality"
+    CANADA_AND_MORE = "talk--canada-and-more"
+
+
+class SportsChannelType(str, Enum):
+    """Sports genre filters; values are `sports--<id>` browse filter ids"""
+
+    SPORTS_TALK = "sports--sports-talk"
+    NFL_GAMES = "sports--nfl-games"
+    MLB_GAMES = "sports--mlb-games"
+    NBA_GAMES = "sports--nba-games"
+    NHL_GAMES = "sports--nhl-games"
+    COLLEGE_GAMES = "sports--college-games"
+    LOCAL_SPORTS_TALK = "sports--local-sports-talk"
+    MOTOR_SPORTS = "sports--motor-sports"
+    SPORTS_EN_ESPANOL = "sports--sports-en-espanol"
 
 
 class XMArt(BaseModel):
@@ -346,9 +439,14 @@ class XMChannel(BaseModel):
     is_available: bool
     is_favorite: bool
     is_mature: bool
+    # internet-only channel with no satellite broadcast
+    ip_only: bool
     channel_number: int  # actually siriusChannelNumber
     images: List[XMImage]
     categories: List[XMCategory]
+    # streaming-only shuffle channel (XTRA), plays curated clips
+    # instead of a live broadcast; playback uses the tune/peek flow
+    is_xtra: bool = False
     # ... plus many unused
 
     @staticmethod
@@ -374,9 +472,12 @@ class XMChannel(BaseModel):
             is_available=data["isAvailable"],
             is_favorite=data["isFavorite"],
             is_mature=data["isMature"],
+            # satellite channels omit the key or send it as false
+            ip_only=data.get("ipOnly", False),
             channel_number=data["siriusChannelNumber"],
             images=images,
             categories=categories,
+            is_xtra=data.get("isXtra", False),
         )
 
     @property

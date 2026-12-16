@@ -64,7 +64,7 @@ def make_http_handler(
             while len(aac_cache) > 10:
                 await sleep(1)
 
-            if not item.startswith("AAC_Data"):
+            if not item.startswith(("AAC_Data", "xtra/")):
                 continue
 
             data = await get_segment(item)
@@ -147,9 +147,23 @@ def make_http_handler(
                 body=HLS_AES_KEY,
                 headers={"Content-Type": "text/plain"},
             )
+        elif "/key/" in request.path:
+            # XTRA clip segments carry per-key AES keys fetched by id from
+            # the playlist's #EXT-X-KEY URI
+            key_id = request.path.rstrip("/").rsplit("/", 1)[-1]
+            key = await sxm.get_playback_key(key_id)
+
+            if key is not None:
+                response = web.Response(
+                    status=HTTPStatus.OK,
+                    body=key,
+                    headers={"Content-Type": "text/plain"},
+                )
+            else:
+                response = web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
         elif request.path.endswith("/channels/"):
             try:
-                raw_channels = await sxm.get_channels()
+                raw_channels = await sxm.get_channels(xtra_channels=True)
             except Exception:
                 raw_channels = []
 

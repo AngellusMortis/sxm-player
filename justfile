@@ -31,6 +31,13 @@ build *ARGS:
 serve *ARGS:
     uv run sxm {{ ARGS }}
 
+# Verify the HLS proxy by recording a channel to output.mp3 (assumes `just serve`
+# is running); CHANNEL is the channel's id, name, number, or GUID, and extra args
+# pass through to ffmpeg (`just ffmpeg nitro -t 30`)
+ffmpeg CHANNEL="octane" *ARGS:
+    mkdir -p streams
+    ffmpeg -y -i http://127.0.0.1:9999/{{ CHANNEL }}.m3u8 -f mp2 streams/{{ CHANNEL }}.mp3 {{ ARGS }}
+
 # Serve the docs site with live reload (extra args pass through: `just docs --port 8000`)
 # zensical and the API-reference toolchain need py3.11+, so they run in an
 # isolated uvx environment instead of the frozen py3.9 dev toolchain;

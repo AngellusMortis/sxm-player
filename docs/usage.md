@@ -86,19 +86,23 @@ reachable at {{ stream_url('octane') }}, or equivalently
 `{{ stream_url('37') }}`, `{{ stream_url('Octane') }}`, or
 `{{ stream_url('0fed9647-cc82-24d7-526d-98762e8a52cd') }}`.
 
-The proxy serves four kinds of requests:
+The proxy serves five kinds of requests:
 
-| Route             | Serves                                      | Content type            |
-| ----------------- | ------------------------------------------- | ----------------------- |
-| `/<channel>.m3u8` | HLS playlist for the channel                | `application/x-mpegURL` |
-| `/<segment>.aac`  | Raw AAC audio segment                       | `audio/x-aac`           |
-| `.../key/1`       | The shared HLS decryption key (AES-128)     | `text/plain`            |
-| `/channels/`      | Raw channel lineup JSON, as returned by SXM | `application/json`      |
+| Route             | Serves                                                      | Content type            |
+| ----------------- | ----------------------------------------------------------- | ----------------------- |
+| `/<channel>.m3u8` | HLS playlist for the channel                                | `application/x-mpegURL` |
+| `/<segment>.aac`  | Raw AAC audio segment (incl. `xtra/` clip segments)         | `audio/x-aac`           |
+| `.../key/1`       | Shared HLS decryption key for live channels (AES-128)       | `text/plain`            |
+| `/key/<key-id>`   | Decryption key for XTRA clip segments                       | `text/plain`            |
+| `/channels/`      | Raw channel lineup JSON, as returned by SXM (includes XTRA) | `application/json`      |
 
 An unknown channel id returns `404`; failed playlist, segment, and channel-list
 lookups return `503`. While a channel is active, the proxy refreshes its
 playlist in the background and precaches the upcoming AAC segments so players
-see no gaps between playlist rotations.
+see no gaps between playlist rotations. XTRA channels work exactly the same
+way from a player's perspective — tune to `nitro.m3u8` and the proxy stitches
+and re-encrypts the clips behind the scenes (see
+[XTRA Channels](#xtra-channels)).
 
 ### Testing
 
@@ -109,7 +113,9 @@ sxm
 ffmpeg -y -i http://127.0.0.1:9999/octane.m3u8 -f mp2 output.mp3
 ```
 
-`output.mp3` should be a valid audio file with output from the stream.
+`output.mp3` should be a valid audio file with output from the stream. The same
+check with any channel id, name, number, or GUID is available as a just recipe:
+`just ffmpeg nitro` (extra arguments pass through to ffmpeg).
 
 ### SXM Channels
 
@@ -126,6 +132,31 @@ snapshot of the {{ channel_count }} channels available to a live account on
 2026-12-15.
 
 {{ read_csv('channels.csv') }}
+
+### XTRA Channels
+
+Beyond the numbered channels, the lineup includes SXM's XTRA channels —
+spotify-style shuffle channels (Nitro, Octane Top Hits, …) with channel
+numbers of 1000 and up that stream curated clips instead of a live
+broadcast. They need no extra configuration: the proxy serves them like any
+other channel at `http://127.0.0.1:9999/<channel>.m3u8`, and they appear in
+`/channels/` output alongside the linear lineup.
+
+Under the hood XTRA playback works differently from a live channel: on tune
+the client receives a queue of short VOD clips, and it keeps requesting the
+next clip ("peeking") to stay ahead of the player. The clips are stitched
+into a live-style sliding-window playlist, so a plain HLS player sees a
+continuous stream. Clip segments are AES-128 encrypted with per-clip keys
+(the proxy fetches and caches each key at its `/key/<key-id>` route);
+players decrypt them exactly like live segments.
+
+Through the Python API, `XMChannel.is_xtra` (and `ip_only`) flags these
+channels, `get_xtra_channels()` lists just them, and
+`get_channels(xtra_channels=True)` appends them after the linear lineup —
+which is also how `sxm.channels` loads them. For listeners that care about
+the difference: an `update_handler` registered on the client receives the
+raw tune/peek payloads for XTRA channels, which have a different shape from
+the live-channel data delivered for linear channels.
 
 ## Python API
 
@@ -172,6 +203,37 @@ octane = sxm.get_channel('octane')
 ```
 
 `get_channel()` accepts a channel's name, channel number, channel ID, or GUID.
+The lineup includes internet-only channels that have no satellite feed;
+`XMChannel.ip_only` flags them. XTRA shuffle channels (channel numbers of
+1000+) are part of the lineup too, flagged by `XMChannel.is_xtra`; see
+[XTRA Channels](#xtra-channels).
+
+Raw lineup data is also available: `get_channels()` returns the raw channel
+dictionaries SXM sends, and `iter_channels()` yields them lazily page by
+page. The lineup comes from the same unified catalog the SXM web player
+browses, paginated roughly 100 channels per page; the iterator walks the
+pages as it yields, so consumers processing the lineup never need the whole
+list in memory.
+
+```python
+from sxm import ChannelSort, ChannelType, MusicChannelType
+
+channels = sxm.get_channels()                    # linear channels only
+channels = sxm.get_channels(xtra_channels=True)  # XTRA appended at the end
+xtra = sxm.get_xtra_channels()                    # XTRA channels only
+
+# the catalog supports the web player's filter bar and sort orders
+music = sxm.get_channels(channel_type=ChannelType.MUSIC)
+rock = sxm.get_channels(channel_type=MusicChannelType.ROCK)
+alpha = sxm.get_channels(sort=ChannelSort.ALPHABETICAL)
+```
+
+`channel_type` accepts a top-level `ChannelType` (Music, Talk, Sports, In
+Library), a genre enum member (`MusicChannelType`, `TalkChannelType`,
+`SportsChannelType`), or a raw browse filter id string; passing an unknown
+filter id is a silent no-op, exactly like the web player. `sort` accepts a
+`ChannelSort` member. Like `iter_channels`, each catalog fetcher has an
+`iter_*` counterpart that yields lazily.
 
 Live metadata for a channel — the cut currently airing and what played
 recently — comes back through `get_now_playing()`:

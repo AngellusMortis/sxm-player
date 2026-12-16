@@ -18,6 +18,7 @@ class StubSXM:
         self.get_playlist = AsyncMock()
         self.get_segment = AsyncMock()
         self.get_channels = AsyncMock()
+        self.get_playback_key = AsyncMock()
         self.close_session = AsyncMock()
         self.reset_session = MagicMock()
         self.authenticate = AsyncMock(return_value=True)
@@ -45,6 +46,29 @@ def test_aes_key(handler):
     assert response.status == HTTPStatus.OK
     assert response.body == HLS_AES_KEY
     assert response.headers["Content-Type"] == "text/plain"
+
+
+def test_xtra_playback_key(handler, stub_sxm):
+    # XTRA playlists reference per-key AES keys by id; the proxy resolves
+    # them through the client
+    stub_sxm.get_playback_key.return_value = b"x" * 16
+
+    response = fetch(handler, "/key/deadbeef-0000-0000-0000-000000000001")
+
+    assert response.status == HTTPStatus.OK
+    assert response.body == b"x" * 16
+    assert response.headers["Content-Type"] == "text/plain"
+    stub_sxm.get_playback_key.assert_awaited_once_with(
+        "deadbeef-0000-0000-0000-000000000001"
+    )
+
+
+def test_xtra_playback_key_unavailable(handler, stub_sxm):
+    stub_sxm.get_playback_key.return_value = None
+
+    response = fetch(handler, "/key/deadbeef-0000-0000-0000-000000000001")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
 def test_playlist(handler, stub_sxm):
@@ -119,6 +143,8 @@ def test_channels(handler, stub_sxm):
     assert response.status == HTTPStatus.OK
     assert b'"channelId": "octane"' in response.body
     assert response.headers["Content-Type"] == "application/json; charset=utf-8"
+    # the unified lineup served over the proxy includes XTRA channels
+    stub_sxm.get_channels.assert_awaited_once_with(xtra_channels=True)
 
 
 def test_channels_unavailable(handler, stub_sxm):

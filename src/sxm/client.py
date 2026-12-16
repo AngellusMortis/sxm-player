@@ -1,5 +1,7 @@
 import asyncio
 import base64
+import bisect
+import contextlib
 import datetime
 import json
 import logging
@@ -7,7 +9,19 @@ import re
 import time
 import traceback
 import urllib.parse
-from typing import Any, Callable, Dict, List, Optional, Union
+from collections import deque
+from enum import Enum
+from typing import (
+    Any,
+    AsyncGenerator,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Tuple,
+    Union,
+)
 
 import httpx
 from fake_useragent import UserAgent
@@ -15,7 +29,17 @@ from make_it_sync import make_sync
 from tenacity import retry, stop_after_attempt, wait_exponential, wait_fixed
 from ua_parser import user_agent_parser
 
-from sxm.models import QualitySize, RegionChoice, XMChannel, XMLiveChannel
+from sxm.models import (
+    ChannelSort,
+    ChannelType,
+    MusicChannelType,
+    QualitySize,
+    RegionChoice,
+    SportsChannelType,
+    TalkChannelType,
+    XMChannel,
+    XMLiveChannel,
+)
 
 __all__ = [
     "HLS_AES_KEY",
@@ -33,10 +57,240 @@ FALLBACK_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:89.0) Gecko/20100101 Firefox/89.0"
 )
 REST_V2_FORMAT = "https://player.siriusxm.com/rest/v2/experience/modules/{}"
-REST_V4_FORMAT = "https://player.siriusxm.com/rest/v4/experience/modules/{}"
 SESSION_MAX_LIFE = 14400
 
-ENABLE_NEW_CHANNELS = True
+# edge-gateway api (the newer api behind the SXM web player) that serves
+# the unified channel catalog and XTRA channel playback
+EDGE_GATEWAY_BASE = "https://api.edge-gateway.siriusxm.com"
+EDGE_IMAGE_BASE = "https://imgsrv-sxm-prod-device.streaming.siriusxm.com/"
+# the "all channels" curated grouping page the web player browses
+BROWSE_ALL_CHANNELS_PAGE_ID = "403ab6a5-d3c9-4c2a-a722-a94a6a5fd056"
+BROWSE_ALL_CHANNELS_CONTAINER_ID = "3JoBfOCIwo6FmTpzM1S2H7"
+BROWSE_ALL_CHANNELS_SET_ID = "5mqCLZ21qAwnufKT8puUiM"
+BROWSE_PAGE_SIZE = 100
+BROWSE_SUPPORTED_ENTITY_TYPES = [
+    "interactive-free-form",
+    "interactive-poll",
+    "artist-station",
+    "brand",
+    "channel-linear",
+    "channel-xtra",
+    "container",
+    "curated-grouping",
+    "episode-audio",
+    "episode-linear",
+    "episode-podcast",
+    "episode-video",
+    "event",
+    "experience",
+    "genre",
+    "league",
+    "show",
+    "show-podcast",
+    "tag-topic",
+    "talent",
+    "team",
+    "user-signal",
+]
+
+# XTRA playback: seconds of audio kept buffered past the live edge before
+# more content is peeked, seconds exposed ahead of the live edge, and the
+# number of segments kept behind it in the sliding window
+XTRA_BUFFER_SECONDS = 90.0
+XTRA_LOOKAHEAD_SECONDS = 30.0
+XTRA_BACKFILL_SEGMENTS = 3
+# per-attempt caps so a broken upstream cannot spin the tune/peek loop
+XTRA_MAX_STREAMS_PER_PLAYLIST = 25
+# clips ship 256k/96k/64k/32k variants; the legacy qualities map onto them
+# (there is no 128k clip rendition)
+XTRA_QUALITY_VARIANTS = {
+    QualitySize.LARGE_256k: "256k",
+    QualitySize.MEDIUM_128k: "96k",
+    QualitySize.SMALL_64k: "64k",
+}
+XTRA_KEY_RE = re.compile(r"/playback/key/v1/([0-9a-f-]+)")
+
+# any of the filter enums, or a raw browse filter id string
+ChannelTypeFilter = Union[
+    ChannelType, MusicChannelType, TalkChannelType, SportsChannelType, str
+]
+ChannelSortFilter = Union[ChannelSort, str]
+
+
+def _enum_value(value: Optional[Any]) -> Optional[str]:
+    """Accepts a filter enum or a raw string id and returns the raw id"""
+
+    if value is None:
+        return None
+    if isinstance(value, Enum):
+        return str(value.value)
+    return str(value)
+
+
+def _parse_edge_expiry(value: Optional[str]) -> float:
+    """Parses an edge-gateway ISO expiry into an epoch timestamp"""
+
+    if value:
+        with contextlib.suppress(ValueError):
+            dt = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return dt.timestamp()
+    # sessions last ~3h; be conservative when the expiry is missing
+    return time.time() + 7200
+
+
+def _encode_browse_query(view_input: dict) -> str:
+    """Encodes a browse ViewInput payload into the `q` url parameter"""
+
+    encoded = base64.urlsafe_b64encode(
+        json.dumps(view_input, separators=(",", ":")).encode()
+    )
+    return "1." + encoded.rstrip(b"=").decode()
+
+
+def _edge_image_url(key: str, width: int, height: int) -> str:
+    """
+    Builds an absolute url for a relative browse image key
+
+    the image server rejects bare keys (400); it expects the key plus
+    resize edits base64-encoded into the path, exactly like the web player
+    sends them
+    """
+
+    payload = {
+        "key": key,
+        "edits": [
+            {"resize": {"width": width, "height": height}},
+            {"format": {"type": "jpeg"}},
+        ],
+    }
+    encoded = base64.b64encode(json.dumps(payload, separators=(",", ":")).encode())
+    return EDGE_IMAGE_BASE + encoded.decode()
+
+
+def _browse_item_to_channel_dict(item: dict) -> dict:
+    """
+    Maps a raw browse entity into the legacy channel dict shape
+
+    the output matches what the old Everest `ChannelListing` module sent
+    so `XMChannel.from_dict` keeps working for both sources
+    """
+
+    entity = item["entity"]
+    decorations = item.get("decorations", {})
+    texts = entity.get("texts", {})
+
+    title = texts.get("title", {}).get("default", "")
+    slug = texts.get("slug", {}).get("default") or title
+    description = texts.get("description", {}) or {}
+    short_description = description.get("short") or description.get("default") or ""
+    medium_description = description.get("medium") or description.get("default") or ""
+
+    images = []
+    for kind, aspects in entity.get("images", {}).items():
+        for aspect, variants in aspects.items():
+            for _, image in sorted(variants.items()):
+                url = image.get("url")
+                if not url:
+                    continue
+                if url.startswith("http"):
+                    image_url = url
+                else:
+                    image_url = _edge_image_url(
+                        url, image.get("width", 0), image.get("height", 0)
+                    )
+                images.append(
+                    {
+                        "name": f"{kind}_{aspect}",
+                        "url": image_url,
+                        "height": image.get("height"),
+                        "width": image.get("width"),
+                    }
+                )
+
+    is_xtra = entity.get("type") == "channel-xtra"
+    channel_number = decorations.get("channelNumber", 0)
+
+    return {
+        "channelGuid": entity.get("id", ""),
+        "channelId": slug,
+        "name": title,
+        "streamingName": slug,
+        "sortOrder": channel_number,
+        "shortDescription": short_description,
+        "mediumDescription": medium_description,
+        "url": f"https://player.siriusxm.com/live/{slug}",
+        "isAvailable": not decorations.get("unentitled", False),
+        "isFavorite": False,
+        "isMature": decorations.get("mature", False),
+        # xtra channels never have a satellite feed
+        "ipOnly": is_xtra,
+        "siriusChannelNumber": channel_number,
+        "isXtra": is_xtra,
+        "images": {"images": images},
+        "categories": {
+            "categories": [{"categoryGuid": "", "name": decorations.get("genre", "")}]
+        },
+    }
+
+
+class XtraPlaybackState:
+    """
+    Rolling tune/peek queue and stitched segment timeline for one XTRA channel
+
+    XTRA channels are not live streams: each tune/peek response hands back
+    short VOD clips (songs and interstitials) that get stitched into a
+    live-style sliding window playlist
+    """
+
+    def __init__(self):
+        self.pending: deque = deque()
+        self.segments: List[dict] = []
+        # end offset (seconds from timeline start) of each segment
+        self.ends: List[float] = []
+        self.target_duration: int = 10
+        self.seen_streams: set = set()
+        self.sequence_token: Optional[str] = None
+        self.source_context_id: Optional[str] = None
+        self.tuned = False
+        # monotonic time the stitched timeline starts at
+        self.epoch: Optional[float] = None
+
+    @property
+    def total_duration(self) -> float:
+        return self.ends[-1] if self.ends else 0.0
+
+    def ingest(self, response: dict) -> int:
+        """Adds a tune/peek response to the queue, returning new stream count"""
+
+        streams = response.get("streams", [])
+        new_streams = 0
+        for stream in streams:
+            stream_id = stream.get("id")
+            if stream_id is None or stream_id in self.seen_streams:
+                continue
+            self.seen_streams.add(stream_id)
+            self.pending.append(stream)
+            new_streams += 1
+
+        # the sequence token rotates on every peek and chains the next one
+        if response.get("sequenceToken"):
+            self.sequence_token = response["sequenceToken"]
+
+        if self.source_context_id is None and streams:
+            xtra = streams[0].get("metadata", {}).get("xtra", {})
+            self.source_context_id = xtra.get("sourceContextId")
+
+        return new_streams
+
+    def add_segment(self, duration: float, path: str, key_id: str, iv: int):
+        start = self.total_duration
+        self.ends.append(start + duration)
+        self.segments.append(
+            {"duration": duration, "path": path, "key_id": key_id, "iv": iv}
+        )
+        self.target_duration = max(
+            self.target_duration, int(duration) + int(bool(duration % 1))
+        )
 
 
 class SXMError(Exception):
@@ -114,6 +368,16 @@ class SXMClientAsync:
     _session: httpx.AsyncClient
     _configuration: Optional[Dict] = None
     _urls: Optional[Dict[str, str]] = None
+    # edge-gateway session token (unified catalog + XTRA playback)
+    _edge_token: Optional[str] = None
+    _edge_token_expiry: float = 0.0
+    # XTRA playback state, keyed by channel guid
+    _xtra_states: Dict[str, XtraPlaybackState]
+    # base url of the variant playlist each clip's segments live under,
+    # keyed by clip stream id
+    _xtra_bases: Dict[str, str]
+    # AES-128 keys for XTRA clip segments, keyed by key id
+    _xtra_keys: Dict[str, bytes]
 
     def __init__(
         self,
@@ -137,6 +401,14 @@ class SXMClientAsync:
         self._ua = user_agent_parser.Parse(user_agent)
 
         self.reset_session()
+
+        self._edge_token = None
+        self._edge_token_expiry = 0.0
+        # XTRA playback state; deliberately not cleared by reset_session so
+        # a mid-stream session reset does not wipe the stitched timeline
+        self._xtra_states = {}
+        self._xtra_bases = {}
+        self._xtra_keys = {}
 
         self.username = username
         self.password = password
@@ -206,7 +478,10 @@ class SXMClientAsync:
     async def _load_channels(self) -> List[XMChannel]:
         # download channel list if necessary
         if self._channels is None:
-            channels = await self.get_channels()
+            # includes XTRA channels so `get_channel` can resolve them for
+            # playback too; channel numbers >= 1000 keep them sorted to the
+            # end of the lineup
+            channels = await self.get_channels(xtra_channels=True)
 
             if len(channels) == 0:
                 return []
@@ -380,6 +655,12 @@ class SXMClientAsync:
 
         """
 
+        channel = await self.get_channel(channel_id)
+        if channel is not None and channel.is_xtra:
+            # XTRA channels stitch VOD clips into a live-style playlist
+            # instead of rebroadcasting a live HLS stream
+            return await self._get_xtra_playlist(channel)
+
         url = await self._get_playlist_url(channel_id, use_cache)
         if url is None:
             return None
@@ -434,8 +715,19 @@ class SXMClientAsync:
 
         """
 
-        url = urllib.parse.urljoin(await self.get_hls_root(), path)
-        res = await self._session.get(url, params=self._token_params())
+        if path.startswith("xtra/"):
+            # XTRA clip segment; the stream's base url was recorded when its
+            # manifest was stitched, and clip fetches need no auth params
+            parts = path.split("/", 2)
+            base = self._xtra_bases.get(parts[1]) if len(parts) == 3 else None
+            if base is None:
+                self._log.warning(f"Unknown XTRA segment path: {path}")
+                return None
+
+            res = await self._session.get(f"{base}/{parts[2]}")
+        else:
+            url = urllib.parse.urljoin(await self.get_hls_root(), path)
+            res = await self._session.get(url, params=self._token_params())
 
         if res.status_code == 403:
             raise SegmentRetrievalException(
@@ -448,44 +740,140 @@ class SXMClientAsync:
 
         return res.content
 
-    async def get_channels(self) -> List[dict]:
+    async def get_channels(
+        self,
+        max_attempts: int = 5,
+        xtra_channels: bool = False,
+        channel_type: Optional[ChannelTypeFilter] = None,
+        sort: Optional[ChannelSortFilter] = None,
+    ) -> List[dict]:
         """
-        Gets raw list of channel dictionaries from SXM. Each channel
-        dict can be pass into the constructor of `XMChannel` to turn it
-        into an object"""
+        Gets raw list of channel dictionaries from SXM, using the unified
+        channel catalog that backs the SXM web player. Each channel dict
+        can be passed into the constructor of `XMChannel` to turn it into
+        an object
 
-        channels: List[Dict[str, str]] = []
+        Session-expired responses are re-authenticated and retried instead
+        of surfacing as an empty lineup
 
-        postdata = {
-            "consumeRequests": [],
-            "resultTemplate": "responsive",
-            "alerts": [],
-            "profileInfos": [],
-        }
+        See `iter_channels` to consume the lineup without pulling the whole
+        list into memory
 
-        if ENABLE_NEW_CHANNELS:
-            data = await self._post(
-                "get?type=2",
-                postdata,
-                channel_list=True,
-                url_format=REST_V4_FORMAT,
+        Parameters
+        ----------
+        max_attempts : int
+            Times to re-authenticate and retry on session errors before
+            giving up. Defaults to 5
+        xtra_channels : bool
+            Include XTRA (shuffle) channels, appended after the linear
+            lineup. Defaults to `False`
+        channel_type : Optional[ChannelTypeFilter]
+            Catalog filter matching the web player's filter bar: a
+            `ChannelType`, one of the genre enums (`MusicChannelType`,
+            `TalkChannelType`, `SportsChannelType`), or a raw browse filter
+            id string like `"music--rock"`. Defaults to `None` (no filter)
+        sort : Optional[ChannelSortFilter]
+            Sort order for the lineup; see `ChannelSort`. Defaults to
+            channel number ascending, which keeps XTRA channels last
+
+        """
+
+        return [
+            channel
+            async for channel in self.iter_channels(
+                max_attempts, xtra_channels, channel_type, sort
             )
-        else:
-            data = await self._post("get", postdata, channel_list=True)
+        ]
 
-        if not data:
-            self._log.warning("Unable to get channel list")
-            return channels
+    async def get_xtra_channels(
+        self,
+        max_attempts: int = 5,
+        channel_type: Optional[ChannelTypeFilter] = None,
+        sort: Optional[ChannelSortFilter] = None,
+    ) -> List[dict]:
+        """
+        Gets raw list of XTRA (shuffle) channel dictionaries from SXM.
+        Each channel dict can be passed into the constructor of
+        `XMChannel` to turn it into an object
 
-        try:
-            channels = data["moduleList"]["modules"][0]["moduleResponse"][
-                "contentData"
-            ]["channelListing"]["channels"]
-        except (KeyError, IndexError):
-            self._log.error("Error parsing json response for channels")
-            self._log.error(traceback.format_exc())
-            return []
-        return channels
+        Parameters mirror `get_channels` (minus `xtra_channels`)
+
+        """
+
+        return [
+            channel
+            async for channel in self.iter_xtra_channels(
+                max_attempts, channel_type, sort
+            )
+        ]
+
+    async def iter_channels(
+        self,
+        max_attempts: int = 5,
+        xtra_channels: bool = False,
+        channel_type: Optional[ChannelTypeFilter] = None,
+        sort: Optional[ChannelSortFilter] = None,
+    ) -> AsyncGenerator[dict, None]:
+        """
+        Yields raw channel dictionaries from SXM, fetching lazily page
+        by page. Each channel dict can be passed into the constructor of
+        `XMChannel` to turn it into an object
+
+        Session-expired responses are re-authenticated and retried instead
+        of ending the iteration early
+
+        Parameters
+        ----------
+        max_attempts : int
+            Times to re-authenticate and retry on session errors before
+            giving up. Defaults to 5
+        xtra_channels : bool
+            Yield XTRA (shuffle) channels after the linear lineup.
+            Defaults to `False`
+        channel_type : Optional[ChannelTypeFilter]
+            Catalog filter matching the web player's filter bar. Defaults
+            to `None` (no filter)
+        sort : Optional[ChannelSortFilter]
+            Sort order for the lineup; see `ChannelSort`
+
+        Yields
+        ------
+        dict
+            Raw channel data as returned by SXM
+
+        """
+
+        async for channel in self._iter_browse_channels(
+            max_attempts, channel_type, sort
+        ):
+            if channel["isXtra"] and not xtra_channels:
+                continue
+            yield channel
+
+    async def iter_xtra_channels(
+        self,
+        max_attempts: int = 5,
+        channel_type: Optional[ChannelTypeFilter] = None,
+        sort: Optional[ChannelSortFilter] = None,
+    ) -> AsyncGenerator[dict, None]:
+        """
+        Yields raw XTRA (shuffle) channel dictionaries from SXM
+
+        Parameters mirror `iter_channels` (minus `xtra_channels`)
+
+        Yields
+        ------
+        dict
+            Raw channel data as returned by SXM
+
+        """
+
+        async for channel in self._iter_browse_channels(
+            max_attempts, channel_type, sort
+        ):
+            if not channel["isXtra"]:
+                continue
+            yield channel
 
     async def get_channel(self, name: str) -> Union[XMChannel, None]:
         """
@@ -810,6 +1198,509 @@ class SXMClientAsync:
 
         return None
 
+    # ------------------------------------------------------------
+    # edge-gateway api: unified channel catalog + XTRA playback
+    # ------------------------------------------------------------
+
+    async def _edge_api(
+        self,
+        method: str,
+        path: str,
+        json_body: Optional[dict] = None,
+        max_attempts: int = 3,
+    ) -> Optional[httpx.Response]:
+        """Makes an authenticated request to the edge-gateway api"""
+
+        for _ in range(max_attempts):
+            token = await self._get_edge_token()
+            if token is None:
+                return None
+
+            try:
+                response = await self._session.request(
+                    method,
+                    EDGE_GATEWAY_BASE + path,
+                    json=json_body,
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+            except httpx.RequestError as e:
+                self._log.error(f"Error making edge-gateway request to {path}: {e}")
+                return None
+
+            if response.status_code in (401, 403):
+                # token expired or revoked mid-flight; re-auth and retry
+                self._edge_token = None
+                continue
+
+            return response
+
+        self._log.warning(f"Gave up on edge-gateway request to {path}")
+        return None
+
+    async def _get_edge_token(self, max_attempts: int = 3) -> Optional[str]:
+        """Returns a cached edge-gateway token, refreshing it if needed"""
+
+        if self._edge_token is not None and time.time() < self._edge_token_expiry - 120:
+            return self._edge_token
+
+        for _ in range(max_attempts):
+            token, expiry = await self._authenticate_edge()
+            if token is not None:
+                self._edge_token = token
+                self._edge_token_expiry = expiry
+                return token
+
+        self._log.error("Unable to get an edge-gateway session token")
+        return None
+
+    async def _authenticate_edge(self) -> Tuple[Optional[str], float]:
+        """
+        Runs the edge-gateway device/identity/session auth chain and
+        returns `(token, expiry_epoch)`"""
+
+        # 1. register a device and collect its grant
+        try:
+            response = await self._session.post(
+                f"{EDGE_GATEWAY_BASE}/device/v2/devices",
+                json={
+                    "devicePlatform": "web-desktop",
+                    "deviceAttributes": {"browser": {}},
+                    "grantVersion": "v2",
+                    "tenant": "sxm",
+                },
+            )
+        except httpx.RequestError as e:
+            self._log.error(f"Error registering edge-gateway device: {e}")
+            return None, 0.0
+        if response.is_error:
+            self._log.warning("Edge-gateway device registration failed")
+            return None, 0.0
+
+        device_grant = response.json().get("grant")
+
+        # 2. open an anonymous session with the device grant
+        try:
+            response = await self._session.post(
+                f"{EDGE_GATEWAY_BASE}/session/v1/sessions/anonymous",
+                json={},
+                headers={"Authorization": f"Bearer {device_grant}"},
+            )
+        except httpx.RequestError as e:
+            self._log.error(f"Error opening anonymous edge session: {e}")
+            return None, 0.0
+        if response.is_error:
+            self._log.warning("Edge-gateway anonymous session failed")
+            return None, 0.0
+
+        anon_data = response.json()
+        token: Optional[str] = anon_data.get("accessToken")
+        expiry = _parse_edge_expiry(anon_data.get("accessTokenExpiresAt"))
+
+        # 3. upgrade to an authenticated session so playback works; fall
+        #    back to the anonymous token so the catalog is still usable
+        try:
+            response = await self._session.post(
+                f"{EDGE_GATEWAY_BASE}/identity/v1/identities/authenticate/password",
+                json={"handle": self.username, "password": self.password},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        except httpx.RequestError as e:
+            self._log.error(f"Error authenticating edge identity: {e}")
+            return token, expiry
+        if response.is_error:
+            self._log.warning(
+                "Edge-gateway identity auth failed; using anonymous session"
+            )
+            return token, expiry
+
+        identity_grant = response.json().get("grant")
+
+        try:
+            response = await self._session.post(
+                f"{EDGE_GATEWAY_BASE}/session/v1/sessions/authenticated",
+                json={},
+                headers={"Authorization": f"Bearer {identity_grant}"},
+            )
+        except httpx.RequestError as e:
+            self._log.error(f"Error opening authenticated edge session: {e}")
+            return token, expiry
+        if response.is_error:
+            self._log.warning(
+                "Edge-gateway authenticated session failed; using anonymous session"
+            )
+            return token, expiry
+
+        auth_data = response.json()
+        auth_token = auth_data.get("accessToken")
+        if auth_token is None:
+            self._log.warning(
+                "Authenticated edge session missing a token; using anonymous session"
+            )
+            return token, expiry
+
+        return auth_token, _parse_edge_expiry(auth_data.get("accessTokenExpiresAt"))
+
+    async def _fetch_browse_page(
+        self,
+        offset: int,
+        limit: int,
+        channel_type: Optional[ChannelTypeFilter],
+        sort: Optional[ChannelSortFilter],
+    ) -> Tuple[List[dict], int]:
+        """
+        Fetches one page of the unified channel catalog and returns
+        `(items, total_lineup_size)`"""
+
+        # pagination and sort only take effect inside the per-set input;
+        # the top-level offset is silently ignored by SXM
+        set_input: dict = {
+            "pagination": {"offset": {"setItemsOffset": offset, "setItemsLimit": limit}}
+        }
+        sort_id = _enum_value(sort)
+        if sort_id is not None:
+            set_input["sort"] = {"sortId": sort_id}
+
+        view_input: dict = {
+            "pagination": {"offset": {"setItemsLimit": limit}},
+            "deviceCapabilities": {"supportsDownloads": False},
+            "sets": {BROWSE_ALL_CHANNELS_SET_ID: set_input},
+            "constraints": {
+                "supportedEntityTypes": BROWSE_SUPPORTED_ENTITY_TYPES,
+                "locale": "en-US",
+            },
+        }
+        filter_id = _enum_value(channel_type)
+        if filter_id is not None:
+            view_input["filter"] = {"one": {"filterId": filter_id}}
+
+        q = _encode_browse_query(view_input)
+        path = (
+            f"/browse/v1/pages/curated-grouping/{BROWSE_ALL_CHANNELS_PAGE_ID}"
+            f"/containers/{BROWSE_ALL_CHANNELS_CONTAINER_ID}?q={q}"
+        )
+
+        response = await self._edge_api("GET", path)
+        if response is None or response.is_error:
+            self._log.warning("Unable to get channel catalog page")
+            return [], 0
+
+        try:
+            sets = response.json()["container"]["sets"]
+            set_data = next(
+                (s for s in sets if s.get("id") == BROWSE_ALL_CHANNELS_SET_ID),
+                sets[0],
+            )
+            items = set_data["items"]
+            total = set_data["pagination"]["offset"]["size"]
+        except (KeyError, IndexError, ValueError):
+            self._log.error("Error parsing channel catalog response")
+            self._log.error(traceback.format_exc())
+            return [], 0
+
+        return items, total
+
+    async def _iter_browse_channels(
+        self,
+        max_attempts: int,
+        channel_type: Optional[ChannelTypeFilter],
+        sort: Optional[ChannelSortFilter],
+    ) -> AsyncGenerator[dict, None]:
+        """
+        Common core behind `iter_channels` and `iter_xtra_channels`:
+        walks the unified catalog page by page and maps each browse item
+        into the legacy channel dict shape"""
+
+        attempts_left = max_attempts
+        offset = 0
+        while True:
+            items, total = await self._fetch_browse_page(
+                offset, BROWSE_PAGE_SIZE, channel_type, sort
+            )
+
+            if not items:
+                if attempts_left > 0:
+                    attempts_left -= 1
+                    continue
+                self._log.warning("Giving up on the channel catalog")
+                return
+
+            for item in items:
+                yield _browse_item_to_channel_dict(item)
+
+            offset += len(items)
+            if total and offset >= total:
+                return
+
+    async def _xtra_tune(self, state: XtraPlaybackState, channel: XMChannel) -> int:
+        """
+        Tunes an XTRA channel, seeding the playback queue; returns the
+        number of new clips queued"""
+
+        response = await self._edge_api(
+            "POST",
+            "/playback/play/v1/tuneSource",
+            json_body={
+                "id": channel.guid,
+                "type": "channel-xtra",
+                # the WEB variant points at a phantom manifest; FULL with
+                # track resume support is what the web player sends
+                "manifestVariant": "FULL",
+                "trackResumeSupported": True,
+                "hlsVersion": "V3",
+                "mtcVersion": "V2",
+            },
+        )
+        if response is None or response.is_error:
+            self._log.warning(f"Unable to tune XTRA channel {channel.pretty_name}")
+            return 0
+
+        data = response.json()
+        state.tuned = True
+        new_streams = state.ingest(data)
+
+        if self.update_handler is not None:
+            # NOTE: raw tune/peek responses, a different shape from the
+            # live-channel payloads the linear path delivers
+            self.update_handler(data)
+
+        return new_streams
+
+    async def _xtra_peek(self, state: XtraPlaybackState, channel: XMChannel) -> int:
+        """
+        Requests the next clip in the queue; each peek rotates the
+        sequence token that chains the next one. Returns new clip count"""
+
+        if state.sequence_token is None:
+            return 0
+
+        response = await self._edge_api(
+            "POST",
+            "/playback/play/v1/peek",
+            json_body={
+                "id": channel.guid,
+                "type": "channel-xtra",
+                "sequenceToken": state.sequence_token,
+                "sourceContextId": state.source_context_id,
+            },
+        )
+        if response is None or response.is_error:
+            self._log.warning(f"Unable to peek XTRA channel {channel.pretty_name}")
+            return 0
+
+        data = response.json()
+        new_streams = state.ingest(data)
+
+        if self.update_handler is not None:
+            self.update_handler(data)
+
+        return new_streams
+
+    async def _xtra_append_stream(self, state: XtraPlaybackState, stream: dict) -> bool:
+        """
+        Fetches one clip's manifests and appends its segments to the
+        stitched timeline"""
+
+        stream_id = stream.get("id")
+        urls = stream.get("urls") or []
+        primary = next((u["url"] for u in urls if u.get("isPrimary")), None)
+        if primary is None and urls:
+            primary = urls[0].get("url")
+        if stream_id is None or primary is None:
+            self._log.warning("XTRA clip is missing an id or stream urls")
+            return False
+
+        # clip manifests are pre-signed; no auth headers or params
+        res = await self._session.get(primary)
+        if res.is_error:
+            self._log.warning(
+                f"Received status code {res.status_code} on XTRA clip master"
+            )
+            return False
+
+        # pick the variant matching the configured quality; clips ship
+        # 256k/96k/64k/32k and there is no 128k rendition
+        variant_token = XTRA_QUALITY_VARIANTS[self.stream_quality]
+        master_lines = res.text.split("\n")
+        variant_uri = None
+        fallback_uri = None
+        for i, line in enumerate(master_lines):
+            if line.startswith("#EXT-X-STREAM-INF") and i + 1 < len(master_lines):
+                uri = master_lines[i + 1].strip()
+                if fallback_uri is None:
+                    fallback_uri = uri
+                if f"_{variant_token}_" in uri:
+                    variant_uri = uri
+                    break
+        variant_uri = variant_uri or fallback_uri
+        if variant_uri is None:
+            self._log.warning("No variants in XTRA clip master playlist")
+            return False
+
+        # record where the clip's segments live for `get_segment`
+        base = primary.rsplit("/", 1)[0]
+        self._xtra_bases[stream_id] = f"{base}/{variant_uri}".rsplit("/", 1)[0]
+
+        res = await self._session.get(f"{base}/{variant_uri}")
+        if res.is_error:
+            self._log.warning(
+                f"Received status code {res.status_code} on XTRA clip playlist"
+            )
+            return False
+
+        # every segment of a clip is encrypted with the same key; the
+        # original playlists omit the IV attribute, which per the HLS spec
+        # means the segment's media sequence number (its index in the
+        # variant playlist) is the IV
+        key_match = XTRA_KEY_RE.search(res.text)
+        key_id = key_match.group(1) if key_match else stream_id
+
+        lines = res.text.split("\n")
+        added = False
+        clip_index = 0
+        for i, line in enumerate(lines):
+            if not line.startswith("#EXTINF:") or i + 1 >= len(lines):
+                continue
+            name = lines[i + 1].strip()
+            if not name or name.startswith("#") or not name.endswith(".aac"):
+                continue
+
+            try:
+                duration = float(line.split(":", 1)[1].split(",")[0])
+            except ValueError:
+                continue
+
+            state.add_segment(duration, f"xtra/{stream_id}/{name}", key_id, clip_index)
+            clip_index += 1
+            added = True
+
+        return added
+
+    async def _xtra_ensure_buffer(
+        self, state: XtraPlaybackState, channel: XMChannel
+    ) -> bool:
+        """
+        Extends the stitched timeline out to the buffering horizon,
+        pulling queued clips forward and peeking more when the queue empties"""
+
+        if state.epoch is None:
+            needed = XTRA_BUFFER_SECONDS
+        else:
+            needed = (time.monotonic() - state.epoch) + XTRA_BUFFER_SECONDS
+
+        appended = 0
+        while state.total_duration < needed:
+            if not state.pending:
+                got = 0
+                if state.sequence_token is not None:
+                    got = await self._xtra_peek(state, channel)
+                if got == 0:
+                    # stale sequence token or dead session; retuning restarts
+                    # the queue (repeat tunes replay the same clips, which
+                    # the state dedupes)
+                    got = await self._xtra_tune(state, channel)
+                if got == 0:
+                    self._log.warning(
+                        f"Unable to buffer more clips for {channel.pretty_name}"
+                    )
+                    break
+
+            stream = state.pending.popleft()
+            if await self._xtra_append_stream(state, stream):
+                appended += 1
+
+            if appended >= XTRA_MAX_STREAMS_PER_PLAYLIST:
+                break
+
+        return bool(state.segments)
+
+    async def _get_xtra_playlist(self, channel: XMChannel) -> Union[str, None]:
+        """Builds a live-style sliding-window playlist for an XTRA channel"""
+
+        state = self._xtra_states.get(channel.guid)
+        if state is None:
+            state = XtraPlaybackState()
+            self._xtra_states[channel.guid] = state
+
+        if not state.tuned and await self._xtra_tune(state, channel) == 0:
+            return None
+
+        if not await self._xtra_ensure_buffer(state, channel):
+            return None
+
+        if state.epoch is None:
+            # the stitched timeline starts now; the playlist clock only
+            # moves while somebody keeps calling get_playlist
+            state.epoch = time.monotonic()
+
+        if state.total_duration <= 0:
+            return None
+
+        pos = time.monotonic() - state.epoch
+        if pos < 0:
+            pos = 0.0
+        elif pos >= state.total_duration:
+            pos = state.total_duration - 0.001
+
+        # sliding window around the play position: a few segments of
+        # backfill behind, XTRA_LOOKAHEAD_SECONDS ahead
+        playing = bisect.bisect_right(state.ends, pos)
+        first = max(0, playing - XTRA_BACKFILL_SEGMENTS)
+        last = bisect.bisect_right(state.ends, pos + XTRA_LOOKAHEAD_SECONDS) - 1
+        last = min(last, len(state.segments) - 1)
+        last = max(last, min(playing, len(state.segments) - 1))
+
+        lines = [
+            "#EXTM3U",
+            "#EXT-X-VERSION:3",
+            f"#EXT-X-TARGETDURATION:{state.target_duration}",
+            f"#EXT-X-MEDIA-SEQUENCE:{first}",
+        ]
+        for idx in range(first, last + 1):
+            seg = state.segments[idx]
+            # restitched key lines: the clip playlists have one implicit-IV
+            # key line, but the segments here come from different clips, so
+            # each segment carries its own explicit key line and IV
+            lines.append(
+                f'#EXT-X-KEY:METHOD=AES-128,URI="/key/{seg["key_id"]}",'
+                f"IV=0x{seg['iv']:032x}"
+            )
+            lines.append(f"#EXTINF:{seg['duration']:.3f},")
+            lines.append(seg["path"])
+
+        return "\n".join(lines)
+
+    async def get_playback_key(self, key_id: str) -> Union[bytes, None]:
+        """
+        Gets the AES-128 key for an XTRA clip segment
+
+        Parameters
+        ----------
+        key_id : str
+            Key id from the playlist's `#EXT-X-KEY` URI
+
+        """
+
+        if key_id in self._xtra_keys:
+            return self._xtra_keys[key_id]
+
+        response = await self._edge_api("GET", f"/playback/key/v1/{key_id}")
+        if response is None or response.is_error:
+            self._log.warning(f"Unable to get playback key {key_id}")
+            return None
+
+        try:
+            key = base64.b64decode(response.json()["key"])
+        except (KeyError, ValueError):
+            self._log.error(f"Malformed playback key response for {key_id}")
+            return None
+
+        if len(key) != 16:
+            self._log.error(f"Playback key {key_id} is not 16 bytes")
+            return None
+
+        self._xtra_keys[key_id] = key
+        return key
+
 
 class SXMClient:
     """
@@ -966,8 +1857,90 @@ class SXMClient:
     def get_segment(self, path: str) -> Union[bytes, None]:
         return make_sync(self.async_client.get_segment)(path=path)
 
-    def get_channels(self) -> List[dict]:
-        return make_sync(self.async_client.get_channels)()
+    def get_channels(
+        self,
+        max_attempts: int = 5,
+        xtra_channels: bool = False,
+        channel_type: Optional[ChannelTypeFilter] = None,
+        sort: Optional[ChannelSortFilter] = None,
+    ) -> List[dict]:
+        """Sync counterpart of `SXMClientAsync.get_channels`; see there"""
+
+        return make_sync(self.async_client.get_channels)(
+            max_attempts=max_attempts,
+            xtra_channels=xtra_channels,
+            channel_type=channel_type,
+            sort=sort,
+        )
+
+    def get_xtra_channels(
+        self,
+        max_attempts: int = 5,
+        channel_type: Optional[ChannelTypeFilter] = None,
+        sort: Optional[ChannelSortFilter] = None,
+    ) -> List[dict]:
+        """Sync counterpart of `SXMClientAsync.get_xtra_channels`; see there"""
+
+        return make_sync(self.async_client.get_xtra_channels)(
+            max_attempts=max_attempts, channel_type=channel_type, sort=sort
+        )
+
+    def iter_channels(
+        self,
+        max_attempts: int = 5,
+        xtra_channels: bool = False,
+        channel_type: Optional[ChannelTypeFilter] = None,
+        sort: Optional[ChannelSortFilter] = None,
+    ) -> Iterator[dict]:
+        """
+        Yields raw channel dictionaries from SXM, fetching lazily page
+        by page. Sync counterpart of `SXMClientAsync.iter_channels`; see
+        there for details
+
+        """
+
+        generator = self.async_client.iter_channels(
+            max_attempts, xtra_channels, channel_type, sort
+        )
+        loop = asyncio.new_event_loop()
+        try:
+            while True:
+                yield loop.run_until_complete(generator.asend(None))
+        except StopAsyncIteration:
+            return
+        finally:
+            loop.run_until_complete(generator.aclose())
+            loop.close()
+
+    def iter_xtra_channels(
+        self,
+        max_attempts: int = 5,
+        channel_type: Optional[ChannelTypeFilter] = None,
+        sort: Optional[ChannelSortFilter] = None,
+    ) -> Iterator[dict]:
+        """
+        Yields raw XTRA (shuffle) channel dictionaries from SXM. Sync
+        counterpart of `SXMClientAsync.iter_xtra_channels`; see there
+
+        """
+
+        generator = self.async_client.iter_xtra_channels(
+            max_attempts, channel_type, sort
+        )
+        loop = asyncio.new_event_loop()
+        try:
+            while True:
+                yield loop.run_until_complete(generator.asend(None))
+        except StopAsyncIteration:
+            return
+        finally:
+            loop.run_until_complete(generator.aclose())
+            loop.close()
+
+    def get_playback_key(self, key_id: str) -> Union[bytes, None]:
+        """Sync counterpart of `SXMClientAsync.get_playback_key`; see there"""
+
+        return make_sync(self.async_client.get_playback_key)(key_id=key_id)
 
     def get_channel(self, name: str) -> Union[XMChannel, None]:
         return make_sync(self.async_client.get_channel)(name)

@@ -34,3 +34,6 @@ venv/
 # ruff / ty
 .ruff_cache/
 .ty_cache/
+
+# probe/cache artifacts
+.cache/

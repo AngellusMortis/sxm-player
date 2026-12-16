@@ -1,13 +1,17 @@
 """End-to-end tests for the public SXM clients against a fake SXM server.
 
-The fake server serves the same response shapes as the SXM REST API from
+The fake server serves the same response shapes as the SXM REST API and
+the newer edge-gateway API (unified channel catalog, XTRA playback) from
 the sample fixtures in `tests/sample_data`, so every flow below runs the
 real client code fully offline and only through the public API.
 """
 
 import asyncio
+import base64
 import json
+import time as _time
 import urllib.parse
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
@@ -15,13 +19,21 @@ import pytest
 from tenacity import RetryError
 
 from sxm import (
+    ChannelSort,
+    ChannelType,
     ConfigurationError,
+    MusicChannelType,
     QualitySize,
     RegionChoice,
     SXMClient,
     SXMClientAsync,
 )
-from sxm.client import FALLBACK_UA
+from sxm.client import (
+    BROWSE_ALL_CHANNELS_CONTAINER_ID,
+    BROWSE_ALL_CHANNELS_PAGE_ID,
+    BROWSE_ALL_CHANNELS_SET_ID,
+    FALLBACK_UA,
+)
 
 TEST_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -35,10 +47,25 @@ SECONDARY_HLS_URL = "https://siriusxm-secprodlive.akamaized.net"
 # the raw request path for every REST call the clients make
 LOGIN_PATH = "/rest/v2/experience/modules/modify/authentication"
 RESUME_PATH = "/rest/v2/experience/modules/resume"
-CHANNELS_PATH = "/rest/v4/experience/modules/get"
-LEGACY_CHANNELS_PATH = "/rest/v2/experience/modules/get"
 CONFIG_PATH = "/rest/v2/experience/modules/get/configuration"
 NOW_PLAYING_PATH = "/rest/v2/experience/modules/tune/now-playing-live"
+
+# the edge-gateway calls the clients make (unified catalog + XTRA playback)
+BROWSE_PATH = (
+    f"/browse/v1/pages/curated-grouping/{BROWSE_ALL_CHANNELS_PAGE_ID}"
+    f"/containers/{BROWSE_ALL_CHANNELS_CONTAINER_ID}"
+)
+EDGE_DEVICE_PATH = "/device/v2/devices"
+EDGE_ANON_SESSION_PATH = "/session/v1/sessions/anonymous"
+EDGE_IDENTITY_PATH = "/identity/v1/identities/authenticate/password"
+EDGE_AUTH_SESSION_PATH = "/session/v1/sessions/authenticated"
+EDGE_TUNE_PATH = "/playback/play/v1/tuneSource"
+EDGE_PEEK_PATH = "/playback/play/v1/peek"
+EDGE_KEY_PREFIX = "/playback/key/v1/"
+XTRA_KEY_ID = "deadbeef-0000-0000-0000-000000000000"
+EDGE_KEY_PATH = EDGE_KEY_PREFIX + XTRA_KEY_ID
+CLIPS_HOST = "https://clips.test"
+EDGE_TOKEN_EXPIRY = "2099-01-01T00:00:00Z"
 
 SESSION_EXPIRED_CODE = 201
 MULTI_LOGIN_CODE = 204
@@ -54,11 +81,12 @@ SEGMENT_BODY = b"segment-bytes"
 
 
 class FakeSXM:
-    """Fake `player.siriusxm.com` backed by the sample fixtures.
+    """Fake `player.siriusxm.com` + edge-gateway API backed by sample fixtures.
 
     Supports the minimum surface the clients exercise: logging in,
-    resuming a session, the channel lineup, configuration, now-playing
-    data, and the HLS playlists and segments.
+    resuming a session, the unified edge-gateway channel catalog,
+    configuration, now-playing data, the HLS playlists and segments,
+    and the XTRA tune/peek/key playback endpoints.
 
     State knobs for failure scenarios:
       * `login_status` -- status value returned by the login endpoint
@@ -67,7 +95,12 @@ class FakeSXM:
       * `resume_body_queue` -- resume payloads served in order; a `None`
         entry means the default successful response
       * `error_paths` -- paths that respond with a server error
-      * `channels_body` -- replacement channel endpoint body
+      * `browse_body` -- replacement catalog page body
+      * `browse_statuses` -- HTTP statuses served in order for catalog
+        page requests (falls back to 200)
+      * `xtra_channels` -- extra shuffle channels served by the catalog
+      * `filters_seen` / `sorts_seen` -- filter and sort ids the client
+        sent with each catalog page request
       * `now_playing_queue` -- payloads served in order by the
         now-playing endpoint (falls back to the live fixture)
       * `playlist_statuses` -- HTTP statuses served in order for HLS
@@ -79,8 +112,9 @@ class FakeSXM:
       * `segment_status` -- HTTP status for segment requests
     """
 
-    def __init__(self, channels, live_channel, config):
+    def __init__(self, channels, live_channel, config, xtra_channels=()):
         self.channels = channels
+        self.xtra_channels = list(xtra_channels)
         self.live_channel = live_channel
         self.config = config
 
@@ -89,7 +123,11 @@ class FakeSXM:
         self.resume_body = None
         self.resume_body_queue = []
         self.error_paths = set()
-        self.channels_body = None
+        self.browse_body = None
+        self.browse_statuses = []
+        self.filters_seen = []
+        self.sorts_seen = []
+        self.clip_counter = 0
         self.now_playing_queue = []
         self.playlist_statuses = []
         self.master_playlist = MASTER_PLAYLIST
@@ -142,22 +180,51 @@ class FakeSXM:
                 return self._json({"status": 1}, cookies=self._resume_cookies())
             return self._json(body)
 
-        if path in (CHANNELS_PATH, LEGACY_CHANNELS_PATH):
-            if self.channels_body is not None:
-                return self._json(self.channels_body)
-            return self._json(
+        # ----- edge-gateway API -----
+
+        if path == EDGE_DEVICE_PATH:
+            return self._raw_json({"grant": "device-grant"})
+
+        if path == EDGE_ANON_SESSION_PATH:
+            return self._raw_json(
+                {"accessToken": "anon-token", "accessTokenExpiresAt": EDGE_TOKEN_EXPIRY}
+            )
+
+        if path == EDGE_IDENTITY_PATH:
+            return self._raw_json({"grant": "identity-grant"})
+
+        if path == EDGE_AUTH_SESSION_PATH:
+            return self._raw_json(
+                {"accessToken": "auth-token", "accessTokenExpiresAt": EDGE_TOKEN_EXPIRY}
+            )
+
+        if path == BROWSE_PATH:
+            if self.browse_statuses:
+                status = self.browse_statuses.pop(0)
+                if status != 200:
+                    return self._raw_json({}, status=status)
+            if self.browse_body is not None:
+                return self._raw_json(self.browse_body)
+            return self._browse_page_response(request)
+
+        if path == EDGE_TUNE_PATH:
+            # tuning seeds the queue with a few clips at once
+            return self._raw_json(self._xtra_response(3))
+
+        if path == EDGE_PEEK_PATH:
+            # each peek hands back the next clip in the queue
+            return self._raw_json(self._xtra_response(1))
+
+        if path.startswith("/clips/"):
+            # clip manifests and segments; must run before the generic
+            # `.m3u8` / `.aac` branches below
+            return self._clip_response(request)
+
+        if path.startswith(EDGE_KEY_PREFIX):
+            return self._raw_json(
                 {
-                    "moduleList": {
-                        "modules": [
-                            {
-                                "moduleResponse": {
-                                    "contentData": {
-                                        "channelListing": {"channels": self.channels}
-                                    }
-                                }
-                            }
-                        ]
-                    }
+                    "keyId": path[len(EDGE_KEY_PREFIX) :],
+                    "key": base64.b64encode(bytes(range(16))).decode(),
                 }
             )
 
@@ -203,6 +270,155 @@ class FakeSXM:
         # the clients unwrap response.json()["ModuleListResponse"]
         body = json.dumps({"ModuleListResponse": module_response}).encode()
         return httpx.Response(200, content=body, headers=headers)
+
+    @staticmethod
+    def _raw_json(payload, status=200):
+        # edge-gateway endpoints reply with bare JSON bodies
+        body = json.dumps(payload).encode()
+        return httpx.Response(
+            status, content=body, headers={"Content-Type": "application/json"}
+        )
+
+    @staticmethod
+    def _to_browse_item(channel):
+        """Maps a legacy channel dict into a browse catalog item"""
+
+        categories = channel.get("categories", {}).get("categories", [])
+        genre = categories[0]["name"] if categories else ""
+        number = int(channel.get("siriusChannelNumber") or 0)
+        return {
+            "entity": {
+                "id": channel["channelGuid"],
+                "type": "channel-xtra" if channel.get("isXtra") else "channel-linear",
+                "texts": {
+                    "title": {"default": channel["name"]},
+                    "slug": {"default": channel["channelId"]},
+                    "description": {"default": channel.get("shortDescription", "")},
+                },
+                "images": {},
+            },
+            "decorations": {
+                "channelNumber": number,
+                "mature": channel.get("isMature", False),
+                "unentitled": not channel.get("isAvailable", True),
+                "genre": genre,
+            },
+        }
+
+    @staticmethod
+    def _decode_browse_query(q):
+        # inverse of the client's `_encode_browse_query`: strip the "1."
+        # version prefix, restore base64 padding, and decode the ViewInput
+        raw = q.removeprefix("1.")
+        padded = raw + "=" * (-len(raw) % 4)
+        return json.loads(base64.urlsafe_b64decode(padded))
+
+    def _browse_page_response(self, request):
+        """Serves one page of the unified channel catalog"""
+
+        view = self._decode_browse_query(request.url.params["q"])
+
+        self.filters_seen.append(view.get("filter", {}).get("one", {}).get("filterId"))
+        set_input = view.get("sets", {}).get(BROWSE_ALL_CHANNELS_SET_ID, {})
+        self.sorts_seen.append(set_input.get("sort", {}).get("sortId"))
+        pagination = set_input.get("pagination", {}).get("offset", {})
+        offset = pagination.get("setItemsOffset", 0)
+        limit = pagination.get("setItemsLimit", 100)
+
+        items = [
+            self._to_browse_item(channel)
+            for channel in self.channels + self.xtra_channels
+        ]
+        return self._raw_json(
+            {
+                "container": {
+                    "sets": [
+                        {
+                            "id": BROWSE_ALL_CHANNELS_SET_ID,
+                            "items": items[offset : offset + limit],
+                            "pagination": {
+                                "offset": {
+                                    "offset": offset,
+                                    "limit": limit,
+                                    "size": len(items),
+                                }
+                            },
+                        }
+                    ]
+                }
+            }
+        )
+
+    def _xtra_response(self, count):
+        """Builds a tune/peek response queueing `count` new clips"""
+
+        streams = []
+        for _ in range(count):
+            sid = f"clip-{self.clip_counter:04d}"
+            self.clip_counter += 1
+            streams.append(
+                {
+                    "id": sid,
+                    "urls": [
+                        {
+                            "name": "primary",
+                            "url": f"{CLIPS_HOST}/clips/{sid}/master.m3u8",
+                            "isPrimary": True,
+                        }
+                    ],
+                    "metadata": {
+                        "xtra": {
+                            "channelName": "Nitro",
+                            "channelNumber": 1000,
+                            "sourceContextId": "sample-context-id",
+                            "startOffset": 0,
+                            "items": [],
+                        }
+                    },
+                }
+            )
+        return {
+            "sequenceToken": f"sample-sequence-token-{self.clip_counter:04d}",
+            "streams": streams,
+        }
+
+    def _clip_response(self, request):
+        """Serves XTRA clip manifests and segments"""
+
+        path = request.url.path
+        parts = path.strip("/").split("/")
+        sid = parts[1]
+
+        if parts[-1] == "master.m3u8":
+            lines = ["#EXTM3U"]
+            for bandwidth, quality in (
+                (256000, "256k"),
+                (96000, "96k"),
+                (64000, "64k"),
+                (32000, "32k"),
+            ):
+                lines.append(f"#EXT-X-STREAM-INF:BANDWIDTH={bandwidth}")
+                lines.append(f"{sid}_{quality}_v3/{sid}_{quality}_full_v3.m3u8")
+            return httpx.Response(200, content="\n".join(lines).encode())
+
+        if parts[-1].endswith(".m3u8"):
+            # one clip = four 10s segments sharing one key; the playlist
+            # omits the IV attribute, so the segment index is the IV
+            lines = [
+                "#EXTM3U",
+                "#EXT-X-VERSION:1",
+                "#EXT-X-TARGETDURATION:10",
+                "#EXT-X-MEDIA-SEQUENCE:0",
+                "#EXT-X-PLAYLIST-TYPE:VOD",
+                f'#EXT-X-KEY:METHOD=AES-128,URI="https://api.edge-gateway.siriusxm.com{EDGE_KEY_PATH}"',
+            ]
+            for i in range(4):
+                lines.append("#EXTINF:10.0,")
+                lines.append(f"{sid}_256k_4_081400000000_000000{i:02d}_v3.aac")
+            lines.append("#EXT-X-ENDLIST")
+            return httpx.Response(200, content="\n".join(lines).encode())
+
+        return httpx.Response(200, content=b"clip-segment-" + parts[-1].encode())
 
 
 def run(coro):
@@ -381,14 +597,15 @@ def test_channels_are_cached(fake_sxm):
         return len(first), len(second)
 
     assert run(scenario()) == (363, 363)
-    # the second access is served from the client's cache
-    assert fake_sxm.count(CHANNELS_PATH) == 1
+    # the second access is served from the client's cache; the first
+    # walked the catalog page by page (100 channels per page)
+    assert fake_sxm.count(BROWSE_PATH) == 4
 
 
 def test_channels_survive_bad_responses(xm_live_channel_response, xm_config_response):
-    async def scenario(channels_body):
+    async def scenario(browse_body):
         fake = FakeSXM([], xm_live_channel_response, xm_config_response)
-        fake.channels_body = channels_body
+        fake.browse_body = browse_body
 
         client = attach_fake(
             SXMClientAsync("user", "password", user_agent=TEST_UA), fake
@@ -401,13 +618,13 @@ def test_channels_survive_bad_responses(xm_live_channel_response, xm_config_resp
         return raw, parsed
 
     # a response missing the expected nesting keys yields no channels
-    raw, parsed = run(scenario({"moduleList": {"modules": [{}]}}))
+    raw, parsed = run(scenario({"unexpected": "payload"}))
     assert raw == []
     assert parsed == []
 
     # so does a server outage
     fake = FakeSXM([], xm_live_channel_response, xm_config_response)
-    fake.error_paths.add(CHANNELS_PATH)
+    fake.error_paths.add(BROWSE_PATH)
 
     async def outage_scenario():
         client = attach_fake(
@@ -419,6 +636,304 @@ def test_channels_survive_bad_responses(xm_live_channel_response, xm_config_resp
         return raw
 
     assert run(outage_scenario()) == []
+
+
+def test_channels_recover_expired_session(fake_sxm):
+    # an expired edge-gateway token triggers a re-authentication and the
+    # next catalog request succeeds
+    fake_sxm.browse_statuses = [401]
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        channels = await client.channels
+        await client.close_session()
+        return channels
+
+    assert len(run(scenario())) == 363
+    # the 401 burned one extra page request and one device re-registration
+    assert fake_sxm.count(BROWSE_PATH) == 5
+    assert fake_sxm.count(EDGE_DEVICE_PATH) == 2
+
+
+def test_channels_give_up_after_repeat_expiry(fake_sxm):
+    # if the edge-gateway auth chain keeps failing, the client stops
+    # retrying instead of looping forever
+    fake_sxm.error_paths.add(EDGE_DEVICE_PATH)
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        channels = await client.channels
+        await client.close_session()
+        return channels
+
+    assert run(scenario()) == []
+
+
+def test_iter_channels_yields_full_lineup(fake_sxm):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        ids = [c["channelId"] async for c in client.iter_channels()]
+        await client.close_session()
+        return ids
+
+    ids = run(scenario())
+    assert len(ids) == 363
+    assert ids.count("octane") == 1
+    # the lineup is walked lazily, 100 channels per page
+    assert fake_sxm.count(BROWSE_PATH) == 4
+
+
+def test_iter_channels_recovers_mid_iteration(fake_sxm):
+    # the first page 500s; iteration retries and still yields the lineup lazily
+    fake_sxm.browse_statuses = [500]
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        first = await client.iter_channels().asend(None)
+        await client.close_session()
+        return first
+
+    # the raw lineup order is whatever SXM sends; only check a channel came
+    # back after the mid-iteration recovery
+    assert "channelId" in run(scenario())
+
+
+def test_sync_iter_channels(fake_sxm):
+    client = make_sync_client(fake_sxm)
+    client.authenticate()
+
+    ids = [c["channelId"] for c in client.iter_channels()]
+    assert len(ids) == 363
+    assert fake_sxm.count(BROWSE_PATH) == 4
+
+
+def test_xtra_channels_appended_to_lineup(fake_sxm, xtra_channels_response):
+    fake_sxm.xtra_channels = xtra_channels_response
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        linear = await client.get_channels()
+        both = await client.get_channels(xtra_channels=True)
+        xtra = await client.get_xtra_channels()
+        unknown_filter = await client.get_channels(channel_type="bogus--filter")
+        await client.close_session()
+        return linear, both, xtra, unknown_filter
+
+    linear, both, xtra, unknown_filter = run(scenario())
+
+    assert len(linear) == 363
+    assert not any(channel["isXtra"] for channel in linear)
+    assert len(both) == 365
+    assert [c["channelId"] for c in both[-2:]] == ["nitro", "octane-top-hits"]
+    assert [c["channelId"] for c in xtra] == ["nitro", "octane-top-hits"]
+    assert all(channel["isXtra"] for channel in xtra)
+    # unknown filter ids silently return the unfiltered lineup, like SXM
+    assert len(unknown_filter) == 363
+
+
+def test_xtra_channel_resolution(fake_sxm, xtra_channels_response):
+    fake_sxm.xtra_channels = xtra_channels_response
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        channels = await client.channels
+        nitro = await client.get_channel("nitro")
+        await client.close_session()
+        return channels, nitro
+
+    channels, nitro = run(scenario())
+
+    assert len(channels) == 365
+    assert nitro is not None
+    assert nitro.id == "nitro"
+    assert nitro.pretty_name == "#1000 Nitro"
+    assert nitro.is_xtra
+    assert nitro.ip_only
+
+
+def test_channel_filters_are_forwarded(fake_sxm):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        await client.get_channels(channel_type=ChannelType.MUSIC)
+        await client.get_xtra_channels(channel_type=MusicChannelType.ROCK)
+        await client.close_session()
+
+    run(scenario())
+
+    assert fake_sxm.filters_seen == ["music"] * 4 + ["music--rock"] * 4
+
+
+def test_channel_sort_is_forwarded(fake_sxm):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        await client.get_channels(sort=ChannelSort.ALPHABETICAL)
+        await client.close_session()
+
+    run(scenario())
+
+    assert fake_sxm.sorts_seen == ["ALPHABETICAL_ASC"] * 4
+
+
+def test_edge_identity_failure_falls_back_to_anonymous(fake_sxm):
+    # the catalog still loads with the anonymous session when identity
+    # auth (which upgrades the session for playback) fails
+    fake_sxm.error_paths.add(EDGE_IDENTITY_PATH)
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        channels = await client.get_channels()
+        await client.close_session()
+        return channels
+
+    assert len(run(scenario())) == 363
+
+
+def test_xtra_playlist_shape(fake_sxm, xtra_channels_response):
+    fake_sxm.xtra_channels = xtra_channels_response
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        playlist = await client.get_playlist("nitro")
+        await client.close_session()
+        return playlist
+
+    playlist = run(scenario())
+
+    assert playlist is not None
+    lines = playlist.split("\n")
+    assert lines[3] == "#EXT-X-MEDIA-SEQUENCE:0"
+    # a stitched live-style window never announces an end
+    assert "#EXT-X-ENDLIST" not in playlist
+    # the 3-segment window behind the play position carries one explicit
+    # key line per segment, with the original clip index as the IV
+    key_lines = [line for line in lines if line.startswith("#EXT-X-KEY")]
+    assert key_lines == [
+        f'#EXT-X-KEY:METHOD=AES-128,URI="/key/{XTRA_KEY_ID}",IV=0x{iv:032x}'
+        for iv in range(3)
+    ]
+    assert "xtra/clip-0000/clip-0000_256k_4_081400000000_00000000_v3.aac" in playlist
+    assert fake_sxm.count(EDGE_TUNE_PATH) == 1
+
+
+def test_xtra_playlist_slides_and_peeks(fake_sxm, xtra_channels_response, monkeypatch):
+    fake_sxm.xtra_channels = xtra_channels_response
+
+    # drive the stitched-timeline clock by hand; the client only uses
+    # time.monotonic()/time.time(), so a namespace stub is enough
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(
+        "sxm.client.time",
+        SimpleNamespace(monotonic=lambda: clock["now"], time=_time.time),
+    )
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        await client.get_playlist("nitro")
+        clock["now"] += 45
+        second = await client.get_playlist("nitro")
+        # snapshot mid-flight; the third call below peeks even further
+        peeks_after_second = fake_sxm.count(EDGE_PEEK_PATH)
+        clock["now"] += 85
+        third = await client.get_playlist("nitro")
+        await client.close_session()
+        return second, third, peeks_after_second
+
+    second, third, peeks_after_second = run(scenario())
+
+    # tune queued 3 clips (120s); +45s slides the window one segment and
+    # peeks one more clip to refill the buffer
+    assert "#EXT-X-MEDIA-SEQUENCE:1" in second
+    assert peeks_after_second == 1
+
+    # +130s total: the window has slid onto clip 3 and two more peeks
+    # refilled the buffer
+    assert "xtra/clip-0003/" in third
+    assert "#EXT-X-MEDIA-SEQUENCE:10" in third
+    assert fake_sxm.count(EDGE_PEEK_PATH) == 3
+
+
+def test_xtra_segment_retrieval(fake_sxm, xtra_channels_response):
+    fake_sxm.xtra_channels = xtra_channels_response
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        playlist = await client.get_playlist("nitro")
+        name = next(line for line in playlist.split("\n") if line.endswith(".aac"))
+        segment = await client.get_segment(name)
+        await client.close_session()
+        return name, segment
+
+    name, segment = run(scenario())
+
+    assert segment == b"clip-segment-" + name.rsplit("/", 1)[1].encode()
+
+
+def test_xtra_playback_key_is_cached(fake_sxm):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        first = await client.get_playback_key(XTRA_KEY_ID)
+        second = await client.get_playback_key(XTRA_KEY_ID)
+        await client.close_session()
+        return first, second
+
+    assert run(scenario()) == (bytes(range(16)), bytes(range(16)))
+    assert fake_sxm.count(EDGE_KEY_PATH) == 1
+
+
+def test_xtra_playlist_reports_tune_failure(fake_sxm, xtra_channels_response):
+    fake_sxm.xtra_channels = xtra_channels_response
+    fake_sxm.error_paths.add(EDGE_TUNE_PATH)
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        playlist = await client.get_playlist("nitro")
+        await client.close_session()
+        return playlist
+
+    assert run(scenario()) is None
+
+
+def test_sync_xtra_channels(fake_sxm, xtra_channels_response):
+    fake_sxm.xtra_channels = xtra_channels_response
+    client = make_sync_client(fake_sxm)
+    client.authenticate()
+
+    ids = [c["channelId"] for c in client.get_xtra_channels()]
+    nitro = client.get_channel("nitro")
+    playlist = client.get_playlist("nitro")
+    client.close_session()
+
+    assert ids == ["nitro", "octane-top-hits"]
+    assert nitro is not None
+    assert nitro.is_xtra
+    assert nitro.ip_only
+    assert nitro.channel_number == 1000
+    assert playlist is not None
+    assert playlist.split("\n")[3] == "#EXT-X-MEDIA-SEQUENCE:0"
 
 
 def test_configuration_and_hls_roots(fake_sxm):
@@ -1066,17 +1581,6 @@ def test_set_primary_switches_hls_root(fake_sxm):
     assert client.primary is False
     assert "chunk_1.aac" in playlist
     assert any(SECONDARY_HLS_URL in url for url in fake_sxm.urls)
-
-
-def test_legacy_channel_listing(fake_sxm, monkeypatch):
-    # the v4 channel endpoint can be turned off for older SXM behavior
-    monkeypatch.setattr("sxm.client.ENABLE_NEW_CHANNELS", False)
-
-    async def scenario():
-        client = make_async_client(fake_sxm)
-        return await client.get_channels()
-
-    assert len(run(scenario())) == 363
 
 
 def test_sync_client_mirrors_async_state():

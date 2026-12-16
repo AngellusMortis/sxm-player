@@ -11,8 +11,13 @@ from sxm.client import (
 )
 from sxm.http import make_http_handler, run_http_server
 from sxm.models import (
+    ChannelSort,
+    ChannelType,
+    MusicChannelType,
     QualitySize,
     RegionChoice,
+    SportsChannelType,
+    TalkChannelType,
     XMAlbum,
     XMArt,
     XMArtist,
@@ -36,13 +41,18 @@ __email__ = "cbailey@mort.is"
 __all__ = [
     "HLS_AES_KEY",
     "AuthenticationError",
+    "ChannelSort",
+    "ChannelType",
     "ConfigurationError",
+    "MusicChannelType",
     "QualitySize",
     "RegionChoice",
     "SXMClient",
     "SXMClientAsync",
     "SXMError",
     "SegmentRetrievalException",
+    "SportsChannelType",
+    "TalkChannelType",
     "XMAlbum",
     "XMArt",
     "XMArtist",
