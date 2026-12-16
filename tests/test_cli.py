@@ -72,7 +72,7 @@ def test_player_class_unknown_name(app, monkeypatch):
     result = runner.invoke(app, ["Foo"])
 
     assert result.exit_code == 2
-    assert "Foo does not inside in sxm_player.players" in _flat(result.output)
+    assert "Foo does not exist in sxm_player.players" in _flat(result.output)
 
 
 def test_player_class_not_a_class(app, monkeypatch):

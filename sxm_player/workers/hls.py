@@ -14,8 +14,6 @@ __all__ = ["HLSWorker"]
 FFMPEG_COMMAND = "ffmpeg -loglevel warning -f hls -i {} -f mpegts {} "
 FFMPEG_PROTOCOLS = [
     "udp",
-    # "rtsp",
-    # "rtmp",
     "unix",
 ]
 
@@ -80,12 +78,6 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         if stream_protocol == "udp":
             playback_url = f"udp://{ip}:{port}"
             output_options = f"{playback_url}"
-        # elif stream_protocol == "rtsp":
-        #     playback_url = f"rtsp://127.0.0.1:{port}"
-        #     output_options = f"-rtsp_flags listen {playback_url}"
-        # elif stream_protocol == "rtmp":
-        #     playback_url = f"rtmp://127.0.0.1:{port}"
-        #     output_options = f"-listen 1 {playback_url}"
         else:
             socket_file = os.path.join(tempfile.gettempdir(), f"{channel_id}.sock")
             if pathlib.Path(socket_file).exists():

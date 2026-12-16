@@ -226,6 +226,7 @@ class Runner:
             if worker.terminate():
                 terminated = 1
             else:
+                failed = 1
                 running = True
         else:
             exitcode = worker.process.exitcode

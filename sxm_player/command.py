@@ -112,7 +112,7 @@ def validate_player(value: Union[str, Type[BasePlayer]]):
         klass = getattr(module, class_name)
     except AttributeError as err:
         raise typer.BadParameter(
-            f"{class_name} does not inside in {module_path}"
+            f"{class_name} does not exist in {module_path}"
         ) from err
 
     if not inspect.isclass(klass):

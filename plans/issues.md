@@ -19,16 +19,22 @@ archiver timestamps: local-as-UTC mislabel and `st_atime` drop-off age),
 #8 (2026-12-16, stream lifecycle handlers: kill loop stopped only the HLS
 worker; trigger stored the whole event tuple in `state.stream_channel`),
 #7 (2026-12-16, StatusWorker: unguarded `httpx.get` in `check_sxm` let a
-connection-level failure kill the worker and its 503 failover).
+connection-level failure kill the worker and its 503 failover), #6
+(2026-12-16, cleanup bundle: `interupt_signal_handler` →
+`interrupt_signal_handler`, "does not inside in" typo, screen clear gated
+on a TTY + unconditional spawn start method, `stop_worker`'s dead `failed`
+counter wired to termination failures, stale discord/websockets logger
+filters, dead `channels=` plumbing to `CLIPlayerWorker`, unrecognized CLI
+arguments now warned, commented-out rtsp/rtmp branches).
 
 Renumbered 2026-12-16 to match the actual fix order (the original numbering
 was by discovery order). Old → new: #4→#7, #5→#8, #6→#9, #7→#10, #8→#11,
 #9→#12, #10→#6, #11→#5, #12→#4; #1-#3 keep their numbers and land together
 as the final lifecycle cluster. Dependencies behind the order:
 
-- **#6-#5:** cleanup bundle first — it renames public-ish names that the
-  Tier 2 test pass would otherwise lock in (`plans/testing-tiers.md`);
-  CLI entry gaps anytime after.
+- **#5:** CLI entry gaps — no ordering constraint beyond landing before the
+  Tier 2 test pass locks in `cli.py`/`command.py` behavior
+  (`plans/testing-tiers.md`).
 - **#4:** queue-shutdown hardening, best done right before the cluster so
   its shutdown-path changes are not made twice.
 - **#3, #2, #1:** one intertwined supervision redesign — see issue #1.
@@ -200,38 +206,6 @@ Found while writing the first test suite (2026-12-16); all reproduce with
 - **Risk:** low; the test suite now pins the working paths (`--help`,
   player-param registration via the argument, config→default_map), so
   regressions surface immediately.
-
-## 6. Cleanup bundle (dead code, typos, environment assumptions)
-
-Small items found during the same review, batched so they don't fragment
-the changelog:
-
-- `signals.py`: `interupt_signal_handler` is a misspelling of
-  `interrupt` (public-ish name, fix before the test pass locks it in).
-- `command.py`: validation message reads "does not inside in".
-- `cli.py` L98: unconditional `os.system("/usr/bin/clear")` — garbage in
-  non-TTY/containers, no-op on non-POSIX; use `click.clear()` or gate on
-  `sys.stdout.isatty()`.
-- `cli.py` L95-96: `set_start_method("spawn")` only when `--verbose` — the
-  process start method silently differs between debug and normal runs;
-  make it unconditional or document why fork is the default.
-- `runner.py stop_worker`: `failed` is initialized and returned but never
-  incremented (dead counter); `stop_workers` returns
-  `(num_failed, num_terminated)` — unused by the sole caller
-  (`Runner.__exit__`), decide the contract or drop it.
-- `utils.py unrelated_loggers`: still silences `discord.*`/`websockets.*`
-  — leftovers from before sxm-discord split out.
-- `players/cli.py` + `workers/cli.py`: the player passes `channels=` that
-  `CLIPlayerWorker` accepts via `**kwargs` and drops (dead plumbing).
-- `__main__.py`: `allow_extra_args` silently swallows unknown positionals;
-  at least warn.
-- `workers/hls.py _get_playback_url`: commented-out `rtsp`/`rtmp` branches
-  are dead weight; delete or implement behind the `udp` branch.
-
-(The original list also carried `Episode.get_pretty_name`'s missing
-`return`; that was fixed as part of #12, since removed.)
-
-- **Risk:** low.
 
 ---
 

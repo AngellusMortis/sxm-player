@@ -1,6 +1,6 @@
 """Console script for sxm_player."""
 
-import os
+import sys
 from multiprocessing import set_start_method
 from pathlib import Path
 from typing import Optional, Type
@@ -111,6 +111,7 @@ ARG_PLAYER_CLASS = typer.Argument(
 
 
 def main(
+    ctx: typer.Context,
     config_file: Optional[Path] = OPTION_CONFIG_FILE,
     log_file: Optional[Path] = OPTION_LOG_FILE,
     verbose: bool = OPTION_VERBOSE,
@@ -127,10 +128,15 @@ def main(
 ):
     """Command line interface for sxm-player"""
 
-    if verbose:
-        set_start_method("spawn")
+    # the mp workers and queues assume a spawn start method; forked
+    # children inherit signal handlers and locks in states that break them
+    set_start_method("spawn")
 
-    os.system("/usr/bin/clear")  # nosec
+    if sys.stdout.isatty():
+        typer.clear()
+
+    if ctx.args:
+        typer.echo(f"Ignoring unrecognized arguments: {' '.join(ctx.args)}", err=True)
 
     klass: Optional[Type[BasePlayer]] = None
     if player_class is not None:

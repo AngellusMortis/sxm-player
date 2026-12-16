@@ -41,7 +41,6 @@ class CLIPlayer(BasePlayer):
             "stream_protocol": "udp",
             "sxm_status": state.sxm_running,
             "stream_data": (context.meta["channel_id"], state.stream_url),
-            "channels": state.get_raw_channels(),
             "raw_live_data": state.get_raw_live(),
         }
 

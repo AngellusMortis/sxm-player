@@ -132,7 +132,6 @@ ignore = [
     "PLR0915",
     "PLR0917",
     "C901",
-    "S605",    # os.system("/usr/bin/clear") clears the CLI screen; behind nosec
     "SIM105",  # the config-file arg probing relies on the nested try shape
     "SLF001",  # server.py monkeypatches logging._info behind a type: ignore
     "TC",      # TYPE_CHECKING import moves churn the mp worker load order

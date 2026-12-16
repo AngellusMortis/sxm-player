@@ -26,11 +26,7 @@ FS_DATETIME_FORMAT = "%Y%m%d-%H%M%S%z"
 
 
 unrelated_loggers = [
-    "discord.client",
-    "discord.gateway",
-    "discord.http",
     "urllib3.connectionpool",
-    "websockets.protocol",
 ]
 
 logger = logging.getLogger("sxm_player.utils")

@@ -6,7 +6,11 @@ from typing import List, Optional, Tuple
 
 from ..models import PlayerState
 from ..queue import EventMessage, EventTypes, Queue
-from ..signals import default_signal_handler, init_signals, interupt_signal_handler
+from ..signals import (
+    default_signal_handler,
+    init_signals,
+    interrupt_signal_handler,
+)
 
 __all__ = [
     "BaseWorker",
@@ -70,8 +74,8 @@ class BaseWorker:
 
 
 class InterruptableWorker(BaseWorker):
-    int_handler: staticmethod = staticmethod(interupt_signal_handler)
-    term_handler: staticmethod = staticmethod(interupt_signal_handler)
+    int_handler: staticmethod = staticmethod(interrupt_signal_handler)
+    term_handler: staticmethod = staticmethod(interrupt_signal_handler)
 
 
 class LoopedWorker(BaseWorker):

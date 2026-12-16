@@ -14,7 +14,7 @@ class SignalObject:
         self.shutdown_event = shutdown_event
 
 
-def interupt_signal_handler(
+def interrupt_signal_handler(
     signal_object, exception_class, signal_num, current_stack_frame
 ):
     raise exception_class()
