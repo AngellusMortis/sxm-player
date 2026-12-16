@@ -21,6 +21,8 @@ A pluggable SXM music player written in Python, built on
 - Free software: MIT license
 - Available on [PyPI](https://pypi.org/project/sxm-player/)
 - Documentation: <https://angellusmortis.github.io/sxm-player/>
+- Supported platforms: Linux, macOS, and containers (e.g. Docker) — Windows is
+  not supported
 
 ## Features
 

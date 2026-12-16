@@ -1,6 +1,7 @@
 # Installation
 
-`sxm-player` runs on Python 3.7 or newer.
+`sxm-player` runs on Python 3.7 or newer, on Linux, macOS, or inside a
+container (e.g. Docker). Windows is not supported.
 
 ## Requirements
 
