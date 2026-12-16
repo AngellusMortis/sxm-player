@@ -6,13 +6,22 @@ on:
     pull_request:
         branches: [master]
 
+# actions/checkout@v7 refuses paths outside GITHUB_WORKSPACE, so both repos
+# live in subfolders of the workspace: sxm-player in ./sxm-player and its
+# sibling checkout at ../sxm-client (relative to sxm-player/), matching the
+# local dev layout.
 jobs:
     build:
         name: 📦 Build Package
         runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: sxm-player
         steps:
             - name: ⬇️ Checkout Repo
               uses: actions/checkout@v7
+              with:
+                  path: sxm-player
 
             - name: 📦 Install uv
               # matches .python-version; the pinned py3.9-era deps only
@@ -27,9 +36,14 @@ jobs:
     lint:
         name: 🧹 Lint & Format
         runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: sxm-player
         steps:
             - name: ⬇️ Checkout Repo
               uses: actions/checkout@v7
+              with:
+                  path: sxm-player
 
             # TEMPORARY WORKAROUND until sxm 0.2.9 is published and the
             # lockfile can pin it: this codebase tracks the unreleased
@@ -40,7 +54,7 @@ jobs:
               uses: actions/checkout@v7
               with:
                   repository: AngellusMortis/sxm-client
-                  path: ../sxm-client
+                  path: sxm-client
                   # hatch-vcs derives the version from git tags; it needs
                   # the history a shallow clone drops
                   fetch-depth: 0
@@ -80,9 +94,14 @@ jobs:
     test:
         name: 🧪 Test Suite
         runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: sxm-player
         steps:
             - name: ⬇️ Checkout Repo
               uses: actions/checkout@v7
+              with:
+                  path: sxm-player
 
             # TEMPORARY WORKAROUND (see lint job): run the tests against the
             # live ../sxm-client checkout, not the last published release
@@ -90,7 +109,7 @@ jobs:
               uses: actions/checkout@v7
               with:
                   repository: AngellusMortis/sxm-client
-                  path: ../sxm-client
+                  path: sxm-client
                   # hatch-vcs derives the version from git tags; it needs
                   # the history a shallow clone drops
                   fetch-depth: 0
