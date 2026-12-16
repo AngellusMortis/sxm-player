@@ -1,12 +1,20 @@
 """HTTP Server module for sxm"""
 
+import contextlib
 import json
 import logging
 import sys
-from asyncio import get_event_loop, sleep
+from asyncio import Task, get_event_loop, sleep
 from http import HTTPStatus
 from time import monotonic
 from typing import Any, Callable, Coroutine, Dict, List, Optional
+
+# ty's stubs miss asyncio's CancelledError re-export; import it from the
+# exceptions submodule instead (py3.8+), falling back to where py3.7 keeps it
+try:
+    from asyncio.exceptions import CancelledError
+except ImportError:
+    from concurrent.futures import CancelledError
 
 from aiohttp import web
 
@@ -26,6 +34,9 @@ def make_http_handler(
     Really useful if you want to create your own HTTP server as part
     of another application.
 
+    The returned handler also carries a `cleanup` coroutine attribute
+    that stops the precache loop and drops the cached data.
+
     Parameters
     ----------
     sxm : SXMClientAsync
@@ -36,14 +47,35 @@ def make_http_handler(
     aac_cache: Dict[str, bytes] = {}
     playlist_cache: Dict[str, str] = {}
     active_channel_id: Optional[str] = None
+    cache_task: Optional[Task[None]] = None
+
+    async def stop_cache_task():
+        # full shutdown: no active channel, no loop, no cached data
+        nonlocal active_channel_id, cache_task
+        active_channel_id = None
+
+        if cache_task is not None:
+            cache_task.cancel()
+            with contextlib.suppress(CancelledError):
+                await cache_task
+            cache_task = None
+
+        aac_cache.clear()
+        playlist_cache.clear()
 
     def set_active(channel_id: Optional[str], initial_playlist: Optional[str] = None):
-        # assigns a dead local (no `nonlocal`); kept for the legacy signature
-        active_channel_id = channel_id  # noqa: F841
+        # cancel the previous channel's precache loop before starting a new one
+        nonlocal active_channel_id, cache_task
+        active_channel_id = channel_id
+
+        if cache_task is not None:
+            cache_task.cancel()
+            cache_task = None
 
         if precache and channel_id is not None and initial_playlist is not None:
-            loop = get_event_loop()
-            loop.create_task(cache_playlist(channel_id, initial_playlist.split("\n")))
+            cache_task = get_event_loop().create_task(
+                cache_playlist(channel_id, initial_playlist.split("\n"))
+            )
 
     async def get_segment(path: str):
         try:
@@ -79,8 +111,14 @@ def make_http_handler(
             await cache_playlist_chunks(start + 5, playlist)
 
             new_playlist: Optional[str] = None
-            while new_playlist is None:
+            while new_playlist is None and active_channel_id == channel_id:
                 new_playlist = await sxm.get_playlist(channel_id)
+                if new_playlist is None:
+                    # throttle while the live playlist is not resolving
+                    await sleep(1)
+
+            if new_playlist is None or active_channel_id != channel_id:
+                return
 
             playlist_cache[channel_id] = new_playlist
             playlist = new_playlist.split("\n")
@@ -102,7 +140,10 @@ def make_http_handler(
         else:
             playlist = await sxm.get_playlist(channel_id)
 
-        if active_channel_id != channel_id and playlist is not None:
+        if playlist is None:
+            # a channel that no longer resolves stops all precaching
+            set_active(None)
+        elif active_channel_id != channel_id:
             set_active(channel_id, playlist)
 
         return playlist
@@ -180,6 +221,11 @@ def make_http_handler(
 
         return response
 
+    async def cleanup():
+        await stop_cache_task()
+
+    sxm_handler.cleanup = cleanup  # type: ignore[ty:missing-attribute]
+
     return sxm_handler
 
 
@@ -188,8 +234,7 @@ def run_http_server(
     port: int,
     ip="0.0.0.0",  # nosec
     logger: Optional[logging.Logger] = None,
-    # never plumbed through to make_http_handler (legacy); kept for API compat
-    precache: bool = True,  # noqa: ARG001
+    precache: bool = True,
 ) -> None:
     """
     Creates and runs an `aiohttp` web application that proxies SXM
@@ -219,7 +264,18 @@ def run_http_server(
         sys.exit(1)
 
     app = web.Application()
-    app.router.add_get("/{_:.*}", make_http_handler(sxm.async_client))
+    handler = make_http_handler(sxm.async_client, precache=precache)
+    app.router.add_get("/{_:.*}", handler)
+
+    # shut the precache loop and the session down cleanly on exit
+    cleanup = getattr(handler, "cleanup", None)
+
+    async def on_cleanup(_app: web.Application):
+        if cleanup is not None:
+            await cleanup()
+        await sxm.async_client.close_session()
+
+    app.on_cleanup.append(on_cleanup)
     try:
         logger.info("running SXM proxy server on http://%s:%s", ip, port)
         web.run_app(

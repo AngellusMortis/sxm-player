@@ -502,7 +502,7 @@ class SXMClientAsync:
             loop = asyncio.get_event_loop()
             if loop.is_running():
                 # collected inside async code: finish cleanup on the live loop
-                loop.create_task(coro)
+                loop.create_task(coro)  # noqa: RUF006
             else:
                 loop.run_until_complete(coro)
         except Exception:

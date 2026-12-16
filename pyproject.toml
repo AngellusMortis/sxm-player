@@ -140,7 +140,6 @@ ignore = [
     "DTZ",      # naive datetimes are baked into the stream timing; correcting changes behavior
     "N818",     # renaming *Exception subclasses is a public API break
     "ASYNC110", # the AAC cache trim loop predates asyncio.Event; converting changes timing
-    "RUF006",   # the fire-and-forget precache task is the legacy caching behavior
 ]
 
 [tool.ruff.lint.pydocstyle]

@@ -1,6 +1,7 @@
 import asyncio
 from http import HTTPStatus
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -24,10 +25,23 @@ class StubSXM:
         self.authenticate = AsyncMock(return_value=True)
 
 
+# one cacheable segment keeps the precache loop iterating without real sleeps
+PRECACHE_PLAYLIST = "#EXTM3U\nAAC_Data/octane/0001.aac\n"
+
+
 def fetch(handler, path):
     # the handler only reads `request.path`, so a namespace stands in for
     # a real aiohttp request without touching any sockets
     return asyncio.run(handler(SimpleNamespace(path=path)))
+
+
+async def _fast_sleep(_delay: float):
+    # stands in for `sleep` so the precache loop ticks at loop speed
+    await asyncio.sleep(0)
+
+
+def playlist_calls(stub, channel_id):
+    return [c for c in stub.get_playlist.await_args_list if c.args[0] == channel_id]
 
 
 @pytest.fixture
@@ -171,6 +185,107 @@ def test_unknown_path(handler):
     assert response.status == HTTPStatus.NOT_FOUND
 
 
+def test_precache_task_refreshes_live_playlist(stub_sxm):
+    stub_sxm.get_playlist.return_value = PRECACHE_PLAYLIST
+    stub_sxm.get_segment.return_value = b"aac"
+
+    async def scenario():
+        # the cleanup attribute rides on a Callable; the handler is typed Any
+        handler: Any = make_http_handler(stub_sxm, precache=True)
+        response = await handler(SimpleNamespace(path="/octane.m3u8"))
+
+        await asyncio.sleep(0.05)
+        await handler.cleanup()
+
+        return response
+
+    with patch("sxm.http.sleep", _fast_sleep):
+        response = asyncio.run(scenario())
+
+    assert response.status == HTTPStatus.OK
+    # beyond the request itself, the precache loop polls and caches segments
+    assert len(playlist_calls(stub_sxm, "octane")) > 1
+    assert stub_sxm.get_segment.await_count > 0
+
+
+def test_channel_switch_cancels_previous_precache(stub_sxm):
+    playlists = {
+        "octane": PRECACHE_PLAYLIST,
+        # needs a cacheable segment so the loop yields to the event loop
+        "bpm": "#EXTM3U\nAAC_Data/bpm/0001.aac\n",
+    }
+    stub_sxm.get_playlist.side_effect = lambda channel_id: playlists[channel_id]
+    stub_sxm.get_segment.return_value = b"aac"
+
+    async def scenario():
+        # the cleanup attribute rides on a Callable; the handler is typed Any
+        handler: Any = make_http_handler(stub_sxm, precache=True)
+
+        await handler(SimpleNamespace(path="/octane.m3u8"))
+        await asyncio.sleep(0.02)
+        assert len(playlist_calls(stub_sxm, "octane")) > 1
+
+        await handler(SimpleNamespace(path="/bpm.m3u8"))
+        await asyncio.sleep(0.02)
+        baseline = len(playlist_calls(stub_sxm, "octane"))
+
+        await asyncio.sleep(0.02)
+        assert len(playlist_calls(stub_sxm, "octane")) == baseline
+
+        await handler.cleanup()
+
+    with patch("sxm.http.sleep", _fast_sleep):
+        asyncio.run(scenario())
+
+
+def test_unavailable_playlist_stops_precaching(stub_sxm):
+    playlists = {"octane": PRECACHE_PLAYLIST, "bpm": None}
+    stub_sxm.get_playlist.side_effect = lambda channel_id: playlists[channel_id]
+    stub_sxm.get_segment.return_value = b"aac"
+
+    async def scenario():
+        # the cleanup attribute rides on a Callable; the handler is typed Any
+        handler: Any = make_http_handler(stub_sxm, precache=True)
+
+        ok = await handler(SimpleNamespace(path="/octane.m3u8"))
+        await asyncio.sleep(0.02)
+        assert ok.status == HTTPStatus.OK
+
+        degraded = await handler(SimpleNamespace(path="/bpm.m3u8"))
+        assert degraded.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+        await asyncio.sleep(0.02)
+        baseline = len(playlist_calls(stub_sxm, "octane"))
+        await asyncio.sleep(0.02)
+        assert len(playlist_calls(stub_sxm, "octane")) == baseline
+
+        await handler.cleanup()
+
+    with patch("sxm.http.sleep", _fast_sleep):
+        asyncio.run(scenario())
+
+
+def test_cleanup_stops_precache_loop(stub_sxm):
+    stub_sxm.get_playlist.return_value = PRECACHE_PLAYLIST
+    stub_sxm.get_segment.return_value = b"aac"
+
+    async def scenario():
+        # the cleanup attribute rides on a Callable; the handler is typed Any
+        handler: Any = make_http_handler(stub_sxm, precache=True)
+        await handler(SimpleNamespace(path="/octane.m3u8"))
+        await asyncio.sleep(0.02)
+
+        await handler.cleanup()
+
+        await asyncio.sleep(0.02)
+        baseline = stub_sxm.get_playlist.await_count
+        await asyncio.sleep(0.02)
+        assert stub_sxm.get_playlist.await_count == baseline
+
+    with patch("sxm.http.sleep", _fast_sleep):
+        asyncio.run(scenario())
+
+
 def test_run_http_server_auth_failure():
     sxm = MagicMock()
     sxm.authenticate.return_value = False
@@ -206,3 +321,37 @@ def test_run_http_server_starts_app():
     assert isinstance(app, web.Application)
     assert kwargs["host"] == "127.0.0.1"
     assert kwargs["port"] == 9999
+
+
+def test_run_http_server_passes_precache_flag():
+    sxm = MagicMock()
+    sxm.authenticate.return_value = True
+    sxm.configuration = {"relativeUrls": {}}
+
+    with patch("sxm.http.make_http_handler") as make_handler:
+        make_handler.return_value = AsyncMock()
+        with patch("sxm.http.web.run_app"):
+            run_http_server(sxm, 9999, precache=False, logger=MagicMock())
+
+    make_handler.assert_called_once_with(sxm.async_client, precache=False)
+
+
+def test_run_http_server_registers_cleanup_callback():
+    sxm = MagicMock()
+    sxm.authenticate.return_value = True
+    sxm.configuration = {"relativeUrls": {}}
+    sxm.async_client.close_session = AsyncMock()
+    handler_cleanup = AsyncMock()
+
+    with patch("sxm.http.make_http_handler") as make_handler:
+        make_handler.return_value = AsyncMock()
+        make_handler.return_value.cleanup = handler_cleanup
+        with patch("sxm.http.web.run_app") as run_app:
+            run_http_server(sxm, 9999, logger=MagicMock())
+
+            app = run_app.call_args.args[0]
+            for callback in app.on_cleanup:
+                asyncio.run(callback(app))
+
+    handler_cleanup.assert_awaited_once()
+    sxm.async_client.close_session.assert_awaited_once()
