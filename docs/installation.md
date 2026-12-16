@@ -18,6 +18,11 @@ specific project, use `uv tool` or `pipx`:
 uv tool install sxm
 ```
 
+Releases are built and uploaded to PyPI automatically by the
+[release workflow](https://github.com/AngellusMortis/sxm-client/actions/workflows/release.yml)
+whenever a GitHub release is published; see
+[Contributing](contributing.md) for the release process.
+
 ## From sources
 
 The sources for `sxm-client` can be downloaded from the

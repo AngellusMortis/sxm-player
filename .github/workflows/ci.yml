@@ -52,3 +52,23 @@ jobs:
 
             - name: 🔍 Dockerfile build checks
               run: docker buildx build --check --file .devcontainer/Dockerfile .
+
+    test:
+        name: 🧪 Test Suite
+        runs-on: ubuntu-latest
+        steps:
+            - name: ⬇️ Checkout Repo
+              uses: actions/checkout@v7
+
+            - name: 📦 Install uv
+              # matches .python-version; the pinned py3.9-era deps only
+              # resolve/install on that interpreter
+              uses: astral-sh/setup-uv@v7
+              with:
+                  python-version: "3.9"
+
+            - name: 🔨 Install dependencies
+              run: uv sync --all-groups
+
+            - name: 🧪 Run tests
+              run: uv run pytest

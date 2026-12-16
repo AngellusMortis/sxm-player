@@ -159,7 +159,7 @@ the live probe; endpoint shapes go here before any code changes.
 | `is_logged_in` (SXMAUTHNEW cookie)                                      | token-validity check against the cached edge token. **Supersedes issues.md #1** — no cookies exist in the edge flow, so the SXMDATA cookie fix is moot once this lands                                                                                                                                                                                                                                              |
 | `gup_id` / `sxmak_token` (cookies)                                      | gone; a single Bearer token covers everything                                                                                                                                                                                                                                                                                                                                                                       |
 | `get_configuration` (HLS roots `Live_Primary_HLS`/`Live_Secondary_HLS`) | drop entirely — `tuneSource` returns stream URLs directly. (`configservice/v2/applications/sxm_web_prod/configs/<ver>` exists and carries an endpoint-href map, but hardcoding paths is fine; we already hardcode browse paths)                                                                                                                                                                                     |
-| linear tune module (`_get_playlist_url`)                                | `POST /playback/play/v1/tuneSource` with `{"id": <guid>, "type": "channel-linear", "manifestVariant": "WEB", "trackResumeSupported": false, "hlsVersion": "V3", "mtcVersion": "V2"}` — same endpoint XTRA already uses, just `channel-linear` + `WEB` (WEB 404s for XTRA; FULL works for both, the player sends WEB for linear)                                                                                     |
+| linear tune module (`_get_playlist_url`)                                | `POST /playback/play/v1/tuneSource` with `{"id": <guid>, "type": "channel-linear", "manifestVariant": "WEB", "trackResumeSupported": false, "hlsVersion": "V3", "mtcVersion": "V2"}` — same endpoint XTRA already uses, just `channel-linear` + `WEB` (WEB 404s for XTRA; FULL works for both, the player sends WEB for linear). **Now urgent**: the Everest module rejects browse-slug ids with 309 (see findings) |
 | linear HLS (na.siriusxm.com/Akamai + `/key/1` shared key)               | primary URL from `tuneSource` → master `mv_long.m3u8` → `<q>/<q>_slide_long.m3u8` variants; segments are relative to the **variant** directory and presigned (no auth headers needed)                                                                                                                                                                                                                               |
 | AES key (`/key/1` + hardcoded `HLS_AES_KEY`)                            | `GET /playback/key/v1/<keyId>` (Bearer required) — the generic `/key/<id>` proxy route added for XTRA already serves this shape                                                                                                                                                                                                                                                                                     |
 | `get_now_playing` (liveChannelData module)                              | initial: `streams[0].metadata.live.episodes` rides in the tuneSource response; ongoing: `POST /playback/play/v1/liveUpdate` `{"channelId", "startTimestamp", "endTimestamp"}` (player polls ~60–90 s windows). Song-level cuts: `lookaround-cache-prod…/playbackservices/v1/live/lookAround?delta=` returns per-channel `{cuts: [{name, artistName, validFrom, isAd}], shows}` — same shape the old `Playlist` used |
@@ -176,6 +176,26 @@ player threads into on-demand/library/channel-guide calls — peek works
 without it).
 
 ### Findings that shape the implementation
+
+- **Everest linear tune is already breaking live (observed 2026-12-16):**
+  SiriusXM Turbo (channel 41, guid `f936a498-…`) fails to tune with
+  message code **309 "Unavailable Now Playing Channel Id"** from the
+  legacy live-channel module, while channels like Octane still work.
+  Cause: since the lineup moved to the browse catalog, `XMChannel.id`
+  holds the browse `texts.slug`, not the Everest tuning id (`_browse_item_to_channel_dict`
+  maps `channelId <- slug`). Turbo's legacy Everest id is `9413` (a
+  numeric string); channels whose slug happens to coincide with an
+  Everest id (Octane → `octane`) tune fine and masked this during the
+  live playback verification. The legacy id appears nowhere in the
+  browse response, so **no lookup fix is possible** — linear
+  playback via Everest is dead-ended for every channel whose slug
+  differs from its Everest id. Caveat noted: if Turbo also fails in
+  the official web player, an account-entitlement problem for that XL
+  channel would be the alternative explanation (check
+  `channel.is_available` / browse `unentitled` decoration). The
+  `tuneSource` flow below is the durable fix. Tests cannot catch this
+  class of bug: `FakeSXM._to_browse_item` builds the slug from the
+  legacy `channelId`, so the fake equates the two ids by construction.
 
 - **Linear keyIds look channel-static**: the probe and the user's browser
   HAR (different sessions, days apart) got the _same_ keyId (`963f1ef2-…`)

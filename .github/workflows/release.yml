@@ -1,4 +1,9 @@
 # Builds and uploads the package to PyPI when a GitHub release is published.
+#
+# Authentication uses PyPI trusted publishing (OIDC); there is no API token
+# secret. The corresponding trusted publisher must be registered on PyPI:
+# https://docs.pypi.org/trusted-publishers/ (repository AngellusMortis/sxm-client,
+# workflow release.yml, environment pypi).
 
 name: 🚀 Upload Python Package
 
@@ -10,10 +15,16 @@ jobs:
     deploy:
         name: Publish to PyPI
         runs-on: ubuntu-latest
+        environment: pypi
+        permissions:
+            contents: read
+            id-token: write
 
         steps:
             - name: ⬇️ Checkout Repo
               uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0 # full history so hatch-vcs can resolve the version from tags
 
             - name: 📦 Install uv
               uses: astral-sh/setup-uv@v7
@@ -25,5 +36,3 @@ jobs:
 
             - name: 🚀 Publish package
               uses: pypa/gh-action-pypi-publish@release/v1
-              with:
-                  password: ${{ secrets.PYPI_API_TOKEN }}

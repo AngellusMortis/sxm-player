@@ -1271,7 +1271,11 @@ class SXMClientAsync:
             self._log.error("Failed to authenticate")
             return None
         if message_code != 100:
-            self._log.warning(f"Received error {message_code} {message}")
+            self._log.warning(
+                f"Received error {message_code} {message} for channel "
+                f"{channel.pretty_name} (tuned with channelId={channel.id}, "
+                f"assetGUID={channel.guid})"
+            )
             return None
 
         live_channel_raw = data["moduleList"]["modules"][0]
