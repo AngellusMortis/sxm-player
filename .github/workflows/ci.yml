@@ -31,6 +31,20 @@ jobs:
             - name: ⬇️ Checkout Repo
               uses: actions/checkout@v7
 
+            # TEMPORARY WORKAROUND until sxm 0.2.9 is published and the
+            # lockfile can pin it: this codebase tracks the unreleased
+            # sxm-client API (xtra_channels, close, ...) live. Checkout the
+            # client as a sibling ../sxm-client and install it editable on
+            # top of the locked env, then clean up once the release lands.
+            - name: ⬇️ Checkout sxm-client
+              uses: actions/checkout@v7
+              with:
+                  repository: AngellusMortis/sxm-client
+                  path: ../sxm-client
+                  # hatch-vcs derives the version from git tags; it needs
+                  # the history a shallow clone drops
+                  fetch-depth: 0
+
             - name: 📦 Install uv
               # matches .python-version; the pinned py3.9-era deps only
               # resolve/install on that interpreter
@@ -41,14 +55,64 @@ jobs:
             - name: 🔨 Install dependencies
               run: uv sync --all-groups
 
+            - name: 🔗 Install editable sxm-client overlay
+              # same steps as `just install`; --no-deps keeps the environment
+              # on the locked versions, and --python targets the interpreter
+              # uv just synced
+              run: |
+                  PYBIN="$(uv run --no-sync python -c 'import sys; print(sys.executable)')"
+                  uv pip install --python "$PYBIN" --no-deps -e ../sxm-client
+
+            # --no-sync keeps the editable overlay in place (uv run would
+            # otherwise reinstall the locked sxm release over it)
             - name: 🧹 Ruff check
-              run: uv run ruff check --output-format github .
+              run: uv run --no-sync ruff check --output-format github .
 
             - name: 🧹 Ruff format check
-              run: uv run ruff format --check .
+              run: uv run --no-sync ruff format --check .
 
             - name: 🔍 ty type check
-              run: uv run ty check --error-on-warning --output-format github
+              run: uv run --no-sync ty check --error-on-warning --output-format github
 
             - name: 🔍 Dockerfile build checks
               run: docker buildx build --check --file .devcontainer/Dockerfile .
+
+    test:
+        name: 🧪 Test Suite
+        runs-on: ubuntu-latest
+        steps:
+            - name: ⬇️ Checkout Repo
+              uses: actions/checkout@v7
+
+            # TEMPORARY WORKAROUND (see lint job): run the tests against the
+            # live ../sxm-client checkout, not the last published release
+            - name: ⬇️ Checkout sxm-client
+              uses: actions/checkout@v7
+              with:
+                  repository: AngellusMortis/sxm-client
+                  path: ../sxm-client
+                  # hatch-vcs derives the version from git tags; it needs
+                  # the history a shallow clone drops
+                  fetch-depth: 0
+
+            - name: 📦 Install uv
+              # matches .python-version; the pinned py3.9-era deps only
+              # resolve/install on that interpreter
+              uses: astral-sh/setup-uv@v7
+              with:
+                  python-version: "3.9"
+
+            - name: 🔨 Install dependencies
+              run: uv sync --all-groups
+
+            - name: 🔗 Install editable sxm-client overlay
+              # same steps as `just install`; --no-deps keeps the environment
+              # on the locked versions, and --python targets the interpreter
+              # uv just synced
+              run: |
+                  PYBIN="$(uv run --no-sync python -c 'import sys; print(sys.executable)')"
+                  uv pip install --python "$PYBIN" --no-deps -e ../sxm-client
+
+            - name: 🧪 Run tests
+              # --no-sync keeps the editable overlay in place
+              run: uv run --no-sync pytest

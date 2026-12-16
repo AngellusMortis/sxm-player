@@ -135,4 +135,10 @@ git tag vX.Y.Z && git push --tags
 
 Finally, publish a GitHub release for the tag. The
 [release workflow](.github/workflows/release.yml) builds the package and
-publishes it to PyPI.
+publishes it to PyPI using [trusted publishing]
+(https://docs.pypi.org/trusted-publishers/) (OIDC) — no PyPI API token is
+involved. This requires a one-time trusted publisher registration on PyPI
+(owner `AngellusMortis`, repository `sxm-player`, workflow `release.yml`,
+environment `pypi`) and a matching `pypi` environment in the repo settings.
+If the release workflow fails with a trusted publishing error, check that
+both sides still agree on those four values.
