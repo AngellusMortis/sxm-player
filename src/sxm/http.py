@@ -227,7 +227,7 @@ def run_http_server(
             host=ip,
             port=port,
             access_log=logger,
-            print=None,  # type: ignore
+            print=None,
         )
     except KeyboardInterrupt:
         pass

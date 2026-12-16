@@ -446,9 +446,9 @@ class SXMClientAsync:
 
         if user_agent is None:
             try:
-                ua = UserAgent(use_cache_server=False)
-                ua.update()
-                user_agent = ua.chrome
+                # fake-useragent >=1.x loads a UA database bundled in the
+                # wheel; construction is offline and needs no refresh
+                user_agent = UserAgent().chrome
             except Exception:
                 user_agent = FALLBACK_UA
         self._ua = user_agent_parser.Parse(user_agent)
@@ -494,17 +494,21 @@ class SXMClientAsync:
     def __del__(self):
         if getattr(self, "_session", None) is None:
             return
+        # the coroutine is created once and reused across the fallback paths;
+        # re-calling close() would orphan the first coroutine when a path
+        # raises before scheduling it ("coroutine never awaited" warning)
+        coro = self.close()
         try:
             loop = asyncio.get_event_loop()
             if loop.is_running():
                 # collected inside async code: finish cleanup on the live loop
-                loop.create_task(self.close())
+                loop.create_task(coro)
             else:
-                loop.run_until_complete(self.close())
+                loop.run_until_complete(coro)
         except Exception:
             # the ambient loop is closed or absent; close on a throwaway loop
             try:
-                asyncio.run(self.close())
+                asyncio.run(coro)
             except Exception:
                 # last resort: abandon the session quietly instead of raising
                 self._session = None  # type: ignore[ty:invalid-assignment]

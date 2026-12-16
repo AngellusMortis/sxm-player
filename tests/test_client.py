@@ -557,8 +557,8 @@ def test_login_server_error(fake_sxm):
 
 
 def test_fallback_user_agent(monkeypatch):
-    # the browser user-agent generator needs network access; when it is
-    # unavailable the client still works with the hard-coded fallback
+    # when the browser user-agent generator blows up for any reason the
+    # client still works with the hard-coded fallback
     monkeypatch.setattr(
         "sxm.client.UserAgent", MagicMock(side_effect=RuntimeError("offline"))
     )
@@ -574,6 +574,21 @@ def test_fallback_user_agent(monkeypatch):
 
     assert logged_in is True
     assert fake.user_agents[0] == FALLBACK_UA
+
+
+def test_generated_user_agent(fake_sxm):
+    # with user_agent=None the client takes a real Chrome UA string from
+    # fake-useragent's bundled database (offline since 1.x) and sends it
+    # to SXM instead of the fallback
+    async def scenario():
+        client = attach_fake(SXMClientAsync("user", "password"), fake_sxm)
+        return await client.login(), client
+
+    logged_in, client = run(scenario())
+
+    assert logged_in is True
+    assert fake_sxm.user_agents[0] != FALLBACK_UA
+    assert client._ua["user_agent"]["family"].startswith("Chrome")
 
 
 def test_browse_channels(fake_sxm):
