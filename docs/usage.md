@@ -231,14 +231,17 @@ async def main() -> None:
         now_playing = XMLiveChannel(await sxm.get_now_playing(octane))
         print(now_playing.get_latest_cut().cut.title)
 
-    await sxm.close_session()
+    await sxm.close()
 
 
 asyncio.run(main())
 ```
 
-Call `close_session()` when done — garbage collection after the event loop
-closes produces noisy teardown warnings.
+Call `close()` when done — it releases the HTTP session and is safe to call
+more than once. It mirrors `close_session()`; either works, but `close()` is
+the intended public teardown. Instances collected by garbage collection now
+clean up defensively, so a stray reference after the event loop closes no
+longer produces noisy teardown warnings.
 
 ### HTTP Proxy Server
 

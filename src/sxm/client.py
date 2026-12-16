@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import datetime
 import json
@@ -155,7 +156,22 @@ class SXMClientAsync:
         self.update_handler = update_handler
 
     def __del__(self):
-        make_sync(self.close_session)()
+        if getattr(self, "_session", None) is None:
+            return
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                # collected inside async code: finish cleanup on the live loop
+                loop.create_task(self.close())
+            else:
+                loop.run_until_complete(self.close())
+        except Exception:
+            # the ambient loop is closed or absent; close on a throwaway loop
+            try:
+                asyncio.run(self.close())
+            except Exception:
+                # last resort: abandon the session quietly instead of raising
+                self._session = None  # type: ignore[ty:invalid-assignment]
 
     @property
     def is_logged_in(self) -> bool:
@@ -527,6 +543,10 @@ class SXMClientAsync:
             # the attribute genuinely holds None while closed; widening the
             # annotation ripples Optional through every request call site
             self._session = None  # type: ignore[ty:invalid-assignment]
+
+    async def close(self) -> None:
+        """Closes the client's HTTP session. Safe to call more than once."""
+        await self.close_session()
 
     def reset_session(self) -> None:
         """Resets session used by client"""
@@ -947,6 +967,10 @@ class SXMClient:
 
     def close_session(self):
         return make_sync(self.async_client.close_session)()
+
+    def close(self) -> None:
+        """Closes the client's HTTP session. Safe to call more than once."""
+        return make_sync(self.async_client.close)()
 
     def reset_session(self):
         return self.async_client.reset_session()

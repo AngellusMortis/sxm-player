@@ -649,6 +649,78 @@ def test_sync_client_end_to_end(fake_sxm):
     client.reset_session()
 
 
+def test_close_releases_the_session(fake_sxm):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        await client.close()
+        closed = client._session is None
+        await client.close()  # closing an already-closed client is safe
+
+        return closed
+
+    assert run(scenario()) is True
+
+
+def test_sync_client_close(fake_sxm):
+    client = make_sync_client(fake_sxm)
+    assert client.authenticate() is True
+
+    client.close()
+    client.close()  # closing an already-closed client is safe
+
+    assert client.async_client._session is None
+
+
+def test_del_inside_running_loop_cleans_up(fake_sxm):
+    # garbage collection inside async code cannot block on a running loop;
+    # teardown must run on that loop instead of blowing up
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        client.__del__()
+        await asyncio.sleep(0)  # let the scheduled teardown task run
+
+        return client._session is None
+
+    assert run(scenario()) is True
+
+
+def test_del_after_loop_closed(fake_sxm):
+    # the normal short-script case: the client outlives its event loop
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    client = make_async_client(fake_sxm)
+    loop.run_until_complete(client.authenticate())
+    loop.close()
+
+    client.__del__()  # must not raise despite the dead loop
+
+    assert client._session is None
+    asyncio.set_event_loop(asyncio.new_event_loop())
+
+
+def test_del_abandons_session_when_teardown_fails(fake_sxm):
+    # if every teardown path fails, __del__ drops the session quietly
+    # instead of raising
+    async def boom():
+        raise RuntimeError("teardown exploded")
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    client = make_async_client(fake_sxm)
+    loop.run_until_complete(client.authenticate())
+    loop.close()
+    client.close_session = boom
+
+    client.__del__()
+
+    assert client._session is None
+    asyncio.set_event_loop(asyncio.new_event_loop())
+
+
 def test_sync_client_configuration_error(fake_sxm):
     client = make_sync_client(fake_sxm)
 

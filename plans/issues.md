@@ -80,19 +80,3 @@ unreachable/expired upstream the playlist request blocks the handler for
 - **Risk:** low for the proxy use case; a genuine transient blip on SXM's
   side might start returning 503 sooner, which clients handle by retrying
   the playlist themselves.
-
-## 5. `SXMClientAsync` has no clean teardown
-
-`SXMClientAsync` exposes only `close_session()` (and an internal `__del__`
-that calls async teardown through `make_it_sync`). When an instance is
-garbage-collected after the event loop has closed — the normal case in
-short scripts on Python 3.9 — `__del__` emits noisy tracebacks and an
-httpx "Unclosed client" warning.
-
-- **Where:** `src/sxm/client.py` → `SXMClientAsync.close_session()`,
-  `__del__`; `SXMClient` has no public close at all.
-- **Fix:** add a public async `close()` that closes the session and stops
-  background tasks, call it from `__del__` defensively (suppress or skip
-  when no loop is running), and mirror a sync `close()` on `SXMClient`.
-- **Risk:** moderate; teardown paths are easy to get subtly wrong across
-  the sync/async bridge. Needs tests for both sync and async lifetimes.
