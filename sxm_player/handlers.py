@@ -263,6 +263,18 @@ def handle_update_metadata_event(
     hls_metadata_event(runner, state.get_raw_live(), src=event.msg_src)
 
 
+def handle_update_offset_event(
+    event: EventMessage, runner: Runner, state: PlayerState, **kwargs
+):
+    """event.msg == metronome offset (timedelta) from the server worker"""
+
+    # the offset shifts every wall-clock read into the radio's time base
+    # (see PlayerState.update_offset); it is applied at update_live's
+    # anchor and rides the raw-live tuple out to the HLS-side workers
+    state.update_offset(event.msg)
+    runner.log.info(f"Metronome clock offset: {event.msg} (radio vs wall clock)")
+
+
 def handle_hls_stderror_lines_event(
     event: EventMessage, runner: Runner, state: PlayerState, **kwargs
 ):

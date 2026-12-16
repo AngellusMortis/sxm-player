@@ -17,6 +17,7 @@ class EventTypes(Enum):
     SXM_STATUS = auto()
     UPDATE_CHANNELS = auto()
     UPDATE_METADATA = auto()
+    UPDATE_OFFSET = auto()
     HLS_STREAM_STARTED = auto()
     HLS_STDERROR_LINES = auto()
     TRIGGER_HLS_STREAM = auto()

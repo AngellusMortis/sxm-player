@@ -1,8 +1,10 @@
+from datetime import timedelta
 from typing import List, Tuple
 
 from sxm_player.handlers import (
     handle_kill_hls_stream_event,
     handle_trigger_hls_stream_event,
+    handle_update_offset_event,
 )
 from sxm_player.models import PlayerState
 from sxm_player.queue import EventMessage, EventTypes
@@ -61,6 +63,22 @@ def _kill(runner, state):
     handle_kill_hls_stream_event(
         EventMessage("main", EventTypes.KILL_HLS_STREAM, None), runner, state
     )
+
+
+def test_update_offset_event_updates_state(monkeypatch):
+    # the server worker ships the metronome offset as an UPDATE_OFFSET
+    # event; the state stores it and the raw-live tuple carries it out to
+    # the next worker
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+
+    handle_update_offset_event(
+        EventMessage("sxm", EventTypes.UPDATE_OFFSET, timedelta(seconds=2)),
+        runner,
+        state,
+    )
+
+    assert state.get_raw_live()[3] == timedelta(seconds=2)
 
 
 def test_trigger_sets_stream_channel_to_id(monkeypatch):

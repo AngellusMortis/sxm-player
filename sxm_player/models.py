@@ -155,6 +155,7 @@ class PlayerState(BaseModel):
     _last_failure: float = PrivateAttr(0)
     _start_time: Optional[datetime] = PrivateAttr(None)
     _time_offset: Optional[timedelta] = PrivateAttr(None)
+    _server_offset: Optional[timedelta] = PrivateAttr(None)
 
     _channels_lookup_cache: Dict[str, XMChannel] = PrivateAttr({})
 
@@ -212,10 +213,34 @@ class PlayerState(BaseModel):
 
         return self._live
 
+    def update_offset(self, value: Optional[timedelta]) -> None:
+        """
+        Stores the latest metronome server-clock offset
+        (radio time minus wall-clock time).
+        """
+
+        self._server_offset = value
+
+    def _radio_now(self) -> datetime:
+        """
+        Wall-clock reading shifted into the radio's time base via the
+        latest metronome offset.
+
+        The correction must be applied at every wall-clock read
+        (`update_live`'s anchor and `radio_time` alike) or at none of
+        them: correcting only one shifts `radio_time` by the full
+        offset instead of canceling.
+        """
+
+        now = datetime.now(timezone.utc)
+        if self._server_offset is not None:
+            now += self._server_offset
+        return now
+
     def update_live(self, value: dict) -> None:
         """Sets live key in internal `_raw_live`."""
 
-        now = datetime.now(timezone.utc)
+        now = self._radio_now()
         self._live = None
         self._raw_live = value
 
@@ -236,16 +261,33 @@ class PlayerState(BaseModel):
 
     def get_raw_live(
         self,
-    ) -> Tuple[Optional[datetime], Optional[timedelta], Optional[dict]]:
-        return (self._start_time, self._time_offset, self._raw_live)
+    ) -> Tuple[
+        Optional[datetime], Optional[timedelta], Optional[dict], Optional[timedelta]
+    ]:
+        return (
+            self._start_time,
+            self._time_offset,
+            self._raw_live,
+            self._server_offset,
+        )
 
     def set_raw_live(
         self,
-        live_data: Tuple[Optional[datetime], Optional[timedelta], Optional[dict]],
+        live_data: Tuple[
+            Optional[datetime],
+            Optional[timedelta],
+            Optional[dict],
+            Optional[timedelta],
+        ],
     ):
         self._start_time = live_data[0]
         self._time_offset = live_data[1]
         self._raw_live = live_data[2]
+
+        # callers predating the server-offset slot ship 3-tuples
+        # (sxm-discord's default worker args); a missing fourth slot
+        # means no offset is known, not a crash
+        self._server_offset = live_data[3] if len(live_data) > 3 else None
 
         self._live = None
         if self._raw_live is not None:
@@ -258,7 +300,7 @@ class PlayerState(BaseModel):
         if self.live is None:
             return None
 
-        now = datetime.now(timezone.utc)
+        now = self._radio_now()
         if self._time_offset is not None:
             return now - self._time_offset
         return now

@@ -1,12 +1,22 @@
+import asyncio
+import contextlib
 import logging
-from typing import Callable
+from typing import AsyncIterator, Callable
 
 from aiohttp import web
 from sxm import QualitySize, RegionChoice, SXMClient, make_http_handler
+from sxm.client import METRONOME_INTERVAL
 
 from ..queue import EventMessage, EventTypes
 from ..signals import TerminateInterrupt
 from .base import InterruptableWorker
+
+# ty's stubs miss asyncio's CancelledError re-export; import it from the
+# exceptions submodule instead (py3.8+), falling back to where py3.7 keeps it
+try:
+    from asyncio.exceptions import CancelledError
+except ImportError:
+    from concurrent.futures import CancelledError  # type: ignore[assignment]
 
 __all__ = ["ServerWorker"]
 
@@ -68,6 +78,45 @@ class ServerWorker(InterruptableWorker):
 
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_CHANNELS, channels))
 
+    async def _metronome_ctx(self, app: web.Application) -> AsyncIterator[None]:
+        """
+        aiohttp cleanup context running the metronome offset poller
+        alongside the HTTP server and cancelling it on shutdown.
+        """
+
+        task = asyncio.ensure_future(self._metronome_loop())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(CancelledError):
+                await task
+
+    async def _metronome_loop(self) -> None:
+        """
+        Periodically measures the server clock offset and ships it to
+        the runner state.
+
+        The sync client's own metronome task is disabled by design (sync
+        wrappers cannot keep a loop alive between calls), so the poller
+        runs here on the aiohttp loop that already serves the proxy.
+        """
+
+        while True:
+            try:
+                offset = await self.sxm.async_client.get_offset()
+            except Exception:
+                # transient network/API failures must not kill the poller;
+                # cancellation (a BaseException) still propagates
+                self._log.warning("Metronome offset refresh failed", exc_info=True)
+            else:
+                if offset is not None:
+                    self.push_event(
+                        EventMessage(self.name, EventTypes.UPDATE_OFFSET, offset)
+                    )
+
+            await asyncio.sleep(METRONOME_INTERVAL)
+
     def run(self) -> None:
         """Runs SXM proxy server"""
 
@@ -79,6 +128,7 @@ class ServerWorker(InterruptableWorker):
         request_logger.info = request_logger.debug
 
         app = web.Application()
+        app.cleanup_ctx.append(self._metronome_ctx)
         app.router.add_get(
             "/{_:.*}",
             make_http_handler(self.sxm.async_client, precache=self._precache),

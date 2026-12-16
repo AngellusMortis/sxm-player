@@ -50,4 +50,4 @@ def test_cli_player_worker_args():
     assert params["stream_protocol"] == "udp"
     assert params["sxm_status"] is False
     assert params["stream_data"] == ("octane", None)
-    assert params["raw_live_data"] == (None, None, None)
+    assert params["raw_live_data"] == (None, None, None, None)

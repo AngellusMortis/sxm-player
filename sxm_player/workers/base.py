@@ -177,8 +177,9 @@ class HLSLoopedWorker(EventedWorker, HLSStatusSubscriber):
         stream_data: Tuple[Optional[str], Optional[str]] = (None, None),
         channels: Optional[List[dict]] = None,
         raw_live_data: Tuple[
-            Optional[datetime], Optional[timedelta], Optional[dict]
+            Optional[datetime], Optional[timedelta], Optional[dict], Optional[timedelta]
         ] = (
+            None,
             None,
             None,
             None,
@@ -219,7 +220,9 @@ class ComboLoopedWorker(EventedWorker, SXMStatusSubscriber, HLSStatusSubscriber)
         self,
         sxm_status: bool,
         stream_data: Tuple[Optional[str], Optional[str]],
-        raw_live_data: Tuple[Optional[datetime], Optional[timedelta], Optional[dict]],
+        raw_live_data: Tuple[
+            Optional[datetime], Optional[timedelta], Optional[dict], Optional[timedelta]
+        ],
         *args,
         **kwargs,
     ):

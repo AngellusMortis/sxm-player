@@ -35,6 +35,18 @@ bounded via `Queue.safe_join_thread` + `safe_close`, abandoning a wedged
 feeder with `cancel_join_thread()` so shutdown always completes; test
 queue fixtures tear down wedge-safely).
 
+Also integrated (2026-12-16, the former deferred item): the metronome
+server-clock offset from sxm-client. `ServerWorker` measures it on the
+aiohttp loop (the sync client's own metronome task is disabled by design)
+and ships it as an `UPDATE_OFFSET` event; `PlayerState` shifts its
+wall-clock reads into the radio's time base, and the offset rides the
+raw-live tuple (now a 4-tuple; `set_raw_live` still accepts legacy
+3-tuples) out to the HLS-side workers. Residual: the live-baseline check
+that the metronome clock and the live-metadata `tune_time` share a time
+base is still outstanding — the handler logs the measured offset at INFO
+so its magnitude can be eyeballed on a live run (a sane value is within
+a few seconds).
+
 Renumbered 2026-12-16 to match the actual fix order (the original numbering
 was by discovery order). Old → new: #4→#7, #5→#8, #6→#9, #7→#10, #8→#11,
 #9→#12, #10→#6, #11→#5, #12→#4; #1-#3 keep their numbers and land together
@@ -136,83 +148,12 @@ having a bad day.
   handles a dead server worker.
 - **Risk:** low.
 
-## Deferred: integrate the metronome server-clock offset (from sxm-client)
-
-Not a bug — a robustness enhancement, investigated 2026-12-16. Tracked here
-because it rides on the exact code paths issues #12 (since fixed and
-removed) and #9 (since fixed and removed) touch (see ordering below).
-
-`sxm.SXMClientAsync` now exposes `.offset` (a background metronome task
-measuring `metronome_time - Date header`, quantized to ~1s) and a sync
-`get_offset()`. Investigation findings for wiring it in here:
-
-- **Nothing in sxm-player measures it today.** ServerWorker builds the sync
-  `SXMClient`, whose internal async client is created with the metronome
-  background task disabled by design (`_metronome=False` — sync wrappers
-  cannot keep a loop alive between calls), so `sxm.async_client.offset` is
-  always `None` here.
-- **Consumer:** `PlayerState.update_live` computes
-  `_time_offset = now - tune_time` from the _local_ clock, and `radio_time`
-  reads the local clock again; archiver/processor use `radio_time` /
-  `start_time` for archive naming and song-cut math. A skewed local clock
-  shifts every recorded song boundary. That is the one place the offset
-  helps.
-- **Producer:** ServerWorker owns the client, so it must measure and ship
-  the offset over the event queue (a new `EventTypes.UPDATE_OFFSET` or a
-  fourth slot in the `get_raw_live()`/`set_raw_live()` tuple). Sync
-  `get_offset()` bridges via `make_sync` (its own event loop) and therefore
-  **cannot be called from inside the aiohttp loop thread**; it must be
-  scheduled on the aiohttp loop ServerWorker already runs for
-  `make_http_handler`, calling the async client's `get_offset()`, throttled
-  to sxm-client's `METRONOME_INTERVAL` (15 min).
-- **Subtlety:** apply the correction at _both_ clock reads
-  (`update_live`'s `now` and `radio_time`'s `now`) or at neither. Correcting
-  only one shifts `radio_time` by the full offset instead of canceling.
-- **Verify first:** assume nothing about clock sources — confirm the
-  edge-gateway metronome clock and the `tune_time` the live-metadata API
-  reports are the same time base, by measuring on the live baseline before
-  implementing. If they are not, this integration is worthless.
-
-- **Why deferred:** it fixes no listed issue; the benefit only appears on
-  machines whose clock is skewed vs SXM servers (NTP-normal hosts sit at
-  tens of ms); the measurement is quantized to ~1s. Its timing
-  prerequisites — the archiver's local-as-UTC bug (#9, an hour-scale error
-  that dwarfs a second-scale correction) and the `update_live`/
-  `set_raw_live`/`radio_time` invariants (#12) — are both fixed 2026-12-16.
-- **Plan:** revisit after the Tier-2 test pass, before or alongside the
-  supervision cluster (#1–#3), since that redesign reshapes the worker/event
-  plumbing this would ride on.
-
 ---
 
-## GitHub triage cross-reference (2026-12-16)
+## GitHub triage cross-reference (updated 2026-12-16)
 
-Closed as fixed elsewhere or not applicable (details in the sxm-client
-plans):
+Only issues that are still open are listed; everything else triaged from
+this repo has been closed or transferred and dropped from this list.
 
-- [#16](https://github.com/AngellusMortis/sxm-player/issues/16) — fixed by
-  sxm-client `dd9bc02` (XTRA channel support).
-- [#11](https://github.com/AngellusMortis/sxm-player/issues/11),
-  [#15](https://github.com/AngellusMortis/sxm-player/issues/15) — sxm-client
-  PR
-  [#6](https://github.com/AngellusMortis/sxm-client/pull/6) + the
-  [edge-gateway modernization plan](../sxm-client/plans/edge-gateway-modernization.md);
-  the player-side residue is issues #1-#3 above.
-- [#10](https://github.com/AngellusMortis/sxm-player/issues/10) — Windows
-  `select.poll` support; non-goal since
-  "Clarify platform support (no Windows)" (`474f000`).
-- [#18](https://github.com/AngellusMortis/sxm-player/issues/18) — belongs
-  to sxm-discord.
-
-Still open, out of scope of this file (tracked in their own repos/issues):
-
-- [#19](https://github.com/AngellusMortis/sxm-player/issues/19) — low-res
-  artwork; needs clarification, likely an sxm-client art-selection issue.
 - [#12](https://github.com/AngellusMortis/sxm-player/issues/12) — plugin
   docs.
-- [#9](https://github.com/AngellusMortis/sxm-player/issues/9),
-  [#7](https://github.com/AngellusMortis/sxm-player/issues/7) — sxm-discord
-  misfiles.
-- [#8](https://github.com/AngellusMortis/sxm-player/issues/8) — SIGINT CLI
-  player hang; most likely superseded by the `queue.py` rewrite and the
-  `just ffmpeg` recipe; verify during the test pass, then close.

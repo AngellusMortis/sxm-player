@@ -101,7 +101,7 @@ def test_update_live(state, xm_live_channel):
 def test_update_live_preserves_start_time(state, xm_live_channel):
     # once running, a fresh metadata payload must not reset the start time
     sentinel = datetime(2021, 7, 15, tzinfo=timezone.utc)
-    state.set_raw_live((sentinel, timedelta(0), xm_live_channel))
+    state.set_raw_live((sentinel, timedelta(0), xm_live_channel, None))
 
     state.update_live(xm_live_channel)
 
@@ -189,7 +189,7 @@ def test_update_live_without_payload_resets_clock(state, xm_live_channel):
 
 def test_radio_time_uses_wall_clock_without_offset(state, xm_live_channel):
     # seeded without a time offset, the radio clock falls back to the wall clock
-    state.set_raw_live((None, None, xm_live_channel))
+    state.set_raw_live((None, None, xm_live_channel, None))
 
     now = datetime.now(timezone.utc)
     assert abs((state.radio_time - now).total_seconds()) < 5
@@ -197,12 +197,22 @@ def test_radio_time_uses_wall_clock_without_offset(state, xm_live_channel):
 
 def test_update_live_reset_returns_clean_tuple(state, xm_live_channel):
     # the reset branch must leave a tuple that survives the trip to a worker
-    # process: a None offset, never a zero of the wrong type
+    # process: a None offset, never a zero of the wrong type. The server
+    # offset is a clock measurement, not live data, so it survives the reset
+    state.update_offset(timedelta(seconds=12))
     state.update_live(xm_live_channel)
 
     state.update_live(None)
 
-    assert state.get_raw_live() == (None, None, None)
+    assert state.get_raw_live() == (None, None, None, timedelta(seconds=12))
+
+
+def test_update_live_reset_returns_clean_tuple_without_offset(state, xm_live_channel):
+    state.update_live(xm_live_channel)
+
+    state.update_live(None)
+
+    assert state.get_raw_live() == (None, None, None, None)
 
 
 def test_set_raw_live_none_clears_live_state(state, xm_live_channel):
@@ -211,11 +221,62 @@ def test_set_raw_live_none_clears_live_state(state, xm_live_channel):
     state.update_live(xm_live_channel)
     assert state.live is not None
 
-    state.set_raw_live((None, None, None))
+    state.set_raw_live((None, None, None, None))
 
     assert state.live is None
     assert state.start_time is None
     assert state.radio_time is None
+
+
+def test_update_offset_corrects_anchor_not_radio_time(state, xm_live_channel):
+    # the offset converts wall-clock reads into the radio's time base; it
+    # must shift the update_live anchor, and because radio_time's own read
+    # is corrected the same way, radio_time stays anchored to the tune
+    # time instead of sliding by the full offset
+    offset = timedelta(seconds=30)
+    state.update_offset(offset)
+    state.update_live(xm_live_channel)
+
+    now = datetime.now(timezone.utc)
+    expected = (now + offset) - state.live.tune_time
+    time_offset = state.get_raw_live()[1]
+    assert time_offset is not None
+    assert abs((time_offset - expected).total_seconds()) < 5
+
+    assert abs((state.radio_time - state.live.tune_time).total_seconds()) < 60
+
+
+def test_raw_live_roundtrip_ships_server_offset(state, xm_live_channel):
+    state.update_offset(timedelta(seconds=12))
+    state.update_live(xm_live_channel)
+    raw_live = state.get_raw_live()
+
+    restored = PlayerState()
+    restored.set_raw_live(raw_live)
+
+    assert restored.get_raw_live() == raw_live
+
+
+def test_set_raw_live_accepts_legacy_three_slot_tuple(state, xm_live_channel):
+    # sxm-discord's default worker args still ship 3-tuples; a missing
+    # fourth slot means "no offset known", not a crash
+    state.set_raw_live((None, None, xm_live_channel))
+
+    assert state.live is not None
+    assert state.get_raw_live()[3] is None
+
+
+def test_update_offset_is_read_into_radio_time(state, xm_live_channel):
+    # an offset arriving after the anchor (the 15-minute metronome cadence
+    # can postdate a stream) applies to radio_time's clock read too
+    state.update_live(xm_live_channel)
+    state.update_offset(timedelta(seconds=5))
+
+    before = state.radio_time
+    assert before is not None
+    # both reads shifted: radio_time keeps tracking the tune-time anchor
+    assert abs((state.radio_time - state.live.tune_time).total_seconds()) < 60
+    assert state.get_raw_live()[3] == timedelta(seconds=5)
 
 
 def test_state_db_lazily_created_under_processed_folder(tmp_path):
