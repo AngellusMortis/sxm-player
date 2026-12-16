@@ -15,6 +15,7 @@ else:
     import tomli as tomllib
 
 BASE_PLAYER = "sxm_player.players.BasePlayer "
+CONFIG_FILE_PARAM_HINT = "'-c' / '--config-file'"
 
 
 class ConfigCommandClass(TyperCommand):
@@ -30,13 +31,23 @@ class ConfigCommandClass(TyperCommand):
         parser = self.make_parser(ctx)
         options, _, _ = parser.parse_args(args=args.copy())
 
+        # this early raw pass runs before the player's own options are
+        # registered, so with ignore_unknown_options they fall into the
+        # positional slot assigned to PLAYER_CLASS; a real class path
+        # never starts with "-", so drop those tokens here
+        raw_player_class = options.get("player_class")
+        if isinstance(raw_player_class, str) and raw_player_class.startswith("-"):
+            del options["player_class"]
+
         extra_args: List[str] = []
-        if "player_class" in options:
-            player_class = self.get_player_class(ctx, options)
-            if player_class is not None:
-                player_params = player_class.get_params()
-                self.params = self.params + player_params
-                extra_args = [p.name for p in player_params if p.name]
+        # resolve PLAYER_CLASS wherever it came from — the raw parse for a
+        # positional, its envvar, or the config-file default map — so the
+        # player's own options register however the class was chosen
+        player_class = self.get_player_class(ctx, options)
+        if player_class is not None:
+            player_params = player_class.get_params()
+            self.params = self.params + player_params
+            extra_args = [p.name for p in player_params if p.name]
 
         super().parse_args(ctx, args)
         self.map_extra_args(ctx, extra_args)
@@ -81,8 +92,22 @@ class ConfigCommandClass(TyperCommand):
         return config_file
 
     def load_config(self, config_file: str) -> dict:
-        with pathlib.Path(config_file).open("rb") as f:
-            return tomllib.load(f)
+        # the config file is read ahead of click's own `exists`/`file_okay`
+        # validation, so load failures must surface as usage errors here
+        # rather than raw tracebacks
+        try:
+            with pathlib.Path(config_file).open("rb") as f:
+                return tomllib.load(f)
+        except OSError as err:
+            raise typer.BadParameter(
+                f"could not read config file {config_file}: {err.strerror or err}",
+                param_hint=CONFIG_FILE_PARAM_HINT,
+            ) from err
+        except tomllib.TOMLDecodeError as err:
+            raise typer.BadParameter(
+                f"invalid TOML in config file {config_file}: {err}",
+                param_hint=CONFIG_FILE_PARAM_HINT,
+            ) from err
 
 
 def _get_module(class_name):

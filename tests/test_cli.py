@@ -140,3 +140,67 @@ def test_config_file_feeds_options(app, monkeypatch, tmp_path):
 
     assert result.exit_code == 2
     assert "--region" in result.output
+
+
+def test_config_file_missing_is_usage_error(app, monkeypatch, tmp_path):
+    # the config load happens before click validates `exists=True`, so a
+    # missing file must surface as a usage error, not a raw traceback
+    _set_credentials(monkeypatch)
+
+    result = runner.invoke(app, ["-c", str(tmp_path / "missing.toml")])
+
+    assert result.exit_code == 2
+    assert "Invalid value for '-c' / '--config-file'" in _flat(result.output)
+    assert "No such file or directory" in _flat(result.output)
+
+
+def test_config_file_bad_toml_is_usage_error(app, monkeypatch, tmp_path):
+    _set_credentials(monkeypatch)
+
+    config_file = tmp_path / "sxm-player.toml"
+    config_file.write_text("region = [unclosed\n")
+
+    result = runner.invoke(app, ["-c", str(config_file)])
+
+    assert result.exit_code == 2
+    assert "Invalid value for '-c' / '--config-file'" in _flat(result.output)
+    assert "invalid TOML in config file" in _flat(result.output)
+
+
+def test_player_class_from_envvar_registers_params(app, monkeypatch):
+    # the player's own options must register when the class arrives via
+    # SXM_PLAYER_CLASS rather than the positional argument
+    _set_credentials(monkeypatch)
+    monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm_player.players.CLIPlayer")
+
+    result = runner.invoke(app, ["--help"])
+
+    assert result.exit_code == 0
+    assert "--channel-id" in result.output
+
+
+def test_player_class_from_envvar_accepts_player_options(app, monkeypatch):
+    _set_credentials(monkeypatch)
+    monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm_player.players.CLIPlayer")
+    # a downstream validation error proves parsing got past --channel-id
+    monkeypatch.setenv("SXM_REGION", "not-a-region")
+
+    result = runner.invoke(app, ["--channel-id", "octane"])
+
+    assert result.exit_code == 2
+    assert "--region" in _flat(result.output)
+    assert "No such option" not in _flat(result.output)
+
+
+def test_player_class_from_config_file_registers_params(app, monkeypatch, tmp_path):
+    _set_credentials(monkeypatch)
+    monkeypatch.setenv("SXM_REGION", "not-a-region")
+
+    config_file = tmp_path / "sxm-player.toml"
+    config_file.write_text('player_class = "sxm_player.players.CLIPlayer"\n')
+
+    result = runner.invoke(app, ["-c", str(config_file), "--channel-id", "octane"])
+
+    assert result.exit_code == 2
+    assert "--region" in _flat(result.output)
+    assert "No such option" not in _flat(result.output)

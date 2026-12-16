@@ -25,16 +25,17 @@ connection-level failure kill the worker and its 503 failover), #6
 on a TTY + unconditional spawn start method, `stop_worker`'s dead `failed`
 counter wired to termination failures, stale discord/websockets logger
 filters, dead `channels=` plumbing to `CLIPlayerWorker`, unrecognized CLI
-arguments now warned, commented-out rtsp/rtmp branches).
+arguments now warned, commented-out rtsp/rtmp branches), #5
+(2026-12-16, CLI entry: missing/unreadable or bad-TOML config files exit
+with a usage error instead of a raw traceback; `SXM_PLAYER_CLASS` and a
+config-file `player_class` register the player's own CLI params like the
+positional argument does).
 
 Renumbered 2026-12-16 to match the actual fix order (the original numbering
 was by discovery order). Old → new: #4→#7, #5→#8, #6→#9, #7→#10, #8→#11,
 #9→#12, #10→#6, #11→#5, #12→#4; #1-#3 keep their numbers and land together
 as the final lifecycle cluster. Dependencies behind the order:
 
-- **#5:** CLI entry gaps — no ordering constraint beyond landing before the
-  Tier 2 test pass locks in `cli.py`/`command.py` behavior
-  (`plans/testing-tiers.md`).
 - **#4:** queue-shutdown hardening, best done right before the cluster so
   its shutdown-path changes are not made twice.
 - **#3, #2, #1:** one intertwined supervision redesign — see issue #1.
@@ -171,41 +172,6 @@ The production shutdown path has the same shape:
 - **Risk:** medium — deadlock at shutdown is ugly but rare (needs a dead
   worker + an oversized event in flight); data loss is already implied by
   the dead worker, so `cancel_join_thread` on shutdown is safe.
-
-## 5. CLI entry: config file + `SXM_PLAYER_CLASS` parsing gaps
-
-Found while writing the first test suite (2026-12-16); all reproduce with
-`runner.invoke(app, ...)` against the packaged CLI:
-
-1. **Missing config file crashes with a traceback** instead of a usage
-   error: `ConfigCommandClass.make_context` opens and `tomllib.load`s the
-   `-c` file _before_ click validates `exists=True`, so `sxm-player -c
-/no/such/file.toml` exits 1 with a raw `FileNotFoundError`. (Probe: exit 1,
-   traceback.)
-2. **Bad TOML crashes with a raw `tomllib.TOMLDecodeError`** (exit 1
-   traceback) for the same reason — no friendly message pointing at the file.
-3. **`SXM_PLAYER_CLASS` env var never registers the player's CLI params.**
-   `ConfigCommandClass.parse_args` decides whether to append the player's
-   params from a _raw parser_ pass (`parser.parse_args(args)`), which only
-   resolves command-line tokens — values arriving via the `SXM_PLAYER_CLASS`
-   envvar (or a `player_class` key in the config file) are not in that dict,
-   so e.g. `SXM_PLAYER_CLASS=sxm_player.players.CLIPlayer` +
-   `--channel-id octane` fails with `no such option: --channel-id`.
-   Everything still works when the class is passed as the positional
-   argument.
-
-- **Where:** `sxm_player/command.py` → `ConfigCommandClass.make_context`
-  (cases 1-2), `ConfigCommandClass.parse_args`/`get_config_file`
-  (case 3).
-- **Fix:** move the config read behind a click-friendly check (catch
-  `OSError`/`tomllib.TOMLDecodeError` → `typer.BadParameter`/`UsageError`); for the
-  envvar gap, resolve the player param through
-  `Parameter.handle_parse_result` on the _raw parse_ result the same way
-  `get_player_class` already does, but keyed off the param's envvar too
-  (or simply run the raw parse against `os.environ`-expanded defaults).
-- **Risk:** low; the test suite now pins the working paths (`--help`,
-  player-param registration via the argument, config→default_map), so
-  regressions surface immediately.
 
 ---
 
