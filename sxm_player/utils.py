@@ -132,7 +132,10 @@ def splice_file(
 
     try:
         subprocess.run(args, check=True)  # nosec
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, OSError):
+        # CalledProcessError: ffmpeg rejected the input. OSError: ffmpeg is
+        # not installed or could not be launched — skip this splice instead
+        # of letting the failure kill the worker
         logger.exception("failed to split file")
         return None
     else:

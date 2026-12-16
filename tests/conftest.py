@@ -1,5 +1,12 @@
 import json
+import os
 import pathlib
+
+# typer's rich rendering enables terminal mode when CI env vars such as
+# GITHUB_ACTIONS are set, which injects ANSI escapes into CliRunner-captured
+# output and breaks the CLI tests' substring assertions. typer reads this
+# switch once at import time, so it must be set before any sxm_player import
+os.environ.setdefault("_TYPER_FORCE_DISABLE_TERMINAL", "1")
 
 import pytest
 import typer
