@@ -183,7 +183,10 @@ Both of `CLIPlayer`'s options also read from environment variables:
 
 `sxm-player` is primarily a command line application, but its building blocks
 are importable for player-class authors and anyone embedding the supervised
-proxy in a larger application.
+proxy in a larger application. They are re-exported from the root package,
+so `from sxm_player import BasePlayer, BaseWorker, Episode, PlayerState, Runner, Song`
+works without reaching into submodules (`sxm_player.players`,
+`sxm_player.workers`, and the event queue remain importable as well).
 
 ### Writing a player class
 

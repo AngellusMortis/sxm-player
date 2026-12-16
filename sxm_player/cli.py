@@ -8,16 +8,6 @@ from typing import Optional, Type
 import psutil
 import typer
 from sxm import QualitySize, RegionChoice
-from sxm.cli import (
-    OPTION_HOST,
-    OPTION_PASSWORD,
-    OPTION_PORT,
-    OPTION_PRECACHE,
-    OPTION_QUALITY,
-    OPTION_REGION,
-    OPTION_USERNAME,
-    OPTION_VERBOSE,
-)
 
 from sxm_player import handlers
 from sxm_player.command import validate_player
@@ -27,6 +17,51 @@ from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.runner import Runner
 from sxm_player.utils import ACTIVE_PROCESS_STATUSES
 from sxm_player.workers import ServerWorker, StatusWorker
+
+# same flags, prompts, and env vars as the `sxm` CLI, but defined locally:
+# sxm-client's `sxm.cli` option constants are not part of its documented API
+OPTION_USERNAME = typer.Option(
+    ..., "--username", "-U", help="SXM username", prompt=True, envvar="SXM_USERNAME"
+)
+OPTION_PASSWORD = typer.Option(
+    ...,
+    "--password",
+    "-P",
+    help="SXM password",
+    prompt=True,
+    hide_input=True,
+    envvar="SXM_PASSWORD",
+)
+OPTION_PORT = typer.Option(
+    9999, "--port", "-p", help="Port to run SXM server on", envvar="SXM_PORT"
+)
+OPTION_HOST = typer.Option(
+    "127.0.0.1", "--host", "-h", help="IP to bind SXM server to", envvar="SXM_HOST"
+)
+OPTION_VERBOSE = typer.Option(
+    False, "--verbose", "-v", help="Enable debug logging", envvar="SXM_DEBUG"
+)
+OPTION_REGION = typer.Option(
+    RegionChoice.US,
+    "--region",
+    "-r",
+    help="Sets the SXM client's region",
+    envvar="SXM_REGION",
+)
+OPTION_QUALITY = typer.Option(
+    QualitySize.LARGE_256k,
+    "--quality",
+    "-q",
+    help="Sets stream quality.",
+    envvar="SXM_QUALITY",
+)
+OPTION_PRECACHE = typer.Option(
+    True,
+    "--no-precache",
+    "-n",
+    help="Turn off precaching AAC chunks",
+    envvar="SXM_PRECACHE",
+)
 
 OPTION_CONFIG_FILE = typer.Option(
     None,

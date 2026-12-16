@@ -1,0 +1,369 @@
+import logging
+
+import pytest
+
+import sxm_player.workers.base as worker_base
+from sxm_player import TerminateInterrupt
+from sxm_player.queue import EventMessage, EventTypes, Queue
+from sxm_player.workers import (
+    BaseWorker,
+    ComboLoopedWorker,
+    EventedWorker,
+    HLSLoopedWorker,
+    LoopedWorker,
+    SXMLoopedWorker,
+)
+
+
+class FakeClock:
+    # worker loops tick off time.monotonic()/time.sleep(); a fake module
+    # lets the in-process tests run the loops instantly and deterministically
+    def __init__(self):
+        self.now = 100.0
+
+    def monotonic(self):
+        value = self.now
+        self.now += 1
+        return value
+
+    def sleep(self, seconds):
+        self.now += max(seconds, 1)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = FakeClock()
+    monkeypatch.setattr(worker_base, "time", fake)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def no_signal_installation(monkeypatch):
+    # BaseWorker.start() installs SIGINT/SIGTERM handlers; running workers
+    # in-process must not take over the pytest process's signals
+    monkeypatch.setattr(worker_base, "init_signals", lambda *args, **kwargs: None)
+
+
+@pytest.fixture
+def queues():
+    # mp.Queue leaks a semaphore + feeder thread if it is never closed;
+    # every queue made through this factory gets torn down after the test
+    created = []
+
+    def factory() -> Queue:
+        queue = Queue()
+        created.append(queue)
+        return queue
+
+    yield factory
+
+    for queue in created:
+        queue.close()
+        queue.join_thread()
+
+
+@pytest.fixture
+def runtime():
+    # in-process stand-in for what `Runner` hands a spawned worker
+    from multiprocessing import Event
+
+    class Runtime:
+        def __init__(self):
+            self.startup_event = Event()
+            self.shutdown_event = Event()
+            self.local_shutdown_event = Event()
+            self.event_queue = Queue()
+
+        def build(self, worker_class, *lead_args, **kwargs):
+            # mirrors how Runner.worker_wrapper builds workers: lead args
+            # first, base-worker arguments as keywords so subscriber workers
+            # can declare their own parameters ahead of them
+            return worker_class(
+                *lead_args,
+                startup_event=self.startup_event,
+                shutdown_event=self.shutdown_event,
+                local_shutdown_event=self.local_shutdown_event,
+                event_queue=self.event_queue,
+                **kwargs,
+            )
+
+    rt = Runtime()
+    yield rt
+
+    rt.event_queue.close()
+    rt.event_queue.join_thread()
+
+
+def _event(msg):
+    return EventMessage("test-src", EventTypes.SXM_STATUS, msg)
+
+
+def _raise_terminate():
+    raise TerminateInterrupt
+
+
+def test_terminate_interrupt_is_not_an_exception():
+    # shutdown cannot be swallowed: TerminateInterrupt derives from
+    # BaseException so a worker's broad `except Exception` cannot catch it
+    caught_as_exception = False
+    raised = False
+    try:
+        try:
+            _raise_terminate()
+        except Exception:
+            caught_as_exception = True
+    except TerminateInterrupt:
+        raised = True
+
+    assert raised
+    assert not caught_as_exception
+
+
+def test_base_worker_run_is_abstract(runtime):
+    worker = runtime.build(BaseWorker)
+
+    with pytest.raises(NotImplementedError):
+        worker.run()
+
+
+def test_base_worker_start_runs_and_flags_startup(runtime):
+    class RunningWorker(BaseWorker):
+        def run(self):
+            self.ran = True
+            self.shutdown_event.set()
+
+    worker = runtime.build(RunningWorker)
+    worker.start()
+
+    assert worker.ran
+    assert runtime.startup_event.is_set()
+    assert runtime.shutdown_event.is_set()
+
+
+def test_base_worker_pushes_events_to_shared_queue(runtime):
+    worker = runtime.build(BaseWorker)
+
+    worker.push_event(EventMessage(worker.name, EventTypes.SXM_STATUS, "hello"))
+
+    received = runtime.event_queue.safe_get(timeout=5)
+    assert received is not None
+    assert received.msg == "hello"
+
+
+def test_looped_worker_lifecycle(runtime, clock):
+    class CountingWorker(LoopedWorker):
+        def __init__(self, *args, **kwargs):
+            self.seen = []
+            super().__init__(*args, **kwargs)
+
+        def setup(self):
+            self.seen.append("setup")
+
+        def loop(self):
+            self.seen.append("loop")
+            if self.seen.count("loop") >= 3:
+                self.shutdown_event.set()
+
+        def cleanup(self):
+            self.seen.append("cleanup")
+
+    worker = runtime.build(CountingWorker)
+    worker.start()
+
+    assert worker.seen == ["setup", "loop", "loop", "loop", "cleanup"]
+
+
+def test_evented_worker_dispatches_queued_events_in_order(runtime, clock, queues):
+    inbox = queues()
+
+    class DispatchingWorker(EventedWorker):
+        def __init__(self, *args, **kwargs):
+            self.handled = []
+            super().__init__(*args, **kwargs)
+            self._event_queues = [inbox]
+
+        def _handle_event(self, event):
+            self.handled.append(event.msg)
+            # the worker pulls one event per loop pass, so shut down once
+            # the two seeded events have both been delivered
+            if len(self.handled) >= 2:
+                self.local_shutdown_event.set()
+
+        def loop(self):
+            pass
+
+    inbox.safe_put(_event("first"))
+    inbox.safe_put(_event("second"))
+
+    worker = runtime.build(DispatchingWorker)
+    worker.start()
+
+    # both events were queued before start(); delivery order is queue FIFO
+    assert worker.handled == ["first", "second"]
+
+
+def test_evented_worker_contains_exceptions(runtime, clock, queues, caplog):
+    # a handler bug must not escape the worker: it logs the error, still
+    # cleans up, and lets the supervisor see a clean exit
+    inbox = queues()
+
+    class ExplodingWorker(EventedWorker):
+        def __init__(self, *args, **kwargs):
+            self.cleaned_up = False
+            super().__init__(*args, **kwargs)
+            self._event_queues = [inbox]
+
+        def _handle_event(self, event):
+            raise ValueError("boom")
+
+        def cleanup(self):
+            self.cleaned_up = True
+
+    inbox.safe_put(_event("trigger"))
+
+    with caplog.at_level(logging.ERROR):
+        worker = runtime.build(ExplodingWorker)
+        worker.start()
+
+    assert worker.cleaned_up
+    assert "boom" in caplog.text
+
+
+def test_sxm_looped_worker_tracks_status(runtime, clock, queues, caplog):
+    status_queue = queues()
+
+    class StatusWorker(SXMLoopedWorker):
+        def _handle_event(self, event):
+            super()._handle_event(event)
+            # the unsubscribed event is seeded last, so every subscribed
+            # event has been delivered by the time the worker shuts down
+            if event.msg_type != EventTypes.SXM_STATUS:
+                self.local_shutdown_event.set()
+
+        def loop(self):
+            pass
+
+        @property
+        def sxm_status(self):
+            return self._state.sxm_running
+
+    status_queue.safe_put(_event(False))
+    status_queue.safe_put(
+        EventMessage("test-src", EventTypes.DEBUG_STOP_PLAYER, "ignored")
+    )
+
+    with caplog.at_level(logging.WARNING):
+        worker = runtime.build(StatusWorker, True, sxm_status_queue=status_queue)
+        worker.start()
+
+    # seeded from spawn kwargs, then updated by the queued event
+    assert worker.sxm_status_queue is status_queue
+    assert worker.sxm_status is False
+    # events the worker does not subscribe to are logged and dropped
+    assert "Unknown event received" in caplog.text
+
+
+def test_hls_looped_worker_reacts_to_stream_events(
+    runtime, clock, queues, caplog, xm_channels_response, xm_live_channel
+):
+    stream_queue = queues()
+
+    class StreamWorker(HLSLoopedWorker):
+        def _handle_event(self, event):
+            super()._handle_event(event)
+            # the KILL event is seeded last, so shutting down on it proves
+            # every event before it was dispatched first
+            if event.msg_type == EventTypes.KILL_HLS_STREAM:
+                self.local_shutdown_event.set()
+
+        def loop(self):
+            pass
+
+        @property
+        def state_stream_data(self):
+            return self._state.stream_data
+
+        @property
+        def live_id(self):
+            if self._state.live is None:
+                return None
+            return self._state.live.id
+
+        @property
+        def num_channels(self):
+            return len(self._state.channels)
+
+    # UPDATE_METADATA carries the (start_time, offset, raw) tuple that
+    # `PlayerState.get_raw_live()` produces, not a bare payload
+    stream_queue.safe_put(
+        EventMessage(
+            "test-src", EventTypes.HLS_STREAM_STARTED, ("octane", "http://localhost/s")
+        )
+    )
+    stream_queue.safe_put(
+        EventMessage(
+            "test-src", EventTypes.UPDATE_METADATA, (None, None, xm_live_channel)
+        )
+    )
+    stream_queue.safe_put(
+        EventMessage("test-src", EventTypes.UPDATE_CHANNELS, xm_channels_response)
+    )
+    stream_queue.safe_put(
+        EventMessage("test-src", EventTypes.DEBUG_STOP_PLAYER, "ignored")
+    )
+    stream_queue.safe_put(EventMessage("test-src", EventTypes.KILL_HLS_STREAM, None))
+
+    with caplog.at_level(logging.WARNING):
+        worker = runtime.build(StreamWorker, hls_stream_queue=stream_queue)
+        worker.start()
+
+    assert worker.hls_stream_queue is stream_queue
+    assert worker.state_stream_data == ("octane", "http://localhost/s")
+    assert worker.live_id == "octane"
+    assert worker.num_channels == len(xm_channels_response)
+    assert "Unknown event received" in caplog.text
+    # the KILL event shut the worker's loop down
+    assert runtime.local_shutdown_event.is_set()
+
+
+def test_combo_looped_worker_subscribes_to_both_feeds(runtime, clock, queues):
+    status_queue = queues()
+    stream_queue = queues()
+
+    class ComboWorker(ComboLoopedWorker):
+        # ComboLoopedWorker leaves _handle_event abstract (real workers like
+        # CLIPlayerWorker implement it), so a minimal dispatcher stands in
+        def _handle_event(self, event):
+            if event.msg_type == EventTypes.SXM_STATUS:
+                self._state.sxm_running = event.msg
+            elif event.msg_type == EventTypes.KILL_HLS_STREAM:
+                self.local_shutdown_event.set()
+            else:
+                self._log.warning(
+                    f"Unknown event received: {event.msg_src}, {event.msg_type}"
+                )
+
+        def loop(self):
+            pass
+
+        @property
+        def sxm_status(self):
+            return self._state.sxm_running
+
+    status_queue.safe_put(_event(False))
+    stream_queue.safe_put(EventMessage("test-src", EventTypes.KILL_HLS_STREAM, None))
+
+    worker = runtime.build(
+        ComboWorker,
+        True,
+        (None, None),
+        (None, None, None),
+        sxm_status_queue=status_queue,
+        hls_stream_queue=stream_queue,
+    )
+    worker.start()
+
+    assert worker.sxm_status_queue is status_queue
+    assert worker.hls_stream_queue is stream_queue
+    assert worker.sxm_status is False
+    assert runtime.local_shutdown_event.is_set()

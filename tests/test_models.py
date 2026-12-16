@@ -1,0 +1,319 @@
+import logging
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy.orm.session import Session
+
+from sxm_player import DBEpisode, DBSong, Episode, Song
+from sxm_player.models import PlayerState
+
+
+class FakeClock:
+    # PlayerState drives its cooldown/backoff ladder off time.monotonic();
+    # a fake module lets the tests pin the clock instead of sleeping
+    def __init__(self):
+        self.now = 100.0
+
+    def monotonic(self):
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = FakeClock()
+
+    import sxm_player.models
+
+    monkeypatch.setattr(sxm_player.models, "time", fake)
+    return fake
+
+
+@pytest.fixture
+def state(xm_channels_response):
+    player_state = PlayerState()
+    player_state.update_channels(xm_channels_response)
+    return player_state
+
+
+def test_initial_state():
+    player_state = PlayerState()
+
+    assert player_state.channels == []
+    assert player_state.stream_data == (None, None)
+    assert player_state.live is None
+    assert player_state.radio_time is None
+    assert player_state.start_time is None
+    assert not player_state.is_connected
+    assert player_state.can_connect
+
+
+def test_channels_from_update(xm_channels_response):
+    player_state = PlayerState()
+
+    player_state.update_channels(xm_channels_response)
+
+    assert len(player_state.channels) == len(xm_channels_response)
+    assert player_state.is_connected
+
+
+def test_update_channels_clears_stream(xm_channels_response):
+    player_state = PlayerState()
+    player_state.update_channels(xm_channels_response)
+    player_state.update_stream_data(("octane", "http://localhost/stream"))
+
+    player_state.update_channels(None)
+
+    assert player_state.channels == []
+    assert player_state.stream_data == (None, None)
+    assert not player_state.is_connected
+
+
+def test_get_channel_lookups(state):
+    # get_channel accepts the channel id, the name (case-insensitive),
+    # and the channel number
+    assert state.get_channel("octane").name == "Octane"
+    assert state.get_channel("OCTANE").name == "Octane"
+    assert state.get_channel("Octane").name == "Octane"
+    assert state.get_channel("37").name == "Octane"
+    assert state.get_channel("no-such-channel") is None
+
+
+def test_stream_data_roundtrip():
+    player_state = PlayerState()
+
+    player_state.update_stream_data(("octane", "http://localhost/stream"))
+
+    assert player_state.stream_data == ("octane", "http://localhost/stream")
+    assert player_state.stream_channel == "octane"
+    assert player_state.stream_url == "http://localhost/stream"
+
+
+def test_update_live(state, xm_live_channel):
+    state.update_live(xm_live_channel)
+
+    assert state.live is not None
+    assert state.live.id == "octane"
+    assert state.start_time == state.live.tune_time
+    # the radio clock is anchored to the tune time of the live module
+    assert abs((state.radio_time - state.live.tune_time).total_seconds()) < 60
+
+
+def test_update_live_preserves_start_time(state, xm_live_channel):
+    # once running, a fresh metadata payload must not reset the start time
+    sentinel = datetime(2021, 7, 15, tzinfo=timezone.utc)
+    state.set_raw_live((sentinel, timedelta(0), xm_live_channel))
+
+    state.update_live(xm_live_channel)
+
+    assert state.start_time == sentinel
+
+
+def test_raw_live_roundtrip(state, xm_live_channel):
+    state.update_live(xm_live_channel)
+    raw_live = state.get_raw_live()
+
+    restored = PlayerState()
+    restored.set_raw_live(raw_live)
+
+    assert restored.get_raw_live() == raw_live
+
+    restored_live = restored.live
+    original_live = state.live
+    assert restored_live is not None
+    assert original_live is not None
+    assert restored_live.id == original_live.id
+    assert restored.start_time == state.start_time
+
+
+def test_mark_attempt_backoff(clock):
+    # first failure allows an immediate retry, the cooldown then gates
+    # further attempts
+    logger = logging.getLogger("sxm_player.test")
+    player_state = PlayerState()
+
+    assert player_state.mark_attempt(logger) is True
+    assert player_state.mark_attempt(logger) is False
+
+    clock.now += 60
+
+    assert player_state.mark_attempt(logger) is True
+
+
+def test_cooldown_ladder(clock):
+    # consecutive failures scale the cooldown: 10s -> 60s -> 600s
+    player_state = PlayerState()
+
+    player_state.mark_failure()
+    assert player_state.increase_cooldown() == 10
+    player_state.mark_failure()
+    player_state.mark_failure()
+    assert player_state.increase_cooldown() == 60
+    player_state.mark_failure()
+    player_state.mark_failure()
+    assert player_state.increase_cooldown() == 600
+
+    # the long cooldown was set at now=100, so it expires at 700
+    clock.now += 599
+    assert player_state.can_connect is False
+
+    clock.now += 2
+    assert player_state.can_connect is True
+
+
+def test_failures_reset_after_quiet_period(clock, xm_channels_response):
+    # after 5 minutes without a failure the failure counter drops to 0,
+    # so the next cooldown starts at the short tier again
+    player_state = PlayerState()
+    player_state.update_channels(xm_channels_response)
+
+    for _ in range(5):
+        player_state.mark_failure()
+    assert player_state.increase_cooldown() == 600
+
+    clock.now += 301
+    assert player_state.is_connected
+
+    player_state.mark_failure()
+    assert player_state.increase_cooldown() == 10
+
+
+def test_update_live_without_payload_resets_clock(state, xm_live_channel):
+    state.update_live(xm_live_channel)
+    assert state.start_time is not None
+
+    state.update_live(None)
+
+    assert state.live is None
+    assert state.start_time is None
+
+
+def test_radio_time_uses_wall_clock_without_offset(state, xm_live_channel):
+    # seeded without a time offset, the radio clock falls back to the wall clock
+    state.set_raw_live((None, None, xm_live_channel))
+
+    now = datetime.now(timezone.utc)
+    assert abs((state.radio_time - now).total_seconds()) < 5
+
+
+def test_state_db_lazily_created_under_processed_folder(tmp_path):
+    state = PlayerState()
+
+    # without a processed folder there is no database session
+    assert state.db is None
+
+    state.processed_folder = str(tmp_path)
+    db = state.db
+
+    assert isinstance(db, Session)
+    assert (tmp_path / "songs.db").exists()
+    # the session is created once and reused
+    assert state.db is db
+
+    db.close()
+
+
+def _song_kwargs(**overrides):
+    kwargs = {
+        "guid": "song-guid",
+        "title": "Test Song",
+        "artist": "Test Artist",
+        "album": "Test Album",
+        "air_time": datetime(2021, 7, 15, tzinfo=timezone.utc),
+        "channel": "octane",
+        "file_path": "/tmp/test song.mp3",
+        "image_url": None,
+    }
+    kwargs.update(overrides)
+    return kwargs
+
+
+def _episode_kwargs(**overrides):
+    kwargs = {
+        "guid": "episode-guid",
+        "title": "Test Episode",
+        "show": "Test Show",
+        "air_time": datetime(2021, 7, 15, tzinfo=timezone.utc),
+        "channel": "octane",
+        "file_path": "/tmp/test episode.mp3",
+        "image_url": None,
+    }
+    kwargs.update(overrides)
+    return kwargs
+
+
+def test_song_pretty_names():
+    song = Song(**_song_kwargs())
+
+    assert song.pretty_name == '"Test Song" by Test Artist'
+    assert song.bold_name == '**"Test Song"** by **Test Artist**'
+
+
+def test_song_get_pretty_name_handles_missing_parts():
+    assert Song.get_pretty_name(None, None) == '"" by '
+    assert Song.get_pretty_name("T", "A", bold=True) == '**"T"** by **A**'
+
+
+def test_song_air_time_smart_adds_utc():
+    song = Song(**_song_kwargs(air_time=datetime(2021, 7, 15)))
+
+    assert song.air_time.tzinfo is None
+    assert song.air_time_smart == datetime(2021, 7, 15, tzinfo=timezone.utc)
+
+
+def test_archive_table_schemas():
+    # DBSong/DBEpisode are the public schema of the archive database
+    assert DBSong.__tablename__ == "songs"
+    assert DBEpisode.__tablename__ == "episodes"
+
+    assert {column.key for column in DBSong.__table__.columns} == {
+        "guid",
+        "title",
+        "artist",
+        "album",
+        "air_time",
+        "channel",
+        "file_path",
+        "image_url",
+    }
+    assert {column.key for column in DBEpisode.__table__.columns} == {
+        "guid",
+        "title",
+        "show",
+        "air_time",
+        "channel",
+        "file_path",
+        "image_url",
+    }
+
+
+def test_song_from_db_row():
+    # archive rows convert to their pydantic view via from_orm
+    db_song = DBSong(**_song_kwargs())
+
+    song = Song.from_orm(db_song)
+
+    assert song.guid == "song-guid"
+    assert song.pretty_name == '"Test Song" by Test Artist'
+
+
+def test_episode_from_db_row():
+    db_episode = DBEpisode(**_episode_kwargs())
+
+    episode = Episode.from_orm(db_episode)
+
+    assert episode.guid == "episode-guid"
+    assert episode.show == "Test Show"
+
+
+def test_episode_pretty_names():
+    episode = Episode(**_episode_kwargs())
+
+    assert (
+        episode.pretty_name
+        == '"Test Episode" (Test Show) from 2021-07-15 00:00:00+00:00'
+    )
+    # the show title stays unbolded even in the bold variant
+    assert (
+        episode.bold_name
+        == '**"Test Episode"** (Test Show) from 2021-07-15 00:00:00+00:00'
+    )

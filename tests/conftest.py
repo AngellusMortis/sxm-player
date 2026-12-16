@@ -1,0 +1,65 @@
+import json
+import pathlib
+
+import pytest
+import typer
+
+from sxm_player.cli import main
+from sxm_player.command import ConfigCommandClass
+
+BASE_DIR = pathlib.Path(__file__).parent.absolute()
+SAMPLE_DIR = BASE_DIR / "sample_data"
+
+
+@pytest.fixture(autouse=True)
+def clean_sxm_env(monkeypatch):
+    # the CLI options read SXM_* env vars; never let the developer's shell
+    # leak credentials or config into the tests
+    for var in [
+        "SXM_USERNAME",
+        "SXM_PASSWORD",
+        "SXM_PORT",
+        "SXM_HOST",
+        "SXM_DEBUG",
+        "SXM_REGION",
+        "SXM_QUALITY",
+        "SXM_PRECACHE",
+        "SXM_OUTPUT_FOLDER",
+        "SXM_PLAYER_CLASS",
+        "SXM_CLI_CHANNEL_ID",
+        "SXM_CLI_FILENAME",
+    ]:
+        monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture
+def xm_channels_response():
+    with open(SAMPLE_DIR / "xm_channels.json") as json_file:
+        xm_channels_response = json.load(json_file)
+
+    return xm_channels_response["moduleList"]["modules"][0]["moduleResponse"][
+        "contentData"
+    ]["channelListing"]["channels"]
+
+
+@pytest.fixture
+def xm_live_channel_response():
+    with open(SAMPLE_DIR / "xm_live_channel.json") as json_file:
+        return json.load(json_file)
+
+
+@pytest.fixture
+def xm_live_channel(xm_live_channel_response):
+    # update_live/set_raw_live take the module dict, not the full API response
+    return xm_live_channel_response["moduleList"]["modules"][0]
+
+
+@pytest.fixture
+def app():
+    # mirrors what `typer.run` builds inside `sxm_player.__main__.start`
+    typer_app = typer.Typer()
+    typer_app.command(
+        cls=ConfigCommandClass,
+        context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+    )(main)
+    return typer_app

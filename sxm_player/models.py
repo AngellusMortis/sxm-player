@@ -170,12 +170,14 @@ class PlayerState(BaseModel):
     def channels(self) -> List[XMChannel]:
         """Returns list of `XMChannel`"""
 
-        if self._channels is None:
-            if self._raw_channels is None:
-                return []
-            self._channels = []
-            for channel in self._raw_channels:
-                self._channels.append(XMChannel.from_dict(channel))
+        if self._channels is not None:
+            return self._channels
+        if self._raw_channels is None:
+            return []
+
+        self._channels = [
+            XMChannel.from_dict(channel) for channel in self._raw_channels
+        ]
         return self._channels
 
     def update_channels(self, value: Optional[List[dict]]) -> None:
@@ -196,7 +198,9 @@ class PlayerState(BaseModel):
 
     @property
     def db(self) -> Union[Session, None]:
-        if self._db is None and self.processed_folder is not None:
+        if self._db is not None:
+            return self._db
+        if self.processed_folder is not None:
             from .utils import init_db
 
             self._db = init_db(self.processed_folder, reset=self.db_reset)

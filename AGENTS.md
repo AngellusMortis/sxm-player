@@ -6,9 +6,9 @@ personal use only (see README.md).
 ## Commands
 
 - `just install` / `just lint` (ruff fix + format, then ty + Dockerfile build
-  checks) / `just lint-check` / `just test` (pytest suite; currently collects
-  nothing — the suite lands in a follow-up pass) / `just build` (sdist +
-  wheel) / `just serve` (run the player server) / `just ffmpeg` (record a
+  checks) / `just lint-check` / `just test` (pytest suite; extra args pass
+  through: `just test -k foo`) / `just build` (sdist + wheel) /
+  `just serve` (run the player server) / `just ffmpeg` (record a
   channel via the running server) / `just docs` (serve docs with live reload) /
   `just docs-build` (build docs site) / `just lock` (recreate `uv.lock` +
   `pylock.toml`).
@@ -29,7 +29,8 @@ personal use only (see README.md).
 - `sxm_player/players/`: audio player implementations (`base.py`, `cli.py`).
 - `sxm_player/workers/`: multiprocessing workers (`hls`, `archiver`,
   `processor`, `server`, `status`).
-- `tests/`: pytest suite (in progress).
+- `tests/`: pytest suite + sample SXM API JSON fixtures (fixtures live in
+  `tests/conftest.py`).
 - `docs/`: markdown docs built with zensical (`zensical.toml`) and published
   to GitHub Pages by `.github/workflows/docs.yml`. The API reference renders
   via mkdocstrings. Zensical needs py3.11+, so it runs in an isolated uvx

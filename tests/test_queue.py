@@ -1,0 +1,112 @@
+import time
+
+import pytest
+
+from sxm_player.queue import EventMessage, EventTypes, Queue
+
+
+def _message(msg="hello"):
+    return EventMessage("test-src", EventTypes.SXM_STATUS, msg)
+
+
+@pytest.fixture
+def make_queue():
+    # mp.Queue leaks a semaphore + feeder thread if it is never closed;
+    # every queue made through this factory gets torn down after the test
+    created = []
+
+    def factory(**kwargs) -> Queue:
+        queue = Queue(**kwargs)
+        created.append(queue)
+        return queue
+
+    yield factory
+
+    for queue in created:
+        queue.close()
+        queue.join_thread()
+
+
+def test_event_message_fields():
+    message = EventMessage("test-src", EventTypes.SXM_STATUS, "hello")
+
+    assert message.msg_src == "test-src"
+    assert message.msg_type == EventTypes.SXM_STATUS
+    assert message.msg == "hello"
+    assert message.msg_relay is None
+    assert isinstance(message.id, float)
+    assert str(message) == f"test-src - {EventTypes.SXM_STATUS}: hello"
+
+
+def test_event_message_ids_are_ordered():
+    first = _message()
+    second = _message()
+
+    # ids come from time.monotonic(), so a later message never sorts first
+    assert second.id >= first.id
+
+
+def test_queue_fifo(make_queue):
+    queue = make_queue()
+
+    assert queue.safe_put(_message("first")) is True
+    assert queue.safe_put(_message("second")) is True
+
+    assert queue.safe_get().msg == "first"
+    assert queue.safe_get().msg == "second"
+
+
+def test_safe_get_empty_returns_none(make_queue):
+    queue = make_queue()
+
+    assert queue.safe_get() is None
+
+
+def test_safe_get_without_timeout_returns_immediately(make_queue):
+    # timeout=None polls the queue without blocking
+    queue = make_queue()
+
+    assert queue.safe_get(timeout=None) is None
+
+    queue.safe_put(_message())
+    # mp.Queue's put is fed asynchronously, so give the feeder thread a
+    # moment before the non-blocking poll can observe the item
+    deadline = time.monotonic() + 1
+    message = None
+    while message is None and time.monotonic() < deadline:
+        message = queue.safe_get(timeout=None)
+
+    assert message is not None
+    assert message.msg == "hello"
+
+
+def test_safe_put_full_returns_false(make_queue):
+    queue = make_queue(maxsize=1)
+
+    assert queue.safe_put(_message()) is True
+    assert queue.safe_put(_message()) is False
+
+
+def test_drain_yields_remaining(make_queue):
+    queue = make_queue()
+    queue.safe_put(_message("first"))
+    queue.safe_put(_message("second"))
+
+    drained = list(queue.drain())
+
+    assert [item.msg for item in drained] == ["first", "second"]
+    assert queue.safe_get() is None
+
+
+def test_safe_close_returns_leftover_count(make_queue):
+    queue = make_queue()
+    queue.safe_put(_message("first"))
+    queue.safe_put(_message("second"))
+
+    assert queue.safe_close() == 2
+
+
+def test_safe_close_empty_returns_zero(make_queue):
+    queue = make_queue()
+
+    assert queue.safe_close() == 0
