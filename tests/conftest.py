@@ -1,3 +1,4 @@
+import asyncio
 import json
 import pathlib
 from unittest.mock import MagicMock
@@ -8,6 +9,16 @@ from sxm import RegionChoice, SXMClient
 
 BASE_DIR = pathlib.Path(__file__).parent.absolute()
 SAMPLE_DIR = BASE_DIR / "sample_data"
+
+
+# asyncio.run() (used by the sync client tests) clears the thread's current
+# loop, so hand each test a fresh one for late-GC'd clients and make_sync.
+@pytest.fixture(autouse=True)
+def event_loop():
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    # deliberately not closed: clients GC'd after the test call close_session
+    # through make_sync, which needs a live loop
 
 
 @pytest.fixture
@@ -23,6 +34,12 @@ def xm_channels_response():
 @pytest.fixture
 def xm_live_channel_response():
     with open(SAMPLE_DIR / "xm_live_channel.json") as json_file:
+        return json.load(json_file)
+
+
+@pytest.fixture
+def xm_config_response():
+    with open(SAMPLE_DIR / "xm_config.json") as json_file:
         return json.load(json_file)
 
 

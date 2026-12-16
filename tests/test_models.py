@@ -1,7 +1,16 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from sxm.models import XMLiveChannel, XMSong
+from sxm import (
+    QualitySize,
+    XMCategory,
+    XMCut,
+    XMCutMarker,
+    XMEpisodeMarker,
+    XMHLSInfo,
+    XMLiveChannel,
+    XMSong,
+)
 
 
 def test_channel(sxm_client):
@@ -76,3 +85,199 @@ def test_live_channel(sxm_client):
     assert song.album.title == "Ten Thousand Fists"
     assert len(song.artists) == 1
     assert song.artists[0].name == "Disturbed"
+
+
+def test_channel_details(sxm_client):
+    channel = sxm_client.get_channel("octane")
+
+    assert channel.pretty_name == "#37 Octane"
+    assert len(channel.images) == 32
+    image = channel.images[0]
+    assert image.art_type == "IMAGE"
+    assert image.url
+    assert {c.name for c in channel.categories} == {
+        "Rock",
+        "New Music Discovery",
+        "Today's Hits",
+    }
+    category = channel.categories[0]
+    assert isinstance(category, XMCategory)
+    assert category.guid
+    assert category.key
+
+
+def test_category_missing_optional_fields():
+    category = XMCategory.from_dict({"categoryGuid": "g", "name": "Rock"})
+    assert category.guid == "g"
+    assert category.key is None
+    assert category.order is None
+    assert category.short_name is None
+
+
+def test_get_channel_miss(sxm_client):
+    assert sxm_client.get_channel("does-not-exist") is None
+
+
+def test_get_channel_by_id_case_insensitive(sxm_client):
+    assert sxm_client.get_channel("OCTANE").id == "octane"
+    assert sxm_client.get_channel("Octane").id == "octane"
+
+
+def test_live_channel_hls_infos(sxm_client):
+    data = sxm_client.get_now_playing("octane")
+    channel = XMLiveChannel.from_dict(data["moduleList"]["modules"][0])
+
+    assert channel.id == "octane"
+    assert len(channel.hls_infos) == 6
+    assert len(channel.custom_hls_infos) == 2
+
+    # defaults to the LARGE quality stream
+    assert channel.primary_hls.size == "LARGE"
+    assert channel.primary_hls.url.startswith(
+        "https://siriusxm-priprodlive.akamaized.net"
+    )
+    assert channel.secondary_hls.url.startswith(
+        "https://siriusxm-secprodlive.akamaized.net"
+    )
+
+    # switching quality invalidates the cached selection and URL
+    channel.set_stream_quality(QualitySize.SMALL_64k)
+    assert channel.primary_hls.size == "SMALL"
+    assert channel.primary_hls.url.endswith("small_v3.m3u8")
+
+    # custom roots swap into the URL template
+    channel.set_hls_roots(
+        "https://primary.example.com", "https://secondary.example.com"
+    )
+    assert channel.primary_hls.url.startswith("https://primary.example.com/")
+    assert channel.secondary_hls.url.startswith("https://secondary.example.com/")
+
+
+def test_live_channel_markers(sxm_client):
+    data = sxm_client.get_now_playing("octane")
+    channel = XMLiveChannel.from_dict(data["moduleList"]["modules"][0])
+
+    assert len(channel.episode_markers) == 3
+    # only markers that carry cut data become cut markers
+    assert len(channel.cut_markers) == 9
+    assert channel.song_cuts
+    assert all(isinstance(marker.cut, XMSong) for marker in channel.song_cuts)
+
+    # markers are sorted oldest -> newest
+    times = [marker.time for marker in channel.episode_markers]
+    assert times == sorted(times)
+
+    # latest marker is relative to the passed `now`
+    assert channel.get_latest_episode(now=times[0] - timedelta(seconds=1)) is None
+    assert (
+        channel.get_latest_episode(now=times[1] - timedelta(seconds=1))
+        is channel.episode_markers[0]
+    )
+    assert channel.get_latest_episode(now=times[2]) is channel.episode_markers[1]
+
+    cut_times = [marker.time for marker in channel.cut_markers]
+    assert channel.get_latest_cut(now=cut_times[-1]) is channel.cut_markers[-2]
+
+
+def test_episode_marker_from_dict():
+    marker = XMEpisodeMarker.from_dict(
+        {
+            "assetGUID": "guid-1",
+            "time": 1626278400000,
+            "duration": 3600,
+            "episode": {
+                "episodeGUID": "ep-guid",
+                "mediumTitle": "Medium",
+                "longTitle": "Long",
+                "shortDescription": "short",
+                "longDescription": "long",
+                "show": {
+                    "showGUID": "show-guid",
+                    "mediumTitle": "Medium",
+                    "longTitle": "Long",
+                    "shortDescription": "short",
+                    "longDescription": "long",
+                    "creativeArts": [
+                        {"type": "IMAGE", "url": "https://img.example/1"},
+                        {"type": "NOT_IMAGE", "url": "https://img.example/2"},
+                    ],
+                },
+            },
+        }
+    )
+
+    assert marker.guid == "guid-1"
+    assert marker.duration == timedelta(hours=1)
+    assert marker.episode.guid == "ep-guid"
+    assert marker.episode.show.guid == "show-guid"
+    # non-IMAGE creative arts are filtered out
+    assert len(marker.episode.show.arts) == 1
+    assert marker.episode.show.arts[0].url == "https://img.example/1"
+
+
+def test_cut_marker_non_song_cut():
+    marker = XMCutMarker.from_dict(
+        {
+            "assetGUID": "guid-1",
+            "time": 1626278400000,
+            "duration": 60,
+            "cut": {
+                "title": "Host Banter",
+                "cutContentType": "Talk",
+                "artists": [{"name": "Octane"}],
+            },
+        }
+    )
+
+    assert isinstance(marker.cut, XMCut)
+    assert not isinstance(marker.cut, XMSong)
+    assert marker.cut.title == "Host Banter"
+    assert marker.cut.artists[0].name == "Octane"
+
+
+def test_song_cut_itunes_id():
+    marker = XMCutMarker.from_dict(
+        {
+            "assetGUID": "guid-1",
+            "time": 1626278400000,
+            "duration": 60,
+            "cut": {
+                "title": "Song",
+                "cutContentType": "Song",
+                "artists": [{"name": "Artist"}],
+                "album": {"title": "Album"},
+                "externalIds": [
+                    {"id": "Other", "value": "other-id"},
+                    {"id": "iTunes", "value": "itunes-id"},
+                ],
+            },
+        }
+    )
+
+    assert isinstance(marker.cut, XMSong)
+    assert marker.cut.itunes_id == "itunes-id"
+    assert marker.cut.album is not None
+    assert marker.cut.album.title == "Album"
+
+
+def test_hls_info_position():
+    hls_info = XMHLSInfo.from_dict(
+        {
+            "name": "primary",
+            "size": "LARGE",
+            "url": "%Live_Primary_HLS%/AAC_Data/octane/large.m3u8",
+            "position": {
+                "timestamp": "2021-07-15T01:17:37.816+0000",
+                "position": "0:00:00.000",
+            },
+        }
+    )
+
+    assert hls_info.position is not None
+    assert hls_info.position.timestamp.year == 2021
+    assert hls_info.position.position == "0:00:00.000"
+
+    hls_no_position = XMHLSInfo.from_dict(
+        {"name": "primary", "size": "LARGE", "url": "https://example.com/a.m3u8"}
+    )
+    assert hls_no_position.position is None
