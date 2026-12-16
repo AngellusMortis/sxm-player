@@ -81,6 +81,8 @@ pymdownx.inlinehilite = {}
 pymdownx.keys = {}
 pymdownx.magiclink = {}
 pymdownx.mark = {}
+# GitHub-style callouts (> [!NOTE] blockquotes) render as admonitions
+pymdownx.quotes.callouts = true
 pymdownx.smartsymbols = {}
 # snippet includes resolve from the project root: docs pages pull in the
 # root README/HISTORY markdown and the generated channel table

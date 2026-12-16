@@ -5,14 +5,13 @@
 [ci-badge]: https://github.com/AngellusMortis/sxm-client/actions/workflows/ci.yml/badge.svg
 [ci-url]: https://github.com/AngellusMortis/sxm-client/actions/workflows/ci.yml
 
-> **Warning: Designed for PERSONAL USE ONLY**
->
-> `sxm` is a 100% unofficial project and you use it at your own risk. It is
-> designed to be used for personal use with a small number of users listening to
-> it at once. Similar to playing music over speakers from the radio directly.
-> Using `sxm-client` in any corporate setting, to attempt to pirate music, or
-> to try to make a profit off your subscription may result in you getting in
-> legal trouble.
+> [!WARNING]
+> `sxm` is designed for **personal use only**. It is a 100% unofficial project
+> and you use it at your own risk. It is meant to be used with a small number
+> of users listening to it at once — similar to playing music over speakers from
+> the radio directly. Using `sxm-client` in any corporate setting, to attempt to
+> pirate music, or to try to make a profit off your subscription may result in
+> you getting in legal trouble.
 
 A Python library designed to help write applications for the popular XM Radio
 service.
