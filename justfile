@@ -42,7 +42,7 @@ serve *ARGS:
 # pass through to ffmpeg (`just ffmpeg nitro -t 30`)
 ffmpeg CHANNEL="octane" *ARGS:
     mkdir -p streams
-    ffmpeg -y -i http://127.0.0.1:9999/{{ CHANNEL }}.m3u8 -f mp2 streams/{{ CHANNEL }}.mp3 {{ ARGS }}
+    ffmpeg -y -i http://127.0.0.1:9999/{{ CHANNEL }}.m3u8 {{ ARGS }} -f mp2 streams/{{ CHANNEL }}.mp3
 
 # Serve the docs site with live reload (extra args pass through: `just docs --port 8000`)
 # zensical and the API-reference toolchain need py3.11+, so they run in an
