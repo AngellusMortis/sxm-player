@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling", "wheel"]
+requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 [project]
@@ -64,10 +64,9 @@ dev = [
 # still supports >=3.7 until the dependency freeze lifts
 
 ## build backend metadata
-# the version lives in the package; keep the manual `__version__` bump flow
+# the version is derived from git tags; releases are made by tagging vX.Y.Z
 [tool.hatch.version]
-source = "regex"
-path = "src/sxm/__init__.py"
+source = "vcs"
 
 [tool.hatch.build.targets.sdist]
 only-include = [

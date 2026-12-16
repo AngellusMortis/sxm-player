@@ -12,7 +12,6 @@ from sxm.models import QualitySize, RegionChoice
 
 __author__ = """AngellusMortis"""
 __email__ = "cbailey@mort.is"
-__version__ = "0.2.8"
 __all__ = [
     "HLS_AES_KEY",
     "AuthenticationError",

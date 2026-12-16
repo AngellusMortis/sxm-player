@@ -41,6 +41,7 @@ Designed for personal use only (see README.md).
   unused suppressions (`unused-type-ignore-comment`).
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org):
   `feat:`, `fix:`, `docs:`, `chore:`, etc.
-- Packaging is hatch/hatchling (PEP 621 `[project]` metadata); the version comes
-  from `__version__` in `src/sxm/__init__.py` — keep the manual bump flow.
+- Packaging is hatch/hatchling (PEP 621 `[project]` metadata); the version
+  comes from git tags via `hatch-vcs` — release by tagging `vX.Y.Z`. There is
+  no `__version__` in the package.
 - Root documentation is markdown (README/CONTRIBUTING/HISTORY/AUTHORS.md).
