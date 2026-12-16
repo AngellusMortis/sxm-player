@@ -51,18 +51,3 @@ number.
   that resolves a channel by siriusChannelNumber.
 - **Risk:** low; `channelId` values never collide with `siriusChannelNumber`
   values in the current lineup, so no existing lookup changes behavior.
-
-## 3. `--quality` reads `SXM_REGION`
-
-- **Upstream:** [GitHub #12](https://github.com/AngellusMortis/sxm-client/issues/12)
-
-`OPTION_QUALITY` declares `envvar="SXM_REGION"` — a copy-paste from
-`OPTION_REGION` directly above it. Setting `SXM_REGION` therefore feeds the
-value to both the region and quality options; no value parses as both a
-`RegionChoice` and a `QualitySize`, so **any** `SXM_REGION` value aborts CLI
-startup with a validation error, and the natural `SXM_QUALITY` does nothing.
-
-- **Where:** `src/sxm/cli.py` → `OPTION_QUALITY`.
-- **Fix:** change the envvar to `SXM_QUALITY`.
-- **Risk:** low; the region flag `--region` still works, and the env var is
-  unusable today anyway.

@@ -45,15 +45,10 @@ The commonly-used options also read from environment variables:
 | ---------------------- | ---------- | -------------------- | ------------------- |
 | `--port` / `-p`        | port       | `SXM_PORT`           | `{{ cli.port }}`    |
 | `--host` / `-h`        | bind IP    | `SXM_HOST`           | `{{ cli.host }}`    |
-| `--region` / `-r`      | US or CA   | — [1](#region-note)  | `{{ cli.region }}`  |
-| `--quality` / `-q`     | see below  | — [1](#region-note)  | `{{ cli.quality }}` |
+| `--region` / `-r`      | US or CA   | `SXM_REGION`         | `{{ cli.region }}`  |
+| `--quality` / `-q`     | see below  | `SXM_QUALITY`        | `{{ cli.quality }}` |
 | `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`       | on                  |
 | `--verbose` / `-v`     | debug logs | `SXM_DEBUG`          | off                 |
-
-<a id="region-note"></a>¹ The `--region` and `--quality` flags work on the
-command line, but their environment variables are not currently functional
-(`SXM_REGION` aborts startup and `SXM_QUALITY` is not wired up). Pass them as
-flags for now.
 
 Canadian subscribers need to change the region to `CA`:
 

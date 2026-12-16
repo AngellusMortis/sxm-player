@@ -23,6 +23,7 @@ def clean_sxm_env(monkeypatch):
         "SXM_HOST",
         "SXM_DEBUG",
         "SXM_REGION",
+        "SXM_QUALITY",
         "SXM_PRECACHE",
     ]:
         monkeypatch.delenv(var, raising=False)
@@ -167,4 +168,38 @@ def test_run_server_options(app, monkeypatch):
     )
     run_server.assert_called_once_with(
         client_cls.return_value, 9998, ip="0.0.0.0", precache=False
+    )
+
+
+def test_quality_env_var(app, monkeypatch):
+    client = MagicMock(
+        channels=[MagicMock(id="octane", channel_number=37, name="Octane")]
+    )
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    monkeypatch.setenv("SXM_QUALITY", "SMALL")
+
+    result = runner.invoke(app, ["-U", "u", "-P", "p", "--list-channels"])
+
+    assert result.exit_code == 0
+    client_cls.assert_called_once_with(
+        "u", "p", region=RegionChoice.US, quality=QualitySize.SMALL_64k
+    )
+
+
+def test_region_env_var_only_feeds_region(app, monkeypatch):
+    # SXM_REGION used to leak into --quality as well, so any region value
+    # aborted CLI startup with a validation error
+    client = MagicMock(
+        channels=[MagicMock(id="octane", channel_number=37, name="Octane")]
+    )
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    monkeypatch.setenv("SXM_REGION", "CA")
+
+    result = runner.invoke(app, ["-U", "u", "-P", "p", "--list-channels"])
+
+    assert result.exit_code == 0
+    client_cls.assert_called_once_with(
+        "u", "p", region=RegionChoice.CA, quality=QualitySize.LARGE_256k
     )
