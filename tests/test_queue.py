@@ -12,7 +12,10 @@ def _message(msg="hello"):
 @pytest.fixture
 def make_queue():
     # mp.Queue leaks a semaphore + feeder thread if it is never closed;
-    # every queue made through this factory gets torn down after the test
+    # every queue made through this factory gets torn down after the test.
+    # safe_close() because a queue holding an event no one drained can
+    # wedge its feeder mid-write, and an unbounded join_thread() in this
+    # teardown would hang the whole pytest session
     created = []
 
     def factory(**kwargs) -> Queue:
@@ -23,8 +26,7 @@ def make_queue():
     yield factory
 
     for queue in created:
-        queue.close()
-        queue.join_thread()
+        queue.safe_close()
 
 
 def test_event_message_fields():
@@ -110,3 +112,44 @@ def test_safe_close_empty_returns_zero(make_queue):
     queue = make_queue()
 
     assert queue.safe_close() == 0
+
+
+def test_safe_close_tolerates_already_closed_queue(make_queue):
+    # teardown (and Runner.stop_queues) may meet a queue the test already
+    # closed; get() refuses on a closed queue, so the drain is skipped and
+    # only the join remains
+    queue = make_queue()
+    queue.safe_put(_message())
+    queue.close()
+
+    assert queue.safe_close() == 0
+
+
+def test_safe_join_thread_waits_for_flushed_feeder(make_queue):
+    # a healthy feeder flushes its buffer and exits on close(); the bounded
+    # join then observes it finish and reports success
+    queue = make_queue()
+    queue.safe_put(_message())
+    queue.close()
+
+    assert queue.safe_join_thread() is True
+
+
+def test_safe_join_thread_abandons_wedged_feeder(make_queue):
+    # a pickled event far past the ~64 KiB pipe buffer blocks the feeder
+    # mid-write forever when nothing ever drains it; joining it must be
+    # bounded and abandon the feeder on expiry instead of hanging
+    queue = make_queue()
+    big = EventMessage("test-src", EventTypes.UPDATE_CHANNELS, "x" * (2 << 20))
+
+    queue.put(big)
+    queue.close()
+
+    started = time.monotonic()
+    joined = queue.safe_join_thread(timeout=0.5)
+    elapsed = time.monotonic() - started
+
+    # the full grace period elapsed (the feeder can never finish), but
+    # the call came back instead of wedging the session
+    assert joined is False
+    assert 0.5 <= elapsed < 10

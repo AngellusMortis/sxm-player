@@ -29,15 +29,17 @@ arguments now warned, commented-out rtsp/rtmp branches), #5
 (2026-12-16, CLI entry: missing/unreadable or bad-TOML config files exit
 with a usage error instead of a raw traceback; `SXM_PLAYER_CLASS` and a
 config-file `player_class` register the player's own CLI params like the
-positional argument does).
+positional argument does), #4 (2026-12-16, `mp.Queue` feeder-thread
+deadlock on oversized undrained payloads: joins on shutdown paths are now
+bounded via `Queue.safe_join_thread` + `safe_close`, abandoning a wedged
+feeder with `cancel_join_thread()` so shutdown always completes; test
+queue fixtures tear down wedge-safely).
 
 Renumbered 2026-12-16 to match the actual fix order (the original numbering
 was by discovery order). Old → new: #4→#7, #5→#8, #6→#9, #7→#10, #8→#11,
 #9→#12, #10→#6, #11→#5, #12→#4; #1-#3 keep their numbers and land together
 as the final lifecycle cluster. Dependencies behind the order:
 
-- **#4:** queue-shutdown hardening, best done right before the cluster so
-  its shutdown-path changes are not made twice.
 - **#3, #2, #1:** one intertwined supervision redesign — see issue #1.
 
 ## 1. Worker lifecycle: no supervision, transient errors permanently kill workers
@@ -133,47 +135,6 @@ having a bad day.
   (`state.mark_failure()` + cooldown), mirroring how the runner already
   handles a dead server worker.
 - **Risk:** low.
-
-## 4. `mp.Queue` feeder-thread deadlock on oversized undrained payloads
-
-Found while stabilizing the worker tests (2026-12-16); reproduced
-empirically, not speculation:
-
-`multiprocessing.Queue.put` is asynchronous — a feeder thread pickles the
-item and writes it into the underlying pipe. If a single pickled event
-exceeds the pipe buffer (~64 KiB) and no reader ever consumes it, the
-feeder blocks in the pipe write _forever_, and any later
-`close()`/`join_thread()` on that queue deadlocks. During the test work
-this wedged the whole pytest session: an `UPDATE_CHANNELS` event carrying
-the 363-channel listing (~hundreds of KiB pickled) was left undrained, and
-the fixture teardown's `join_thread()` hung in `futex_wait` next to the
-feeder stuck in `anon_pipe_write`.
-
-The production shutdown path has the same shape:
-
-- `Runner.stop_queues` drains each queue first, which usually empties the
-  pipe and lets the feeder finish — but `drain()` polls with a 0.02s
-  `safe_get`, and a feeder blocked mid-write of an oversized pickle is
-  invisible to it (`get` sees only complete items), so the drain can
-  legitimately return nothing while the feeder is stuck, and the following
-  `join_thread()` hangs.
-- Real-world trigger: a subscriber worker (`HLSWorker`, `ProcessorWorker`,
-  `ArchiverWorker`) dies with big events (`UPDATE_CHANNELS`,
-  `UPDATE_METADATA`) still queued; `stop_workers` reaps the dead child,
-  then `stop_queues` can wedge the whole `Runner` shutdown.
-
-- **Where:** `sxm_player/runner.py` `stop_queues`; same hazard in any
-  code path that closes a queue that might still hold large events.
-- **Fix options:** bound the `join_thread` wait (feeder threads have no
-  timeout API — needs a watchdog or `cancel_join_thread()` on shutdown
-  paths where leftover data is acceptable), or cap/avoid sending the full
-  channel listing as one event (e.g. send slabs/deltas), or drain with a
-  reader loop that tolerates partial flushes before closing.
-- **Risk:** medium — deadlock at shutdown is ugly but rare (needs a dead
-  worker + an oversized event in flight); data loss is already implied by
-  the dead worker, so `cancel_join_thread` on shutdown is safe.
-
----
 
 ## Deferred: integrate the metronome server-clock offset (from sxm-client)
 

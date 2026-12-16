@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from sxm_player.queue import EventMessage, EventTypes
+from sxm_player.queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes
 from sxm_player.runner import Runner
 from sxm_player.workers import (
     HLSLoopedWorker,
@@ -117,6 +117,30 @@ def test_stop_queues_counts_leftover_events():
     )
 
     assert runner.stop_queues() == 1
+
+
+def test_stop_queues_abandons_wedged_feeder():
+    # a feeder parked before it could write anything (its write lock held
+    # elsewhere) is invisible to drain(), so the queue looks empty at
+    # close time; stop_queues must abandon the stuck join instead of
+    # hanging the shutdown on it forever
+    runner = Runner(None, False)
+    queue = runner.create_queue()
+
+    # mp queues set _wlock at runtime, invisible to ty's stdlib view
+    with queue._wlock:  # type: ignore[ty:missing-attribute]
+        queue.safe_put(EventMessage("test-src", EventTypes.SXM_STATUS, "hello"))
+
+        started = time.monotonic()
+        num_items_left = runner.stop_queues()
+        elapsed = time.monotonic() - started
+
+    # nothing was visible to drain(); the bounded join waited its full
+    # grace period, then let the shutdown finish
+    assert num_items_left == 0
+    assert runner.queues == []
+    assert elapsed >= JOIN_THREAD_TIMEOUT - 0.1
+    assert elapsed < 10
 
 
 def test_runner_context_manager_stops_workers(no_signals):

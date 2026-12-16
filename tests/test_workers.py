@@ -59,7 +59,10 @@ def no_signal_installation(monkeypatch):
 @pytest.fixture
 def queues():
     # mp.Queue leaks a semaphore + feeder thread if it is never closed;
-    # every queue made through this factory gets torn down after the test
+    # every queue made through this factory gets torn down after the test.
+    # safe_close() because a queue holding an event no one drained can
+    # wedge its feeder mid-write, and an unbounded join_thread() in this
+    # teardown would hang the whole pytest session
     created = []
 
     def factory() -> Queue:
@@ -70,8 +73,7 @@ def queues():
     yield factory
 
     for queue in created:
-        queue.close()
-        queue.join_thread()
+        queue.safe_close()
 
 
 @pytest.fixture
@@ -118,8 +120,7 @@ def runtime():
     rt = Runtime()
     yield rt
 
-    rt.event_queue.close()
-    rt.event_queue.join_thread()
+    rt.event_queue.safe_close()
 
 
 def _event(msg):

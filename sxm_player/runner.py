@@ -245,10 +245,20 @@ class Runner:
             num_items_left += sum(1 for __ in q.drain())
             q.close()
 
-        # -- Wait for all queue threads to stop
+        # -- Wait for all queue threads to stop. A feeder wedged mid-write
+        # of an oversized event (its reader already gone) is abandoned
+        # instead of hanging the shutdown; the events it holds are lost
+        num_wedged = 0
         while self.queues:
             q = self.queues.pop(0)
-            q.join_thread()
+            if not q.safe_join_thread():
+                num_wedged += 1
+
+        if num_wedged:
+            self.log.error(
+                f"{num_wedged} queue feeder(s) still hold undelivered events; "
+                "abandoned to unblock shutdown"
+            )
         return num_items_left
 
     def create_queue(self, *args, **kwargs) -> Queue:
