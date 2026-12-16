@@ -125,6 +125,16 @@ def test_get_channel_by_id_case_insensitive(sxm_client):
     assert sxm_client.get_channel("Octane").id == "octane"
 
 
+def test_get_channel_by_guid(sxm_client):
+    channel = sxm_client.get_channel("0fed9647-cc82-24d7-526d-98762e8a52cd")
+    assert channel is not None
+    assert channel.id == "octane"
+
+    upper = sxm_client.get_channel("0FED9647-CC82-24D7-526D-98762E8A52CD")
+    assert upper is not None
+    assert upper.id == "octane"
+
+
 def test_live_channel_hls_infos(sxm_client):
     data = sxm_client.get_now_playing("octane")
     channel = XMLiveChannel.from_dict(data["moduleList"]["modules"][0])

@@ -86,9 +86,10 @@ with `--no-precache` if the extra upstream requests are a concern.
 
 Any player that supports HLS streams (VLC, ffmpeg, QuickTime, etc.) can play a
 channel at `http://127.0.0.1:9999/<channel>.m3u8`, where `<channel>` is the
-channel's name, channel number, or channel ID — Octane, for example, is
+channel's name, channel number, channel ID, or GUID — Octane, for example, is
 reachable at {{ stream_url('octane') }}, or equivalently
-`{{ stream_url('37') }}` or `{{ stream_url('Octane') }}`.
+`{{ stream_url('37') }}`, `{{ stream_url('Octane') }}`, or
+`{{ stream_url('0fed9647-cc82-24d7-526d-98762e8a52cd') }}`.
 
 The proxy serves four kinds of requests:
 
@@ -175,7 +176,7 @@ favorites = sxm.favorite_channels
 octane = sxm.get_channel('octane')
 ```
 
-`get_channel()` accepts a channel's name, channel number, or channel ID.
+`get_channel()` accepts a channel's name, channel number, channel ID, or GUID.
 
 Live metadata for a channel — the cut currently airing and what played
 recently — comes back through `get_now_playing()`:

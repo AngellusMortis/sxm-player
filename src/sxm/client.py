@@ -470,7 +470,7 @@ class SXMClientAsync:
         Parameters
         ----------
         name : str
-            name, id, or channel number of SXM channel to get
+            name, id, guid, or channel number of SXM channel to get
 
         """
 
@@ -479,6 +479,7 @@ class SXMClientAsync:
             if (
                 x.name.lower() == name
                 or x.id.lower() == name
+                or x.guid.lower() == name
                 or x.channel_number == name
             ):
                 return x
