@@ -125,8 +125,9 @@ just test path/to/test.py
 
 A reminder for the maintainers on how to deploy.
 
-Make sure all your changes are committed (including an entry in HISTORY.md)
-and that `__version__` in `sxm_player/__init__.py` is bumped. Then run:
+Make sure all your changes are committed (including an entry in HISTORY.md).
+The version comes from git tags (hatch-vcs); there is no `__version__` to
+bump — the new version is whatever `vX.Y.Z` you tag. Then run:
 
 ```shell
 git push

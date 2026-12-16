@@ -30,7 +30,6 @@ from sxm_player.workers import (
 
 __author__ = """Christopher Bailey"""
 __email__ = "cbailey@mort.is"
-__version__ = "0.2.5"
 
 __all__ = [
     "ArchiveWorker",

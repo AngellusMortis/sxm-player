@@ -65,6 +65,6 @@ up without cutting a release. The other recipes run `uv` with `--no-sync` to
 keep that overlay in place, so re-run `just install` after pulling dependency
 changes.
 
-Builds derive their version from `__version__` in
-`sxm_player/__init__.py`; releases are made by bumping it and publishing a
-GitHub release (see [Contributing](contributing.md)).
+Builds from a git checkout derive their version from git tags via
+[hatch-vcs](https://github.com/ofek/hatch-vcs); release versions come from
+tagging `vX.Y.Z` in the repository (see [Contributing](contributing.md)).
