@@ -27,8 +27,9 @@ service.
 - Python classes for interfacing with sxm channel data
 
 `sxm-client` is designed to be a bare bones library to setup an anonymous HLS
-stream. For a more in-depth application, check out
-[sxm-player](https://github.com/AngellusMortis/sxm-player).
+stream. For a more in-depth application — a supervised proxy, archiving,
+pluggable players — check out [sxm-player](https://github.com/AngellusMortis/sxm-player)
+and its [documentation](https://angellusmortis.github.io/sxm-player/).
 
 ## Credits
 

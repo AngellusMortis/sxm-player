@@ -77,6 +77,13 @@ sxm -q MEDIUM_128k
 AAC chunk precaching downloads upcoming segments ahead of playback; disable it
 with `--no-precache` if the extra upstream requests are a concern.
 
+!!! note "Need something more hands-off?"
+
+    The bare proxy stops when the SXM session or network hiccups. For a
+    supervised proxy that recovers automatically — plus stream archiving and
+    pluggable players — see [sxm-player](https://angellusmortis.github.io/sxm-player/),
+    which is built on top of `sxm`.
+
 ### Streams
 
 Any player that supports HLS streams (VLC, ffmpeg, QuickTime, etc.) can play a

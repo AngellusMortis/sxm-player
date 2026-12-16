@@ -1,3 +1,9 @@
+# Zed activates one workspace project's venv for the whole multi-root
+# workspace, so VIRTUAL_ENV can point at ../sxm-player when running recipes
+# here. uv ignores a mismatched VIRTUAL_ENV anyway (with a warning); clearing
+# it keeps recipes on the project environment regardless of the ambient shell.
+export VIRTUAL_ENV := ""
+
 # Install the project and all dependency groups into .venv (creates .venv if needed)
 install:
     uv sync --all-groups

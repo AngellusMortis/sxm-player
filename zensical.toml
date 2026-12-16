@@ -21,6 +21,10 @@ nav = [
     { "Contributing" = "contributing.md" },
     { "History" = "history.md" },
     { "Credits" = "authors.md" },
+    { "SXM Projects" = [
+        { "sxm-client" = "https://angellusmortis.github.io/sxm-client/" },
+        { "sxm-player" = "https://angellusmortis.github.io/sxm-player/" },
+    ] },
 ]
 
 extra_css = ["stylesheets/monokai.css"]

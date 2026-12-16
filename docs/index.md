@@ -36,8 +36,9 @@ methods for plain-script use. Raw API payloads are parsed into
 validated. The bundled `sxm` CLI wraps the proxy server for zero-config use.
 
 `sxm-client` is designed to be a bare-bones library to set up an anonymous HLS
-stream. For a more in-depth application, check out
-[sxm-player](https://github.com/AngellusMortis/sxm-player).
+stream. For a more in-depth application — a supervised proxy, archiving,
+pluggable players — check out [sxm-player](https://github.com/AngellusMortis/sxm-player)
+and its [documentation](https://angellusmortis.github.io/sxm-player/).
 
 Huge props to [andrew0](https://github.com/andrew0) for reverse engineering the
 original SXM APIs used.
