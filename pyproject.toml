@@ -52,14 +52,7 @@ test = [
     "pytest-socket",
     "pytest-sugar",
 ]
-# snooty-lextudio was yanked upstream ("use just snooty"); the legacy rst docs
-# get replaced in the upcoming docs pass — revisit the doc tooling then
-doc = ["furo", "sphinx"]
-dev = [
-    "ruff>=0.8; python_version >= '3.9'",
-    "rstcheck",
-    "ty>=1.0; python_version >= '3.9'",
-]
+dev = ["ruff>=0.8; python_version >= '3.9'", "ty>=1.0; python_version >= '3.9'"]
 # the dev tools themselves only run on the 3.9 dev toolchain; the package
 # still supports >=3.7 until the dependency freeze lifts
 

@@ -26,6 +26,17 @@ test *ARGS:
 build *ARGS:
     uv build {{ ARGS }}
 
+# Serve the docs site with live reload (extra args pass through: `just docs --port 8000`)
+# zensical and the API-reference toolchain need py3.11+, so they run in an
+# isolated uvx environment instead of the frozen py3.9 dev toolchain;
+# mkdocstrings reads the sources from src/ (paths option), not a built wheel
+docs *ARGS:
+    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python --with pandas --with tabulate zensical serve {{ ARGS }}
+
+# Build the docs site with zensical (extra args pass through: `just docs-build --strict`)
+docs-build *ARGS:
+    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python --with pandas --with tabulate zensical build --clean {{ ARGS }}
+
 # Recreate the lockfiles (uv.lock + pylock.toml); pass --upgrade to bump versions
 lock *ARGS:
     uv lock {{ ARGS }}

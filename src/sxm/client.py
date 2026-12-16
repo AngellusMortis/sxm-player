@@ -61,35 +61,37 @@ class SXMClientAsync:
 
     Parameters
     ----------
-    username : :class:`str`
+    username : str
         SXM username
-    password : :class:`str`
+    password : str
         SXM password
-    region : :class:`str` ("US" or "CA")
+    region : str ("US" or "CA")
         Sets your SXM account region
-    user_agent : Optional[:class:`str`]
+    user_agent : Optional[str]
         User Agent string to use for making requests to SXM. If `None` is
         passed, it will attempt to generate one based on real browser usage
         data. Defaults to `None`.
-    update_handler : Optional[Callable[[:class:`dict`], `None`]]
+    update_handler : Optional[Callable[[dict], None]]
         Callback to be called whenever a playlist updates and new
         Live Channel data is retrieved. Defaults to `None`.
 
     Attributes
     ----------
-    is_logged_in : :class:`bool`
+    is_logged_in : bool
         Returns if account is logged into SXM's servers
-    is_session_authenticated : :class:`bool`
+    is_session_authenticated : bool
         Returns if session is valid and ready to use
-    sxmak_token : :class:`str`
-        Needs documentation
-    gup_id : :class:`str`
-        Needs documentation
-    channels : List[:class:`XMChannel`]
-        Retrieves and returns a full list of all :class:`XMChannel`
+    sxmak_token : str
+        Session token from the SXMAKTOKEN cookie; sent with every playlist
+        and segment request
+    gup_id : str
+        Account ID from the SXMDATA cookie; sent with every playlist and
+        segment request
+    channels : List[XMChannel]
+        Retrieves and returns a full list of all `XMChannel`
         available to the logged in account
-    favorite_channels : List[:class:`XMChannel`]
-        Retrieves and returns a full list of all :class:`XMChannel`
+    favorite_channels : List[XMChannel]
+        Retrieves and returns a full list of all `XMChannel`
         available to the logged in account that are marked
         as favorite
 
@@ -336,9 +338,9 @@ class SXMClientAsync:
 
         Parameters
         ----------
-        channel_id : :class:`str`
+        channel_id : str
             ID of SXM channel to retrieve playlist for
-        use_cache : :class:`bool`
+        use_cache : bool
             Use cached playlists for force new retrival. Defaults to `True`
 
         """
@@ -386,7 +388,7 @@ class SXMClientAsync:
 
         Parameters
         ----------
-        path : :class:`str`
+        path : str
             SXM path
 
         Raises
@@ -414,7 +416,7 @@ class SXMClientAsync:
     async def get_channels(self) -> List[dict]:
         """
         Gets raw list of channel dictionaries from SXM. Each channel
-        dict can be pass into the constructor of :class:`XMChannel` to turn it
+        dict can be pass into the constructor of `XMChannel` to turn it
         into an object"""
 
         channels: List[Dict[str, str]] = []
@@ -456,7 +458,7 @@ class SXMClientAsync:
 
         Parameters
         ----------
-        name : :class:`str`
+        name : str
             name, id, or channel number of SXM channel to get
 
         """
@@ -480,11 +482,11 @@ class SXMClientAsync:
 
         `data['moduleList']['modules'][0]['moduleResponse']['liveChannelData']`
             will have the raw data that can be passed into
-            :class:`XMLiveChannel` constructor to create an object
+            `XMLiveChannel` constructor to create an object
 
         Parameters
         ----------
-        channel : :class:`XMChannel`
+        channel : XMChannel
             SXM channel to look up live channel data for
 
         """
@@ -773,36 +775,38 @@ class SXMClient:
 
     Parameters
     ----------
-    username : :class:`str`
+    username : str
         SXM username
-    password : :class:`str`
+    password : str
         SXM password
-    region : :class:`str` ("US" or "CA")
+    region : str ("US" or "CA")
         Sets your SXM account region
-    user_agent : Optional[:class:`str`]
+    user_agent : Optional[str]
         User Agent string to use for making requests to SXM. If `None` is
         passed, it will attempt to generate one based on real browser usage
         data. Defaults to `None`.
-    update_handler : Optional[Callable[[:class:`dict`], `None`]]
+    update_handler : Optional[Callable[[dict], None]]
         Callback to be called whenever a playlist updates and new
         Live Channel data is retrieved. Defaults to `None`.
 
     Attributes
     ----------
-    async_client : :class:`SXMClientAsync`
-    is_logged_in : :class:`bool`
+    async_client : SXMClientAsync
+    is_logged_in : bool
         Returns if account is logged into SXM's servers
-    is_session_authenticated : :class:`bool`
+    is_session_authenticated : bool
         Returns if session is valid and ready to use
-    sxmak_token : :class:`str`
-        Needs documentation
-    gup_id : :class:`str`
-        Needs documentation
-    channels : List[:class:`XMChannel`]
-        Retrieves and returns a full list of all :class:`XMChannel`
+    sxmak_token : str
+        Session token from the SXMAKTOKEN cookie; sent with every playlist
+        and segment request
+    gup_id : str
+        Account ID from the SXMDATA cookie; sent with every playlist and
+        segment request
+    channels : List[XMChannel]
+        Retrieves and returns a full list of all `XMChannel`
         available to the logged in account
-    favorite_channels : List[:class:`XMChannel`]
-        Retrieves and returns a full list of all :class:`XMChannel`
+    favorite_channels : List[XMChannel]
+        Retrieves and returns a full list of all `XMChannel`
         available to the logged in account that are marked
         as favorite
 

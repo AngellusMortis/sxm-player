@@ -546,12 +546,12 @@ class XMLiveChannel(BaseModel):
         self, now: Optional[datetime] = None
     ) -> Union[XMEpisodeMarker, None]:
         """
-        Returns the latest :class:`XMEpisodeMarker` based
+        Returns the latest `XMEpisodeMarker` based
         on type relative to now
 
         Parameters
         ----------
-        now : Optional[:class:`datetime`]
+        now : Optional[datetime]
 
         """
         return self._latest_marker("episode_markers", now)  # type: ignore
@@ -560,12 +560,12 @@ class XMLiveChannel(BaseModel):
         self, now: Optional[datetime] = None
     ) -> Union[XMCutMarker, None]:
         """
-        Returns the latest :class:`XMCutMarker` based
+        Returns the latest `XMCutMarker` based
         on type relative to now
 
         Parameters
         ----------
-        now : Optional[:class:`datetime`]
+        now : Optional[datetime]
 
         """
         return self._latest_marker("cut_markers", now)  # type: ignore

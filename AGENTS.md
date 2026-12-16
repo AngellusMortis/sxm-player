@@ -8,6 +8,7 @@ Designed for personal use only (see README.md).
 - `just install` / `just lint` (ruff fix + format, then ty + Dockerfile build checks) /
   `just lint-check` /
   `just test` (runs the pytest suite) / `just build` (sdist + wheel) /
+  `just docs` (serve docs with live reload) / `just docs-build` (build docs site) /
   `just lock` (recreate `uv.lock` + `pylock.toml`).
 - Before finishing a change, `ruff check .`, `ruff format --check .`, `ty check`
   and `just docker-lint` must all pass, and `just test` must pass.
@@ -20,8 +21,11 @@ Designed for personal use only (see README.md).
   `cli.py` typer CLI and `__main__.py` builds it (`sxm` entry point).
 - `tests/`: pytest suite + sample SXM API JSON fixtures (fixtures live in
   `tests/conftest.py`).
-- `docs/`: Sphinx docs — legacy rst; will move to GitHub Pages in a later pass
-  (references to the converted root markdown files are broken there on purpose).
+- `docs/`: markdown docs built with zensical (`zensical.toml`) and published to
+  GitHub Pages by `.github/workflows/docs.yml`. The API reference renders via
+  mkdocstrings. Zensical needs py3.11+, so it runs in an isolated uvx py3.13
+  environment, outside the frozen py3.9 toolchain. Root
+  README/CONTRIBUTING/HISTORY/AUTHORS.md are pulled in with snippet includes.
 
 ## Conventions
 

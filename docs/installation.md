@@ -1,0 +1,46 @@
+# Installation
+
+`sxm` runs on Python 3.7 or newer.
+
+## Stable release
+
+Install from [PyPI](https://pypi.org/project/sxm/) with `pip`:
+
+```bash
+pip install sxm
+```
+
+To use the `sxm` command line application without installing it into a
+specific project, use `uv tool` or `pipx`:
+
+```bash
+uv tool install sxm
+```
+
+## From sources
+
+The sources for `sxm-client` can be downloaded from the
+[GitHub repo](https://github.com/AngellusMortis/sxm-client).
+
+Clone the public repository:
+
+```bash
+git clone https://github.com/AngellusMortis/sxm-client.git
+cd sxm-client
+```
+
+Then install the package from the checkout:
+
+```bash
+pip install .
+```
+
+Or, for a development setup with the test and lint tooling included:
+
+```bash
+uv sync --all-groups
+```
+
+Builds from a git checkout derive their version from git tags via
+[hatch-vcs](https://github.com/ofek/hatch-vcs); release versions come from
+tagging `vX.Y.Z` in the repository.

@@ -21,8 +21,8 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 
-# Sphinx documentation
-docs/_build/
+# Documentation build output
+site/
 
 # dotenv
 .env

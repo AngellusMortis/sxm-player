@@ -19,14 +19,15 @@ def make_http_handler(
 ) -> Callable[[web.Request], Coroutine[Any, Any, web.Response]]:
     """
     Creates and returns a configured `aiohttp` request handler ready to be used
-    by a :meth:`aiohttp.web.run_app` instance with your :class:`SXMClient`.
+    by a `aiohttp.web.run_app` instance with your
+    `SXMClientAsync`.
 
     Really useful if you want to create your own HTTP server as part
     of another application.
 
     Parameters
     ----------
-    sxm : :class:`SXMClient`
+    sxm : SXMClientAsync
         SXM client to use
 
     """
@@ -169,17 +170,17 @@ def run_http_server(
     precache: bool = True,  # noqa: ARG001
 ) -> None:
     """
-    Creates and runs an instance of :class:`http.server.HTTPServer` to proxy
-    SXM requests without authentication.
+    Creates and runs an `aiohttp` web application that proxies SXM
+    HLS requests without authentication.
 
     You still need a valid SXM account with streaming rights,
-    via the :class:`SXMClient`.
+    via the `SXMClient`.
 
     Parameters
     ----------
-    port : :class:`int`
+    port : int
         Port number to bind SXM Proxy server on
-    ip : :class:`str`
+    ip : str
         IP address to bind SXM Proxy server on
 
     """
