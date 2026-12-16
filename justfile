@@ -26,6 +26,11 @@ test *ARGS:
 build *ARGS:
     uv build {{ ARGS }}
 
+# Run the HLS proxy server; prompts for credentials unless SXM_USERNAME/SXM_PASSWORD
+# are set (extra args pass through: `just serve --port 8888 --region ca`)
+serve *ARGS:
+    uv run sxm {{ ARGS }}
+
 # Serve the docs site with live reload (extra args pass through: `just docs --port 8000`)
 # zensical and the API-reference toolchain need py3.11+, so they run in an
 # isolated uvx environment instead of the frozen py3.9 dev toolchain;

@@ -19,6 +19,7 @@ service.
 
 - Free software: MIT license
 - Available on [PyPI](https://pypi.org/project/sxm/)
+- Documentation: <https://angellusmortis.github.io/sxm-client/>
 
 ## Features
 
