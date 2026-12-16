@@ -243,6 +243,19 @@ Tests: enter/exit the sync client inside a plain `with`, the async client with
 anyio's `asyncio` mode, assert clean errors from a closed session, and assert
 sync methods work from a worker thread.
 
+_Item 6 is **implemented** (pending the live smoke test). Adaptations beyond
+the fork: `_get_session()` lazily recreates the session via `reset_session()`
+(which now returns the new session — a bare `assert` trips bandit S101 in
+`src`), so a closed client degrades instead of raising; both upstream
+`# type: ignore[ty:invalid-assignment]` suppressions are deleted; upstream's
+hardened `__del__` is kept alongside the new context managers (the fork
+deleted its weaker one); the fork's `uvicorn.run(loop=loop)` piece is not
+adopted — uvicorn's `loop` config option is a string selector, not a loop
+instance; and `PYI034` is suppressed on `__enter__`/`__aenter__` because
+`typing.Self` needs py3.11+ or a `typing_extensions` dependency. Tests run the
+async context manager through the suite's own `asyncio.run` helper rather
+than anyio._
+
 ## Sequencing
 
 1. Item 1 + 2 together (same call path, smallest total diff)

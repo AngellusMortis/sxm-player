@@ -242,6 +242,9 @@ transient failures automatically. An expired or rejected session raises
 `AuthenticationError`; call `reset_session()` and authenticate again to
 recover.
 
+The client is a context manager: `with SXMClient(...) as sxm:` closes the
+underlying HTTP session when the block exits.
+
 Once authenticated, the channel lineup is available as `XMChannel` objects:
 
 ```python
@@ -319,7 +322,9 @@ Sessions are cached: the channel list, configuration, and playlists are only
 re-downloaded when missing or after `set_primary()` toggles the HLS root
 (pass `reset_playlists=False` to keep buffered playlists across the switch).
 `is_logged_in` and `is_session_authenticated` report the underlying session
-state.
+state. A closed session is tolerated: the session properties degrade to
+logged-out/empty values, and a request made afterwards lazily opens a fresh
+session.
 
 Segment and playlist fetches fail over to the other HLS root automatically
 when one root misbehaves, and a playlist refresh that fails mid-stream
@@ -357,7 +362,9 @@ Call `close()` when done — it releases the HTTP session and is safe to call
 more than once. It mirrors `close_session()`; either works, but `close()` is
 the intended public teardown. Instances collected by garbage collection now
 clean up defensively, so a stray reference after the event loop closes no
-longer produces noisy teardown warnings.
+longer produces noisy teardown warnings. The async client is also a context
+manager — `async with SXMClientAsync(...) as sxm:` closes the session when
+the block exits.
 
 ### HTTP Proxy Server
 

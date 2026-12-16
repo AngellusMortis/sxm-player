@@ -11,6 +11,7 @@ import base64
 import contextlib
 import email.utils
 import json
+import threading
 import time as _time
 import urllib.parse
 from asyncio.exceptions import CancelledError
@@ -543,6 +544,82 @@ def test_login_and_authentication(fake_sxm):
 
     # the configured user agent is what SXM sees
     assert fake_sxm.user_agents[0] == TEST_UA
+
+
+def test_sync_client_context_manager_closes_session(fake_sxm):
+    # exiting a `with` block closes the underlying HTTP session
+    with make_sync_client(fake_sxm) as client:
+        assert client.authenticate() is True
+        assert client.is_session_authenticated is True
+
+    assert client.is_logged_in is False
+    assert client.is_session_authenticated is False
+
+
+def test_async_client_context_manager_closes_session(fake_sxm):
+    # exiting an `async with` block closes the underlying HTTP session
+    async def scenario():
+        async with make_async_client(fake_sxm) as client:
+            assert await client.authenticate() is True
+            assert client.is_session_authenticated is True
+        return client
+
+    client = run(scenario())
+
+    assert client.is_logged_in is False
+    assert client.is_session_authenticated is False
+
+
+def test_cookie_properties_degrade_after_close(fake_sxm):
+    # a closed session reports logged-out and empty credentials instead
+    # of raising on the missing session
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.login()
+        await client.close_session()
+        return client
+
+    client = run(scenario())
+
+    assert client.is_logged_in is False
+    assert client.is_session_authenticated is False
+    assert client.sxmak_token is None
+    assert client.gup_id is None
+
+
+def test_get_session_recreates_after_close(fake_sxm):
+    # a request against a closed client lazily recreates the session
+    # instead of failing on the closed one
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.close_session()
+        session = client._get_session()
+        return client, session
+
+    client, session = run(scenario())
+
+    assert session is not None
+    assert session is client._session
+
+
+def test_sync_client_works_from_worker_thread(fake_sxm):
+    # a fresh worker thread has no ambient event loop; the sync client
+    # must still construct, authenticate and fetch a playlist there
+    results = {}
+
+    def work():
+        with make_sync_client(fake_sxm) as client:
+            results["authenticated"] = client.authenticate()
+            results["playlist"] = client.get_playlist("octane")
+        results["closed"] = not client.is_session_authenticated
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+
+    assert results["authenticated"] is True
+    assert "chunk_1.aac" in results["playlist"]
+    assert results["closed"] is True
 
 
 def test_login_rejected(fake_sxm):

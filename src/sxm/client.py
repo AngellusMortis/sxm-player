@@ -246,6 +246,22 @@ def _browse_item_to_channel_dict(item: dict) -> dict:
     }
 
 
+def _ensure_event_loop() -> asyncio.AbstractEventLoop:
+    """
+    Returns this thread's event loop, creating one when it has none
+
+    sync-wrapped calls from a thread with no running loop would otherwise
+    crash on Windows and in fresh interpreter contexts
+    """
+
+    try:
+        return asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        return loop
+
+
 class XtraPlaybackState:
     """
     Rolling tune/peek queue and stitched segment timeline for one XTRA channel
@@ -381,7 +397,7 @@ class SXMClientAsync:
     _playlists: Dict[str, str]
     _use_primary: bool
     _ua: Dict[str, Any]
-    _session: httpx.AsyncClient
+    _session: Optional[httpx.AsyncClient]
     _configuration: Optional[Dict] = None
     _urls: Optional[Dict[str, str]] = None
     # edge-gateway session token (unified catalog + XTRA playback)
@@ -441,6 +457,8 @@ class SXMClientAsync:
             task; None until the first measurement completes
 
         """
+
+        _ensure_event_loop()
 
         self._log = logging.getLogger(__name__)
 
@@ -511,30 +529,47 @@ class SXMClientAsync:
                 asyncio.run(coro)
             except Exception:
                 # last resort: abandon the session quietly instead of raising
-                self._session = None  # type: ignore[ty:invalid-assignment]
+                self._session = None
+
+    # typing.Self needs py3.11+ or a typing_extensions dependency
+    async def __aenter__(self) -> "SXMClientAsync":  # noqa: PYI034
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        await self.close_session()
 
     @property
     def is_logged_in(self) -> bool:
-        return "SXMAUTHNEW" in self._session.cookies
+        session = self._session
+        return session is not None and "SXMAUTHNEW" in session.cookies
 
     @property
     def is_session_authenticated(self) -> bool:
+        session = self._session
         return (
-            "AWSALB" in self._session.cookies and "JSESSIONID" in self._session.cookies
+            session is not None
+            and "AWSALB" in session.cookies
+            and "JSESSIONID" in session.cookies
         )
 
     @property
     def sxmak_token(self) -> Union[str, None]:
+        session = self._session
+        if session is None:
+            return None
         try:
-            token = self._session.cookies["SXMAKTOKEN"]
+            token = session.cookies["SXMAKTOKEN"]
             return token.split("=", 1)[1].split(",", 1)[0]
         except (KeyError, IndexError):
             return None
 
     @property
     def gup_id(self) -> Union[str, None]:
+        session = self._session
+        if session is None:
+            return None
         try:
-            data = self._session.cookies["SXMDATA"]
+            data = session.cookies["SXMDATA"]
             return json.loads(urllib.parse.unquote(data))["gupId"]
         except (KeyError, ValueError):
             return None
@@ -853,7 +888,7 @@ class SXMClientAsync:
                 self._log.warning(f"Unknown XTRA segment path: {path}")
                 return None
 
-            res = await self._session.get(f"{base}/{parts[2]}")
+            res = await self._get_session().get(f"{base}/{parts[2]}")
         else:
             current_primary = self._use_primary
             roots = [await self.get_hls_root()]
@@ -865,6 +900,7 @@ class SXMClientAsync:
             if other_root not in roots:
                 roots.append(other_root)
 
+            session = self._get_session()
             for idx, root in enumerate(roots):
                 base = root if root.endswith("/") else root + "/"
                 # root-relative join keeps the HLS root's own path when the
@@ -872,7 +908,7 @@ class SXMClientAsync:
                 url = urllib.parse.urljoin(base, path.lstrip("/"))
 
                 try:
-                    res = await self._session.get(url, params=self._token_params())
+                    res = await session.get(url, params=self._token_params())
                 except httpx.RequestError as e:
                     self._log.error(f"Error getting segment {path} from {url}: {e}")
                     continue
@@ -1121,15 +1157,14 @@ class SXMClientAsync:
                     await self._metronome_task
                 self._metronome_task = None
             await self._session.aclose()
-            # the attribute genuinely holds None while closed; widening the
-            # annotation ripples Optional through every request call site
-            self._session = None  # type: ignore[ty:invalid-assignment]
+            # a later request lazily recreates the session via _get_session
+            self._session = None
 
     async def close(self) -> None:
         """Closes the client's HTTP session. Safe to call more than once."""
         await self.close_session()
 
-    def reset_session(self) -> None:
+    def reset_session(self) -> httpx.AsyncClient:
         """Resets session used by client"""
 
         self._session_start = time.monotonic()
@@ -1137,6 +1172,19 @@ class SXMClientAsync:
         self._session.headers.update({"User-Agent": self._ua["string"]})
         self._urls = None
         self._configuration = None
+        return self._session
+
+    def _get_session(self) -> httpx.AsyncClient:
+        """
+        Returns the HTTP session, (re)creating one if it was closed
+
+        the session is Optional once closed; every request goes through
+        here so a closed client degrades instead of raising on None
+        """
+
+        if self._session is None:
+            return self.reset_session()
+        return self._session
 
     def _token_params(self) -> Dict[str, Union[str, None]]:
         return {
@@ -1181,11 +1229,12 @@ class SXMClientAsync:
 
         url = path if path.startswith("http") else url_format.format(path)
 
+        session = self._get_session()
         try:
             if method == "GET":
-                response = await self._session.get(url, params=params)
+                response = await session.get(url, params=params)
             elif method == "POST":
-                response = await self._session.post(url, json=params)
+                response = await session.post(url, json=params)
             else:
                 raise httpx.RequestError("only GET and POST")
         except httpx.RequestError as e:
@@ -1427,7 +1476,7 @@ class SXMClientAsync:
         self._ensure_metronome_task()
 
         try:
-            res = await self._session.get(url, params=self._token_params())
+            res = await self._get_session().get(url, params=self._token_params())
         except httpx.RequestError as e:
             self._log.error(f"Error retrieving playlist variant url from {url}: {e}")
             return None
@@ -1478,7 +1527,7 @@ class SXMClientAsync:
                 return None
 
             try:
-                response = await self._session.request(
+                response = await self._get_session().request(
                     method,
                     EDGE_GATEWAY_BASE + path,
                     json=json_body,
@@ -1520,8 +1569,9 @@ class SXMClientAsync:
         returns `(token, expiry_epoch)`"""
 
         # 1. register a device and collect its grant
+        session = self._get_session()
         try:
-            response = await self._session.post(
+            response = await session.post(
                 f"{EDGE_GATEWAY_BASE}/device/v2/devices",
                 json={
                     "devicePlatform": "web-desktop",
@@ -1541,7 +1591,7 @@ class SXMClientAsync:
 
         # 2. open an anonymous session with the device grant
         try:
-            response = await self._session.post(
+            response = await session.post(
                 f"{EDGE_GATEWAY_BASE}/session/v1/sessions/anonymous",
                 json={},
                 headers={"Authorization": f"Bearer {device_grant}"},
@@ -1560,7 +1610,7 @@ class SXMClientAsync:
         # 3. upgrade to an authenticated session so playback works; fall
         #    back to the anonymous token so the catalog is still usable
         try:
-            response = await self._session.post(
+            response = await session.post(
                 f"{EDGE_GATEWAY_BASE}/identity/v1/identities/authenticate/password",
                 json={"handle": self.username, "password": self.password},
                 headers={"Authorization": f"Bearer {token}"},
@@ -1577,7 +1627,7 @@ class SXMClientAsync:
         identity_grant = response.json().get("grant")
 
         try:
-            response = await self._session.post(
+            response = await session.post(
                 f"{EDGE_GATEWAY_BASE}/session/v1/sessions/authenticated",
                 json={},
                 headers={"Authorization": f"Bearer {identity_grant}"},
@@ -1836,7 +1886,7 @@ class SXMClientAsync:
             return False
 
         # clip manifests are pre-signed; no auth headers or params
-        res = await self._session.get(primary)
+        res = await self._get_session().get(primary)
         if res.is_error:
             self._log.warning(
                 f"Received status code {res.status_code} on XTRA clip master"
@@ -1871,7 +1921,7 @@ class SXMClientAsync:
         base = primary.rsplit("/", 1)[0]
         self._xtra_bases[stream_id] = f"{base}/{variant_uri}".rsplit("/", 1)[0]
 
-        res = await self._session.get(f"{base}/{variant_uri}")
+        res = await self._get_session().get(f"{base}/{variant_uri}")
         if res.is_error:
             self._log.warning(
                 f"Received status code {res.status_code} on XTRA clip playlist"
@@ -2099,6 +2149,8 @@ class SXMClient:
         update_handler: Optional[Callable[[dict], None]] = None,
     ):
 
+        _ensure_event_loop()
+
         self.async_client = SXMClientAsync(
             username=username,
             password=password,
@@ -2108,6 +2160,13 @@ class SXMClient:
             update_handler=update_handler,
             _metronome=False,
         )
+
+    # typing.Self needs py3.11+ or a typing_extensions dependency
+    def __enter__(self) -> "SXMClient":  # noqa: PYI034
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close_session()
 
     @property
     def last_renew(self) -> Optional[float]:
