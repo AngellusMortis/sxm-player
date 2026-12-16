@@ -17,14 +17,15 @@ live-metadata invariants), #11 (2026-12-16, `FFmpeg.read_errors()` EOF
 spin), #10 (2026-12-16, archiver wrong-file unlink), #9 (2026-12-16,
 archiver timestamps: local-as-UTC mislabel and `st_atime` drop-off age),
 #8 (2026-12-16, stream lifecycle handlers: kill loop stopped only the HLS
-worker; trigger stored the whole event tuple in `state.stream_channel`).
+worker; trigger stored the whole event tuple in `state.stream_channel`),
+#7 (2026-12-16, StatusWorker: unguarded `httpx.get` in `check_sxm` let a
+connection-level failure kill the worker and its 503 failover).
 
 Renumbered 2026-12-16 to match the actual fix order (the original numbering
 was by discovery order). Old → new: #4→#7, #5→#8, #6→#9, #7→#10, #8→#11,
 #9→#12, #10→#6, #11→#5, #12→#4; #1-#3 keep their numbers and land together
 as the final lifecycle cluster. Dependencies behind the order:
 
-- **#7:** independent mechanical fix, can be picked up anytime.
 - **#6-#5:** cleanup bundle first — it renames public-ish names that the
   Tier 2 test pass would otherwise lock in (`plans/testing-tiers.md`);
   CLI entry gaps anytime after.
@@ -52,9 +53,9 @@ Three separate mechanisms combine into one systemic gap:
    worker crash bricks streaming until a full restart — the recurring
    "nothing plays anymore, had to restart" symptom.
 
-Issue #3 (startup crash) and #7 (status worker) are entry points into this
-gap; the third entry point, the archiver's `FileNotFoundError` (#10), is
-fixed and removed.
+Issue #3 (startup crash) is an entry point into this gap; the other two
+entry points, the archiver's `FileNotFoundError` (#10) and the status
+worker's connection-error death (#7), are fixed and removed.
 
 Reset semantics to preserve while redesigning (found while testing #10):
 `PlayerState.update_channels(None)` wipes `stream_url`/`stream_channel`,
@@ -232,31 +233,7 @@ the changelog:
 
 - **Risk:** low.
 
-## 7. StatusWorker dies permanently on a transient connection error
-
-- **Evidence:** reproduced 2026-12-16 — a `StatusWorker` pointed at a
-  refused port logs
-  `Exception occurred in status_check: [Errno 111] Connection refused`
-  and `run()` returns in 0.03s (a healthy worker loops until shutdown):
-
-    ```python
-    w = StatusWorker(port=59999, ip="127.0.0.1", sxm_status=True, ...)
-    w.start()  # returns immediately; worker is dead
-    ```
-
-`workers/status.py check_sxm` calls `httpx.get(...)` with no exception
-guard. Any connection error — e.g. the server worker restarting while
-`sxm_running` is still `True`, exactly the window during a reset — escapes
-into `EventedWorker.run`'s swallow-and-exit (issue #1). Channel refreshes
-then silently stop, and because the 503→`RESET_SXM` failover counts
-failures inside `check_sxm`, that failover can never fire either. The
-worker's `RESET_SXM` event after 3 failed probes is effectively dead code
-for connection-level failures.
-
-- **Where:** `sxm_player/workers/status.py` → `check_sxm`.
-- **Fix:** wrap the `httpx.get` in `try/except httpx.HTTPError`, treat it
-  exactly like `r.is_error` (increment `_failures`, shrink delay).
-- **Risk:** low.
+---
 
 ## Deferred: integrate the metronome server-clock offset (from sxm-client)
 

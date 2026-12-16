@@ -2,6 +2,7 @@ import logging
 import os
 import time
 
+import httpx
 import pytest
 
 import sxm_player.workers.base as worker_base
@@ -17,6 +18,7 @@ from sxm_player.workers import (
     LoopedWorker,
     SXMLoopedWorker,
 )
+from sxm_player.workers.status import StatusWorker
 
 # CLIPlayerWorker mixes in the ffmpeg process manager. These commands stand
 # in for a real ffmpeg invocation: one writes to stderr and dies immediately,
@@ -531,3 +533,89 @@ def test_archiver_dropoff_ages_by_modification_time(
 
     assert not aged.exists()
     assert fresh.exists()
+
+
+class FakeResponse:
+    def __init__(self, is_error: bool, payload=None):
+        self.is_error = is_error
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+def _build_status_worker(runtime, queues):
+    return runtime.build(
+        StatusWorker,
+        59999,
+        "127.0.0.1",
+        True,
+        sxm_status_queue=queues(),
+    )
+
+
+def test_status_worker_survives_connection_errors(runtime, queues, monkeypatch):
+    # regression (issues.md #7): a connection-level failure used to escape
+    # check_sxm into the run loop's swallow-and-exit, permanently killing
+    # the worker and its 503 failover
+    def refused(*args, **kwargs):
+        raise httpx.ConnectError("Connection refused")
+
+    monkeypatch.setattr("sxm_player.workers.status.httpx.get", refused)
+
+    worker = _build_status_worker(runtime, queues)
+
+    worker.check_sxm()
+    worker.check_sxm()
+
+    assert worker._failures == 2
+    assert worker._delay == 5.0
+
+
+def test_status_worker_resets_sxm_after_repeated_connection_errors(
+    runtime, queues, monkeypatch
+):
+    # the RESET_SXM failover must also fire for connection-level failures,
+    # not just for error responses
+    def refused(*args, **kwargs):
+        raise httpx.ConnectError("Connection refused")
+
+    monkeypatch.setattr("sxm_player.workers.status.httpx.get", refused)
+
+    worker = _build_status_worker(runtime, queues)
+
+    for _ in range(4):
+        worker.check_sxm()
+
+    event = runtime.event_queue.safe_get(timeout=5)
+    assert event is not None
+    assert event.msg_type == EventTypes.RESET_SXM
+    assert event.msg == "bad status check"
+
+
+def test_status_worker_recovery_resets_failure_counters(runtime, queues, monkeypatch):
+    # a connection error followed by a healthy response shrinks the failure
+    # count back to zero, restores the long delay and publishes the channel
+    # refresh
+    responses = [httpx.ConnectError("Connection refused"), FakeResponse(False, [])]
+
+    def flaky(*args, **kwargs):
+        result = responses.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr("sxm_player.workers.status.httpx.get", flaky)
+
+    worker = _build_status_worker(runtime, queues)
+
+    worker.check_sxm()
+    worker.check_sxm()
+
+    assert worker._failures == 0
+    assert worker._delay == 30.0
+
+    event = runtime.event_queue.safe_get(timeout=5)
+    assert event is not None
+    assert event.msg_type == EventTypes.UPDATE_CHANNELS
+    assert event.msg == []

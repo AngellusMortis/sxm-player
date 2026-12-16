@@ -32,9 +32,17 @@ class StatusWorker(SXMLoopedWorker):
     def check_sxm(self):
         if self._state.sxm_running:
             self._log.debug("Checking SXM Client")
-            r = httpx.get(f"http://{self._ip}:{self._port}/channels/")
 
-            if r.is_error:
+            try:
+                r = httpx.get(f"http://{self._ip}:{self._port}/channels/")
+            except httpx.HTTPError as err:
+                # connection-level failure (e.g. the server worker restarting
+                # during a reset): same handling as an error response, do not
+                # let it escape and kill the worker
+                self._log.warning(f"Could not reach SXM Client: {err}")
+                r = None
+
+            if r is None or r.is_error:
                 # adjust delay to check more often
                 self._delay = 5.0
                 self._failures += 1
