@@ -237,11 +237,21 @@ One commit per item, full validation each: `ruff check .`,
 
 ## Optional Items (Decide Before Starting)
 
-- `/now_playing` HTTP endpoint, `now-playing` CLI command, and
-  `get_latest_song` — source `b9c305e4a64383d5750875876a3a6d9a1030fb3a`.
-  Handy for sxm-player integrations. Implement against **upstream's**
-  pydantic models; the fork's endpoint re-parses raw dicts to dodge its own
-  v2 strictness, which we do not need.
+_All three optional items are **implemented** (pending the live smoke test).
+The fork implemented the now-playing lookup against a subcommand CLI, so
+adopting it converted the flat `sxm` command into three subcommands:
+`server`, `list-channels`, and `now-playing` (a breaking CLI change —
+`--list-channels` became `list-channels`, and bare `sxm` no longer starts
+the server). The `--quiet` flag keeps upstream's INFO default rather than
+the fork's WARNING, and the now-playing lookup parses through upstream's
+pydantic v1 models instead of the fork's raw-dict walk._
+
+- `/now-playing` HTTP endpoint, `now-playing` CLI command, and
+  `get_latest_song` — source `b9c305e4a64383d5750875876a3a6d9a1030fb3a`
+  (`get_latest_song` itself rides in `c8d443e2`). Handy for sxm-player
+  integrations. Implemented against **upstream's** pydantic models; the
+  fork's endpoint re-parses raw dicts to dodge its own v2 strictness, which
+  we do not need.
 - `--quiet/-Q` CLI flag and `SXM_QUIET` envvar — same source commit.
 - `--precache/--no-precache` CLI flag pair — source
   `b3d295608e49f635072bc58adf7e3b305b71eafb`; pairs naturally with item 2.

@@ -1,4 +1,5 @@
 import asyncio
+import json
 from http import HTTPStatus
 from types import SimpleNamespace
 from typing import Any
@@ -20,6 +21,7 @@ class StubSXM:
         self.get_segment = AsyncMock()
         self.get_channels = AsyncMock()
         self.get_playback_key = AsyncMock()
+        self.get_now_playing = AsyncMock()
         self.close_session = AsyncMock()
         self.reset_session = MagicMock()
         self.authenticate = AsyncMock(return_value=True)
@@ -29,10 +31,10 @@ class StubSXM:
 PRECACHE_PLAYLIST = "#EXTM3U\nAAC_Data/octane/0001.aac\n"
 
 
-def fetch(handler, path):
-    # the handler only reads `request.path`, so a namespace stands in for
-    # a real aiohttp request without touching any sockets
-    return asyncio.run(handler(SimpleNamespace(path=path)))
+def fetch(handler, path, query=None):
+    # the handler only reads `request.path` and `request.query`, so a
+    # namespace stands in for a real aiohttp request without sockets
+    return asyncio.run(handler(SimpleNamespace(path=path, query=query or {})))
 
 
 async def _fast_sleep(_delay: float):
@@ -183,6 +185,81 @@ def test_unknown_path(handler):
     response = fetch(handler, "/does/not/match")
 
     assert response.status == HTTPStatus.NOT_FOUND
+
+
+def test_now_playing_requires_channel_param(handler):
+    response = fetch(handler, "/now-playing")
+
+    assert response.status == HTTPStatus.BAD_REQUEST
+
+
+def test_now_playing_unknown_channel(handler, stub_sxm):
+    stub_sxm.get_channel.return_value = None
+
+    response = fetch(handler, "/now-playing", query={"channel": "bogus"})
+
+    assert response.status == HTTPStatus.NOT_FOUND
+    stub_sxm.get_now_playing.assert_not_awaited()
+
+
+def test_now_playing(handler, stub_sxm, xm_live_channel_response):
+    stub_sxm.get_channel.return_value = MagicMock(id="octane")
+    stub_sxm.get_now_playing.return_value = xm_live_channel_response
+
+    response = fetch(handler, "/now-playing", query={"channel": "octane"})
+
+    assert response.status == HTTPStatus.OK
+    assert response.headers["Content-Type"] == "application/json; charset=utf-8"
+
+    payload = json.loads(response.body)
+    assert payload == {
+        "channel_id": "octane",
+        "title": "Ten Thousand Fists",
+        "artist": "Disturbed",
+        "album": "Ten Thousand Fists",
+        "played_at_ms": 1626294400000,
+    }
+    stub_sxm.get_channel.assert_awaited_once_with("octane")
+
+
+def test_now_playing_no_data(handler, stub_sxm):
+    stub_sxm.get_channel.return_value = MagicMock(id="octane")
+    stub_sxm.get_now_playing.return_value = None
+
+    response = fetch(handler, "/now-playing", query={"channel": "octane"})
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_now_playing_declined_response(handler, stub_sxm, xm_live_channel_response):
+    # SXM replies 100 = success; anything else means the lookup was declined
+    xm_live_channel_response["messages"][0]["code"] = 115
+    stub_sxm.get_channel.return_value = MagicMock(id="octane")
+    stub_sxm.get_now_playing.return_value = xm_live_channel_response
+
+    response = fetch(handler, "/now-playing", query={"channel": "octane"})
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_now_playing_malformed_payload(handler, stub_sxm):
+    stub_sxm.get_channel.return_value = MagicMock(id="octane")
+    stub_sxm.get_now_playing.return_value = {"messages": [{"code": 100}]}
+
+    response = fetch(handler, "/now-playing", query={"channel": "octane"})
+
+    assert response.status == HTTPStatus.INTERNAL_SERVER_ERROR
+
+
+def test_now_playing_without_cuts(handler, stub_sxm, xm_live_channel_response):
+    live_data = xm_live_channel_response["moduleList"]["modules"][0]
+    live_data["moduleResponse"]["liveChannelData"]["markerLists"] = []
+    stub_sxm.get_channel.return_value = MagicMock(id="octane")
+    stub_sxm.get_now_playing.return_value = xm_live_channel_response
+
+    response = fetch(handler, "/now-playing", query={"channel": "octane"})
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
 def test_precache_task_refreshes_live_playlist(stub_sxm):

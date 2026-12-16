@@ -716,3 +716,17 @@ class XMLiveChannel(BaseModel):
 
         """
         return self._latest_marker("cut_markers", now)  # type: ignore
+
+    def get_latest_song(
+        self, now: Optional[datetime] = None
+    ) -> Union[XMCutMarker, None]:
+        """
+        Returns the latest `XMCutMarker` that is a song based
+        on type relative to now
+
+        Parameters
+        ----------
+        now : Optional[datetime]
+
+        """
+        return self._latest_marker("song_cuts", now)  # type: ignore

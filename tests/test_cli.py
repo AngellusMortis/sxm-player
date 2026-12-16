@@ -2,11 +2,10 @@ import logging
 from unittest.mock import MagicMock
 
 import pytest
-import typer
 from typer.testing import CliRunner
 
 from sxm import __main__ as sxm_main
-from sxm.cli import main as cli_main
+from sxm.cli import app as cli_app
 from sxm.models import QualitySize, RegionChoice, XMChannel
 
 runner = CliRunner()
@@ -22,6 +21,7 @@ def clean_sxm_env(monkeypatch):
         "SXM_PORT",
         "SXM_HOST",
         "SXM_DEBUG",
+        "SXM_QUIET",
         "SXM_REGION",
         "SXM_QUALITY",
         "SXM_PRECACHE",
@@ -41,10 +41,7 @@ def plain_cli_output(monkeypatch):
 
 @pytest.fixture
 def app():
-    # mirrors what `typer.run` builds inside `sxm.__main__.main`
-    typer_app = typer.Typer()
-    typer_app.command()(cli_main)
-    return typer_app
+    return cli_app
 
 
 def _mock_cli_client(monkeypatch):
@@ -65,8 +62,9 @@ def test_help(app):
     result = runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
-    assert "--list-channels" in result.output
-    assert "--port" in result.output
+    assert "server" in result.output
+    assert "list-channels" in result.output
+    assert "now-playing" in result.output
 
 
 def test_verbose_flag(app, monkeypatch):
@@ -76,10 +74,34 @@ def test_verbose_flag(app, monkeypatch):
     monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
     _mock_cli_client(monkeypatch)
 
-    result = runner.invoke(app, ["--verbose", "-U", "u", "-P", "p", "--list-channels"])
+    result = runner.invoke(app, ["list-channels", "--verbose", "-U", "u", "-P", "p"])
 
     assert result.exit_code == 0
     assert basic_config.call_args.kwargs["level"] == logging.DEBUG
+
+
+def test_quiet_flag(app, monkeypatch):
+    # --quiet drops the CLI's logging to ERROR only
+    basic_config = MagicMock()
+    monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
+    _mock_cli_client(monkeypatch)
+
+    result = runner.invoke(app, ["list-channels", "--quiet", "-U", "u", "-P", "p"])
+
+    assert result.exit_code == 0
+    assert basic_config.call_args.kwargs["level"] == logging.ERROR
+
+
+def test_quiet_env_var(app, monkeypatch):
+    basic_config = MagicMock()
+    monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
+    _mock_cli_client(monkeypatch)
+    monkeypatch.setenv("SXM_QUIET", "true")
+
+    result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
+
+    assert result.exit_code == 0
+    assert basic_config.call_args.kwargs["level"] == logging.ERROR
 
 
 def test_default_logging_level(app, monkeypatch):
@@ -87,7 +109,7 @@ def test_default_logging_level(app, monkeypatch):
     monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
     _mock_cli_client(monkeypatch)
 
-    result = runner.invoke(app, ["-U", "u", "-P", "p", "--list-channels"])
+    result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
 
     assert result.exit_code == 0
     assert basic_config.call_args.kwargs["level"] == logging.INFO
@@ -113,9 +135,7 @@ def test_list_channels(app, xm_channels, monkeypatch):
     client_cls = MagicMock(return_value=client)
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-    result = runner.invoke(
-        app, ["--username", "u", "--password", "p", "--list-channels"]
-    )
+    result = runner.invoke(app, ["list-channels", "--username", "u", "--password", "p"])
 
     assert result.exit_code == 0
     client_cls.assert_called_once_with(
@@ -135,6 +155,7 @@ def test_run_server(app, monkeypatch):
     result = runner.invoke(
         app,
         [
+            "server",
             "--username",
             "u",
             "--password",
@@ -161,6 +182,7 @@ def test_run_server_options(app, monkeypatch):
     result = runner.invoke(
         app,
         [
+            "server",
             "-U",
             "user",
             "-P",
@@ -186,6 +208,64 @@ def test_run_server_options(app, monkeypatch):
     )
 
 
+def test_run_server_precache_flag(app, monkeypatch):
+    # --precache is the explicit positive form of the default
+    client_cls = MagicMock()
+    run_server = MagicMock()
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    monkeypatch.setattr("sxm.cli.run_http_server", run_server)
+
+    result = runner.invoke(app, ["server", "-U", "u", "-P", "p", "--precache"])
+
+    assert result.exit_code == 0
+    run_server.assert_called_once_with(
+        client_cls.return_value, 9999, ip="127.0.0.1", precache=True
+    )
+
+
+def test_now_playing(app, xm_live_channel_response, monkeypatch):
+    channel = MagicMock(id="octane")
+    client = MagicMock()
+    client.get_channel.return_value = channel
+    client.get_now_playing.return_value = xm_live_channel_response
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(app, ["now-playing", "octane", "-U", "u", "-P", "p"])
+
+    assert result.exit_code == 0
+    client.get_channel.assert_called_once_with("octane")
+    assert "Currently playing on octane:" in result.output
+    assert "Ten Thousand Fists" in result.output
+    assert "Disturbed" in result.output
+
+
+def test_now_playing_unknown_channel(app, monkeypatch):
+    client = MagicMock()
+    client.get_channel.return_value = None
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(app, ["now-playing", "bogus", "-U", "u", "-P", "p"])
+
+    assert result.exit_code == 1
+    assert "No channel found for 'bogus'" in result.output
+
+
+def test_now_playing_no_data(app, monkeypatch):
+    channel = MagicMock(id="octane")
+    client = MagicMock()
+    client.get_channel.return_value = channel
+    client.get_now_playing.return_value = None
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(app, ["now-playing", "octane", "-U", "u", "-P", "p"])
+
+    assert result.exit_code == 1
+    assert "Could not get live channel data for 'octane'" in result.output
+
+
 def test_quality_env_var(app, monkeypatch):
     channel = MagicMock(
         id="octane", channel_number=37, name="Octane", guid="guid-octane"
@@ -195,7 +275,7 @@ def test_quality_env_var(app, monkeypatch):
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
     monkeypatch.setenv("SXM_QUALITY", "SMALL")
 
-    result = runner.invoke(app, ["-U", "u", "-P", "p", "--list-channels"])
+    result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
 
     assert result.exit_code == 0
     client_cls.assert_called_once_with(
@@ -214,7 +294,7 @@ def test_region_env_var_only_feeds_region(app, monkeypatch):
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
     monkeypatch.setenv("SXM_REGION", "CA")
 
-    result = runner.invoke(app, ["-U", "u", "-P", "p", "--list-channels"])
+    result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
 
     assert result.exit_code == 0
     client_cls.assert_called_once_with(

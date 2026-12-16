@@ -13,21 +13,22 @@ Everything is outlined via the command line with the `--help` option:
 sxm --help
 ```
 
-The CLI has two modes: it runs the HTTP proxy server by default, or prints
-the channel lineup with `--list-channels` / `-l`.
+The CLI has three commands: `server` runs the HTTP proxy server,
+`list-channels` prints the channel lineup, and `now-playing` reports the song
+currently airing on a channel.
 
 ### HTTP Proxy Server
 
 Create an HTTP proxy server to serve HLS streams for SXM channels:
 
 ```bash
-sxm --username myuser --password mypassword
+sxm server --username myuser --password mypassword
 ```
 
 Credentials are optional arguments — if one is left off, `sxm` prompts for it:
 
 ```bash
-sxm --username myuser
+sxm server --username myuser
 ```
 
 Credentials can also be passed via the `SXM_USERNAME` and `SXM_PASSWORD`
@@ -36,42 +37,43 @@ environment variables:
 ```bash
 export SXM_USERNAME=myuser
 export SXM_PASSWORD=mypassword
-sxm
+sxm server
 ```
 
 The commonly-used options also read from environment variables:
 
-| Option                 | Flag       | Environment variable | Default             |
-| ---------------------- | ---------- | -------------------- | ------------------- |
-| `--port` / `-p`        | port       | `SXM_PORT`           | `{{ cli.port }}`    |
-| `--host` / `-h`        | bind IP    | `SXM_HOST`           | `{{ cli.host }}`    |
-| `--region` / `-r`      | US or CA   | `SXM_REGION`         | `{{ cli.region }}`  |
-| `--quality` / `-q`     | see below  | `SXM_QUALITY`        | `{{ cli.quality }}` |
-| `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`       | on                  |
-| `--verbose` / `-v`     | debug logs | `SXM_DEBUG`          | off                 |
+| Option                         | Flag       | Environment variable | Default             |
+| ------------------------------ | ---------- | -------------------- | ------------------- |
+| `--port` / `-p`                | port       | `SXM_PORT`           | `{{ cli.port }}`    |
+| `--host` / `-h`                | bind IP    | `SXM_HOST`           | `{{ cli.host }}`    |
+| `--region` / `-r`              | US or CA   | `SXM_REGION`         | `{{ cli.region }}`  |
+| `--quality` / `-q`             | see below  | `SXM_QUALITY`        | `{{ cli.quality }}` |
+| `--precache` / `--no-precache` | toggle     | `SXM_PRECACHE`       | on                  |
+| `--verbose` / `-v`             | debug logs | `SXM_DEBUG`          | off                 |
+| `--quiet` / `-Q`               | error logs | `SXM_QUIET`          | off                 |
 
 Canadian subscribers need to change the region to `CA`:
 
 ```bash
-sxm -r CA
+sxm server -r CA
 ```
 
 By default the HTTP server serves on `http://127.0.0.1:9999`; change it with:
 
 ```bash
-sxm -p 8000 -h 0.0.0.0
+sxm server -p 8000 -h 0.0.0.0
 ```
 
 Stream quality is selectable with `--quality` / `-q`:
 
-| Flag value    | Nominal bitrate |
-| ------------- | --------------- |
-| `SMALL_64k`   | 64 kbps         |
-| `MEDIUM_128k` | 128 kbps        |
-| `LARGE_256k`  | 256 kbps        |
+| Flag value | Python enum member        | Nominal bitrate |
+| ---------- | ------------------------- | --------------- |
+| `SMALL`    | `QualitySize.SMALL_64k`   | 64 kbps         |
+| `MEDIUM`   | `QualitySize.MEDIUM_128k` | 128 kbps        |
+| `LARGE`    | `QualitySize.LARGE_256k`  | 256 kbps        |
 
 ```bash
-sxm -q MEDIUM_128k
+sxm server -q MEDIUM
 ```
 
 AAC chunk precaching downloads upcoming segments ahead of playback; disable it
@@ -93,7 +95,7 @@ reachable at {{ stream_url('octane') }}, or equivalently
 `{{ stream_url('37') }}`, `{{ stream_url('Octane') }}`, or
 `{{ stream_url('0fed9647-cc82-24d7-526d-98762e8a52cd') }}`.
 
-The proxy serves five kinds of requests:
+The proxy serves six kinds of requests:
 
 | Route             | Serves                                                      | Content type            |
 | ----------------- | ----------------------------------------------------------- | ----------------------- |
@@ -102,6 +104,7 @@ The proxy serves five kinds of requests:
 | `.../key/1`       | Shared HLS decryption key for live channels (AES-128)       | `text/plain`            |
 | `/key/<key-id>`   | Decryption key for XTRA clip segments                       | `text/plain`            |
 | `/channels/`      | Raw channel lineup JSON, as returned by SXM (includes XTRA) | `application/json`      |
+| `/now-playing`    | JSON metadata for the cut currently airing                  | `application/json`      |
 
 An unknown channel id returns `404`; failed playlist, segment, and channel-list
 lookups return `503`. While a channel is active, the proxy refreshes its
@@ -116,7 +119,7 @@ and re-encrypts the clips behind the scenes (see
 Verify the proxy is working with `ffmpeg`:
 
 ```bash
-sxm
+sxm server
 ffmpeg -y -i http://127.0.0.1:9999/octane.m3u8 -f mp2 output.mp3
 ```
 
@@ -126,19 +129,58 @@ check with any channel id, name, number, or GUID is available as a just recipe:
 
 ### SXM Channels
 
-List the channels available to your account with the `--list-channels` /
-`-l` option:
+List the channels available to your account with the `list-channels`
+command:
 
 ```bash
-sxm -l
+sxm list-channels
 ```
 
 The channel lineup rotates throughout the year (sports channels in
-particular); `sxm -l` always prints the current list. The table below is a
-snapshot of the {{ channel_count }} channels available to a live account on
-2026-12-15.
+particular); `sxm list-channels` always prints the current list. The table
+below is a snapshot of the {{ channel_count }} channels available to a live
+account on 2026-12-15.
 
 {{ read_csv('channels.csv') }}
+
+### Now Playing
+
+Ask what is currently playing on a channel:
+
+```bash
+sxm now-playing octane
+```
+
+The channel argument accepts a channel's name, channel number, channel ID,
+or GUID:
+
+```bash
+sxm now-playing 37
+Currently playing on 37:
+  Title: Ten Thousand Fists
+  Artist: Disturbed
+  Album: Ten Thousand Fists
+```
+
+The proxy server exposes the same data as JSON at `/now-playing?channel=<id>`:
+
+```bash
+curl "http://127.0.0.1:9999/now-playing?channel=octane"
+```
+
+```json
+{
+    "channel_id": "octane",
+    "title": "Ten Thousand Fists",
+    "artist": "Disturbed",
+    "album": "Ten Thousand Fists",
+    "played_at_ms": 1626294400000
+}
+```
+
+`played_at_ms` is the epoch time in milliseconds at which the cut started
+airing. A missing `channel` query parameter returns `400`; an unknown channel
+returns `404`; a declined or empty response from SXM returns `503`.
 
 ### XTRA Channels
 
@@ -257,9 +299,9 @@ current_song = now_playing.get_latest_cut().cut
 ```
 
 `XMLiveChannel` parses the raw response into episode and cut markers; its
-`get_latest_cut()` and `get_latest_episode()` return the marker airing at a
-given time (defaulting to now), and `song_cuts` filters the cut history down
-to songs.
+`get_latest_cut()`, `get_latest_episode()`, and `get_latest_song()` return
+the marker airing at a given time (defaulting to now), and `song_cuts`
+filters the cut history down to songs.
 
 The stream pieces the proxy is built on are also public. `get_playlist()`
 returns the HLS playlist text for a channel ID, and `get_segment()` fetches a

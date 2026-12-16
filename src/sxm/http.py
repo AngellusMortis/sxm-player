@@ -19,6 +19,7 @@ except ImportError:
 from aiohttp import web
 
 from sxm.client import HLS_AES_KEY, SegmentRetrievalException, SXMClient, SXMClientAsync
+from sxm.models import XMLiveChannel, XMSong
 
 __all__ = ["make_http_handler", "run_http_server"]
 
@@ -152,7 +153,47 @@ def make_http_handler(
         """SXM Response handler"""
 
         response = web.Response(status=HTTPStatus.NOT_FOUND)
-        if request.path.endswith(".m3u8"):
+        if request.path == "/now-playing":
+            channel_q = request.query.get("channel")
+            if not channel_q:
+                return web.Response(status=HTTPStatus.BAD_REQUEST)
+
+            channel = await sxm.get_channel(channel_q)
+            if channel is None:
+                return web.Response(status=HTTPStatus.NOT_FOUND)
+
+            data = await sxm.get_now_playing(channel)
+            try:
+                if data is None or data["messages"][0]["code"] != 100:
+                    # SXM declines the lookup (auth lapse, bad channel, etc.)
+                    return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
+                live = XMLiveChannel.from_dict(data["moduleList"]["modules"][0])
+            except (KeyError, IndexError):
+                # a malformed payload is an SXM-side problem, not a bad request
+                return web.Response(status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+            latest = live.get_latest_cut()
+            if latest is None:
+                return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
+
+            cut = latest.cut
+            album = None
+            if isinstance(cut, XMSong) and cut.album is not None:
+                album = cut.album.title
+
+            payload = {
+                "channel_id": channel.id,
+                "title": cut.title,
+                "artist": cut.artists[0].name if cut.artists else None,
+                "album": album,
+                "played_at_ms": latest.time_seconds * 1000,
+            }
+            response = web.Response(
+                status=HTTPStatus.OK,
+                body=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json; charset=utf-8"},
+            )
+        elif request.path.endswith(".m3u8"):
             channel_id = request.path.rsplit("/", 1)[1][:-5]
 
             if await sxm.get_channel(channel_id) is None:

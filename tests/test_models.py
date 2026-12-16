@@ -125,6 +125,34 @@ def test_live_channel(sxm_client):
     assert song.artists[0].name == "Disturbed"
 
 
+def test_live_channel_get_latest_song(sxm_client):
+    data = sxm_client.get_now_playing("octane")
+    channel = XMLiveChannel.from_dict(data["moduleList"]["modules"][0])
+
+    assert channel.song_cuts
+
+    with patch("sxm.models.datetime") as mock_time:
+        mock_time.now.return_value = datetime(
+            year=2021,
+            month=8,
+            day=26,
+            hour=17,
+            minute=40,
+            second=40,
+            tzinfo=timezone.utc,
+        )
+        song = channel.get_latest_song()
+
+    # the sample's latest cut is a song, so the song selector agrees with it
+    assert song is not None
+    assert song.cut.title == "Ten Thousand Fists"
+    assert song.cut.artists[0].name == "Disturbed"
+
+    # a `now` before the first song returns nothing
+    first = channel.song_cuts[0]
+    assert channel.get_latest_song(now=first.time - timedelta(seconds=1)) is None
+
+
 def test_channel_ip_only(xm_channels_response):
     # the fixture lineup marks every channel internet-only
     raw = xm_channels_response[0]

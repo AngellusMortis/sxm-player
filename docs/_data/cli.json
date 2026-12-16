@@ -2,5 +2,5 @@
     "port": 9999,
     "host": "127.0.0.1",
     "region": "US",
-    "quality": "LARGE_256k"
+    "quality": "LARGE"
 }
