@@ -29,6 +29,16 @@ def clean_sxm_env(monkeypatch):
         monkeypatch.delenv(var, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def plain_cli_output(monkeypatch):
+    # typer force-styles help output when GITHUB_ACTIONS et al. are set and
+    # Rich wraps it to the captured 80-column terminal; pin plain unwrapped
+    # text so output assertions hold on dev machines and CI alike
+    for var in ["GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS"]:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("COLUMNS", "200")
+
+
 @pytest.fixture
 def app():
     # mirrors what `typer.run` builds inside `sxm.__main__.main`
