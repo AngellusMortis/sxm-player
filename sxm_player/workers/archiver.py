@@ -65,11 +65,14 @@ class ArchiveWorker(HLSLoopedWorker):
 
         return (archived, deleted)
 
-    def _validate_name(self, stream_file) -> bool:
-        stream_file = os.path.basename(stream_file)
+    def _validate_name(self, abs_path: str) -> bool:
+        stream_file = os.path.basename(abs_path)
         file_parts = stream_file.split(".")
         if file_parts[-1] != "mp3" or file_parts[0] != self._state.stream_channel:
-            pathlib.Path(stream_file).unlink()
+            # the stream file lives in the streams folder; unlink the
+            # original absolute path, not the bare basename (which would
+            # point somewhere in the worker's current working directory)
+            pathlib.Path(abs_path).unlink()
             return False
         return True
 

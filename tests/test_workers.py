@@ -6,6 +6,7 @@ import sxm_player.workers.base as worker_base
 from sxm_player import TerminateInterrupt
 from sxm_player.queue import EventMessage, EventTypes, Queue
 from sxm_player.workers import (
+    ArchiveWorker,
     BaseWorker,
     CLIPlayerWorker,
     ComboLoopedWorker,
@@ -427,3 +428,40 @@ def test_ffmpeg_stop_kills_child_and_is_safe_twice(runtime, queues):
     assert worker.process is None
     assert not worker.check_process()
     assert worker.read_errors() == []
+
+
+def test_archiver_removes_strays_only_from_streams_folder(
+    runtime, queues, tmp_path, monkeypatch
+):
+    # files in the streams folder that do not belong to the live channel
+    # are culled — from the streams folder itself. A bare-basename unlink
+    # would instead delete an identically-named innocent file in the
+    # worker's current working directory (or raise and kill the worker)
+    stream_folder = tmp_path / "streams"
+    archive_folder = tmp_path / "archives"
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+
+    # same-named innocent file in the working directory
+    (cwd / "someoneelse.mp3").write_bytes(b"innocent")
+    # strays: wrong channel prefix, and a non-mp3 with no CWD counterpart
+    stream_folder.mkdir()
+    (stream_folder / "someoneelse.mp3").write_bytes(b"stray")
+    (stream_folder / "readme.txt").write_bytes(b"also stray")
+
+    worker = runtime.build(
+        ArchiveWorker,
+        str(stream_folder),
+        str(archive_folder),
+        stream_data=("octane", None),
+        # an empty listing seeds the channel lookup without wiping the
+        # stream data the way an unset (None) listing does
+        channels=[],
+        hls_stream_queue=queues(),
+    )
+
+    worker.loop()
+
+    assert list(stream_folder.iterdir()) == []
+    assert (cwd / "someoneelse.mp3").read_bytes() == b"innocent"
