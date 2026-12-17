@@ -47,7 +47,11 @@ sxm = "sxm.__main__:main"
 
 [dependency-groups]
 test = [
+    # coverage-rich reads its config from pyproject.toml through anyconfig,
+    # which needs its TOML extra to parse the file
+    "anyconfig[toml]",
     "coverage",
+    "coverage-rich",
     "pytest",
     "pytest-clarity",
     "pytest-cov",
@@ -190,3 +194,8 @@ testpaths = ["tests"]
 addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm --cov-append --rich"
 # a hung event loop or a stalled SXM mock must fail the build, not stall it
 timeout = 10
+
+[tool.coverage_rich]
+# targeted runs append partial data, so coverage is informational only —
+# never a gate
+fail-under = 0
