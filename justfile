@@ -24,8 +24,17 @@ lint-check: docker-lint
     uv run ruff format --check .
     uv run ty check --error-on-warning
 
-# Run the test suite (extra args pass through: `just test -k foo`)
+# Run the test suite (extra args pass through: `just test -k foo`).
+# Coverage always rides along via the pytest addopts in pyproject.toml.
+# A full run (no extra args) erases the coverage data first so --cov-append
+# starts from a clean slate; targeted runs keep appending so partial coverage
+# accumulates across them.
 test *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "{{ ARGS }}" ]; then
+        uv run coverage erase
+    fi
     uv run pytest {{ ARGS }}
 
 # Build the sdist and wheel into dist/
