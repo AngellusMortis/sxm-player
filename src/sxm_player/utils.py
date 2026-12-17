@@ -352,7 +352,7 @@ def probe_duration(media_file: str) -> Union[float, None]:
         # ValueError: ffprobe printed something other than a number.
         # CalledProcessError: ffprobe rejected the file. OSError: ffprobe
         # is not installed or could not be launched
-        logger.warning(f"could not probe duration of {media_file}")
+        logger.warning(f"could not probe duration of {path_uri(media_file)}")
         return None
 
 
@@ -387,8 +387,13 @@ def splice_file(
         logger.exception("failed to split file")
         return None
     else:
-        logger.info(f"spliced file: {output_file}")
+        logger.info(f"spliced file: {path_uri(output_file)}")
         return output_file
+
+
+def path_uri(path: Union[str, Path]) -> str:
+    """Renders a filesystem path as a file:// URI so terminals link it."""
+    return Path(path).resolve().as_uri()
 
 
 def create_fs_datetime(dt):

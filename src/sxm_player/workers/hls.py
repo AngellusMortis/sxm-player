@@ -6,7 +6,7 @@ import time
 from typing import Optional, Tuple
 
 from ..queue import EventMessage, EventTypes
-from ..utils import FFmpeg, ffmpeg_audio_options, find_free_port
+from ..utils import FFmpeg, ffmpeg_audio_options, find_free_port, path_uri
 from .base import SXMLoopedWorker
 
 __all__ = ["HLSWorker"]
@@ -85,7 +85,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             if pathlib.Path(self.stream_file).exists():
                 pathlib.Path(self.stream_file).unlink()
 
-            log_message += f" ({self.stream_file})"
+            log_message += f" ({path_uri(self.stream_file)})"
 
             output_options = (
                 f"{output_options} {ffmpeg_audio_options(self.stream_file)} "

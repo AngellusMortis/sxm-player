@@ -26,11 +26,21 @@ from sxm_player.utils import (
     find_free_port,
     init_db,
     is_port_in_use,
+    path_uri,
     prepare_db,
     rebase_db_paths,
     splice_file,
     unrelated_loggers,
 )
+
+
+def test_path_uri_builds_an_absolute_linkable_uri():
+    # logged paths render as file:// URIs so terminals hyperlink them;
+    # a bare name resolves against the cwd like the tools around it
+    uri = path_uri(Path("tmp") / "out.aac")
+
+    assert uri == (Path.cwd() / "tmp" / "out.aac").as_uri()
+    assert uri.startswith("file:///")
 
 
 def test_find_free_port_returns_bindable_tcp_port(socket_enabled):

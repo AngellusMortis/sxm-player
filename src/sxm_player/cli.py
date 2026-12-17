@@ -22,6 +22,7 @@ from sxm_player.utils import (
     LogHandlerChoice,
     find_free_port,
     is_port_in_use,
+    path_uri,
     prepare_db,
     rebase_db_paths,
 )
@@ -311,7 +312,7 @@ def main(
             f"SXM client setup: quality {quality.name}, precache {precache}"
         )
         if output_folder is not None:
-            runner.log.info(f"output folder: {output_folder}")
+            runner.log.info(f"output folder: {path_uri(output_folder)}")
             # reset and missing-file cleanup run exactly once, in the
             # parent: every processor opens the same songs.db, so a
             # per-worker reset would unlink it mid-connection

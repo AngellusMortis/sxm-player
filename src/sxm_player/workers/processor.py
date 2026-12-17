@@ -11,6 +11,7 @@ from sxm_player.utils import (
     from_fs_datetime,
     get_art_thumb_url,
     get_files,
+    path_uri,
     probe_duration,
     splice_file,
 )
@@ -71,7 +72,10 @@ class ProcessorWorker(HLSLoopedWorker):
         pathlib.Path(self.processed_folder).mkdir(exist_ok=True, parents=True)
         pathlib.Path(self.archive_folder).mkdir(exist_ok=True, parents=True)
 
-        self._log.info(f"processing {self.archive_folder} into {self.processed_folder}")
+        self._log.info(
+            f"processing {path_uri(self.archive_folder)} "
+            f"into {path_uri(self.processed_folder)}"
+        )
 
     @property
     def _channel(self) -> Optional[str]:
@@ -201,12 +205,14 @@ class ProcessorWorker(HLSLoopedWorker):
                 # that overruns it is trimmed to what exists
                 duration = self._archive_duration(archive_file)
                 if duration is None:
-                    self._log.debug(f"skipping unreadable archive chunk {archive_file}")
+                    self._log.debug(
+                        f"skipping unreadable archive chunk {path_uri(archive_file)}"
+                    )
                     continue
                 if splice_start.total_seconds() >= duration:
                     self._log.debug(
                         f"{self._channel}: cut is past the real end of "
-                        f"{archive_file}, skipping"
+                        f"{path_uri(archive_file)}, skipping"
                     )
                     continue
                 if (
@@ -215,13 +221,13 @@ class ProcessorWorker(HLSLoopedWorker):
                 ):
                     self._log.debug(
                         f"{self._channel}: cut does not fit before the real "
-                        f"end of {archive_file}, skipping"
+                        f"end of {path_uri(archive_file)}, skipping"
                     )
                     continue
                 if splice_end.total_seconds() > duration:
                     self._log.debug(
                         f"{self._channel}: trimming splice window to the "
-                        f"real end of {archive_file}"
+                        f"real end of {path_uri(archive_file)}"
                     )
                     splice_end = timedelta(seconds=duration)
 
@@ -288,11 +294,11 @@ class ProcessorWorker(HLSLoopedWorker):
 
         pathlib.Path(folder).mkdir(exist_ok=True, parents=True)
         path: Optional[str] = os.path.join(folder, filename)
-        self._log.debug(f"{cut.duration}: {path}")
+        self._log.debug(f"{cut.duration}: {path_uri(path)}")
         if path is not None:
             self._log.debug(
                 f"Splice song: (Song: {cut.time}, {cut.duration}), "
-                f"(Source: {source}, {splice_start_seconds}, "
+                f"(Source: {path_uri(source)}, {splice_start_seconds}, "
                 f"{splice_end_seconds})"
             )
             path = splice_file(
@@ -304,7 +310,10 @@ class ProcessorWorker(HLSLoopedWorker):
 
         if path is None or pathlib.Path(path).stat().st_size < 1000:
             if path is not None:
-                self._log.error(f"spliced file too small, deleting {path}: {source}")
+                self._log.error(
+                    f"spliced file too small, deleting {path_uri(path)}: "
+                    f"{path_uri(source)}"
+                )
                 pathlib.Path(path).unlink()
             return None
 
@@ -359,7 +368,7 @@ class ProcessorWorker(HLSLoopedWorker):
             return False
 
         source, splice_start_seconds, splice_end_seconds, out_ext = splice
-        self._log.debug(f"found source {source}")
+        self._log.debug(f"found source {path_uri(source)}")
 
         built = self._splice_cut(
             cut, source, splice_start_seconds, splice_end_seconds, out_ext

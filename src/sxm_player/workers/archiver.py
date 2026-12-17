@@ -5,7 +5,12 @@ from time import monotonic
 from typing import ClassVar, Dict, Optional, Tuple
 
 from sxm_player.queue import EventMessage, EventTypes
-from sxm_player.utils import create_fs_datetime, get_files, splice_file
+from sxm_player.utils import (
+    create_fs_datetime,
+    get_files,
+    path_uri,
+    splice_file,
+)
 from sxm_player.workers.base import HLSLoopedWorker
 
 __all__ = ["ArchiveWorker"]
@@ -55,7 +60,8 @@ class ArchiveWorker(HLSLoopedWorker):
         pathlib.Path(self.archive_folder).mkdir(exist_ok=True, parents=True)
 
         self._log.info(
-            f"archiving streams from {self.stream_folder} into {self.archive_folder}"
+            f"archiving streams from {path_uri(self.stream_folder)} "
+            f"into {path_uri(self.archive_folder)}"
         )
 
     @property
@@ -155,7 +161,7 @@ class ArchiveWorker(HLSLoopedWorker):
             if (
                 archive_file.startswith(archive_base) and archive_file != current_file
             ) or age > ARCHIVE_DROPOFF:
-                self._log.debug(f"deleted old archive: {abs_path}")
+                self._log.debug(f"deleted old archive: {path_uri(abs_path)}")
                 pathlib.Path(abs_path).unlink()
                 removed += 1
         return removed

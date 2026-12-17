@@ -3,7 +3,7 @@ import time
 from typing import Optional
 
 from ..queue import EventMessage, EventTypes
-from ..utils import FFmpeg, ffmpeg_audio_options
+from ..utils import FFmpeg, ffmpeg_audio_options, path_uri
 from .base import ComboLoopedWorker
 
 FFMPEG_MPEGTS_COMMAND = "ffmpeg -nostdin -y -loglevel fatal -f mpegts -i {} {} {}"
@@ -44,7 +44,7 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
 
         mode = "direct" if stream_url is not None else "shared HLS"
         self._log.info(
-            f"playing channel {self.channel_id} into {self.filename} ({mode})"
+            f"playing channel {self.channel_id} into {path_uri(self.filename)} ({mode})"
         )
 
     @property
