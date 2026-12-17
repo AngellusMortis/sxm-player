@@ -9,9 +9,25 @@ from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm.session import Session
 from sxm.models import XMChannel, XMLiveChannel
 
-COOLDOWN_SHORT = 10
-COOLDOWN_MED = 60
-COOLDOWN_LONG = 600
+# successive failed connects pace their retries through this
+# schedule (seconds); after the last rung every retry waits 10 minutes
+COOLDOWN_SCHEDULE = (
+    1,
+    2,
+    2,
+    5,
+    10,
+    10,
+    30,
+    30,
+    60,
+    60,
+    120,
+    120,
+    300,
+    300,
+    600,
+)
 
 Base = declarative_base()
 
@@ -355,13 +371,11 @@ class PlayerState(BaseModel):
         return False
 
     def increase_cooldown(self) -> float:
-        extra_seconds = 0
-        if self._failures < 3:
-            extra_seconds = COOLDOWN_SHORT
-        elif self._failures < 5:
-            extra_seconds = COOLDOWN_MED
-        else:
-            extra_seconds = COOLDOWN_LONG
+        # each failure lands on the next rung; the ladder clamps at the
+        # 600s tail, and a cooldown with no recorded failure (the SXM
+        # reset handler) starts back at the 1s rung
+        rung = min(max(self._failures, 1), len(COOLDOWN_SCHEDULE))
+        extra_seconds = COOLDOWN_SCHEDULE[rung - 1]
 
         self._cooldown = time.monotonic() + extra_seconds
         # a fresh retry window gets its own cooldown announcement

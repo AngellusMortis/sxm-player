@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy.orm.session import Session
 
 from sxm_player import DBEpisode, DBSong, Episode, Song
-from sxm_player.models import PlayerState
+from sxm_player.models import COOLDOWN_SCHEDULE, PlayerState
 
 
 class FakeClock:
@@ -201,30 +201,30 @@ def test_mark_attempt_announces_cooldown_once(clock, caplog):
 
     assert player_state.mark_attempt(logger) is False
     assert player_state.mark_attempt(logger) is False
-    assert caplog.text.count("retrying in 10 seconds") == 1
+    assert caplog.text.count("retrying in 1 seconds") == 1
 
-    clock.now += 11
+    clock.now += 2
     assert player_state.mark_attempt(logger) is True
 
     # the fresh window announced its own wait
     assert player_state.mark_attempt(logger) is False
-    assert caplog.text.count("retrying in 10 seconds") == 2
+    assert caplog.text.count("retrying in 2 seconds") == 1
 
 
 def test_cooldown_ladder(clock):
-    # consecutive failures scale the cooldown: 10s -> 60s -> 600s
+    # consecutive failures walk the retry schedule rung by rung, then
+    # clamp at the 600s tail
     player_state = PlayerState()
 
-    player_state.mark_failure()
-    assert player_state.increase_cooldown() == 10
-    player_state.mark_failure()
-    player_state.mark_failure()
-    assert player_state.increase_cooldown() == 60
-    player_state.mark_failure()
+    for expected in COOLDOWN_SCHEDULE:
+        player_state.mark_failure()
+        assert player_state.increase_cooldown() == expected
+
+    # past the last rung every retry waits 10 minutes
     player_state.mark_failure()
     assert player_state.increase_cooldown() == 600
 
-    # the long cooldown was set at now=100, so it expires at 700
+    # the last cooldown was set at now=100, so it expires at 700
     clock.now += 599
     assert player_state.can_connect is False
 
@@ -240,13 +240,13 @@ def test_failures_reset_after_quiet_period(clock, xm_channels_response):
 
     for _ in range(5):
         player_state.mark_failure()
-    assert player_state.increase_cooldown() == 600
+    assert player_state.increase_cooldown() == COOLDOWN_SCHEDULE[4]
 
     clock.now += 301
     assert player_state.is_connected
 
     player_state.mark_failure()
-    assert player_state.increase_cooldown() == 10
+    assert player_state.increase_cooldown() == COOLDOWN_SCHEDULE[0]
 
 
 def test_update_live_without_payload_resets_clock(state, xm_live_channel):

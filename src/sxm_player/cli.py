@@ -417,11 +417,9 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
             spawn_sxm_worker(runner, **kwargs)
         except RuntimeError as e:
             # the worker never finished starting up (and was already
-            # terminated by the runner); record the failure so the
-            # cooldown ladder paces the next attempt
+            # terminated by the runner); mark_attempt already advanced
+            # the cooldown ladder for this failure, so nothing else to do
             runner.log.warning(f"Failed to start SXM worker: {e}")
-            state.mark_failure()
-            state.increase_cooldown()
 
     check_workers(runner, state, **kwargs)
 
