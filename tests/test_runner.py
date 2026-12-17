@@ -4,7 +4,7 @@ import time
 import pytest
 
 from sxm_player.queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes
-from sxm_player.runner import Runner
+from sxm_player.runner import RESTART_COOLDOWN, Runner
 from sxm_player.workers import (
     HLSLoopedWorker,
     InterruptableWorker,
@@ -360,10 +360,31 @@ def test_restart_worker_respawns_from_spec_and_enforces_cooldown():
     assert runner.restart_worker(SleepyWorker.NAME, spec) is False
     assert SleepyWorker.NAME not in runner.workers
 
-    # once the cooldown elapses (simulated), the spec respawns again
-    runner._restarts[SleepyWorker.NAME] = 0.0
+    # once the cooldown elapses (simulated), the spec respawns again;
+    # backdate relative to the clock instead of to epoch 0 because
+    # `time.monotonic()` has no defined epoch on a fresh boot
+    runner._restarts[SleepyWorker.NAME] = time.monotonic() - RESTART_COOLDOWN - 1.0
     assert runner.restart_worker(SleepyWorker.NAME, spec) is True
     assert runner.workers[SleepyWorker.NAME].process.is_alive()
 
     assert runner.stop_workers() == (0, 0)
     assert runner.stop_queues() >= 0
+
+
+def test_restart_worker_first_restart_ignores_clock_epoch(monkeypatch):
+    # `time.monotonic()` has no defined epoch: on a freshly-booted (or
+    # VM-restored) machine it can still be seconds away from zero, and a
+    # worker that has never been restarted must not fall inside the
+    # cooldown window merely because of that
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)
+
+    runner = Runner(None, False)
+    created = []
+    monkeypatch.setattr(runner, "create_worker", lambda *_: created.append(_[1]))
+
+    assert runner.restart_worker(SleepyWorker.NAME, (SleepyWorker, (), {})) is True
+    assert created == [SleepyWorker.NAME]
+
+    # the second restart is a real repeat and the cooldown still refuses it
+    assert runner.restart_worker(SleepyWorker.NAME, (SleepyWorker, (), {})) is False
+    assert created == [SleepyWorker.NAME]

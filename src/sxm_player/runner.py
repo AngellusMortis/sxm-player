@@ -422,7 +422,14 @@ class Runner:
         `RESTART_COOLDOWN` seconds per worker name.
         """
 
-        if time.monotonic() - self._restarts.get(name, 0.0) < RESTART_COOLDOWN:
+        # `time.monotonic()` has no defined epoch: on a freshly-booted (or
+        # VM-restored) machine it starts near zero, so "never restarted"
+        # must be an absent entry, never epoch 0 — a zero sentinel would
+        # land every first restart inside the cooldown window
+        last_restart = self._restarts.get(name)
+        if last_restart is not None and (
+            time.monotonic() - last_restart < RESTART_COOLDOWN
+        ):
             self.log.debug(
                 f"Not restarting {name}: died again within the "
                 f"{RESTART_COOLDOWN} second restart cooldown"
