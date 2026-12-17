@@ -1,4 +1,5 @@
 import os
+import re
 from time import monotonic
 from typing import Optional
 
@@ -12,6 +13,11 @@ from sxm_player.workers import (
     ProcessorWorker,
     ServerWorker,
 )
+
+# an HLS 503 means SXM is refusing segments; reset only on the bare HTTP
+# status, never on "503" inside a larger number (ffmpeg timestamp
+# offsets routinely contain it, e.g. "new offset= 1369350341")
+SXM_503_RE = re.compile(r"(?<!\d)503(?!\d)")
 
 
 def hls_start_event(runner: Runner, stream_data: tuple, src: Optional[str] = None):
@@ -455,7 +461,7 @@ def handle_hls_stderror_lines_event(
     for line in event.msg:
         runner.log.debug(f"ffmpeg STDERR: {line}")
 
-        if "503" in line:
+        if SXM_503_RE.search(line):
             do_reset = True
 
     if do_reset:

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from typing import List, Optional, Tuple
 
 from sxm_player.handlers import (
+    handle_hls_stderror_lines_event,
     handle_hls_stream_started_event,
     handle_kill_hls_stream_event,
     handle_reset_sxm_event,
@@ -118,6 +119,54 @@ def test_reset_sxm_resets_state_even_without_worker(monkeypatch):
     assert state.stream_url is None
     assert state.stream_channel is None
     assert state.sxm_running is False
+
+
+def _stderr(lines: List[str]) -> EventMessage:
+    return EventMessage("hls_octane", EventTypes.HLS_STDERROR_LINES, lines)
+
+
+def test_hls_stderr_resets_sxm_on_a_real_503(monkeypatch):
+    # SXM answering 503 means the client needs a restart
+    monkeypatch.setattr(FakeWorker, "terminate", lambda self: True)
+
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    runner.workers[ServerWorker.NAME] = FakeWorker(ServerWorker.NAME)
+    _seed_active_stream(state)
+
+    handle_hls_stderror_lines_event(
+        _stderr(["[hls @ 0x1] HTTP error 503 Service Unavailable"]),
+        runner,
+        state,
+    )
+
+    assert ServerWorker.NAME not in runner.workers
+    assert state.sxm_running is False
+
+
+def test_hls_stderr_ignores_503_inside_a_larger_number(monkeypatch):
+    # ffmpeg timestamp discontinuity lines carry arbitrary offsets; one
+    # containing the digits 503 must not be read as an HTTP 503
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    runner.workers[ServerWorker.NAME] = FakeWorker(ServerWorker.NAME)
+    _seed_active_stream(state)
+
+    handle_hls_stderror_lines_event(
+        _stderr(
+            [
+                (
+                    "[aist#0:0/aac @ 0x55c21035e4c0] timestamp discontinuity "
+                    "(stream id=0): -189892785, new offset= 1369350341"
+                )
+            ]
+        ),
+        runner,
+        state,
+    )
+
+    assert ServerWorker.NAME in runner.workers
+    assert state.sxm_running is True
 
 
 def test_update_offset_event_updates_state(monkeypatch):
