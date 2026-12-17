@@ -1,3 +1,4 @@
+import signal
 import time
 
 import pytest
@@ -24,8 +25,22 @@ class SleepyWorker(InterruptableWorker):
 
 
 class StubbornWorker(InterruptableWorker):
-    # never watches its shutdown event, so it can only die by SIGTERM
+    # never watches its shutdown event, so it only dies once the signal
+    # handler's repeated-SIGTERM interrupt fires
     NAME = "stubborn_worker"
+
+    def run(self):
+        while True:
+            time.sleep(0.01)
+
+
+class UnkillableWorker(InterruptableWorker):
+    # ignores SIGTERM entirely: only the SIGKILL escalation reaches it,
+    # standing in for a worker wedged inside a blocking cleanup
+    NAME = "unkillable_worker"
+
+    def init_signals(self):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
     def run(self):
         while True:
@@ -135,7 +150,10 @@ def test_stop_workers_gracefully_shuts_down():
     assert runner.stop_queues() >= 0
 
 
-def test_stop_workers_terminates_hung_worker():
+def test_stop_workers_terminates_hung_worker(monkeypatch):
+    # bounded graceful waits keep the test quick; the escalation itself is
+    # covered below
+    monkeypatch.setattr("sxm_player.runner.TERMINATE_JOIN_SECS", 0.05)
     runner = Runner(None, False)
     runner.create_worker(StubbornWorker, StubbornWorker.NAME)
 
@@ -143,6 +161,20 @@ def test_stop_workers_terminates_hung_worker():
 
     # the stubborn worker only dies via SIGTERM, which stop_workers reports
     assert (num_failed, num_terminated) == (0, 1)
+    assert runner.stop_queues() >= 0
+
+
+def test_terminate_escalates_to_sigkill(monkeypatch):
+    # a worker that never reacts to SIGTERM must still die: terminate
+    # escalates to SIGKILL instead of leaving a zombie that hangs the
+    # interpreter's atexit join
+    monkeypatch.setattr("sxm_player.runner.TERMINATE_JOIN_SECS", 0.1)
+    runner = Runner(None, False)
+    worker = runner.create_worker(UnkillableWorker, UnkillableWorker.NAME)
+
+    assert worker.terminate() is True
+    assert not worker.process.is_alive()
+
     assert runner.stop_queues() >= 0
 
 
@@ -225,7 +257,8 @@ def test_create_worker_times_out_when_never_ready():
     assert runner.stop_queues() >= 0
 
 
-def test_full_stop_terminates_hung_worker():
+def test_full_stop_terminates_hung_worker(monkeypatch):
+    monkeypatch.setattr("sxm_player.runner.TERMINATE_JOIN_SECS", 0.05)
     runner = Runner(None, False)
     worker = runner.create_worker(StubbornWorker, StubbornWorker.NAME)
 

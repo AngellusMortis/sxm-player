@@ -1,5 +1,6 @@
 import logging
 import os
+import pathlib
 import time
 
 import httpx
@@ -8,6 +9,7 @@ import pytest
 import sxm_player.workers.base as worker_base
 from sxm_player import TerminateInterrupt
 from sxm_player.queue import EventMessage, EventTypes, Queue
+from sxm_player.utils import MP3_BITRATE, ffmpeg_audio_options
 from sxm_player.workers import (
     ArchiveWorker,
     BaseWorker,
@@ -15,6 +17,7 @@ from sxm_player.workers import (
     ComboLoopedWorker,
     EventedWorker,
     HLSLoopedWorker,
+    HLSWorker,
     LoopedWorker,
     SXMLoopedWorker,
 )
@@ -521,9 +524,17 @@ def test_cli_player_commands_follow_playback_url_format(runtime, queues, monkeyp
     )
     direct.loop()
 
-    assert shared_commands == [FFMPEG_MPEGTS_COMMAND.format("udp://x", "out.ts")]
+    assert shared_commands == [
+        FFMPEG_MPEGTS_COMMAND.format(
+            "udp://x", ffmpeg_audio_options("out.ts"), "out.ts"
+        )
+    ]
     assert direct_commands == [
-        FFMPEG_HLS_COMMAND.format("http://127.0.0.1:9999/octane.m3u8", "out.mp3")
+        FFMPEG_HLS_COMMAND.format(
+            "http://127.0.0.1:9999/octane.m3u8",
+            ffmpeg_audio_options("out.mp3"),
+            "out.mp3",
+        )
     ]
 
 
@@ -563,11 +574,13 @@ def test_archiver_removes_strays_only_from_streams_folder(
     monkeypatch.chdir(cwd)
 
     # same-named innocent file in the working directory
-    (cwd / "someoneelse.mp3").write_bytes(b"innocent")
-    # strays: wrong channel prefix, and a non-mp3 with no CWD counterpart
+    (cwd / "someoneelse.aac").write_bytes(b"innocent")
+    # strays: wrong channel, a non-audio file, and a right-channel legacy
+    # .mp3 stream file from before the m4a switch
     stream_folder.mkdir()
-    (stream_folder / "someoneelse.mp3").write_bytes(b"stray")
+    (stream_folder / "someoneelse.aac").write_bytes(b"stray")
     (stream_folder / "readme.txt").write_bytes(b"also stray")
+    (stream_folder / "octane.mp3").write_bytes(b"legacy stray")
 
     worker = runtime.build(
         ArchiveWorker,
@@ -583,7 +596,7 @@ def test_archiver_removes_strays_only_from_streams_folder(
     worker.loop()
 
     assert list(stream_folder.iterdir()) == []
-    assert (cwd / "someoneelse.mp3").read_bytes() == b"innocent"
+    assert (cwd / "someoneelse.aac").read_bytes() == b"innocent"
 
 
 def test_archiver_dropoff_ages_by_modification_time(
@@ -592,10 +605,10 @@ def test_archiver_dropoff_ages_by_modification_time(
     # archives are pruned by when the file was last written (mtime), not
     # when it was last read (atime), and the timestamp is interpreted in
     # UTC rather than local time stamped as UTC:
-    #  * aged.mp3 was written 26 hours ago but read just now — the old
+    #  * aged.m4a was written 26 hours ago but read just now — the old
     #    atime logic kept it alive (and the local-as-UTC stamp made it
     #    look 5 hours younger on a New York clock), filling the disk
-    #  * fresh.mp3 was written moments ago but not read for 30 hours —
+    #  * fresh.m4a was written moments ago but not read for 30 hours —
     #    the old atime logic deleted a fresh recording
     stream_folder = tmp_path / "streams"
     archive_folder = tmp_path / "archives"
@@ -603,10 +616,10 @@ def test_archiver_dropoff_ages_by_modification_time(
     channel_folder.mkdir(parents=True)
 
     now = time.time()
-    aged = channel_folder / "aged.mp3"
+    aged = channel_folder / "aged.m4a"
     aged.write_bytes(b"aged")
     os.utime(aged, (now, now - 26 * 3600))
-    fresh = channel_folder / "fresh.mp3"
+    fresh = channel_folder / "fresh.m4a"
     fresh.write_bytes(b"fresh")
     os.utime(fresh, (now - 30 * 3600, now))
 
@@ -614,8 +627,8 @@ def test_archiver_dropoff_ages_by_modification_time(
     # pruning pass actually runs (junk bytes: ffmpeg splicing fails and
     # is swallowed, which is fine — this test is about pruning)
     stream_folder.mkdir()
-    (stream_folder / "octane.mp3").write_bytes(b"junk")
-    os.utime(stream_folder / "octane.mp3", (now - 20 * 60, now - 20 * 60))
+    (stream_folder / "octane.aac").write_bytes(b"junk")
+    os.utime(stream_folder / "octane.aac", (now - 20 * 60, now - 20 * 60))
 
     worker = runtime.build(
         ArchiveWorker,
@@ -718,3 +731,197 @@ def test_status_worker_recovery_resets_failure_counters(runtime, queues, monkeyp
     assert event is not None
     assert event.msg_type == EventTypes.UPDATE_CHANNELS
     assert event.msg == []
+
+
+def _build_hls_worker(runtime, queues, name="hls", stream_folder=None, **kwargs):
+    # an in-process HLS recorder; the ffmpeg launch is always patched out
+    # so the loop can be driven by hand
+    return runtime.build(
+        HLSWorker,
+        "127.0.0.1",
+        9999,
+        "octane",
+        str(stream_folder) if stream_folder is not None else None,
+        sxm_status=False,
+        sxm_status_queue=queues(),
+        name=name,
+        **kwargs,
+    )
+
+
+def test_hls_worker_starts_stream_lazily(runtime, queues, monkeypatch):
+    # the recorder spawns before the client finishes connecting and must
+    # wait for the status event instead of launching ffmpeg into a dead
+    # proxy; once started, it announces (channel, playback url)
+    worker = _build_hls_worker(runtime, queues)
+    monkeypatch.setattr(worker, "start_ffmpeg", lambda: None)
+
+    worker.loop()
+    assert worker._stream_started is False
+    assert worker.process is None
+    assert runtime.event_queue.safe_get() is None
+
+    worker._state.sxm_running = True
+    worker.loop()
+
+    assert worker._stream_started is True
+    event = runtime.event_queue.safe_get()
+    assert event is not None
+    assert event.msg_type == EventTypes.HLS_STREAM_STARTED
+    assert event.msg == ("octane", "udp://127.0.0.1:10000")
+
+
+def test_hls_worker_cleanup_pushes_kill_only_for_shared_recorder(runtime, queues):
+    # the shared recorder's cleanup announces its own kill so the legacy
+    # trio comes down on a clean exit; a scoped recorder stays silent:
+    # the supervisor synthesizes the per-channel teardown when it reaps
+    # the worker, so a push here would race the replacement worker
+    shared = _build_hls_worker(runtime, queues, name="hls")
+    shared.cleanup()
+
+    event = runtime.event_queue.safe_get()
+    assert event is not None
+    assert event.msg_type == EventTypes.KILL_HLS_STREAM
+    assert event.msg is None
+
+    scoped = _build_hls_worker(runtime, queues, name="hls_octane")
+    scoped.cleanup()
+
+    assert runtime.event_queue.safe_get() is None
+
+
+def test_scoped_archiver_ignores_other_channels_files(runtime, queues, tmp_path):
+    # a scoped archiver owns exactly one stream file: other channels'
+    # files — and even strays the shared archiver would cull — survive
+    stream_folder = tmp_path / "streams"
+    archive_folder = tmp_path / "archives"
+    stream_folder.mkdir()
+    (stream_folder / "octane.aac").write_bytes(b"junk")
+    (stream_folder / "nitro.aac").write_bytes(b"junk")
+    (stream_folder / "someoneelse.aac").write_bytes(b"stray")
+
+    worker = runtime.build(
+        ArchiveWorker,
+        str(stream_folder),
+        str(archive_folder),
+        # the shared state points at another channel: the scope wins
+        stream_data=("nitro", None),
+        channels=[],
+        channel_id="octane",
+        hls_stream_queue=queues(),
+    )
+
+    worker.loop()
+
+    for survivor in ("octane.aac", "nitro.aac", "someoneelse.aac"):
+        assert (stream_folder / survivor).exists()
+
+
+def test_scoped_archiver_kill_targets_own_channel(runtime, queues, tmp_path):
+    # a stalled stream file resets only the scoped archiver's own channel,
+    # not every pipeline the runner happens to be running
+    stream_folder = tmp_path / "streams"
+    stream_folder.mkdir()
+    (stream_folder / "octane.aac").write_bytes(b"junk")
+
+    worker = runtime.build(
+        ArchiveWorker,
+        str(stream_folder),
+        str(tmp_path / "archives"),
+        stream_data=("octane", None),
+        channels=[],
+        channel_id="octane",
+        hls_stream_queue=queues(),
+    )
+
+    worker.loop()
+    worker.loop()
+
+    event = runtime.event_queue.safe_get()
+    assert event is not None
+    assert event.msg_type == EventTypes.KILL_HLS_STREAM
+    assert event.msg == "octane"
+
+
+def test_hls_worker_stream_file_options_follow_export_flag(runtime, queues, tmp_path):
+    # the rolling buffer stays raw ADTS (a growing m4a is unreadable), so
+    # the default recorder bit-exact copies; only --export-mp3 transcodes
+    stream_folder = tmp_path / "streams"
+    stream_folder.mkdir()
+    # a leftover file from a previous run is cleared so the new recording
+    # starts from a clean buffer
+    stale = stream_folder / "octane.aac"
+    stale.write_bytes(b"stale")
+
+    default = _build_hls_worker(
+        runtime, queues, name="hls_default", stream_folder=stream_folder
+    )
+
+    assert not stale.exists()
+    assert default.stream_file == str(stream_folder / "octane.aac")
+    assert default.command.endswith(f"-c:a copy file:/{stream_folder / 'octane.aac'} ")
+    assert "-bsf:a" not in default.command
+    assert "libmp3lame" not in default.command
+
+    export = _build_hls_worker(
+        runtime, queues, name="hls_export", stream_folder=stream_folder, export_mp3=True
+    )
+
+    assert export.stream_file == str(stream_folder / "octane.mp3")
+    assert f"-c:a libmp3lame -b:a {MP3_BITRATE} file:" in export.command
+    assert "-bsf:a" not in export.command
+
+
+def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, export_mp3):
+    # drives one shared-archiver pass over a stream file old enough to
+    # hold a full chunk, with the ffmpeg splice replaced by a byte writer
+    # that records the chunk filename it was handed
+    outputs = []
+
+    def fake_splice(input_file, output_file, start, end):
+        pathlib.Path(output_file).write_bytes(b"x")
+        outputs.append(output_file)
+        return output_file
+
+    monkeypatch.setattr("sxm_player.workers.archiver.splice_file", fake_splice)
+
+    stream_ext = "mp3" if export_mp3 else "aac"
+    stream_file = tmp_path / f"octane.{stream_ext}"
+    stream_file.write_bytes(b"x" * 4096)
+    mtime = time.time() - 20 * 60
+    os.utime(stream_file, (mtime, mtime))
+
+    worker = runtime.build(
+        ArchiveWorker,
+        str(tmp_path),
+        str(tmp_path / "archives"),
+        stream_data=("octane", None),
+        channels=[],
+        export_mp3=export_mp3,
+        hls_stream_queue=queues(),
+    )
+    worker.loop()
+    return outputs
+
+
+def test_archiver_splices_m4a_chunks_by_default(runtime, queues, tmp_path, monkeypatch):
+    # the default chunk keeps the source AAC in an m4a container
+    outputs = _run_archiver_once(
+        runtime, queues, tmp_path, monkeypatch, export_mp3=False
+    )
+
+    assert len(outputs) == 1
+    assert outputs[0].endswith(".m4a")
+
+
+def test_archiver_splices_mp3_chunks_when_exporting(
+    runtime, queues, tmp_path, monkeypatch
+):
+    # --export-mp3 swaps both the watched stream file and the chunk it
+    # splices into the lossy MP3 pipeline
+    outputs = _run_archiver_once(
+        runtime, queues, tmp_path, monkeypatch, export_mp3=True
+    )
+
+    assert len(outputs) == 1
+    assert outputs[0].endswith(".mp3")

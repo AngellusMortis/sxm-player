@@ -1,5 +1,8 @@
 import logging
+import os
 import re
+import signal
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any, Dict, List
 
@@ -15,9 +18,10 @@ from sxm_player.cli import (
     event_loop,
     spawn_sxm_worker,
 )
-from sxm_player.models import PlayerState
+from sxm_player.models import DBSong, PlayerState
 from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.runner import Runner, Worker
+from sxm_player.utils import init_db
 from sxm_player.workers import (
     ArchiveWorker,
     HLSWorker,
@@ -256,6 +260,75 @@ def test_player_class_from_config_file_registers_params(app, monkeypatch, tmp_pa
 
 
 @pytest.fixture
+def _restored_signals_and_root_logger():
+    # entering `main`'s body installs the runner's signal handlers and
+    # rewires the root logger; hand both back so later tests start clean
+    root = logging.getLogger()
+    saved_handlers = root.handlers[:]
+    saved_sigint = signal.getsignal(signal.SIGINT)
+    saved_sigterm = signal.getsignal(signal.SIGTERM)
+
+    try:
+        yield
+    finally:
+        root.handlers[:] = saved_handlers
+        signal.signal(signal.SIGINT, saved_sigint)
+        signal.signal(signal.SIGTERM, saved_sigterm)
+
+
+@pytest.mark.usefixtures("_restored_signals_and_root_logger")
+def test_rebase_paths_migrates_the_database_and_exits(app, monkeypatch, tmp_path):
+    # `--rebase-paths` turns the CLI into a one-shot migration: rows under
+    # the old root come out relative to the song database and the player
+    # never starts
+    _set_credentials(monkeypatch)
+
+    output = tmp_path / "output"
+    processed = output / "processed"
+    old_root = tmp_path / "old" / "processed"
+    moved = processed / "octane" / "song-1.mp3"
+    moved.parent.mkdir(parents=True)
+    moved.write_bytes(b"x")
+
+    session = init_db(str(processed), cleanup=False)
+    session.add(
+        DBSong(
+            guid="song-1",
+            title="song-1",
+            artist="song-1",
+            channel="octane",
+            air_time=datetime(2019, 5, 13, 13, 0, 0),
+            file_path=str(old_root / "octane" / "song-1.mp3"),
+        )
+    )
+    session.commit()
+    session.close()
+
+    result = runner.invoke(
+        app, ["--output-folder", str(output), "--rebase-paths", str(old_root)]
+    )
+
+    assert result.exit_code == 0
+    reopened = init_db(str(processed), cleanup=False)
+    song = reopened.query(DBSong).first()
+    assert song is not None
+    assert song.file_path == os.path.join("octane", "song-1.mp3")
+    reopened.close()
+
+
+@pytest.mark.usefixtures("_restored_signals_and_root_logger")
+def test_rebase_paths_requires_output_folder(app, monkeypatch):
+    # the rebase migrates the database inside the output folder, so running
+    # it without one is a usage error
+    _set_credentials(monkeypatch)
+
+    result = runner.invoke(app, ["--rebase-paths", "/old/processed"])
+
+    assert result.exit_code == 2
+    assert "--rebase-paths requires --output-folder" in _flat(result.output)
+
+
+@pytest.fixture
 def supervisor(monkeypatch):
     """
     In-process stand-ins for the supervision flow: no processes are spawned,
@@ -336,6 +409,65 @@ def test_check_workers_tears_down_stream_when_hls_dies(supervisor):
     assert all(worker.stopped for worker in siblings.values())
     assert state.stream_channel is None
     assert state.stream_url is None
+
+
+def test_check_workers_tears_down_one_channel_when_scoped_hls_dies(supervisor):
+    # a scoped recorder dying while SXM is up tears down only its own
+    # archiver/processor; other channels keep running and the recorder
+    # respawns from its spec
+    fake_runner, state, created, dead = supervisor
+    state.sxm_running = True
+    siblings = {
+        name: FakeWorker(name)
+        for name in ("archiver_octane", "processor_octane", "archiver_nitro")
+    }
+    fake_runner.workers.update(siblings)
+    dead["hls_octane"] = (HLSWorker, (), {"channel_id": "octane"})
+
+    check_workers(fake_runner, state, verbose=False)
+
+    for name in ("archiver_octane", "processor_octane"):
+        assert name not in fake_runner.workers
+        assert siblings[name].stopped
+    assert "archiver_nitro" in fake_runner.workers
+    assert not siblings["archiver_nitro"].stopped
+
+    assert [worker.name for worker in created] == ["hls_octane"]
+    assert created[0].spawn_kwargs == {"channel_id": "octane"}
+
+
+def test_check_workers_leaves_scoped_pipeline_when_sxm_is_down(supervisor):
+    # while the SXM client itself is down the recorders stopped on purpose,
+    # so the supervisor leaves the channel's archiver/processor idling for
+    # the reconnect path instead of churning doomed spec-based restarts
+    # against a dead proxy
+    fake_runner, state, created, dead = supervisor
+    state.sxm_running = False
+    siblings = {
+        name: FakeWorker(name)
+        for name in ("archiver_octane", "processor_octane", "hls_octane")
+    }
+    fake_runner.workers.update(siblings)
+    dead["hls_octane"] = (HLSWorker, (), {"channel_id": "octane"})
+
+    check_workers(fake_runner, state, verbose=False)
+
+    for name in ("archiver_octane", "processor_octane"):
+        assert name in fake_runner.workers
+        assert not siblings[name].stopped
+    assert created == []
+
+
+def test_check_workers_restarts_scoped_archiver_from_spec(supervisor):
+    # scoped archiver/processor deaths take the generic path: respawn from
+    # the spawn spec, which keeps the channel binding
+    fake_runner, state, created, dead = supervisor
+    dead["archiver_octane"] = (ArchiveWorker, (), {"channel_id": "octane"})
+
+    check_workers(fake_runner, state, verbose=False)
+
+    assert [worker.name for worker in created] == ["archiver_octane"]
+    assert created[0].spawn_kwargs == {"channel_id": "octane"}
 
 
 def test_check_workers_leaves_dead_player_to_check_player(supervisor):

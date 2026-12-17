@@ -1,12 +1,13 @@
+import shlex
 import time
 from typing import Optional
 
 from ..queue import EventMessage, EventTypes
-from ..utils import FFmpeg
+from ..utils import FFmpeg, ffmpeg_audio_options
 from .base import ComboLoopedWorker
 
-FFMPEG_MPEGTS_COMMAND = "ffmpeg -y -loglevel fatal -f mpegts -i {} {}"
-FFMPEG_HLS_COMMAND = "ffmpeg -y -loglevel fatal -i {} {}"
+FFMPEG_MPEGTS_COMMAND = "ffmpeg -nostdin -y -loglevel fatal -f mpegts -i {} {} {}"
+FFMPEG_HLS_COMMAND = "ffmpeg -nostdin -y -loglevel fatal -i {} {} {}"
 
 
 class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
@@ -63,10 +64,15 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
             url = self._playback_url
             if url is not None:
                 self._log.info(f"Starting new HLS player: {url}")
+                # the output filename decides the codec options, so a
+                # .m4a recording keeps the source AAC while a .mp3 one
+                # transcodes
+                options = ffmpeg_audio_options(self.filename)
+                filename = shlex.quote(self.filename)
                 if url.endswith(".m3u8"):
-                    self.command = FFMPEG_HLS_COMMAND.format(url, self.filename)
+                    self.command = FFMPEG_HLS_COMMAND.format(url, options, filename)
                 else:
-                    self.command = FFMPEG_MPEGTS_COMMAND.format(url, self.filename)
+                    self.command = FFMPEG_MPEGTS_COMMAND.format(url, options, filename)
 
                 time.sleep(3)
                 self.start_ffmpeg()

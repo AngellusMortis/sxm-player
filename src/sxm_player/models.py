@@ -144,6 +144,9 @@ class PlayerState(BaseModel):
     db_reset: bool = False
     sxm_running: bool = False
     player_names: List[str] = Field(default_factory=list)
+    # channels the active player wants archived; the main loop spawns one
+    # per-channel HLS recorder per entry once the SXM catalog resolves them
+    archive_channels: List[str] = Field(default_factory=list)
 
     _db: Optional[Session] = PrivateAttr(None)
     _raw_channels: Optional[List[dict]] = PrivateAttr(None)
@@ -205,7 +208,12 @@ class PlayerState(BaseModel):
         if self.processed_folder is not None:
             from .utils import init_db
 
-            self._db = init_db(self.processed_folder, reset=self.db_reset)
+            # the parent runs reset and missing-file cleanup once per run
+            # before any worker spawns; a worker running them per-process
+            # would clobber songs.db out from under another connection
+            self._db = init_db(
+                self.processed_folder, cleanup=False, reset=self.db_reset
+            )
         return self._db
 
     @property

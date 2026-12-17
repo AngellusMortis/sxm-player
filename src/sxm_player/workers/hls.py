@@ -1,21 +1,31 @@
 import os
 import pathlib
+import shlex
 import tempfile
 import time
 from typing import Optional, Tuple
 
 from ..queue import EventMessage, EventTypes
-from ..utils import FFmpeg
+from ..utils import FFmpeg, ffmpeg_audio_options
 from .base import SXMLoopedWorker
 
 __all__ = ["HLSWorker"]
 
 
-FFMPEG_COMMAND = "ffmpeg -loglevel warning -f hls -i {} -f mpegts {} "
+# `-c:a copy` belongs to the playback output that follows it, so the
+# relayed stream keeps SXM's source AAC untouched; the optional stream
+# file is a second output and appends its own options after
+FFMPEG_COMMAND = (
+    "ffmpeg -nostdin -y -loglevel warning -f hls -i {} -c:a copy -f mpegts {} "
+)
 FFMPEG_PROTOCOLS = [
     "udp",
     "unix",
 ]
+# the proxy serializes segment delivery across concurrent recorders, so
+# the first segment can lag ffmpeg's launch by several seconds; the
+# missing-stream-file check only fires once this window has passed
+STREAM_FILE_GRACE = 30.0
 
 
 class HLSWorker(SXMLoopedWorker, FFmpeg):
@@ -28,6 +38,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
     playback_url: str
 
     _start: float = 0
+    _stream_started: bool = False
 
     def __init__(
         self,
@@ -36,6 +47,8 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         channel_id: str,
         stream_folder: Optional[str],
         stream_protocol: str = "udp",
+        playback_port: Optional[int] = None,
+        export_mp3: bool = False,
         *args,
         **kwargs,
     ):
@@ -44,26 +57,35 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         self.stream_url = f"http://{ip}:{port}/{channel_id}.m3u8"
         self.channel_id = channel_id
 
-        port = port + 1
+        # several scoped recorders share one proxy port, so each gets its
+        # own playback port; the shared worker keeps the historic port + 1
+        if playback_port is None:
+            playback_port = port + 1
 
         self.playback_url, output_options = self._get_playback_url(
-            stream_protocol, ip, port, channel_id
+            stream_protocol, ip, playback_port, channel_id
         )
 
         log_message = f"playing {self.stream_url} via {self.playback_url}"
         if stream_folder is not None:
-            self.stream_file = os.path.join(stream_folder, f"{channel_id}.mp3")
+            # the rolling buffer must stay a raw ADTS stream (or MP3 when
+            # exporting): an mp4-family file only writes its moov atom at
+            # a clean shutdown, so it is unreadable while growing
+            ext = "mp3" if export_mp3 else "aac"
+            self.stream_file = os.path.join(stream_folder, f"{channel_id}.{ext}")
 
             if pathlib.Path(self.stream_file).exists():
                 pathlib.Path(self.stream_file).unlink()
 
             log_message += f" ({self.stream_file})"
 
-            output_options = f"{output_options} file:/{self.stream_file}"
+            output_options = (
+                f"{output_options} {ffmpeg_audio_options(self.stream_file)} "
+                f"file:/{shlex.quote(self.stream_file)}"
+            )
 
         self._log.info(log_message)
         self.command = FFMPEG_COMMAND.format(self.stream_url, output_options)
-        self.start_ffmpeg()
 
     def _get_playback_url(
         self, stream_protocol: str, ip: str, port: int, channel_id: str
@@ -88,18 +110,25 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
 
         return (playback_url, output_options)
 
-    def setup(self):
-        self._start = time.monotonic()
-
-        self.push_event(
-            EventMessage(
-                self.name,
-                EventTypes.HLS_STREAM_STARTED,
-                (self.channel_id, self.playback_url),
-            )
-        )
-
     def loop(self):
+        if not self._stream_started:
+            # the stream starts lazily: a recorder spawned before the client
+            # finished connecting waits here instead of erroring out
+            if not self._state.sxm_running:
+                return
+
+            self._stream_started = True
+            self._start = time.monotonic()
+            self.start_ffmpeg()
+            self.push_event(
+                EventMessage(
+                    self.name,
+                    EventTypes.HLS_STREAM_STARTED,
+                    (self.channel_id, self.playback_url),
+                )
+            )
+            return
+
         now = time.monotonic()
 
         if not self._state.sxm_running:
@@ -111,7 +140,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             self.local_shutdown_event.set()
             return
         if (
-            now - self._start > 5
+            now - self._start > STREAM_FILE_GRACE
             and self.stream_file is not None
             and not pathlib.Path(self.stream_file).exists()
         ):
@@ -130,4 +159,10 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
     def cleanup(self):
         self.stop_ffmpeg()
 
-        self.push_event(EventMessage(self.name, EventTypes.KILL_HLS_STREAM, None))
+        # scoped recorders stay silent: the supervisor synthesizes the
+        # per-channel teardown (and restart) once it reaps the worker, so a
+        # push here would race the replacement worker and kill it instead.
+        # The shared recorder announces its own kill so the legacy trio
+        # comes down even on a clean local exit
+        if self.name == HLSWorker.NAME:
+            self.push_event(EventMessage(self.name, EventTypes.KILL_HLS_STREAM, None))

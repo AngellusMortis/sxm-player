@@ -4,7 +4,8 @@ import time
 from enum import Enum, auto
 from multiprocessing import get_context
 from queue import Empty, Full
-from typing import Any, Optional
+from threading import Thread
+from typing import Any, List, Optional
 
 DEFAULT_POLLING_TIMEOUT = 0.02
 JOIN_THREAD_TIMEOUT = 1.0
@@ -81,6 +82,37 @@ class Queue(mpq.Queue):
             yield item
             item = self.safe_get()
 
+    def safe_drain(self, timeout: float = JOIN_THREAD_TIMEOUT) -> int:
+        """
+        Counts the events left in the queue, bounded by `timeout`.
+
+        multiprocessing's get() blocks forever completing a half-written
+        event frame — the signature of a producer that died mid-feed (e.g.
+        a SIGKILLed worker whose feeder thread was writing) — and its own
+        timeout only bounds the read-lock wait, not the frame read. The
+        drain runs in a helper thread and is abandoned on expiry; an
+        abandoned drain loses the events still in the pipe, which only
+        happens on shutdown paths.
+        """
+
+        counted: List[int] = []
+
+        def _count() -> None:
+            try:
+                counted.append(sum(1 for __ in self.drain()))
+            except ValueError:
+                # get() refuses on a closed queue: nothing left to drain
+                counted.append(0)
+
+        thread = Thread(target=_count, daemon=True)
+        thread.start()
+        thread.join(timeout)
+
+        if thread.is_alive():
+            logger.warning("queue drain wedged on a partial event frame; abandoning")
+            return 0
+        return counted[0] if counted else 0
+
     def safe_join_thread(self, timeout: float = JOIN_THREAD_TIMEOUT) -> bool:
         """
         join_thread(), but bounded by a timeout.
@@ -129,12 +161,8 @@ class Queue(mpq.Queue):
         the caller already closed has nothing left to drain and counts 0.
         """
 
-        try:
-            num_left = sum(1 for __ in self.drain())
-        except ValueError:
-            # get() refuses on a closed queue: nothing left to drain,
-            # only the join remains
-            num_left = 0
+        # a closed queue has nothing left to drain: safe_drain counts it 0
+        num_left = self.safe_drain(timeout)
 
         self.close()
         self.safe_join_thread(timeout)

@@ -76,21 +76,22 @@ build *ARGS:
 player *ARGS:
     uv run --no-sync sxm-player {{ ARGS }}
 
-# Record a channel through the running proxy (`just player`) to
-# streams/<channel>.mp3; CHANNEL is the channel's id, name, number, or GUID;
-# FORMAT is hls (segmented .m3u8 playlist) or aac (continuous ADTS stream);
-# extra args pass through to ffmpeg (`just ffmpeg nitro -t 30`,
+# Record a channel through the running proxy (`just player`) keeping
+# the source AAC audio: hls splices the segmented playlist into
+# streams/<channel>.m4a and aac copies the continuous ADTS stream to
+# streams/<channel>.aac; CHANNEL is the channel's id, name, number, or
+# GUID; extra args pass through to ffmpeg (`just ffmpeg nitro -t 30`,
 # `just ffmpeg octane aac -t 30`)
 ffmpeg CHANNEL="octane" FORMAT="hls" *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{ FORMAT }}" in
-        hls) ext="m3u8" ;;
-        aac) ext="aac" ;;
+        hls) src_ext="m3u8"; out_ext="m4a"; opts="-c:a copy -bsf:a aac_adtstoasc" ;;
+        aac) src_ext="aac"; out_ext="aac"; opts="-c:a copy" ;;
         *) echo "unknown FORMAT '{{ FORMAT }}' (expected 'hls' or 'aac')" >&2; exit 1 ;;
     esac
     mkdir -p streams
-    ffmpeg -y -i http://127.0.0.1:9999/{{ CHANNEL }}.$ext -f mp2 streams/{{ CHANNEL }}.mp3 {{ ARGS }}
+    ffmpeg -nostdin -y -i http://127.0.0.1:9999/{{ CHANNEL }}.$src_ext $opts streams/{{ CHANNEL }}.$out_ext {{ ARGS }}
 
 # Serve the docs site with live reload (extra args pass through: `just docs --port 8000`)
 # zensical and the API-reference toolchain need py3.11+, so they run in an

@@ -14,9 +14,11 @@ import psutil
 import structlog
 from rich.logging import RichHandler
 from rich.text import Text
-from sqlalchemy import create_engine
+from sqlalchemy import MetaData, create_engine, event, inspect, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm.session import Session
+from sqlalchemy.pool import NullPool
 from sxm.models import XMImage
 
 from sxm_player.models import DBEpisode, DBSong
@@ -27,6 +29,20 @@ ACTIVE_PROCESS_STATUSES = [
     psutil.STATUS_DISK_SLEEP,
 ]
 FS_DATETIME_FORMAT = "%Y%m%d-%H%M%S%z"
+# bitrate for MP3 transcodes (`--export-mp3`); 320k is the highest
+# constant bitrate commonly decoded by music players
+MP3_BITRATE = "320k"
+# seconds to let a stopped ffmpeg flush and exit on its own before a
+# hard kill; an mp4 container only writes its moov atom at a clean
+# shutdown, so an immediate kill would leave the file unusable
+FFMPEG_STOP_TIMEOUT = 3.0
+
+# sqlite files that make up the song database alongside songs.db; they
+# must be removed together when the database is reset
+SQLITE_DB_SUFFIXES = ("", "-wal", "-shm")
+# seconds sqlite waits for a competing writer before failing the commit;
+# each processor owns its own process-local connection
+SQLITE_CONNECT_TIMEOUT = 10.0
 
 
 # third-party loggers that are noisier than the player's INFO root level,
@@ -40,6 +56,47 @@ unrelated_loggers = {
 }
 
 logger = logging.getLogger("sxm_player.utils")
+
+
+def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
+    """
+    Adds columns an older database file predates.
+
+    ``create_all`` only creates missing tables, so a database from before a
+    column was added keeps its old shape and the first ORM query against the
+    new column fails. Columns added this way must be nullable (or carry a
+    server default), which matches every column added since the first
+    release.
+    """
+
+    inspector = inspect(db_engine)
+    preparer = db_engine.dialect.identifier_preparer
+
+    for table in metadata.sorted_tables:
+        if not inspector.has_table(table.name):
+            continue
+
+        existing = {column["name"] for column in inspector.get_columns(table.name)}
+
+        for column in table.columns:
+            if column.name in existing:
+                continue
+
+            if not column.nullable and column.server_default is None:
+                raise ValueError(
+                    f"cannot add non-null column {table.name}.{column.name} "
+                    "without a server default"
+                )
+
+            type_sql = column.type.compile(db_engine.dialect)
+            with db_engine.begin() as connection:
+                connection.execute(
+                    text(
+                        f"ALTER TABLE {preparer.format_table(table)} "
+                        f"ADD COLUMN {preparer.format_column(column)} {type_sql}"
+                    )
+                )
+            logger.warning(f"added missing database column: {table.name}.{column.name}")
 
 
 def init_db(
@@ -57,23 +114,49 @@ def init_db(
 
     if reset and Path(song_db).exists():
         logger.info("Reseting database...")
-        Path(song_db).unlink()
+        for suffix in SQLITE_DB_SUFFIXES:
+            Path(f"{song_db}{suffix}").unlink(missing_ok=True)
 
-    db_engine = create_engine(f"sqlite:///{song_db}")
+    db_engine = create_engine(
+        f"sqlite:///{song_db}",
+        # NullPool matches Home Assistant's file-backed sqlite setup: no
+        # connection is shared across threads, each checkout opens fresh
+        poolclass=NullPool,
+        connect_args={"timeout": SQLITE_CONNECT_TIMEOUT},
+    )
+
+    @event.listens_for(db_engine, "connect")
+    def _tune_sqlite_connection(dbapi_connection, _record):
+        # per-connection pragmas, mirroring Home Assistant's sqlite dialect
+        # setup: WAL lets readers proceed during a writer's commit, NORMAL
+        # keeps commits durable across process death without an fsync storm,
+        # and the 16MB page cache covers the processor's catalog scans
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA cache_size=-16384")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
+
     Base.metadata.create_all(db_engine)
+    _add_missing_columns(db_engine, Base.metadata)
     db_session = sessionmaker(bind=db_engine)()
 
     if cleanup:
         removed = 0
+        # stored paths are relative to the database's folder; joining keeps
+        # absolute paths absolute, so rows predating that convention still
+        # resolve
+        db_folder = Path(base_folder)
         for song in db_session.query(DBSong).all():
             # cast: ty sees the declarative Column descriptor type, not the
             # attribute's runtime value type
-            if not Path(cast(str, song.file_path)).exists():
+            if not (db_folder / cast(str, song.file_path)).exists():
                 removed += 1
                 db_session.delete(song)
 
         for show in db_session.query(DBEpisode).all():
-            if not Path(cast(str, show.file_path)).exists():
+            if not (db_folder / cast(str, show.file_path)).exists():
                 removed += 1
                 db_session.delete(show)
 
@@ -83,6 +166,70 @@ def init_db(
 
     logger.info("Database initalized")
     return db_session
+
+
+def prepare_db(processed_folder: str, reset: bool = False) -> None:
+    """
+    Runs once-per-run song database housekeeping.
+
+    Spawning processors run this reset and missing-file cleanup once, in the
+    parent, before any worker opens its own connection; a worker running it
+    per-process would unlink songs.db underneath another process's open
+    connection.
+    """
+
+    db_session = init_db(processed_folder, cleanup=True, reset=reset)
+    db_session.close()
+    # cast: get_bind also allows a Connection, but init_db always binds an
+    # engine and only the engine has dispose()
+    cast(Engine, db_session.get_bind()).dispose()
+
+
+def rebase_db_paths(processed_folder: str, old_root: str) -> int:
+    """
+    Rebases stored file paths onto the database's folder.
+
+    Rows rooted at ``old_root`` — the folder a previous run stored its
+    files in — are rewritten relative to ``processed_folder``, where
+    ``songs.db`` lives, so the catalog keeps resolving after the output
+    tree moves. Already-relative rows and rows under any other root are
+    left untouched. Returns the number of rows rebased.
+    """
+
+    old_root = os.path.abspath(old_root)
+    db_session = init_db(processed_folder, cleanup=False)
+    rebased = 0
+
+    for song in db_session.query(DBSong).all():
+        path = cast(str, song.file_path)
+        if not path.startswith(f"{old_root}{os.sep}"):
+            continue
+        # ty sees the declarative Column descriptor type, not the
+        # attribute's runtime value type
+        song.file_path = os.path.relpath(  # type: ignore[ty:invalid-assignment]
+            path, old_root
+        )
+        rebased += 1
+
+    for show in db_session.query(DBEpisode).all():
+        path = cast(str, show.file_path)
+        if not path.startswith(f"{old_root}{os.sep}"):
+            continue
+        # ty sees the declarative Column descriptor type, not the
+        # attribute's runtime value type
+        show.file_path = os.path.relpath(  # type: ignore[ty:invalid-assignment]
+            path, old_root
+        )
+        rebased += 1
+
+    if rebased > 0:
+        db_session.commit()
+        logger.warning(f"rebased file paths onto the song database: {rebased}")
+    db_session.close()
+    # cast: get_bind also allows a Connection, but init_db always binds an
+    # engine and only the engine has dispose()
+    cast(Engine, db_session.get_bind()).dispose()
+    return rebased
 
 
 def get_art_thumb_url(arts: List[XMImage]) -> Optional[str]:
@@ -119,14 +266,47 @@ def get_files(folder: str) -> List[str]:
     return files
 
 
+def ffmpeg_audio_options(filename: str) -> str:
+    """
+    Builds the ffmpeg codec options an output filename needs to keep
+    SXM's source audio intact.
+
+    SXM's HLS segments are raw AAC in ADTS framing. Recordings therefore
+    default to a bit-exact copy: `.aac` and `.ts` containers hold ADTS
+    as-is, while `.m4a` requires the `aac_adtstoasc` bitstream filter to
+    repack the framing into the form the mp4 container mandates. MP3
+    cannot hold AAC, so `.mp3` re-encodes at the highest distribution
+    bitrate. Unknown extensions pass no options and let ffmpeg pick.
+    """
+
+    ext = os.path.splitext(filename)[1].lower()
+    if ext in (".aac", ".ts"):
+        return "-c:a copy"
+    if ext == ".m4a":
+        return "-c:a copy -bsf:a aac_adtstoasc"
+    if ext == ".mp3":
+        return f"-c:a libmp3lame -b:a {MP3_BITRATE}"
+    return ""
+
+
 def splice_file(
     input_file: str, output_file: str, start_time: int, end_time: int
 ) -> Union[str, None]:
     """Splices a chunk off of the input file and saves it"""
 
-    ffmpeg_command = 'ffmpeg -y -i "{}" -acodec copy -ss {} -to {} -loglevel fatal "{}"'
+    # a splice always copies the audio, so the codec options follow the
+    # input: raw ADTS needs aac_adtstoasc to land in an mp4-family
+    # container, but the same filter errors on the already-repacked AAC
+    # an `.m4a` input holds
+    audio_options = "-c:a copy"
+    if os.path.splitext(input_file)[1].lower() == ".aac":
+        audio_options += " -bsf:a aac_adtstoasc"
+
+    ffmpeg_command = 'ffmpeg -nostdin -y -loglevel fatal -i "{}" {} -ss {} -to {} "{}"'
     args = shlex.split(
-        ffmpeg_command.format(input_file, start_time, end_time, output_file)
+        ffmpeg_command.format(
+            input_file, audio_options, start_time, end_time, output_file
+        )
     )
 
     Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
@@ -329,8 +509,18 @@ class FFmpeg:
             with contextlib.suppress(KeyError):
                 self._stderr_poll.unregister(self.process.stderr)
 
-        self.process.kill()
-        if self.process.poll() is None:
+        # a graceful stop lets ffmpeg finalize its output (an mp4
+        # container only writes its moov atom at a clean shutdown);
+        # escalate to a hard kill if it does not exit within the window
+        self.process.terminate()
+        try:
+            self.process.communicate(timeout=FFMPEG_STOP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            self._log.warning(
+                f"ffmpeg did not stop gracefully in {FFMPEG_STOP_TIMEOUT:g}s, "
+                f"killing (pid {self.process.pid})"
+            )
+            self.process.kill()
             self.process.communicate()
 
         self.process = None

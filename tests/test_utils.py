@@ -1,20 +1,30 @@
 import json
 import logging
+import os
+import sqlite3
 from datetime import datetime
 from multiprocessing import current_process
 from pathlib import Path
+from typing import cast
 
+import pytest
 import structlog
 from rich.logging import RichHandler
+from sqlalchemy import text
 
 from sxm_player.models import DBEpisode, DBSong
 from sxm_player.utils import (
     LOG_FORMAT,
+    MP3_BITRATE,
     RICH_WORKER_STYLE,
     RICH_WORKER_WIDTH,
     LogHandlerChoice,
     configure_root_logger,
+    ffmpeg_audio_options,
     init_db,
+    prepare_db,
+    rebase_db_paths,
+    splice_file,
     unrelated_loggers,
 )
 
@@ -209,20 +219,71 @@ def test_auto_console_follows_the_terminal(monkeypatch):
 
 def test_init_db_reset_drops_existing_database(tmp_path, caplog):
     # reset=True discards an existing songs.db before rebuilding it, so the
-    # processed-songs history starts from a clean slate
+    # processed-songs history starts from a clean slate; WAL mode leaves
+    # companion -wal/-shm files that must come off with it
     caplog.set_level(logging.INFO)
     media = _media(tmp_path)
 
     first = init_db(str(tmp_path / "db"), cleanup=False)
     first.add(_song("song-1", media))
     first.commit()
+    # committing in WAL mode leaves the write-ahead log and shared-memory
+    # companions next to songs.db
+    wal = tmp_path / "db" / "songs.db-wal"
+    shm = tmp_path / "db" / "songs.db-shm"
+    wal.touch()
+    shm.touch()
+    stale_wal_inode = wal.stat().st_ino
     first.close()
 
     second = init_db(str(tmp_path / "db"), reset=True, cleanup=False)
 
     assert second.query(DBSong).all() == []
     assert "Reseting database" in caplog.text
+    # the fresh WAL connection recreates its own sidecars, so removal is
+    # proven by the inode turning over rather than the path vanishing
+    assert wal.exists()
+    assert wal.stat().st_ino != stale_wal_inode
     second.close()
+
+
+def test_init_db_runs_in_wal_mode(tmp_path):
+    # every connection tunes sqlite the way Home Assistant does; WAL mode
+    # is what lets a processor write while other processors keep reading
+    session = init_db(str(tmp_path / "db"), cleanup=False)
+
+    journal_mode = session.execute(text("PRAGMA journal_mode")).scalar()
+    foreign_keys = session.execute(text("PRAGMA foreign_keys")).scalar()
+    synchronous = session.execute(text("PRAGMA synchronous")).scalar()
+    cache_size = session.execute(text("PRAGMA cache_size")).scalar()
+
+    assert journal_mode == "wal"
+    assert foreign_keys == 1
+    assert synchronous == 1
+    assert cache_size == -16384
+    session.close()
+
+
+def test_prepare_db_runs_housekeeping_and_closes(tmp_path, caplog):
+    # the parent calls prepare_db once per run: it resets, prunes rows for
+    # missing files, and disposes its engine so the spawned processors
+    # open their own connections against the finished database
+    caplog.set_level(logging.INFO)
+    media = _media(tmp_path)
+
+    seed = init_db(str(tmp_path / "db"), cleanup=False)
+    seed.add(_song("stale-song", media, exists=False))
+    seed.commit()
+    seed.close()
+
+    prepare_db(str(tmp_path / "db"), reset=True)
+
+    assert "Reseting database" in caplog.text
+    assert (tmp_path / "db" / "songs.db").exists()
+
+    reopened = init_db(str(tmp_path / "db"), cleanup=False)
+    assert reopened.query(DBSong).all() == []
+    reopened.close()
 
 
 def test_init_db_cleanup_prunes_rows_with_missing_files(tmp_path, caplog):
@@ -247,3 +308,213 @@ def test_init_db_cleanup_prunes_rows_with_missing_files(tmp_path, caplog):
     ]
     assert "deleted missing songs/shows: 2" in caplog.text
     cleaned.close()
+
+
+def test_init_db_adds_columns_missing_from_an_older_database(tmp_path, caplog):
+    # a restored database predates columns the models gained later;
+    # init_db adds them on connect so old rows stay readable without a
+    # separate upgrade step
+    caplog.set_level(logging.WARNING)
+    folder = tmp_path / "db"
+    folder.mkdir()
+
+    # hand-build the pre-migration schema: create_all only creates missing
+    # tables, so rebuilding it through the ORM would never exercise the gap
+    con = sqlite3.connect(folder / "songs.db")
+    con.executescript(
+        """
+        CREATE TABLE songs (
+            guid VARCHAR NOT NULL,
+            title VARCHAR,
+            artist VARCHAR,
+            album VARCHAR,
+            channel VARCHAR,
+            file_path VARCHAR,
+            air_time DATETIME,
+            PRIMARY KEY (guid)
+        );
+        CREATE TABLE episodes (
+            guid VARCHAR NOT NULL,
+            title VARCHAR,
+            show VARCHAR,
+            air_time DATETIME,
+            channel VARCHAR,
+            file_path VARCHAR,
+            PRIMARY KEY (guid)
+        );
+        INSERT INTO songs VALUES (
+            'song-1', 'Title', 'Artist', NULL, 'octane',
+            'octane/song.mp3', '2019-05-13 13:00:00.000000'
+        );
+        INSERT INTO episodes VALUES (
+            'episode-1', 'Title', 'Show',
+            '2019-05-13 13:00:00.000000', 'octane', 'octane/show.mp3'
+        );
+        """
+    )
+    con.commit()
+    con.close()
+
+    session = init_db(str(folder), cleanup=False)
+
+    songs = session.query(DBSong).all()
+    assert [song.guid for song in songs] == ["song-1"]
+    assert songs[0].image_url is None
+    episodes = session.query(DBEpisode).all()
+    assert [episode.guid for episode in episodes] == ["episode-1"]
+    assert episodes[0].image_url is None
+
+    # writing through the ORM proves the added columns accept values
+    songs[0].image_url = "https://example.com/art.jpg"
+    session.commit()
+    session.close()
+
+    refreshed = init_db(str(folder), cleanup=False)
+    assert refreshed.query(DBSong).first().image_url == "https://example.com/art.jpg"
+    refreshed.close()
+
+    assert "added missing database column: songs.image_url" in caplog.text
+    assert "added missing database column: episodes.image_url" in caplog.text
+
+
+def test_rebase_db_paths_rewrites_rows_under_the_old_root(tmp_path):
+    # a restored database points at the folder the previous run stored its
+    # files in; rebase rewrites those rows relative to the song database so
+    # the catalog resolves wherever the output tree now lives
+    processed = tmp_path / "processed"
+    old_root = tmp_path / "old" / "processed"
+
+    moved_song = processed / "octane" / "song-1.mp3"
+    moved_song.parent.mkdir(parents=True)
+    moved_song.write_bytes(b"x")
+    moved_episode = processed / "octane" / "shows" / "episode-1.mp3"
+    moved_episode.parent.mkdir(parents=True)
+    moved_episode.write_bytes(b"x")
+    relative_song = processed / "octane" / "relative.mp3"
+    relative_song.write_bytes(b"x")
+    elsewhere = tmp_path / "elsewhere" / "away.mp3"
+    elsewhere.parent.mkdir(parents=True)
+    elsewhere.write_bytes(b"x")
+
+    def _air_time() -> datetime:
+        return datetime(2019, 5, 13, 13, 0, 0)
+
+    session = init_db(str(processed), cleanup=False)
+    session.add(
+        DBSong(
+            guid="song-1",
+            title="song-1",
+            artist="song-1",
+            channel="octane",
+            air_time=_air_time(),
+            file_path=str(old_root / "octane" / "song-1.mp3"),
+        )
+    )
+    session.add(
+        DBSong(
+            guid="relative-song",
+            title="relative-song",
+            artist="relative-song",
+            channel="octane",
+            air_time=_air_time(),
+            file_path=str(Path("octane") / "relative.mp3"),
+        )
+    )
+    session.add(
+        DBSong(
+            guid="elsewhere-song",
+            title="elsewhere-song",
+            artist="elsewhere-song",
+            channel="octane",
+            air_time=_air_time(),
+            file_path=str(elsewhere),
+        )
+    )
+    session.add(
+        DBEpisode(
+            guid="episode-1",
+            title="episode-1",
+            show="episode-1",
+            channel="octane",
+            air_time=_air_time(),
+            file_path=str(old_root / "octane" / "shows" / "episode-1.mp3"),
+        )
+    )
+    session.commit()
+    session.close()
+
+    rebased = rebase_db_paths(str(processed), str(old_root))
+
+    assert rebased == 2
+    reopened = init_db(str(processed), cleanup=False)
+    # cast: ty sees the declarative Column descriptor types, not the
+    # attribute's runtime value types
+    song_paths = {
+        cast(str, song.guid): cast(str, song.file_path)
+        for song in reopened.query(DBSong).all()
+    }
+    assert song_paths["song-1"] == os.path.join("octane", "song-1.mp3")
+    assert song_paths["relative-song"] == str(Path("octane") / "relative.mp3")
+    assert song_paths["elsewhere-song"] == str(elsewhere)
+    episode = reopened.query(DBEpisode).first()
+    assert episode is not None
+    assert episode.file_path == os.path.join("octane", "shows", "episode-1.mp3")
+    reopened.close()
+
+    # rebased rows no longer sit under the old root, so a second run is a
+    # no-op
+    assert rebase_db_paths(str(processed), str(old_root)) == 0
+
+    # cleanup resolves rebased paths against the database's folder, keeping
+    # the rows instead of pruning them as missing files
+    cleaned = init_db(str(processed), cleanup=True)
+    assert cleaned.query(DBSong).count() == 3
+    assert cleaned.query(DBEpisode).count() == 1
+    cleaned.close()
+
+
+@pytest.mark.parametrize(
+    ("filename", "options"),
+    [
+        ("out.aac", "-c:a copy"),
+        ("out.ts", "-c:a copy"),
+        ("out.m4a", "-c:a copy -bsf:a aac_adtstoasc"),
+        ("out.mp3", f"-c:a libmp3lame -b:a {MP3_BITRATE}"),
+        ("out.wav", ""),
+    ],
+)
+def test_ffmpeg_audio_options(filename, options):
+    # recordings keep SXM's raw ADTS AAC intact: .aac/.ts copy as-is, .m4a
+    # repacks the framing for the mp4 container, and only .mp3 re-encodes;
+    # an unknown extension leaves the choice to ffmpeg
+    assert ffmpeg_audio_options(filename) == options
+
+
+def test_splice_file_options_follow_the_input_container(monkeypatch, tmp_path):
+    # a splice always copies, but repacking ADTS into the mp4-family
+    # output only applies to raw .aac input: the same bitstream filter
+    # errors on the already-repacked AAC inside an .m4a
+    calls = []
+
+    def fake_run(args, check):
+        calls.append(args)
+
+    monkeypatch.setattr("sxm_player.utils.subprocess.run", fake_run)
+    aac_input = tmp_path / "in.aac"
+    aac_input.write_bytes(b"x")
+    m4a_input = tmp_path / "in.m4a"
+    m4a_input.write_bytes(b"x")
+    output = str(tmp_path / "out.m4a")
+
+    assert splice_file(str(aac_input), output, 5, 10) == output
+    assert splice_file(str(m4a_input), output, 5, 10) == output
+
+    aac_args = " ".join(calls[0])
+    assert "-nostdin" in calls[0]
+    assert "-c:a copy" in aac_args
+    assert "-bsf:a aac_adtstoasc" in aac_args
+
+    m4a_args = " ".join(calls[1])
+    assert "-nostdin" in calls[1]
+    assert "-c:a copy" in m4a_args
+    assert "-bsf:a aac_adtstoasc" not in m4a_args

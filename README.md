@@ -29,7 +29,8 @@ A pluggable SXM music player written in Python, built on
 - Provides a CLI SXM client
 - Can easily provide any SXM client via an anonymous HLS stream that can be
   played on any compatible remote client
-- Provides CLI interface to play SXM channel to a MP3 file on disk
+- Provides CLI interface to play SXM channel to an audio file on disk
+  (source-quality M4A by default, with an optional MP3 export)
 - Can archive live streams from a channel and process any songs/shows from it
 - Pluggable API to allow you to create your own SXM clients on top of it
 

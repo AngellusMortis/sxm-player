@@ -1,3 +1,4 @@
+import os
 import time
 
 import pytest
@@ -100,7 +101,37 @@ def test_drain_yields_remaining(make_queue):
     assert queue.safe_get() is None
 
 
+def test_safe_drain_counts_leftovers(make_queue):
+    queue = make_queue()
+    queue.safe_put(_message("first"))
+    queue.safe_put(_message("second"))
+
+    assert queue.safe_drain() == 2
+    assert queue.safe_get() is None
+
+
+def test_safe_drain_abandons_partial_frame(make_queue):
+    # a producer killed mid-feed leaves a truncated frame in the pipe: the
+    # length header promises more bytes than were written, and mp's
+    # get() blocks forever completing the read — the bounded drain
+    # abandons the wedged helper thread instead of hanging the caller
+    queue = make_queue()
+    # mp queues set _writer at runtime
+    writer_fd = queue._writer.fileno()
+    os.write(writer_fd, b"\x00\x00\x00\x10abc")
+
+    started = time.monotonic()
+    assert queue.safe_drain(timeout=0.5) == 0
+    elapsed = time.monotonic() - started
+
+    # the full grace period elapsed (the frame can never complete), but
+    # the call came back instead of wedging
+    assert 0.5 <= elapsed < 10
+
+
 def test_safe_close_returns_leftover_count(make_queue):
+    # safe_close reports how many events it drained on the way out so
+    # shutdown logs can say whether anything was lost
     queue = make_queue()
     queue.safe_put(_message("first"))
     queue.safe_put(_message("second"))

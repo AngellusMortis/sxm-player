@@ -1,5 +1,6 @@
 """Console script for sxm_player."""
 
+import os
 import sys
 from multiprocessing import set_start_method
 from pathlib import Path
@@ -15,7 +16,12 @@ from sxm_player.models import PlayerState
 from sxm_player.players import BasePlayer
 from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.runner import Runner, WorkerSpec
-from sxm_player.utils import ACTIVE_PROCESS_STATUSES, LogHandlerChoice
+from sxm_player.utils import (
+    ACTIVE_PROCESS_STATUSES,
+    LogHandlerChoice,
+    prepare_db,
+    rebase_db_paths,
+)
 from sxm_player.workers import HLSWorker, ServerWorker, StatusWorker
 
 # same flags, prompts, and env vars as the `sxm` CLI, but defined locally:
@@ -54,6 +60,16 @@ OPTION_PRECACHE = typer.Option(
     "-n",
     help="Turn off precaching AAC chunks",
     envvar="SXM_PRECACHE",
+)
+
+OPTION_EXPORT_MP3 = typer.Option(
+    False,
+    "--export-mp3",
+    help=(
+        "Re-encode recordings to MP3 instead of keeping the source AAC "
+        "audio (stored as .m4a)"
+    ),
+    envvar="SXM_EXPORT_MP3",
 )
 
 OPTION_CONFIG_FILE = typer.Option(
@@ -104,6 +120,15 @@ OPTION_RESET_SONGS = typer.Option(
     "--reset-songs",
     help="Reset processed song database",
 )
+OPTION_REBASE_PATHS = typer.Option(
+    None,
+    "--rebase-paths",
+    help=(
+        "Rebase stored song database file paths under this old processed "
+        "folder to be relative to the song database, then exit. Requires "
+        "--output-folder"
+    ),
+)
 ARG_PLAYER_CLASS = typer.Argument(
     None,
     callback=validate_player,
@@ -125,14 +150,17 @@ def main(
     host: str = OPTION_HOST,
     output_folder: Optional[Path] = OPTION_OUTPUT_FOLDER,
     reset_songs: bool = OPTION_RESET_SONGS,
+    rebase_paths: Optional[str] = OPTION_REBASE_PATHS,
     precache: bool = OPTION_PRECACHE,
+    export_mp3: bool = OPTION_EXPORT_MP3,
     player_class: Optional[str] = ARG_PLAYER_CLASS,
 ):
     """Command line interface for sxm-player"""
 
     # the mp workers and queues assume a spawn start method; forked
-    # children inherit signal handlers and locks in states that break them
-    set_start_method("spawn")
+    # children inherit signal handlers and locks in states that break them.
+    # force keeps a second in-process invocation (tests, embedding) working
+    set_start_method("spawn", force=True)
 
     if sys.stdout.isatty():
         typer.clear()
@@ -148,11 +176,27 @@ def main(
     with Runner(log_file, verbose, log_handler) as runner:
         state = PlayerState()
 
+        if rebase_paths is not None:
+            if output_folder is None:
+                raise typer.BadParameter(
+                    "--rebase-paths requires --output-folder",
+                    param_hint="--rebase-paths",
+                )
+            rebased = rebase_db_paths(
+                os.path.join(output_folder, "processed"), rebase_paths
+            )
+            runner.log.info(f"rebased {rebased} song database file paths")
+            return 0
+
         runner.log.info(
             f"SXM client setup: quality {quality.name}, precache {precache}"
         )
         if output_folder is not None:
             runner.log.info(f"output folder: {output_folder}")
+            # reset and missing-file cleanup run exactly once, in the
+            # parent: every processor opens the same songs.db, so a
+            # per-worker reset would unlink it mid-connection
+            prepare_db(os.path.join(output_folder, "processed"), reset=reset_songs)
 
         runner.create_worker(
             StatusWorker,
@@ -199,6 +243,50 @@ def spawn_sxm_worker(
     )
 
 
+def start_archive_streams(
+    runner: Runner,
+    state: PlayerState,
+    host: str,
+    port: int,
+    output_folder: Optional[Path],
+    **kwargs,
+):
+    """
+    Spawns one HLS recorder per archived channel, once the SXM catalog can
+    resolve the requested names into channel ids.
+    """
+
+    if output_folder is None or not state.archive_channels:
+        return
+
+    stream_folder = os.path.join(output_folder, "streams")
+    for index, raw_channel in enumerate(state.archive_channels):
+        channel = state.get_channel(raw_channel)
+        channel_id = channel.id if channel is not None else raw_channel
+
+        name = f"{HLSWorker.NAME}_{channel_id}"
+        if name in runner.workers:
+            continue
+
+        runner.log.info(f"Starting archive stream for channel {channel_id}")
+        try:
+            runner.create_worker(
+                HLSWorker,
+                name,
+                ip=host,
+                port=port,
+                channel_id=channel_id,
+                stream_folder=stream_folder,
+                stream_protocol="udp",
+                playback_port=port + 1 + index,
+                export_mp3=bool(kwargs.get("export_mp3")),
+                sxm_status=state.sxm_running,
+            )
+        except RuntimeError as e:
+            # one bad channel must not stop the others from recording
+            runner.log.warning(f"Failed to start archive stream worker {name}: {e}")
+
+
 def event_loop(runner: Runner, state: PlayerState, **kwargs):
     if not state.is_connected and state.mark_attempt(runner.log):
         try:
@@ -236,6 +324,10 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
 
         state.sxm_running = True
         handlers.sxm_status_event(runner, EventTypes.SXM_STATUS, state.sxm_running)
+
+        # the catalog is only complete once the client connects, so the
+        # per-channel recorders spawn here; a reconnect re-runs this
+        start_archive_streams(runner=runner, state=state, **kwargs)
 
     check_player(runner, state)
 
@@ -296,6 +388,28 @@ def _supervise_dead_worker(
                 state=state,
                 **kwargs,
             )
+        elif name.startswith(f"{HLSWorker.NAME}_"):
+            # while the SXM client itself is down the recorders stopped on
+            # purpose ("SXM Client is dead"), and the reconnect path respawns
+            # the whole pipeline fresh; a spec-based restart here would spawn
+            # against a dead proxy with a stale sxm_status and just die again
+            if not state.sxm_running:
+                return
+
+            # a scoped recorder died: tear down that channel's archiver and
+            # processor, then respawn the recorder from its spec
+            handle_event(
+                event=EventMessage(
+                    "supervisor",
+                    EventTypes.KILL_HLS_STREAM,
+                    name[len(HLSWorker.NAME) + 1 :],
+                ),
+                runner=runner,
+                state=state,
+                **kwargs,
+            )
+            if spec is not None:
+                runner.restart_worker(name, spec)
         elif name in state.player_names:
             # check_player observes the pruned entry and shuts down
             pass

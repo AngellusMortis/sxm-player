@@ -1,14 +1,19 @@
+import os
+import textwrap
 from pathlib import Path
 from typing import ClassVar, Iterable, List, Optional, Tuple, Type, Union
 
 import click
+import typer
 
 from sxm_player.models import PlayerState
 from sxm_player.players.base import BasePlayer, Option
 from sxm_player.runner import Runner
+from sxm_player.utils import MP3_BITRATE
 from sxm_player.workers import BaseWorker, CLIPlayerWorker
 
-DEFAULT_FILENAME = "player.mp3"
+DEFAULT_FILENAME = "player.m4a"
+EXPORT_FILENAME = "player.mp3"
 
 WorkerSpec = Tuple[Type[BaseWorker], str, dict]
 
@@ -46,10 +51,12 @@ class CLIPlayer(BasePlayer):
         **kwargs,
     ) -> Optional[List[WorkerSpec]]:
         """
-        Builds one `CLIPlayerWorker` spec per requested channel.
+        Builds the worker specs for the requested channels.
 
-        Each worker records its own channel straight from the SXM proxy
-        playlist at `http://{host}:{port}/{channel_id}.m3u8`.
+        Without an output folder, each channel records its own audio file
+        straight from the SXM proxy playlist. With an output folder, the
+        channels feed the per-channel archiving pipeline instead, and a
+        recording worker is only spawned when `--filename` names a file.
 
         Raises
         ------
@@ -68,14 +75,43 @@ class CLIPlayer(BasePlayer):
                 "--filename can only be used with a single --channel-id"
             )
 
+        export_mp3 = bool(kwargs.get("export_mp3"))
+        default_filename = EXPORT_FILENAME if export_mp3 else DEFAULT_FILENAME
+        if filename is not None:
+            CLIPlayer._warn_filename_codec(filename, export_mp3)
+
+        output_folder = kwargs.get("output_folder")
+        if output_folder is not None:
+            # the main loop spawns the per-channel HLS recorders (and their
+            # archiver/processor) once the SXM catalog resolves these
+            state.archive_channels = channels
+
+            if filename is None:
+                return []
+
+            return [
+                (
+                    CLIPlayerWorker,
+                    "cli_player",
+                    {
+                        "filename": filename,
+                        "channel_id": channels[0],
+                        "stream_url": f"http://{host}:{port}/{channels[0]}.m3u8",
+                        "sxm_status": state.sxm_running,
+                        "stream_data": (channels[0], None),
+                        "raw_live_data": state.get_raw_live(),
+                    },
+                )
+            ]
+
         specs: List[WorkerSpec] = []
         for channel in channels:
             if len(channels) == 1:
                 name = "cli_player"
-                out_filename = filename or DEFAULT_FILENAME
+                out_filename = filename or default_filename
             else:
                 name = f"cli_player_{channel}"
-                out_filename = CLIPlayer._channel_filename(channel)
+                out_filename = CLIPlayer._channel_filename(channel, default_filename)
 
             params = {
                 "filename": out_filename,
@@ -109,12 +145,49 @@ class CLIPlayer(BasePlayer):
         return list(dict.fromkeys(channel for channel in channels if channel))
 
     @staticmethod
-    def _channel_filename(channel: str) -> str:
+    def _channel_filename(channel: str, base_filename: str) -> str:
         """
-        Inserts a channel id between the default filename's stem and suffix.
+        Inserts a channel id between the base filename's stem and suffix.
 
-        `player.mp3` + `octane` becomes `player.octane.mp3`.
+        `player.m4a` + `octane` becomes `player.octane.m4a`.
         """
 
-        path = Path(DEFAULT_FILENAME)
+        path = Path(base_filename)
         return str(path.with_name(f"{path.stem}.{channel}{path.suffix}"))
+
+    @staticmethod
+    def _warn_filename_codec(filename: str, export_mp3: bool) -> None:
+        """
+        Warns when an explicit `--filename` names a container that fights
+        the requested codec. The extension decides what ffmpeg writes (it
+        must, or the file would not be playable), so the warning spells
+        out the consequence instead of overriding either side.
+        """
+
+        ext = os.path.splitext(filename)[1].lower()
+        if ext not in (".mp3", ".m4a", ".aac") or (ext == ".mp3") == export_mp3:
+            return
+
+        if ext == ".mp3":
+            message = (
+                f'--filename "{filename}" ends in ".mp3", which forces a '
+                f"lossy {MP3_BITRATE} MP3 re-encode of the source AAC audio. "
+                "Pass --export-mp3 to make the MP3 export explicit, or "
+                "use an .m4a filename to keep the source audio untouched."
+            )
+        else:
+            message = (
+                f'--export-mp3 was passed, but --filename "{filename}" '
+                f'names an AAC file ("{ext}"); the recording keeps the '
+                "source AAC audio. Name the file .mp3 to export MP3, or "
+                "drop --export-mp3."
+            )
+
+        border = "!" * 78
+        body = "\n".join(f"!! {line}" for line in textwrap.wrap(message, 74))
+        typer.secho(
+            f"\n{border}\n{body}\n{border}",
+            fg=typer.colors.BRIGHT_RED,
+            bold=True,
+            err=True,
+        )

@@ -27,25 +27,29 @@ class ProcessorWorker(HLSLoopedWorker):
 
     NAME = "processor"
 
+    channel_id: Optional[str] = None
+
     _delay: float = ARCHIVE_CHUNK.total_seconds()
 
     def __init__(
         self,
         processed_folder: str,
         archive_folder: str,
-        reset_songs: bool,
         *args,
+        channel_id: Optional[str] = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
 
         self.processed_folder = processed_folder
         self.archive_folder = archive_folder
+        # a channel-scoped processor splices one channel's archive; None
+        # keeps the shared behavior of following whatever the state says
+        self.channel_id = channel_id
 
         # run in 90 seconds and run ~30 seconds after Archiver
         self._last_loop = monotonic() + 90 - ARCHIVE_CHUNK.total_seconds()
         self._state.processed_folder = self.processed_folder
-        self._state.db_reset = reset_songs
 
         # force db initialization
         _ = self._state.db
@@ -53,22 +57,25 @@ class ProcessorWorker(HLSLoopedWorker):
         pathlib.Path(self.processed_folder).mkdir(exist_ok=True, parents=True)
         pathlib.Path(self.archive_folder).mkdir(exist_ok=True, parents=True)
 
-        self._log.info(
-            f"processing {self.archive_folder} into {self.processed_folder} "
-            f"(reset song database: {reset_songs})"
-        )
+        self._log.info(f"processing {self.archive_folder} into {self.processed_folder}")
+
+    @property
+    def _channel(self) -> Optional[str]:
+        """Channel this processor splices: its own scope, or the shared one."""
+
+        return self.channel_id or self._state.stream_channel
 
     def loop(self) -> None:
         self._delay = ARCHIVE_CHUNK.total_seconds()
 
         if (
-            self._state.stream_channel is None
+            self._channel is None
             or self._state.live is None
             or self.archive_folder is None
         ):
             return
 
-        channel_archive = os.path.join(self.archive_folder, self._state.stream_channel)
+        channel_archive = os.path.join(self.archive_folder, self._channel)
         pathlib.Path(channel_archive).mkdir(exist_ok=True, parents=True)
 
         archives = {}
@@ -110,7 +117,7 @@ class ProcessorWorker(HLSLoopedWorker):
 
         if (
             self.processed_folder is None
-            or self._state.stream_channel is None
+            or self._channel is None
             or self._state.db is None
         ):
             return False
@@ -136,12 +143,16 @@ class ProcessorWorker(HLSLoopedWorker):
         if archive is not None:
             self._log.debug(f"found archive {archive}")
 
+            # the output keeps the archive chunk's container: a legacy mp3
+            # chunk splices to mp3, an m4a chunk to m4a
+            out_ext = "mp3" if archive.endswith(".mp3") else "m4a"
+
             title = None
             album_or_show = None
             album_url = None
             artist = None
             filename = None
-            folder = os.path.join(self.processed_folder, self._state.stream_channel)
+            folder = os.path.join(self.processed_folder, self._channel)
 
             if isinstance(cut, XMEpisodeMarker):
                 title = self._path_filter(cut.episode.title)
@@ -149,7 +160,8 @@ class ProcessorWorker(HLSLoopedWorker):
                 album_url = get_art_thumb_url(cut.episode.show.arts)
 
                 filename = (
-                    f"{title}.{cut.time.strftime('%Y-%m-%d-%H.%M')}.{cut.guid}.mp3"
+                    f"{title}.{cut.time.strftime('%Y-%m-%d-%H.%M')}."
+                    f"{cut.guid}.{out_ext}"
                 )
                 folder = os.path.join(folder, "shows")
             elif isinstance(cut.cut, XMSong):
@@ -160,7 +172,7 @@ class ProcessorWorker(HLSLoopedWorker):
                     album_or_show = self._path_filter(cut.cut.album.title)
                     album_url = get_art_thumb_url(cut.cut.album.arts)
 
-                filename = f"{title}.{cut.guid}.mp3"
+                filename = f"{title}.{cut.guid}.{out_ext}"
                 folder = os.path.join(folder, "songs", artist)
             else:
                 return False
@@ -192,14 +204,17 @@ class ProcessorWorker(HLSLoopedWorker):
                     return False
 
                 is_song = False
+                # rows store paths relative to the processed folder so the
+                # catalog keeps resolving wherever the output tree lives
+                db_path = os.path.relpath(path, self.processed_folder)
                 if isinstance(cut, XMEpisodeMarker):
                     db_item: Union[DBSong, DBEpisode] = DBEpisode(
                         guid=cut.guid,
                         title=title,
                         show=album_or_show,
                         air_time=cut.time,
-                        channel=self._state.stream_channel,
-                        file_path=path,
+                        channel=self._channel,
+                        file_path=db_path,
                         image_url=album_url,
                     )
                 elif isinstance(cut.cut, XMSong):
@@ -210,8 +225,8 @@ class ProcessorWorker(HLSLoopedWorker):
                         artist=artist,
                         album=album_or_show,
                         air_time=cut.time,
-                        channel=self._state.stream_channel,
-                        file_path=path,
+                        channel=self._channel,
+                        file_path=db_path,
                         image_url=album_url,
                     )
                 else:

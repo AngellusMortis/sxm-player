@@ -1,14 +1,17 @@
 from datetime import timedelta
-from typing import List, Tuple
+from types import SimpleNamespace
+from typing import List, Optional, Tuple
 
 from sxm_player.handlers import (
+    handle_hls_stream_started_event,
     handle_kill_hls_stream_event,
     handle_reset_sxm_event,
     handle_trigger_hls_stream_event,
+    handle_update_metadata_event,
     handle_update_offset_event,
 )
 from sxm_player.models import PlayerState
-from sxm_player.queue import EventMessage, EventTypes
+from sxm_player.queue import EventMessage, EventTypes, Queue
 from sxm_player.runner import STOP_WAIT_SECS, Runner, Worker
 from sxm_player.workers import (
     ArchiveWorker,
@@ -27,7 +30,8 @@ class FakeWorker(Worker):
     def __init__(self, name: str):
         self.name = name
         self.stopped = False
-        self.hls_stream_queue = None
+        self.hls_stream_queue: Optional[Queue] = None
+        self.spawn_kwargs: dict = {}
 
     def full_stop(self, wait_time=STOP_WAIT_SECS) -> None:
         self.stopped = True
@@ -41,6 +45,7 @@ def _make_runner(monkeypatch) -> Tuple[Runner, List[FakeWorker]]:
 
     def fake_create_worker(worker_class, name, *args, **kwargs):
         worker = FakeWorker(name)
+        worker.spawn_kwargs = kwargs
         runner.workers[name] = worker
         created.append(worker)
         return worker
@@ -180,3 +185,205 @@ def test_start_kill_start_cycle_leaves_no_stale_workers(monkeypatch):
     assert created[1] is not first_hls
     assert first_hls.stopped
     assert state.stream_channel == "coffee"
+
+
+def _stream_started(src: str, channel_id: str = "octane") -> EventMessage:
+    return EventMessage(
+        src,
+        EventTypes.HLS_STREAM_STARTED,
+        (channel_id, f"udp://127.0.0.1:{10000 + len(channel_id)}"),
+    )
+
+
+def test_scoped_kill_removes_only_that_channels_pipeline(monkeypatch):
+    # a scoped kill tears down hls_/archiver_/processor_<channel> only;
+    # other channels' pipelines and the shared stream state survive
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    _seed_active_stream(state)
+    stopped = {}
+    for name in (
+        "hls_octane",
+        "archiver_octane",
+        "processor_octane",
+        "hls_nitro",
+        "archiver_nitro",
+        "processor_nitro",
+    ):
+        worker = FakeWorker(name)
+        runner.workers[name] = worker
+        stopped[name] = worker
+
+    handle_kill_hls_stream_event(
+        EventMessage("hls_octane", EventTypes.KILL_HLS_STREAM, "octane"),
+        runner,
+        state,
+    )
+
+    for name in ("hls_octane", "archiver_octane", "processor_octane"):
+        assert name not in runner.workers
+        assert stopped[name].stopped
+    for name in ("hls_nitro", "archiver_nitro", "processor_nitro"):
+        assert name in runner.workers
+        assert not stopped[name].stopped
+
+    # the shared state is not part of a scoped teardown
+    assert state.stream_channel == "octane"
+    assert state.stream_url is not None
+
+
+def test_scoped_stream_started_spawns_scoped_archiver_and_processor(monkeypatch):
+    # a scoped recorder announcing itself spawns archiver_<channel> and
+    # processor_<channel>, bound to that channel, without touching the
+    # shared stream state
+    state = PlayerState()
+    runner, created = _make_runner(monkeypatch)
+    _seed_active_stream(state)
+
+    handle_hls_stream_started_event(
+        _stream_started("hls_octane"),
+        runner,
+        state,
+        output_folder="/tmp/sxm-player-test",
+        reset_songs=False,
+    )
+
+    archiver = runner.workers.get("archiver_octane")
+    processor = runner.workers.get("processor_octane")
+    assert archiver in created
+    assert processor in created
+    assert isinstance(archiver, FakeWorker)
+    assert isinstance(processor, FakeWorker)
+    assert archiver.spawn_kwargs["channel_id"] == "octane"
+    assert processor.spawn_kwargs["channel_id"] == "octane"
+    assert archiver.spawn_kwargs["stream_folder"] == "/tmp/sxm-player-test/streams"
+    assert processor.spawn_kwargs["archive_folder"] == "/tmp/sxm-player-test/archive"
+
+    # the announcement came from the scoped recorder's own msg tuple
+    assert archiver.spawn_kwargs["stream_data"] == (
+        "octane",
+        f"udp://127.0.0.1:{10000 + len('octane')}",
+    )
+
+    # the shared pipeline is untouched: no singleton spawns, no state swap
+    assert ArchiveWorker.NAME not in runner.workers
+    assert ProcessorWorker.NAME not in runner.workers
+    assert state.stream_channel == "octane"
+    assert state.stream_url == "http://localhost:9999/stream.m3u8"
+
+
+def test_scoped_stream_started_skips_existing_pipeline_workers(monkeypatch):
+    # a respawned recorder announcing itself must not duplicate an
+    # archiver/processor pair that is already running
+    state = PlayerState()
+    runner, created = _make_runner(monkeypatch)
+    existing = FakeWorker("archiver_octane")
+    runner.workers["archiver_octane"] = existing
+
+    handle_hls_stream_started_event(
+        _stream_started("hls_octane"),
+        runner,
+        state,
+        output_folder="/tmp/sxm-player-test",
+        reset_songs=False,
+    )
+
+    assert runner.workers["archiver_octane"] is existing
+    archivers = [w for w in created if w.name == "archiver_octane"]
+    assert archivers == []
+    assert "processor_octane" in runner.workers
+
+
+def test_legacy_stream_started_spawns_shared_pipeline(monkeypatch):
+    # the shared recorder keeps its behavior: stream data updates and the
+    # singleton archiver/processor spawn
+    state = PlayerState()
+    runner, created = _make_runner(monkeypatch)
+
+    handle_hls_stream_started_event(
+        _stream_started(HLSWorker.NAME),
+        runner,
+        state,
+        output_folder="/tmp/sxm-player-test",
+        reset_songs=True,
+    )
+
+    assert state.stream_channel == "octane"
+    assert state.stream_url == f"udp://127.0.0.1:{10000 + len('octane')}"
+    assert [w.name for w in created] == [ArchiveWorker.NAME, ProcessorWorker.NAME]
+
+
+def test_legacy_kill_broadcast_skips_scoped_workers(monkeypatch):
+    # a shared-stream kill must not set the local shutdown of any scoped
+    # pipeline: HLSStatusSubscriber stops on any KILL it receives
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    queues: List[Queue] = []
+    shared = FakeWorker("archiver")
+    shared.channel_id = None
+    shared.hls_stream_queue = Queue()
+    scoped = FakeWorker("archiver_octane")
+    scoped.channel_id = "octane"
+    scoped.hls_stream_queue = Queue()
+    queues.extend([shared.hls_stream_queue, scoped.hls_stream_queue])
+    runner.workers[shared.name] = shared
+    runner.workers[scoped.name] = scoped
+
+    try:
+        _kill(runner, state)
+
+        killed = shared.hls_stream_queue.safe_get()
+        assert killed is not None
+        assert killed.msg_type == EventTypes.KILL_HLS_STREAM
+        # a None message means the scoped queue stayed empty, as intended
+        assert scoped.hls_stream_queue.safe_get() is None
+    finally:
+        for queue in queues:
+            queue.safe_close()
+
+
+def test_metadata_routes_to_matching_scoped_workers(monkeypatch, xm_live_channel):
+    # live metadata rides to every shared subscriber and to the one scoped
+    # pipeline bound to that channel; other channels' pipelines skip it
+    state = PlayerState()
+    monkeypatch.setattr(
+        PlayerState, "get_channel", lambda self, name: SimpleNamespace(id="octane")
+    )
+    runner, _ = _make_runner(monkeypatch)
+
+    queues: List[Queue] = []
+    targets = {}
+    for name, channel_id in (
+        ("archiver", None),
+        ("archiver_octane", "octane"),
+        ("archiver_nitro", "nitro"),
+    ):
+        worker = FakeWorker(name)
+        worker.channel_id = channel_id
+        worker.hls_stream_queue = Queue()
+        queues.append(worker.hls_stream_queue)
+        runner.workers[name] = worker
+        targets[name] = worker
+
+    try:
+        handle_update_metadata_event(
+            EventMessage("sxm", EventTypes.UPDATE_METADATA, xm_live_channel),
+            runner,
+            state,
+        )
+
+        # the guid payload resolves to the catalog id before routing
+        assert state.stream_channel == "octane"
+
+        for name, worker in targets.items():
+            queue = worker.hls_stream_queue
+            assert queue is not None
+            event = queue.safe_get()
+            if name == "archiver_nitro":
+                assert event is None
+            else:
+                assert event is not None
+                assert event.msg_type == EventTypes.UPDATE_METADATA
+    finally:
+        for queue in queues:
+            queue.safe_close()

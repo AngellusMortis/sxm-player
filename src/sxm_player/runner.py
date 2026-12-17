@@ -1,8 +1,11 @@
+import contextlib
 import logging
 import time
 from multiprocessing import Event, Process, current_process, synchronize
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
+
+import psutil
 
 from sxm_player.queue import Queue
 from sxm_player.signals import default_signal_handler, init_signals
@@ -12,6 +15,11 @@ from sxm_player.workers import BaseWorker, HLSStatusSubscriber, SXMStatusSubscri
 STOP_WAIT_SECS = 3.0
 RESTART_COOLDOWN = 30.0
 DEAD_CHECK_INTERVAL = 1.0
+# per-SIGTERM wait during termination. The worker's signal handler only
+# raises its interrupt on the third SIGTERM, and an interrupt raised during
+# a blocking call (e.g. an httpx read) lands once that call unwinds —
+# shorter waits escalate to SIGKILL before a graceful exit can finish
+TERMINATE_JOIN_SECS = 3.0
 # how often the startup wait checks whether the process died first; the
 # readiness signal itself is the startup event
 STARTUP_POLL_SECS = 0.1
@@ -69,6 +77,10 @@ class Worker:
     sxm_status_queue: Optional[Queue] = None
     hls_stream_queue: Optional[Queue] = None
     spec: Optional[WorkerSpec] = None
+    # channel a channel-scoped worker (hls_<id>, archiver_<id>, ...) is
+    # bound to; None for shared workers. Handlers use it to route
+    # channel-scoped events (metadata, kill) to the right workers
+    channel_id: Optional[str] = None
 
     def __init__(
         self,
@@ -166,16 +178,38 @@ class Worker:
         tries = num_tries
         while tries and self.process.is_alive():
             self.process.terminate()
-            time.sleep(0.01)
+            self.process.join(TERMINATE_JOIN_SECS)
             tries -= 1
+
+        if self.process.is_alive():
+            self.log.warning(f"{self.name} ignored SIGTERM, escalating to SIGKILL")
+            self._kill_tree()
 
         if self.process.is_alive():
             self.log.error(
                 f"Failed to terminate {self.name} after {num_tries} attempts"
             )
             return False
+        self.process.join()
         self.log.info(f"Terminated {self.name} after {num_tries - tries} attempt(s)")
         return True
+
+    def _kill_tree(self):
+        """SIGKILLs the worker and any grandchildren (e.g. its ffmpeg)."""
+
+        try:
+            parent = psutil.Process(self.process.pid)
+            children = parent.children(recursive=True)
+        except psutil.NoSuchProcess:
+            children = []
+
+        for child in children:
+            with contextlib.suppress(psutil.NoSuchProcess):
+                child.kill()
+
+        with contextlib.suppress(psutil.NoSuchProcess):
+            self.process.kill()
+        self.process.join(1.0)
 
 
 RunnerType = TypeVar("RunnerType", bound="Runner")
@@ -289,7 +323,7 @@ class Runner:
         num_items_left = 0
         # -- Clear the queues list and close all associated queues
         for q in self.queues:
-            num_items_left += sum(1 for __ in q.drain())
+            num_items_left += q.safe_drain()
             q.close()
 
         # -- Wait for all queue threads to stop. A feeder wedged mid-write
@@ -342,6 +376,7 @@ class Runner:
             **kwargs,
         )
         worker.spec = (worker_class, args, kwargs)
+        worker.channel_id = kwargs.get("channel_id")
         self.workers[name] = worker
         return worker
 

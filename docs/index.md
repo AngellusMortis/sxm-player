@@ -17,7 +17,8 @@ A pluggable SXM music player written in Python, built on the
 
 - Runs an anonymous HLS proxy for any SXM channel, so any HLS-capable player
   (VLC, ffmpeg, QuickTime, …) can listen in
-- Plays a channel to an MP3 file on disk from the CLI
+- Plays a channel to an audio file on disk from the CLI, keeping the
+  source AAC audio (stored as M4A)
 - Archives live streams and splices recorded songs/shows out of them,
   cataloged in a SQLite database
 - Pluggable API to build your own players on top of it
@@ -35,7 +36,7 @@ automatically.
 Beyond the proxy, player classes plug into the CLI as an argument
 (`sxm-player MyPlayer`) to add their own command-line options and worker.
 Out of the box `sxm-player` ships `CLIPlayer`, which records one or more
-channels to MP3 files; [sxm-discord](https://github.com/AngellusMortis/sxm-discord) is a
+channels to audio files; [sxm-discord](https://github.com/AngellusMortis/sxm-discord) is a
 larger example of a player class.
 
 Continue to [Installation](installation.md) or [Usage](usage.md).

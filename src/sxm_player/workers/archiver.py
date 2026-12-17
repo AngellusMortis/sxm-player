@@ -20,11 +20,20 @@ class ArchiveWorker(HLSLoopedWorker):
 
     stream_folder: str
     archive_folder: str
+    channel_id: Optional[str] = None
     last_size: ClassVar[Dict[str, int]] = {}
 
     _delay: float = ARCHIVE_CHUNK.total_seconds()
 
-    def __init__(self, stream_folder: str, archive_folder: str, *args, **kwargs):
+    def __init__(
+        self,
+        stream_folder: str,
+        archive_folder: str,
+        *args,
+        channel_id: Optional[str] = None,
+        export_mp3: bool = False,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
 
         # run in 11 minutes (ARCHIVE_CHUNK + 1 minute) to ensure a
@@ -33,6 +42,14 @@ class ArchiveWorker(HLSLoopedWorker):
 
         self.stream_folder = stream_folder
         self.archive_folder = archive_folder
+        # the HLS recorder's rolling buffers end in .aac (or .mp3 when
+        # exporting), and the archive chunks they splice into end in .m4a
+        # (or .mp3); legacy .mp3 stream files are culled as strays
+        self.stream_ext = "mp3" if export_mp3 else "aac"
+        self.chunk_ext = "mp3" if export_mp3 else "m4a"
+        # a channel-scoped archiver watches one stream file; None keeps
+        # the shared behavior of following whatever the state says
+        self.channel_id = channel_id
 
         pathlib.Path(self.stream_folder).mkdir(exist_ok=True, parents=True)
         pathlib.Path(self.archive_folder).mkdir(exist_ok=True, parents=True)
@@ -41,19 +58,34 @@ class ArchiveWorker(HLSLoopedWorker):
             f"archiving streams from {self.stream_folder} into {self.archive_folder}"
         )
 
+    @property
+    def _channel(self) -> Optional[str]:
+        """Channel this archiver watches: its own scope, or the shared one."""
+
+        return self.channel_id or self._state.stream_channel
+
     def loop(self) -> None:
-        if self._state.stream_channel is None or self.stream_folder is None:
+        if self._channel is None or self.stream_folder is None:
             self.local_shutdown_event.set()
             return
 
         deleted = 0
         archived = None
-        stream_files = get_files(self.stream_folder)
 
-        for stream_file in stream_files:
-            abs_path = os.path.join(self.stream_folder, stream_file)
-            archived, removed = self._process_file(abs_path)
-            deleted += removed
+        if self.channel_id is not None:
+            # a scoped archiver owns exactly one stream file and never
+            # touches (or deletes) any other channel's file
+            stream_file = os.path.join(
+                self.stream_folder, f"{self.channel_id}.{self.stream_ext}"
+            )
+            if os.path.exists(stream_file):
+                archived, removed = self._process_file(stream_file)
+                deleted += removed
+        else:
+            for stream_file in get_files(self.stream_folder):
+                abs_path = os.path.join(self.stream_folder, stream_file)
+                archived, removed = self._process_file(abs_path)
+                deleted += removed
 
         self._log.info(f"archived: deleted files: {deleted}, archived file: {archived}")
 
@@ -72,7 +104,7 @@ class ArchiveWorker(HLSLoopedWorker):
     def _validate_name(self, abs_path: str) -> bool:
         stream_file = os.path.basename(abs_path)
         file_parts = stream_file.split(".")
-        if file_parts[-1] != "mp3" or file_parts[0] != self._state.stream_channel:
+        if file_parts[-1] != self.stream_ext or file_parts[0] != self._channel:
             # the stream file lives in the streams folder; unlink the
             # original absolute path, not the bare basename (which would
             # point somewhere in the worker's current working directory)
@@ -83,7 +115,9 @@ class ArchiveWorker(HLSLoopedWorker):
     def _validate_size(self, stream_file) -> bool:
         if not self._check_size(stream_file):
             self._log.error("archive not increasing, resetting channel")
-            self.push_event(EventMessage(self.name, EventTypes.KILL_HLS_STREAM, None))
+            self.push_event(
+                EventMessage(self.name, EventTypes.KILL_HLS_STREAM, self.channel_id)
+            )
             return False
         return True
 
@@ -129,7 +163,7 @@ class ArchiveWorker(HLSLoopedWorker):
         Processes stream file by creating an archive from
         it if necessary"""
 
-        channel_id = self._state.stream_channel
+        channel_id = self._channel
         if channel_id is None or self.archive_folder is None:
             return (None, 0)
         channel_archive = os.path.join(self.archive_folder, channel_id)
@@ -153,7 +187,7 @@ class ArchiveWorker(HLSLoopedWorker):
 
             archive_base = f"{channel_id}.{create_fs_datetime(creation_time)}"
             archive_filename = (
-                f"{archive_base}.{create_fs_datetime(archive_cutoff)}.mp3"
+                f"{archive_base}.{create_fs_datetime(archive_cutoff)}.{self.chunk_ext}"
             )
             archive_output = os.path.join(channel_archive, archive_filename)
             if pathlib.Path(archive_output).exists():

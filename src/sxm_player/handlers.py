@@ -14,15 +14,25 @@ from sxm_player.workers import (
 
 
 def hls_start_event(runner: Runner, stream_data: tuple, src: Optional[str] = None):
-    hls_event(runner, EventTypes.HLS_STREAM_STARTED, stream_data, src=src)
+    # scoped workers are parent-managed by name, so stream start/kill
+    # broadcasts reach only the shared workers
+    hls_event(
+        runner, EventTypes.HLS_STREAM_STARTED, stream_data, src=src, shared_only=True
+    )
 
 
 def hls_kill_event(runner: Runner, src: Optional[str] = None):
-    hls_event(runner, EventTypes.KILL_HLS_STREAM, None, src=src)
+    hls_event(runner, EventTypes.KILL_HLS_STREAM, None, src=src, shared_only=True)
 
 
-def hls_metadata_event(runner: Runner, live_data: tuple, src: Optional[str] = None):
-    hls_event(runner, EventTypes.UPDATE_METADATA, live_data, src=src)
+def hls_metadata_event(
+    runner: Runner, live_data: tuple, channel_id: str, src: Optional[str] = None
+):
+    # metadata rides to the shared workers and to the one scoped pipeline
+    # it belongs to
+    hls_event(
+        runner, EventTypes.UPDATE_METADATA, live_data, src=src, channel_id=channel_id
+    )
 
 
 def hls_channels_event(
@@ -31,9 +41,25 @@ def hls_channels_event(
     hls_event(runner, EventTypes.UPDATE_CHANNELS, channels, src=src)
 
 
-def hls_event(runner: Runner, event: EventTypes, data, src: Optional[str] = None):
+def hls_event(
+    runner: Runner,
+    event: EventTypes,
+    data,
+    src: Optional[str] = None,
+    channel_id: Optional[str] = None,
+    shared_only: bool = False,
+):
     for worker in runner.workers.values():
         if worker.hls_stream_queue is not None:
+            if shared_only and worker.channel_id is not None:
+                continue
+            if (
+                channel_id is not None
+                and worker.channel_id is not None
+                and worker.channel_id != channel_id
+            ):
+                continue
+
             if src is None:
                 push_event(
                     runner,
@@ -174,6 +200,7 @@ def handle_trigger_hls_stream_event(
             channel_id=event.msg[0],
             stream_folder=stream_folder,
             stream_protocol=event.msg[1],
+            export_mp3=bool(kwargs.get("export_mp3")),
             sxm_status=state.sxm_running,
         )
         state.stream_channel = event.msg[0]
@@ -186,23 +213,91 @@ def handle_trigger_hls_stream_event(
 def handle_kill_hls_stream_event(
     event: EventMessage, runner: Runner, state: PlayerState, **kwargs
 ):
-    """event.msg == None"""
+    """event.msg == None (shared stream) or channel_id (scoped pipeline)"""
+
+    bases = (HLSWorker.NAME, ArchiveWorker.NAME, ProcessorWorker.NAME)
+
+    if event.msg is not None:
+        # a scoped kill tears down that channel's pipeline only; the shared
+        # stream state belongs to whatever else is still running
+        for base in bases:
+            worker_name = f"{base}_{event.msg}"
+            worker = runner.workers.get(worker_name)
+            if worker is not None:
+                worker.full_stop()
+
+                runner.log.info(f"Terminated {worker_name} worker")
+
+                del runner.workers[worker_name]
+        return
 
     state.update_stream_data((None, None))
 
     hls_kill_event(runner, src=event.msg_src)
-    for worker_name in (
-        HLSWorker.NAME,
-        ArchiveWorker.NAME,
-        ProcessorWorker.NAME,
-    ):
-        worker = runner.workers.get(worker_name)
+    for base in bases:
+        worker = runner.workers.get(base)
         if worker is not None:
             worker.full_stop()
 
-            runner.log.info(f"Terminated {worker_name} worker")
+            runner.log.info(f"Terminated {base} worker")
 
-            del runner.workers[worker_name]
+            del runner.workers[base]
+
+
+def _scoped_channel(src: str) -> Optional[str]:
+    """
+    Returns the channel a scoped recorder worker name (`hls_<channel_id>`)
+    is bound to; the shared recorder (`hls`) yields None.
+    """
+
+    if src != HLSWorker.NAME and src.startswith(f"{HLSWorker.NAME}_"):
+        return src[len(HLSWorker.NAME) + 1 :]
+    return None
+
+
+def _spawn_scoped_pipeline(
+    runner: Runner,
+    state: PlayerState,
+    channel_id: str,
+    output_folder: str,
+    stream_data: tuple,
+    export_mp3: bool,
+):
+    """
+    Spawns the per-channel archiver and processor behind a scoped
+    recorder, skipping any that are already running.
+    """
+
+    stream_folder = os.path.join(output_folder, "streams")
+    archive_folder = os.path.join(output_folder, "archive")
+    processed_folder = os.path.join(output_folder, "processed")
+
+    archiver_name = f"{ArchiveWorker.NAME}_{channel_id}"
+    if archiver_name not in runner.workers:
+        runner.create_worker(
+            ArchiveWorker,
+            archiver_name,
+            stream_folder=stream_folder,
+            archive_folder=archive_folder,
+            stream_data=stream_data,
+            channels=state.get_raw_channels(),
+            raw_live_data=state.get_raw_live(),
+            channel_id=channel_id,
+            export_mp3=export_mp3,
+        )
+
+    processor_name = f"{ProcessorWorker.NAME}_{channel_id}"
+    if processor_name not in runner.workers:
+        runner.create_worker(
+            ProcessorWorker,
+            processor_name,
+            processed_folder=processed_folder,
+            archive_folder=archive_folder,
+            stream_data=stream_data,
+            channels=state.get_raw_channels(),
+            raw_live_data=state.get_raw_live(),
+            channel_id=channel_id,
+        )
 
 
 def handle_hls_stream_started_event(
@@ -210,10 +305,24 @@ def handle_hls_stream_started_event(
     runner: Runner,
     state: PlayerState,
     output_folder: str,
-    reset_songs: bool,
     **kwargs,
 ):
     """event.msg == (channel_name: str, stream_url: str)"""
+
+    channel_id = _scoped_channel(event.msg_src)
+    if channel_id is not None:
+        # a scoped recorder manages its own channel; the shared stream
+        # state stays with whatever the shared pipeline is doing
+        if output_folder is not None:
+            _spawn_scoped_pipeline(
+                runner,
+                state,
+                channel_id,
+                output_folder,
+                event.msg,
+                bool(kwargs.get("export_mp3")),
+            )
+        return
 
     stream_folder: Optional[str] = None
     archive_folder: Optional[str] = None
@@ -235,6 +344,7 @@ def handle_hls_stream_started_event(
             stream_data=state.stream_data,
             channels=state.get_raw_channels(),
             raw_live_data=state.get_raw_live(),
+            export_mp3=bool(kwargs.get("export_mp3")),
         )
 
         runner.create_worker(
@@ -242,7 +352,6 @@ def handle_hls_stream_started_event(
             ProcessorWorker.NAME,
             processed_folder=processed_folder,
             archive_folder=archive_folder,
-            reset_songs=reset_songs,
             stream_data=state.stream_data,
             channels=state.get_raw_channels(),
             raw_live_data=state.get_raw_live(),
@@ -263,14 +372,13 @@ def handle_update_metadata_event(
 
     # the edge payload identifies the channel by guid, but stream files
     # are named with the channel id; resolve into the id space so the
-    # archiver does not unlink every spliced segment as a mismatch
+    # metadata reaches the right scoped pipeline
     channel = state.get_channel(live_channel_data["id"])
-    state.stream_channel = (
-        channel.id if channel is not None else live_channel_data["id"]
-    )
+    channel_id = channel.id if channel is not None else live_channel_data["id"]
+    state.stream_channel = channel_id
 
     state.update_live(event.msg)
-    hls_metadata_event(runner, state.get_raw_live(), src=event.msg_src)
+    hls_metadata_event(runner, state.get_raw_live(), channel_id, src=event.msg_src)
 
 
 def handle_update_offset_event(

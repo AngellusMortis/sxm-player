@@ -52,6 +52,7 @@ The commonly-used options also read from environment variables:
 | `--region` / `-r`      | US or CA   | `SXM_REGION`         | `US`         |
 | `--quality` / `-q`     | see below  | `SXM_QUALITY`        | `LARGE_256k` |
 | `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`       | on           |
+| `--export-mp3`         | MP3 export | `SXM_EXPORT_MP3`     | off          |
 | `--log-handler`        | log format | `SXM_LOG_HANDLER`    | auto         |
 | `--verbose` / `-v`     | debug logs | `SXM_DEBUG`          | off          |
 
@@ -67,6 +68,10 @@ Stream quality is selectable with `--quality` / `-q`:
 | `SMALL_64k`   | 64 kbps         |
 | `MEDIUM_128k` | 128 kbps        |
 | `LARGE_256k`  | 256 kbps        |
+
+`--export-mp3` trades the default source-quality M4A recordings for a
+lossy 320 kbps MP3 transcode. It applies to every recording the run makes:
+CLIPlayer output files, archive chunks, and processed songs/shows alike.
 
 ### Streams
 
@@ -92,13 +97,15 @@ Verify the proxy is working with `ffmpeg`:
 
 ```bash
 sxm-player
-ffmpeg -y -i http://127.0.0.1:9999/octane.m3u8 -f mp2 output.mp3
+ffmpeg -nostdin -y -i http://127.0.0.1:9999/octane.m3u8 \
+    -c:a copy -bsf:a aac_adtstoasc output.m4a
 ```
 
-`output.mp3` should be a valid audio file with output from the stream. The same
-check with any channel id, name, number, or GUID is available as a just recipe:
-`just ffmpeg nitro` records the HLS playlist and `just ffmpeg nitro aac`
-records the continuous AAC stream (extra arguments pass through to ffmpeg).
+`output.m4a` should be a valid audio file with output from the stream, keeping
+the source AAC audio bit-for-bit. The same check with any channel id, name,
+number, or GUID is available as a just recipe: `just ffmpeg nitro` records the
+HLS playlist into an `.m4a` and `just ffmpeg nitro aac` copies the continuous
+AAC stream into an `.aac` (extra arguments pass through to ffmpeg).
 
 Canadian subscribers need to change the region to `CA`:
 
@@ -108,13 +115,15 @@ sxm-player -r CA
 
 ### Archiving and Processing
 
-`sxm-player` can automatically archive MP3 files of the HLS streams it plays
-and splice them into separate song and show files. It also keeps them
-cataloged in a SQLite database so you can query what songs it has stored for
-playback:
+`sxm-player` can automatically archive the HLS streams it plays and splice
+them into separate song and show files, keeping the source AAC audio. It also
+keeps them cataloged in a SQLite database so you can query what songs it has
+stored for playback. Pass `--output-folder` along with the channels
+`CLIPlayer` should record; each channel gets its own HLS recorder, archiver,
+and processor once the SXM client connects:
 
 ```bash
-sxm-player --output-folder /path/to/output
+sxm-player CLIPlayer --channel-id octane --channel-id nitro --output-folder /path/to/output
 ```
 
 This creates the following directory structure in the output folder:
@@ -122,25 +131,39 @@ This creates the following directory structure in the output folder:
 ```
 archive
     <channel_id>
-        <channel_id>.<start_time>.<end_time>.mp3
+        <channel_id>.<start_time>.<end_time>.m4a
 processed
     <channel_id>
         shows
-            ... organized mp3 files for shows here
+            ... organized m4a files for shows here
         songs
-            ... organized mp3 files for songs here
+            ... organized m4a files for songs here
     songs.db
 streams
-    <channel_id>.mp3
+    <channel_id>.aac
 ```
 
 You should never touch any of these files while `sxm-player` is running,
-especially the MP3 files in the `streams` folder.
+especially the growing stream files in the `streams` folder.
 
-MP3 files for songs/shows are not currently tagged with any metadata because
-the splices are not a perfect fit for when the song/show starts. As a result,
-do not use the generated MP3 files in any other type of music player; help
-improving the fit would be appreciated!
+The song database stores every file path relative to the `processed`
+folder, so the output tree moves without orphaning cataloged files. A
+database whose rows point at a different location is adopted with a
+one-shot migration:
+
+```bash
+sxm-player --output-folder /path/to/output \
+    --rebase-paths /old/path/to/processed
+```
+
+Every row under the old processed folder is rewritten relative to the
+database and any missing database columns are added automatically; the
+player then exits without starting.
+
+Song and show files are not currently tagged with any metadata because the
+splices are not a perfect fit for when the song/show starts. As a result, do
+not use the generated files in any other type of music player; help improving
+the fit would be appreciated!
 
 ### Config File
 
@@ -182,22 +205,42 @@ an issue to have it added.
 #### CLIPlayer
 
 Out of the box, `sxm-player` provides one player class: `CLIPlayer`. This
-player records SXM channels to MP3 files on disk locally, pulling each
-channel straight from the SXM proxy:
+player records SXM channels to audio files on disk locally, pulling each
+channel straight from the SXM proxy and keeping the source AAC audio in an
+M4A container:
 
 ```bash
-sxm-player CLIPlayer --channel-id octane --filename octane.mp3
+sxm-player CLIPlayer --channel-id octane --filename octane.m4a
 ```
 
 Pass `--channel-id` more than once to record several channels at once. With
 a single channel `--filename` picks the output file; with several channels
 it is not allowed and each channel records into its own file derived from
-the default `player.mp3`:
+the default `player.m4a`:
 
 ```bash
 sxm-player CLIPlayer --channel-id octane --channel-id nitro
+# records to player.octane.m4a and player.nitro.m4a
+```
+
+Pass the global `--export-mp3` flag to transcode to MP3 instead, swapping the
+default filenames to `player.mp3` / `player.<channel>.mp3` and re-encoding the
+recordings at a lossy 320 kbps:
+
+```bash
+sxm-player --export-mp3 CLIPlayer --channel-id octane --channel-id nitro
 # records to player.octane.mp3 and player.nitro.mp3
 ```
+
+An explicit `--filename` whose extension disagrees with the requested codec
+gets a loud warning before recording continues: a `.mp3` filename without
+`--export-mp3` silently forces the lossy re-encode, while `--export-mp3` plus
+an `.m4a`/`.aac` filename keeps the source AAC despite the flag.
+
+With `--output-folder`, the channels feed the
+[archiving pipeline](#archiving-and-processing) instead: no
+`player.<channel>.m4a` files are written, unless a single channel also
+passes `--filename` to record one alongside the archive.
 
 Both of `CLIPlayer`'s options also read from environment variables:
 `SXM_CLI_CHANNEL_ID` (whitespace-separated for multiple channels) and

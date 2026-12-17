@@ -28,7 +28,7 @@ class DebugWorker(InterruptableWorker):
         self._num += 1
 
         player_name = f"debug_player_{channel_id}{self._num}"
-        filename = os.path.abspath(f"{player_name}.mp3")
+        filename = os.path.abspath(f"{player_name}.m4a")
         self.push_event(
             EventMessage(
                 self.name,

@@ -1,4 +1,5 @@
 import copy
+import os
 from datetime import timedelta
 from multiprocessing import Event
 from pathlib import Path
@@ -19,7 +20,11 @@ SpliceCalls = List[Tuple[str, str, int, int]]
 
 
 def _build_worker(
-    tmp_path: Path, monkeypatch, module: Optional[dict], channels: List[dict]
+    tmp_path: Path,
+    monkeypatch,
+    module: Optional[dict],
+    channels: List[dict],
+    **kwargs,
 ) -> Tuple[ProcessorWorker, SpliceCalls]:
     """In-process `ProcessorWorker` driven through `loop()` with the
     ffmpeg splice replaced by a synthetic-byte writer whose calls are
@@ -37,7 +42,6 @@ def _build_worker(
     worker = ProcessorWorker(
         processed_folder=str(tmp_path / "processed"),
         archive_folder=str(tmp_path / "archive"),
-        reset_songs=True,
         hls_stream_queue=Queue(),
         stream_data=("octane", "http://localhost:9999/stream.m3u8"),
         channels=channels,
@@ -47,17 +51,18 @@ def _build_worker(
         local_shutdown_event=Event(),
         event_queue=Queue(),
         name="processor",
+        **kwargs,
     )
     return worker, splice_calls
 
 
-def _write_archive(tmp_path: Path, start, end) -> Path:
+def _write_archive(tmp_path: Path, start, end, ext: str = "mp3") -> Path:
     """One archive segment; content is irrelevant because the ffmpeg
     splice is patched out in these tests."""
 
     folder = tmp_path / "archive" / "octane"
     folder.mkdir(parents=True, exist_ok=True)
-    name = f"octane.{create_fs_datetime(start)}.{create_fs_datetime(end)}.mp3"
+    name = f"octane.{create_fs_datetime(start)}.{create_fs_datetime(end)}.{ext}"
     path = folder / name
     path.write_bytes(b"a" * 4096)
     return path
@@ -152,7 +157,9 @@ def test_loop_splices_song_into_processed_tree(
     assert song.artist == "Never Obey Again"
     assert song.album is None
     assert song.channel == "octane"
-    assert song.file_path == str(expected)
+    # rows store paths relative to the processed folder so the catalog
+    # travels with the database
+    assert song.file_path == os.path.relpath(expected, tmp_path / "processed")
 
     # splice offsets: cut start + pad measured from the archive's start;
     # the archive filename truncates to whole seconds, hence the .284 of
@@ -318,7 +325,9 @@ def test_loop_splices_episode_into_processed_tree(
     # sqlite drops the timezone when storing the air time
     assert row.air_time == episode.time.replace(tzinfo=None)
     assert row.channel == "octane"
-    assert row.file_path == str(expected)
+    # rows store paths relative to the processed folder so the catalog
+    # travels with the database
+    assert row.file_path == os.path.relpath(expected, tmp_path / "processed")
     # the show ships both a hero banner and a plain square tile; the plain
     # tile's square aspect is the stored thumbnail
     expected_url = next(
@@ -431,3 +440,67 @@ def test_loop_without_live_data_is_a_no_op(tmp_path, monkeypatch, xm_channels_re
     assert not (tmp_path / "archive" / "octane").exists()
     assert _db_session(tmp_path).query(DBSong).count() == 0
     assert _db_session(tmp_path).query(DBEpisode).count() == 0
+
+
+def test_scoped_processor_splices_only_its_own_channel(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # a scoped processor owns one channel's archive: the same cut in
+    # another channel's archive folder stays untouched, while the owning
+    # channel's copy splices normally
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    cut = live.song_cuts[0]
+    _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+
+    stranger, stranger_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response, channel_id="nitro"
+    )
+    stranger.loop()
+
+    assert stranger_calls == []
+
+    owner, owner_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        channel_id="octane",
+    )
+    owner.loop()
+
+    assert len(owner_calls) == 1
+    song = _db_session(tmp_path).query(DBSong).filter_by(guid=cut.guid).first()
+    assert song is not None
+    assert song.channel == "octane"
+
+
+def test_loop_keeps_the_archive_container_for_output(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # the spliced output keeps the archive chunk's container: an m4a chunk
+    # yields an m4a song, and only a legacy mp3 chunk yields an mp3
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    cut = XMLiveChannel.from_dict(xm_live_channel).song_cuts[0]
+
+    _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD, ext="m4a"
+    )
+    worker.loop()
+
+    expected = (
+        tmp_path
+        / "processed"
+        / "octane"
+        / "songs"
+        / "Never Obey Again"
+        / f"Coming Undone.{cut.guid}.m4a"
+    )
+    assert expected.is_file()
+
+    song = _db_session(tmp_path).query(DBSong).filter_by(guid=cut.guid).first()
+    assert song is not None
+    assert song.file_path.endswith(".m4a")
