@@ -29,6 +29,7 @@ dependencies = [
     "make-it-sync",
     "pydantic<2",
     "python-dotenv",
+    "rich",
     "tenacity",
     "typer",
 ]

@@ -4,6 +4,9 @@
 
 - Adds a `/{channel}.aac` route that streams a channel as one continuous decrypted AAC stream for players without HLS support, adapted from Caleb Richelson's [#13](https://github.com/AngellusMortis/sxm-client/pull/13)
 - Adds the `cryptography` dependency
+- `list-channels` and `now-playing` print rich output on a terminal and JSON when piped; `--output`/`-o` (or `SXM_OUTPUT`) pins a format, and errors print as JSON objects with an `error` key
+- Adds the `rich` dependency
+- httpx request logs only appear with `--verbose`
 
 - Moves every SXM request onto the edge-gateway API the SXM web player uses; the legacy `player.siriusxm.com` API is no longer contacted
 - Live channels tune the way the web player does, which brings back channels the legacy API could no longer tune (SiriusXM Turbo, for example)

@@ -1,8 +1,14 @@
 """Console script for sxm."""
 
+import json
 import logging
+import sys
+from enum import Enum
+from typing import NoReturn, Union
 
 import typer
+from rich.console import Console
+from rich.table import Table
 
 from sxm import (
     QualitySize,
@@ -13,6 +19,15 @@ from sxm import (
 )
 
 app = typer.Typer()
+
+
+class OutputChoice(str, Enum):
+    """Format command results are printed in."""
+
+    AUTO = "auto"
+    RICH = "rich"
+    JSON = "json"
+
 
 OPTION_USERNAME = typer.Option(
     ..., "--username", "-U", help="SXM username", prompt=True, envvar="SXM_USERNAME"
@@ -55,6 +70,16 @@ OPTION_PRECACHE = typer.Option(
     help="Enable or disable precaching AAC chunks",
     envvar="SXM_PRECACHE",
 )
+OPTION_OUTPUT = typer.Option(
+    OutputChoice.AUTO,
+    "--output",
+    "-o",
+    help=(
+        "Command output format: rich, json, or auto "
+        "(rich when attached to a terminal, json otherwise)"
+    ),
+    envvar="SXM_OUTPUT",
+)
 ARGUMENT_CHANNEL = typer.Argument(..., help="SXM channel to check")
 
 
@@ -67,6 +92,25 @@ def _setup_logging(verbose: bool, quiet: bool) -> None:
         logging.basicConfig(level=logging.INFO)
         # httpx logs every request at INFO, which drowns out useful output
         logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def _wants_json(output: OutputChoice) -> bool:
+    # auto follows the terminal: rich for humans, json for pipes and scripts
+    if output == OutputChoice.AUTO:
+        return not sys.stdout.isatty()
+    return output == OutputChoice.JSON
+
+
+def _emit_json(payload: Union[dict, list]) -> None:
+    typer.echo(json.dumps(payload, indent=2))
+
+
+def _fail(message: str, output: OutputChoice) -> NoReturn:
+    if _wants_json(output):
+        _emit_json({"error": message})
+    else:
+        typer.echo(message, err=True)
+    raise typer.Exit(code=1)
 
 
 @app.command()
@@ -95,22 +139,32 @@ def list_channels(
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
+    output: OutputChoice = OPTION_OUTPUT,
 ) -> int:
     """Lists all available SXM channels."""
 
     _setup_logging(verbose, quiet)
     sxm = SXMClient(username, password, quality=quality)
     lineup = list(sxm.channels.values())
-    l1 = max(len(x.id) for x in lineup)
-    l2 = max(len(str(x.channel_number)) for x in lineup)
-    l3 = max(len(x.name) for x in lineup)
 
-    typer.echo(f"{'ID'.ljust(l1)} | {'Num'.ljust(l2)} | {'Name'.ljust(l3)}")
+    if _wants_json(output):
+        _emit_json(
+            [
+                {
+                    "id": channel.id,
+                    "number": channel.channel_number,
+                    "name": channel.name,
+                }
+                for channel in lineup
+            ]
+        )
+        return 0
+
+    console = Console(highlight=False)
+    table = Table("ID", "Num", "Name")
     for channel in lineup:
-        channel_id = channel.id.ljust(l1)[:l1]
-        channel_num = str(channel.channel_number).ljust(l2)[:l2]
-        channel_name = channel.name.ljust(l3)[:l3]
-        typer.echo(f"{channel_id} | {channel_num} | {channel_name}")
+        table.add_row(channel.id, str(channel.channel_number), channel.name)
+    console.print(table)
     return 0
 
 
@@ -122,6 +176,7 @@ def now_playing(
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
+    output: OutputChoice = OPTION_OUTPUT,
 ) -> int:
     """Gets the currently playing song on a SXM channel."""
 
@@ -130,35 +185,50 @@ def now_playing(
 
     channel = sxm.get_channel(channel_id)
     if channel is None:
-        typer.echo(f"No channel found for '{channel_id}'")
-        raise typer.Exit(code=1)
+        _fail(f"No channel found for '{channel_id}'", output)
 
     data = sxm.get_now_playing(channel)
     if data is None:
-        typer.echo(f"Could not get live channel data for '{channel_id}'")
-        raise typer.Exit(code=1)
+        _fail(f"Could not get live channel data for '{channel_id}'", output)
     try:
         live = XMLiveChannel.from_dict(data)
     except (KeyError, ValueError):
-        typer.echo("Error parsing SXM live channel response")
-        raise typer.Exit(code=1) from None
+        _fail("Error parsing SXM live channel response", output)
 
     cut = live.get_latest_cut()
     if cut is None:
-        typer.echo(f"Could not get latest cut for '{channel_id}'")
-        raise typer.Exit(code=1)
+        _fail(f"Could not get latest cut for '{channel_id}'", output)
 
-    typer.echo(f"Currently playing on {channel_id}:")
-    typer.echo(f"  Title: {cut.cut.title}")
-    if cut.cut.artists:
-        typer.echo(f"  Artist: {cut.cut.artists[0].name}")
+    title = cut.cut.title
+    artist = cut.cut.artists[0].name if cut.cut.artists else None
+    album = None
     if isinstance(cut.cut, XMSong) and cut.cut.album is not None:
-        typer.echo(f"  Album: {cut.cut.album.title}")
+        album = cut.cut.album.title
+
+    if _wants_json(output):
+        _emit_json(
+            {
+                "channel": channel.id,
+                "title": title,
+                "artist": artist,
+                "album": album,
+            }
+        )
+        return 0
+
+    console = Console(highlight=False)
+    console.print(f"[bold]Currently playing on {channel.id}[/bold]")
+    console.print(f"  [bold]Title:[/bold] {title}")
+    if artist is not None:
+        console.print(f"  [bold]Artist:[/bold] {artist}")
+    if album is not None:
+        console.print(f"  [bold]Album:[/bold] {album}")
     return 0
 
 
 def main():
     """Entrypoint for the SXM CLI."""
+
     app()
 
 

@@ -1,3 +1,4 @@
+import json
 import logging
 from unittest.mock import MagicMock
 
@@ -24,6 +25,7 @@ def clean_sxm_env(monkeypatch):
         "SXM_QUIET",
         "SXM_QUALITY",
         "SXM_PRECACHE",
+        "SXM_OUTPUT",
     ]:
         monkeypatch.delenv(var, raising=False)
 
@@ -44,10 +46,12 @@ def app():
 
 
 def _mock_cli_client(monkeypatch):
-    # the CLI only prints from the client; any printable channel works
-    channel = MagicMock(
-        id="octane", channel_number=37, name="Octane", guid="guid-octane"
-    )
+    # the CLI only prints from the client; any printable channel works, with
+    # real scalars so the json output path can serialize the mock
+    channel = MagicMock(id="octane", channel_number=37, guid="guid-octane")
+    # name is special in the mock constructor (it names the mock itself), so
+    # it has to be assigned as an attribute for the output paths to see it
+    channel.name = "Octane"
     client = MagicMock(return_value=MagicMock(channels={channel.guid: channel}))
     monkeypatch.setattr("sxm.cli.SXMClient", client)
 
@@ -152,13 +156,52 @@ def test_list_channels(app, xm_channels, monkeypatch):
     client_cls = MagicMock(return_value=client)
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-    result = runner.invoke(app, ["list-channels", "--username", "u", "--password", "p"])
+    result = runner.invoke(
+        app,
+        ["list-channels", "--username", "u", "--password", "p", "--output", "rich"],
+    )
 
     assert result.exit_code == 0
     client_cls.assert_called_once_with("u", "p", quality=QualitySize.LARGE_256k)
     assert "ID" in result.output
     assert "octane" in result.output
     assert "37" in result.output
+
+
+def test_list_channels_json(app, xm_channels, monkeypatch):
+    client = MagicMock()
+    client.channels = {
+        channel.guid: channel
+        for channel in sorted(xm_channels, key=lambda x: x.channel_number)
+    }
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(
+        app, ["list-channels", "--username", "u", "--password", "p", "--output", "json"]
+    )
+
+    assert result.exit_code == 0
+    lineup = json.loads(result.output)
+    assert {"id", "number", "name"} == set(lineup[0].keys())
+    assert any(channel["id"] == "octane" for channel in lineup)
+
+
+def test_list_channels_defaults_to_json_when_piped(app, xm_channels, monkeypatch):
+    # CliRunner is not a terminal, so the auto default falls back to json
+    client = MagicMock()
+    client.channels = {
+        channel.guid: channel
+        for channel in sorted(xm_channels, key=lambda x: x.channel_number)
+    }
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(app, ["list-channels", "--username", "u", "--password", "p"])
+
+    assert result.exit_code == 0
+    lineup = json.loads(result.output)
+    assert {"id", "number", "name"} == set(lineup[0].keys())
 
 
 def test_run_server(app, monkeypatch):
@@ -242,14 +285,39 @@ def test_now_playing(app, live_update_response, monkeypatch):
     client_cls = MagicMock(return_value=client)
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-    result = runner.invoke(app, ["now-playing", "octane", "-U", "u", "-P", "p"])
+    result = runner.invoke(
+        app,
+        ["now-playing", "octane", "-U", "u", "-P", "p", "--output", "rich"],
+    )
 
     assert result.exit_code == 0
     client.get_channel.assert_called_once_with("octane")
-    assert "Currently playing on octane:" in result.output
+    assert "Currently playing on octane" in result.output
     assert "Title: Beautiful" in result.output
     assert "Artist: Chad Gray" in result.output
     assert "Album: Beautiful" in result.output
+
+
+def test_now_playing_json(app, live_update_response, monkeypatch):
+    channel = MagicMock(id="octane")
+    client = MagicMock()
+    client.get_channel.return_value = channel
+    client.get_now_playing.return_value = live_update_response
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(
+        app, ["now-playing", "octane", "-U", "u", "-P", "p", "--output", "json"]
+    )
+
+    assert result.exit_code == 0
+    playing = json.loads(result.output)
+    assert playing == {
+        "channel": "octane",
+        "title": "Beautiful",
+        "artist": "Chad Gray",
+        "album": "Beautiful",
+    }
 
 
 def test_now_playing_unknown_channel(app, monkeypatch):
@@ -258,10 +326,26 @@ def test_now_playing_unknown_channel(app, monkeypatch):
     client_cls = MagicMock(return_value=client)
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-    result = runner.invoke(app, ["now-playing", "bogus", "-U", "u", "-P", "p"])
+    result = runner.invoke(
+        app, ["now-playing", "bogus", "-U", "u", "-P", "p", "--output", "rich"]
+    )
 
     assert result.exit_code == 1
     assert "No channel found for 'bogus'" in result.output
+
+
+def test_now_playing_errors_as_json(app, monkeypatch):
+    client = MagicMock()
+    client.get_channel.return_value = None
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(
+        app, ["now-playing", "bogus", "-U", "u", "-P", "p", "--output", "json"]
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "No channel found for 'bogus'"}
 
 
 def test_now_playing_no_data(app, monkeypatch):
@@ -279,9 +363,8 @@ def test_now_playing_no_data(app, monkeypatch):
 
 
 def test_quality_env_var(app, monkeypatch):
-    channel = MagicMock(
-        id="octane", channel_number=37, name="Octane", guid="guid-octane"
-    )
+    channel = MagicMock(id="octane", channel_number=37, guid="guid-octane")
+    channel.name = "Octane"
     client = MagicMock(channels={channel.guid: channel})
     client_cls = MagicMock(return_value=client)
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)

@@ -15,7 +15,11 @@ sxm --help
 
 The CLI has three commands: `server` runs the HTTP proxy server,
 `list-channels` prints the channel lineup, and `now-playing` reports the song
-currently airing on a channel.
+currently airing on a channel. The two printing commands render
+rich-formatted output on a terminal and JSON when piped; pass
+`--output rich` or `--output json` (or set `SXM_OUTPUT`) to pin a format.
+Errors follow the same format, with an `error` key in JSON mode and a
+non-zero exit code.
 
 ### HTTP Proxy Server
 
@@ -172,10 +176,25 @@ or GUID:
 
 ```bash
 sxm now-playing 37
-Currently playing on 37:
+Currently playing on 37
   Title: Ten Thousand Fists
   Artist: Disturbed
   Album: Ten Thousand Fists
+```
+
+Piped output — or `--output json` — prints a JSON object instead:
+
+```bash
+sxm now-playing octane --output json
+```
+
+```json
+{
+    "channel": "octane",
+    "title": "Ten Thousand Fists",
+    "artist": "Disturbed",
+    "album": "Ten Thousand Fists"
+}
 ```
 
 The proxy server exposes the same data as JSON at `/now-playing?channel=<id>`:
