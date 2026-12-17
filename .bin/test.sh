@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Shared test harness for sxm-player. ALL test runs (local, agent, CI) go
+# through this script. New harness behavior belongs here, never in a
+# bespoke pytest invocation.
+#
+# Usage:
+#   ./.bin/test.sh                          # full suite (erases coverage first)
+#   ./.bin/test.sh --ci                     # CI mode: same suite, forces CI=true
+#   ./.bin/test.sh --no-sxm-creds           # hide SXM credentials from live tests
+#   ./.bin/test.sh ./tests/test_cli.py       # targeted pytest paths
+#   ./.bin/test.sh -- --no-cov ./tests/test_cli.py   # raw pytest args after `--`
+#
+# Contract: exporting SXM_NO_CREDS=1 makes _find_credentials() in
+# tests/test_metronome_baseline.py return None before it checks the
+# SXM_USERNAME/SXM_PASSWORD env vars or the repo .env file, so live
+# (credential-gated) tests skip instead of picking up local credentials.
+#
+# Notes:
+# * pytest runs with `uv run --no-sync` so the editable ../sxm-client
+#   overlay installed by `just install` survives. Requires `just install`
+#   first.
+# * --ci does NOT strip credentials (CI may inject them as secrets later);
+#   pair it with --no-sxm-creds for a credential-free CI run.
+# * A full run (no path args, nothing after `--`) erases coverage data first
+#   so --cov-append in the pytest addopts starts clean; targeted runs keep
+#   appending so partial coverage accumulates across them.
+# * pytest-rich hides pytest-cov's terminal report, so the coverage-rich
+#   report is printed after pytest finishes — even on failure, preserving
+#   the pytest exit status.
+# * Before `--`, only the flags above and positional pytest paths are
+#   accepted. Other pytest options (e.g. `-k foo`) must go after `--`.
+
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo"
+
+usage() {
+    # print the leading comment block (everything between the shebang and
+    # the first executable line) as the help text
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next }
+         /^$/ { print; next } { exit }' "${BASH_SOURCE[0]}"
+}
+
+CI_MODE=0
+STRIP_CREDS=0
+paths=()
+pytest_args=()
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --ci) CI_MODE=1 ;;
+        --no-sxm-creds) STRIP_CREDS=1 ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            pytest_args=("$@")
+            break
+            ;;
+        -*)
+            echo "unknown flag: $1 (pytest options must go after --)" >&2
+            usage >&2
+            exit 2
+            ;;
+        *) paths+=("$1") ;;
+    esac
+    shift
+done
+
+if [ "$CI_MODE" -eq 1 ]; then
+    export CI=true
+fi
+
+if [ "$STRIP_CREDS" -eq 1 ]; then
+    unset SXM_USERNAME SXM_PASSWORD
+    export SXM_NO_CREDS=1
+fi
+
+args=()
+if [ "${#paths[@]}" -gt 0 ]; then
+    args+=("${paths[@]}")
+fi
+if [ "${#pytest_args[@]}" -gt 0 ]; then
+    args+=("${pytest_args[@]}")
+fi
+
+# Full-suite runs start coverage from scratch so --cov-append does not mix
+# in data from earlier targeted runs.
+if [ "${#args[@]}" -eq 0 ]; then
+    uv run --no-sync coverage erase
+fi
+
+status=0
+uv run --no-sync pytest "${args[@]}" || status=$?
+
+# Skipped when the run disabled coverage and wrote no data file (--no-cov);
+# without this guard a stale .coverage from an earlier run would print a
+# misleading report.
+no_cov=0
+for arg in "${pytest_args[@]}"; do
+    if [ "$arg" = "--no-cov" ]; then
+        no_cov=1
+    fi
+done
+if [ "$no_cov" -eq 0 ] && [ -e .coverage ]; then
+    # coverage-rich 0.2.0's CLI never registers a report command (only
+    # `config show`), so call its report function directly; this also skips
+    # the CLI's typer deprecation warning.
+    uv run --no-sync python -c "from coverage_rich.report import report; report()"
+fi
+
+exit $status

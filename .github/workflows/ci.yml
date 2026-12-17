@@ -133,5 +133,6 @@ jobs:
                   uv pip install --python "$PYBIN" --no-deps -e ../sxm-client
 
             - name: 🧪 Run tests
-              # --no-sync keeps the editable overlay in place
-              run: uv run --no-sync pytest
+              # shared test harness; --no-sync inside the script keeps the
+              # editable overlay in place
+              run: ./.bin/test.sh --ci

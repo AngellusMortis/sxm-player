@@ -5,9 +5,9 @@ personal use only (see README.md).
 
 ## Commands
 
-- `just install` / `just lint` (ruff fix + format, then ty + Dockerfile build
-  checks) / `just lint-check` / `just test` (pytest suite; extra args pass
-  through: `just test -k foo`) / `just build` (sdist + wheel) /
+- `just install` / `just lint` (ruff fix + format, then ty) /
+  `just lint-check` / `just test` (delegates to `./.bin/test.sh`) /
+  `just build` (sdist + wheel) /
   `just player` (run the player server) / `just ffmpeg` (record a
   channel via the running server) / `just docs` (serve docs with live reload) /
   `just docs-build` (build docs site) / `just lock` (recreate `uv.lock` +
@@ -15,8 +15,18 @@ personal use only (see README.md).
 - `just install` also overlays an editable `../sxm-client` (if that checkout
   exists); the other recipes run `uv run --no-sync` so the overlay survives,
   so re-run `just install` after pulling dependency changes.
-- Before finishing a change, `ruff check .`, `ruff format --check .`, `ty check`
-  and `just docker-lint` must all pass, and `just test` must pass.
+- ALL test runs — local, agent, and CI — go through `./.bin/test.sh` (the
+  `just test` recipe just forwards to it). Global switches (`--ci`,
+  `--no-sxm-creds`), path args, and raw pytest args after `--` are accepted;
+  run `./.bin/test.sh --help` for the usage. If you need new test-harness
+  behavior, add it to the script rather than writing a bespoke pytest
+  invocation, and call out the script change in your reply.
+- Before finishing a change, `ruff check .`, `ruff format --check .`,
+  `ty check --error-on-warning` and the test suite (via `./.bin/test.sh`)
+  must all pass.
+- `just docker-lint` runs ONLY when a change affects the container
+  (`.devcontainer/Dockerfile`, system requirements, Python dependency
+  changes). Code-only changes never need it.
 - Do not commit or push unless asked.
 
 ## Layout

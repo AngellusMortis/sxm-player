@@ -66,6 +66,11 @@ def _read_env_file(path: Path) -> dict:
 
 
 def _find_credentials() -> Optional[Tuple[str, str]]:
+    # set by .bin/test.sh --no-sxm-creds: report no credentials even when the
+    # env vars or the repo .env file are present, so live tests skip
+    if os.environ.get("SXM_NO_CREDS"):
+        return None
+
     username = os.environ.get("SXM_USERNAME")
     password = os.environ.get("SXM_PASSWORD")
 
