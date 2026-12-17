@@ -1,0 +1,448 @@
+{
+    "id": "0fed9647-cc82-24d7-526d-98762e8a52cd",
+    "type": "channel-linear",
+    "channelNumber": 37,
+    "channelNumberCanonical": 37,
+    "channelName": "Octane",
+    "episodes": [
+        {
+            "id": "c7a2ec0b-2077-ca69-767d-dcf34fa213f1",
+            "images": {},
+            "name": "Ninth Key, Imminence & More!",
+            "startTimestamp": "2026-12-16T23:00:00Z",
+            "originalAirTimestamp": "2026-12-12T20:00:00Z",
+            "duration": 3600000,
+            "expiration": null,
+            "showId": "f1299966-6b80-4fdb-bdd8-4e756b97ea9b",
+            "showImages": {
+                "hero_tile": {
+                    "aspect_16x9": {
+                        "preferredImage": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/44/443352fe86c2fbd081627a39505c9605_1740416470.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/44/443352fe86c2fbd081627a39505c9605_1740416470.jpeg"
+                        },
+                        "extraImages": null
+                    },
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/f1/f12f8fb90847897e5c4657bc9dfc90c4_1709760499.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/f1/f12f8fb90847897e5c4657bc9dfc90c4_1709760499.jpeg"
+                        },
+                        "extraImages": null
+                    }
+                },
+                "tile": {
+                    "aspect_16x9": {
+                        "preferredImage": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/c9/c9bfd99f491334b581ad2f1c7fa87736_1796066739.jpg"
+                        },
+                        "defaultImage": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/c9/c9bfd99f491334b581ad2f1c7fa87736_1796066739.jpg"
+                        },
+                        "extraImages": null
+                    },
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/bf/bf285adc249036a7993c33622971c0e0_1796066740.jpg"
+                        },
+                        "defaultImage": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/bf/bf285adc249036a7993c33622971c0e0_1796066740.jpg"
+                        },
+                        "extraImages": null
+                    }
+                }
+            },
+            "showFlags": [
+                "EPISODIC",
+                "MATURE"
+            ],
+            "episodeFlags": [
+                "REPEAT"
+            ],
+            "showName": "Big Uns Countdown with Caity Babs",
+            "showAccessControl": {
+                "visible": true,
+                "discoverable": true,
+                "recommendable": true
+            },
+            "eventId": null,
+            "callInPhone": null,
+            "satMRefs": [
+                796436
+            ]
+        },
+        {
+            "id": "15060103-2363-8c7c-6f05-892f5038939c",
+            "images": {},
+            "name": "Octane with Jose Mangin",
+            "startTimestamp": "2026-12-17T00:00:00Z",
+            "originalAirTimestamp": "2026-12-17T00:00:00Z",
+            "duration": 18000000,
+            "expiration": null,
+            "showId": "6d94e735-19c7-4523-8103-45083eaca96d",
+            "showImages": {
+                "tile": {
+                    "aspect_16x9": {
+                        "preferredImage": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/47/4712e4051cf3da0ef1d2a2f5727c6a3b_1702521681.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/47/4712e4051cf3da0ef1d2a2f5727c6a3b_1702521681.jpeg"
+                        },
+                        "extraImages": null
+                    },
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/64/645695c63eec99510cf823d4d69fcc88_1702521647.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/64/645695c63eec99510cf823d4d69fcc88_1702521647.jpeg"
+                        },
+                        "extraImages": null
+                    }
+                }
+            },
+            "showFlags": [
+                "EPISODIC",
+                "MATURE"
+            ],
+            "episodeFlags": [],
+            "showName": "Octane with Jose Mangin",
+            "showAccessControl": {
+                "visible": true,
+                "discoverable": true,
+                "recommendable": true
+            },
+            "eventId": null,
+            "callInPhone": null,
+            "satMRefs": [
+                794625
+            ]
+        }
+    ],
+    "items": [
+        {
+            "id": "1a87a440-eacd-169c-e7cd-790864f26c1e",
+            "type": "cut-linear",
+            "artistName": "Never Obey Again",
+            "artistId": null,
+            "artistImages": null,
+            "albumName": null,
+            "duration": 213000,
+            "images": {
+                "tile": {
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/67/6762e81c767648556122fc0825e05656_1797465212.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/67/6762e81c767648556122fc0825e05656_1797465212.jpeg"
+                        },
+                        "extraImages": null
+                    }
+                }
+            },
+            "name": "Coming Undone",
+            "isNavigable": true,
+            "isInterstitial": false,
+            "cutFlags": [
+                "NAVIGABLE",
+                "SONG"
+            ],
+            "timestamp": "2026-12-17T00:05:35.284Z",
+            "satMRefs": [
+                786436
+            ]
+        },
+        {
+            "id": "76fbb9cc-014a-d202-8d77-366e55bf6d08",
+            "type": "cut-linear",
+            "artistName": "Metallica",
+            "artistId": "31dbf862-0794-4acf-acb9-18a911a6cfc4",
+            "artistImages": {
+                "tile": {
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": null,
+                            "height": null,
+                            "url": "entity-management/b4/b4d2fc088a3b1b3054ae508e0f992f8d_1791231707505.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": null,
+                            "height": null,
+                            "url": "entity-management/b4/b4d2fc088a3b1b3054ae508e0f992f8d_1791231707505.jpeg"
+                        },
+                        "extraImages": null
+                    }
+                }
+            },
+            "albumName": "Hardwired... To Self-Destruct",
+            "duration": 188000,
+            "images": {
+                "tile": {
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/c5/c518b54540549d979ac10ee093a200de_1797466414.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/c5/c518b54540549d979ac10ee093a200de_1797466414.jpeg"
+                        },
+                        "extraImages": null
+                    }
+                }
+            },
+            "name": "Hardwired",
+            "isNavigable": true,
+            "isInterstitial": false,
+            "cutFlags": [
+                "NAVIGABLE",
+                "SONG"
+            ],
+            "timestamp": "2026-12-17T00:29:26.027Z",
+            "satMRefs": [
+                786446
+            ]
+        },
+        {
+            "id": "ec8ede2b-270e-8182-b5e8-ecf981ebc3c5",
+            "type": "cut-linear",
+            "artistName": "@siriusxmoctane",
+            "artistId": null,
+            "artistImages": null,
+            "albumName": null,
+            "duration": 20000,
+            "images": {},
+            "name": "@siriusxm",
+            "isNavigable": false,
+            "isInterstitial": true,
+            "cutFlags": [
+                "INTERSTITIAL"
+            ],
+            "timestamp": "2026-12-17T00:32:32.307Z",
+            "satMRefs": [
+                786447
+            ]
+        },
+        {
+            "id": "8e3f86cb-10d7-ab63-b2ad-53eb87caaa29",
+            "type": "cut-linear",
+            "artistName": "Heartline",
+            "artistId": null,
+            "artistImages": null,
+            "albumName": "Seeing Double",
+            "duration": 241000,
+            "images": {
+                "tile": {
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/49/49b6d395f2242bbf2b34b79884b8e77d_1797466595.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/49/49b6d395f2242bbf2b34b79884b8e77d_1797466595.jpeg"
+                        },
+                        "extraImages": null
+                    }
+                }
+            },
+            "name": "Seeing Double",
+            "isNavigable": true,
+            "isInterstitial": false,
+            "cutFlags": [
+                "NAVIGABLE",
+                "SONG"
+            ],
+            "timestamp": "2026-12-17T00:32:50.580Z",
+            "satMRefs": [
+                786448
+            ]
+        },
+        {
+            "id": "669c8447-d148-9bd5-3a34-1f72b11582ff",
+            "type": "cut-linear",
+            "artistName": "Staind",
+            "artistId": null,
+            "artistImages": null,
+            "albumName": "Ghosts",
+            "duration": 188000,
+            "images": {
+                "tile": {
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/c1/c182f216b4bd32b90de01106ac299fbb_1797466595.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/c1/c182f216b4bd32b90de01106ac299fbb_1797466595.jpeg"
+                        },
+                        "extraImages": null
+                    }
+                }
+            },
+            "name": "Ghosts",
+            "isNavigable": true,
+            "isInterstitial": false,
+            "cutFlags": [
+                "NAVIGABLE",
+                "SONG"
+            ],
+            "timestamp": "2026-12-17T00:36:47.244Z",
+            "satMRefs": [
+                786449
+            ]
+        },
+        {
+            "id": "925bc435-3943-c7f5-073f-7063c9d83ec5",
+            "type": "cut-linear",
+            "artistName": "Nickelback",
+            "artistId": "121d4865-3902-4cb5-a950-081d420e5a45",
+            "artistImages": {
+                "tile": {
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": null,
+                            "height": null,
+                            "url": "entity-management/7b/7b153ce1963ff9b912aa3e8af01d64bf_1790602993426.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": null,
+                            "height": null,
+                            "url": "entity-management/7b/7b153ce1963ff9b912aa3e8af01d64bf_1790602993426.jpeg"
+                        },
+                        "extraImages": null
+                    }
+                }
+            },
+            "albumName": "Silver Side Up",
+            "duration": 230000,
+            "images": {
+                "tile": {
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/ce/ce2e24abb9df429c7928d74c7dee8451_1797466650.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/ce/ce2e24abb9df429c7928d74c7dee8451_1797466650.jpeg"
+                        },
+                        "extraImages": null
+                    }
+                }
+            },
+            "name": "Too Bad",
+            "isNavigable": true,
+            "isInterstitial": false,
+            "cutFlags": [
+                "NAVIGABLE",
+                "SONG"
+            ],
+            "timestamp": "2026-12-17T00:39:52.965Z",
+            "satMRefs": [
+                786450
+            ]
+        },
+        {
+            "id": "39e29504-3643-30cb-d019-f57bbedfef91",
+            "type": "cut-linear",
+            "artistName": "Dad Rock",
+            "artistId": null,
+            "artistImages": null,
+            "albumName": null,
+            "duration": 21000,
+            "images": {},
+            "name": "in the APP",
+            "isNavigable": false,
+            "isInterstitial": true,
+            "cutFlags": [
+                "INTERSTITIAL"
+            ],
+            "timestamp": "2026-12-17T00:43:40.380Z",
+            "satMRefs": [
+                786451
+            ]
+        },
+        {
+            "id": "9c3fbb83-c911-cd35-fa85-6e76218986f5",
+            "type": "cut-linear",
+            "artistName": "Chad Gray",
+            "artistId": null,
+            "artistImages": null,
+            "albumName": "Beautiful",
+            "duration": 268000,
+            "images": {
+                "tile": {
+                    "aspect_1x1": {
+                        "preferredImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/89/893c5a12b0dc4e7a7b3d86f60f2fb954_1797467094.jpeg"
+                        },
+                        "defaultImage": {
+                            "width": 450,
+                            "height": 450,
+                            "url": "live/89/893c5a12b0dc4e7a7b3d86f60f2fb954_1797467094.jpeg"
+                        },
+                        "extraImages": null
+                    }
+                }
+            },
+            "name": "Beautiful",
+            "isNavigable": true,
+            "isInterstitial": false,
+            "cutFlags": [
+                "NAVIGABLE",
+                "SONG"
+            ],
+            "timestamp": "2026-12-17T00:43:58.160Z",
+            "satMRefs": [
+                786452
+            ]
+        }
+    ],
+    "nextLiveUpdateStartTimestamp": "2026-12-17T00:43:58.160Z"
+}

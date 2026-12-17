@@ -23,8 +23,8 @@ radio service.
 `sxm` authenticates against the SiriusXM web player API, then relays the
 HLS stream infrastructure behind it: it fetches channel playlists and their
 AAC segments with your session credentials and re-serves them without
-authentication, decrypting nothing itself (the stream's AES-128 key is
-published by SXM and served as-is). A `sxm` process holds exactly one
+authentication, decrypting nothing itself (each stream's AES-128 key is
+fetched from SXM and served as-is). A `sxm` process holds exactly one
 authenticated session — one account, one active channel at a time — which is
 what makes it suitable for personal single-listener use, not serving a crowd.
 

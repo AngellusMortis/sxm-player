@@ -13,25 +13,26 @@ methods — sync and coroutine respectively.
 
 ## Enums
 
-The clients take `region` and `quality` values from two enums:
-
-::: sxm.RegionChoice
+The clients take their `quality` value from `QualitySize`. `RegionChoice`
+only remains so code that passes a `region` keeps working; the value is no
+longer used.
 
 ::: sxm.QualitySize
 
+::: sxm.RegionChoice
+
 ## Exceptions
 
-Errors raise from the `SXMError` family — re-authenticate (or reset the
-session, then re-authenticate) to recover.
-
-::: sxm.AuthenticationError
+Errors raise from the `SXMError` family. The one the clients raise on
+purpose means SXM refused a segment because the channel's stream URLs lapsed;
+fetch the channel's playlist again to recover.
 
 ::: sxm.SegmentRetrievalException
 
 ## HTTP Proxy Server
 
-The proxy re-serves SXM's HLS streams without authentication, as four
-routes (playlist, AAC segment, decryption key, channel list).
+The proxy re-serves SXM's HLS streams without authentication, as five
+routes (playlist, AAC segment, decryption key, channel list, now playing).
 
 ::: sxm.make_http_handler
 

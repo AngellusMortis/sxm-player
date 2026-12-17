@@ -44,8 +44,8 @@ def xm_live_channel_response():
 
 
 @pytest.fixture
-def xm_config_response():
-    with open(SAMPLE_DIR / "xm_config.json") as json_file:
+def edge_live_update_response():
+    with open(SAMPLE_DIR / "edge_live_update.json") as json_file:
         return json.load(json_file)
 
 

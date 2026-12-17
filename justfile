@@ -51,7 +51,7 @@ build *ARGS:
     uv build {{ ARGS }}
 
 # Run the HLS proxy server; prompts for credentials unless SXM_USERNAME/SXM_PASSWORD
-# are set (extra args pass through: `just serve --port 8888 --region ca`)
+# are set (extra args pass through: `just serve --port 8888 --quality MEDIUM`)
 serve *ARGS:
     uv run sxm server {{ ARGS }}
 

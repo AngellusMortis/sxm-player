@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from aiohttp import web
 
-from sxm.client import HLS_AES_KEY, SegmentRetrievalException
+from sxm.client import SegmentRetrievalException
 from sxm.http import make_http_handler, run_http_server
 
 
@@ -28,7 +28,7 @@ class StubSXM:
 
 
 # one cacheable segment keeps the precache loop iterating without real sleeps
-PRECACHE_PLAYLIST = "#EXTM3U\nAAC_Data/octane/0001.aac\n"
+PRECACHE_PLAYLIST = "#EXTM3U\nlive/octane-guid/primary/0001.aac\n"
 
 
 def fetch(handler, path, query=None):
@@ -56,17 +56,9 @@ def handler(stub_sxm):
     return make_http_handler(stub_sxm, precache=False)
 
 
-def test_aes_key(handler):
-    response = fetch(handler, "/key/1")
-
-    assert response.status == HTTPStatus.OK
-    assert response.body == HLS_AES_KEY
-    assert response.headers["Content-Type"] == "text/plain"
-
-
-def test_xtra_playback_key(handler, stub_sxm):
-    # XTRA playlists reference per-key AES keys by id; the proxy resolves
-    # them through the client
+def test_playback_key(handler, stub_sxm):
+    # playlists reference their AES keys by id; the proxy resolves them
+    # through the client
     stub_sxm.get_playback_key.return_value = b"x" * 16
 
     response = fetch(handler, "/key/deadbeef-0000-0000-0000-000000000001")
@@ -79,7 +71,7 @@ def test_xtra_playback_key(handler, stub_sxm):
     )
 
 
-def test_xtra_playback_key_unavailable(handler, stub_sxm):
+def test_playback_key_unavailable(handler, stub_sxm):
     stub_sxm.get_playback_key.return_value = None
 
     response = fetch(handler, "/key/deadbeef-0000-0000-0000-000000000001")
@@ -119,19 +111,19 @@ def test_playlist_unknown_channel_404(handler, stub_sxm):
 def test_segment(handler, stub_sxm):
     stub_sxm.get_segment.return_value = b"audio-bytes"
 
-    response = fetch(handler, "/AAC_Data/octane/0001.aac")
+    response = fetch(handler, "/live/octane-guid/primary/0001.aac")
 
     assert response.status == HTTPStatus.OK
     assert response.body == b"audio-bytes"
     assert response.headers["Content-Type"] == "audio/x-aac"
     # the leading slash is stripped before hitting the SXM client
-    stub_sxm.get_segment.assert_awaited_once_with("AAC_Data/octane/0001.aac")
+    stub_sxm.get_segment.assert_awaited_once_with("live/octane-guid/primary/0001.aac")
 
 
 def test_segment_service_unavailable(handler, stub_sxm):
     stub_sxm.get_segment.return_value = None
 
-    response = fetch(handler, "/AAC_Data/octane/0001.aac")
+    response = fetch(handler, "/live/octane-guid/primary/0001.aac")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
@@ -142,7 +134,7 @@ def test_segment_reconnects_after_retrieval_error(handler, stub_sxm):
         b"audio-bytes",
     ]
 
-    response = fetch(handler, "/AAC_Data/octane/0001.aac")
+    response = fetch(handler, "/live/octane-guid/primary/0001.aac")
 
     assert response.status == HTTPStatus.OK
     assert response.body == b"audio-bytes"
@@ -289,7 +281,7 @@ def test_channel_switch_cancels_previous_precache(stub_sxm):
     playlists = {
         "octane": PRECACHE_PLAYLIST,
         # needs a cacheable segment so the loop yields to the event loop
-        "bpm": "#EXTM3U\nAAC_Data/bpm/0001.aac\n",
+        "bpm": "#EXTM3U\nlive/bpm-guid/primary/0001.aac\n",
     }
     stub_sxm.get_playlist.side_effect = lambda channel_id: playlists[channel_id]
     stub_sxm.get_segment.return_value = b"aac"
@@ -373,21 +365,9 @@ def test_run_http_server_auth_failure():
     assert exc_info.value.code == 1
 
 
-def test_run_http_server_configuration_failure():
-    sxm = MagicMock()
-    sxm.authenticate.return_value = True
-    sxm.configuration = None
-
-    with pytest.raises(SystemExit) as exc_info:
-        run_http_server(sxm, 9999)
-
-    assert exc_info.value.code == 1
-
-
 def test_run_http_server_starts_app():
     sxm = MagicMock()
     sxm.authenticate.return_value = True
-    sxm.configuration = {"relativeUrls": {}}
 
     with patch("sxm.http.web.run_app") as run_app:
         run_http_server(sxm, 9999, ip="127.0.0.1", logger=MagicMock())
@@ -403,7 +383,6 @@ def test_run_http_server_starts_app():
 def test_run_http_server_passes_precache_flag():
     sxm = MagicMock()
     sxm.authenticate.return_value = True
-    sxm.configuration = {"relativeUrls": {}}
 
     with patch("sxm.http.make_http_handler") as make_handler:
         make_handler.return_value = AsyncMock()
@@ -416,7 +395,6 @@ def test_run_http_server_passes_precache_flag():
 def test_run_http_server_registers_cleanup_callback():
     sxm = MagicMock()
     sxm.authenticate.return_value = True
-    sxm.configuration = {"relativeUrls": {}}
     sxm.async_client.close_session = AsyncMock()
     handler_cleanup = AsyncMock()
 

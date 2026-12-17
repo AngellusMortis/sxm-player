@@ -46,17 +46,15 @@ The commonly-used options also read from environment variables:
 | ------------------------------ | ---------- | -------------------- | ------------------- |
 | `--port` / `-p`                | port       | `SXM_PORT`           | `{{ cli.port }}`    |
 | `--host` / `-h`                | bind IP    | `SXM_HOST`           | `{{ cli.host }}`    |
-| `--region` / `-r`              | US or CA   | `SXM_REGION`         | `{{ cli.region }}`  |
+| `--region` / `-r`              | unused     | `SXM_REGION`         | `{{ cli.region }}`  |
 | `--quality` / `-q`             | see below  | `SXM_QUALITY`        | `{{ cli.quality }}` |
 | `--precache` / `--no-precache` | toggle     | `SXM_PRECACHE`       | on                  |
 | `--verbose` / `-v`             | debug logs | `SXM_DEBUG`          | off                 |
 | `--quiet` / `-Q`               | error logs | `SXM_QUIET`          | off                 |
 
-Canadian subscribers need to change the region to `CA`:
-
-```bash
-sxm server -r CA
-```
+`--region` no longer has any effect and is only accepted so existing setups
+keep starting: the API `sxm` now talks to serves US and Canadian accounts
+alike and takes no region. Only a US account has been tested against it.
 
 By default the HTTP server serves on `http://127.0.0.1:9999`; change it with:
 
@@ -95,24 +93,28 @@ reachable at {{ stream_url('octane') }}, or equivalently
 `{{ stream_url('37') }}`, `{{ stream_url('Octane') }}`, or
 `{{ stream_url('0fed9647-cc82-24d7-526d-98762e8a52cd') }}`.
 
-The proxy serves six kinds of requests:
+The proxy serves five kinds of requests:
 
 | Route             | Serves                                                      | Content type            |
 | ----------------- | ----------------------------------------------------------- | ----------------------- |
 | `/<channel>.m3u8` | HLS playlist for the channel                                | `application/x-mpegURL` |
-| `/<segment>.aac`  | Raw AAC audio segment (incl. `xtra/` clip segments)         | `audio/x-aac`           |
-| `.../key/1`       | Shared HLS decryption key for live channels (AES-128)       | `text/plain`            |
-| `/key/<key-id>`   | Decryption key for XTRA clip segments                       | `text/plain`            |
+| `/<segment>.aac`  | Raw AAC audio segment (`live/` and `xtra/` paths)           | `audio/x-aac`           |
+| `/key/<key-id>`   | AES-128 decryption key a playlist's `#EXT-X-KEY` line names | `text/plain`            |
 | `/channels/`      | Raw channel lineup JSON, as returned by SXM (includes XTRA) | `application/json`      |
 | `/now-playing`    | JSON metadata for the cut currently airing                  | `application/json`      |
 
-An unknown channel id returns `404`; failed playlist, segment, and channel-list
-lookups return `503`. While a channel is active, the proxy refreshes its
-playlist in the background and precaches the upcoming AAC segments so players
-see no gaps between playlist rotations. XTRA channels work exactly the same
-way from a player's perspective — tune to `nitro.m3u8` and the proxy stitches
-and re-encrypts the clips behind the scenes (see
+An unknown channel id returns `404`; failed playlist, segment, key, and
+channel-list lookups return `503`. While a channel is active, the proxy
+refreshes its playlist in the background and precaches the upcoming AAC
+segments so players see no gaps between playlist rotations. XTRA channels work
+exactly the same way from a player's perspective — tune to `nitro.m3u8` and
+the proxy stitches the clips together behind the scenes (see
 [XTRA Channels](#xtra-channels)).
+
+A live channel's playlist is a sliding window over the newest 30 segments
+(about five minutes) of the five-hour rewind buffer SXM publishes, so players
+start near the live edge. The segment and key paths inside a playlist only
+mean something to the proxy that served it.
 
 ### Testing
 
@@ -182,6 +184,12 @@ curl "http://127.0.0.1:9999/now-playing?channel=octane"
 airing. A missing `channel` query parameter returns `400`; an unknown channel
 returns `404`; a declined or empty response from SXM returns `503`.
 
+XTRA channels have no live timeline, so there is nothing to report for them:
+the command exits with an error and the endpoint returns `503`. A few live
+channels (play-by-play sports, some talk) publish no cut timeline either; for
+those `sxm` falls back to SXM's public "look around" feed, which only knows
+the title and artist of the current cut.
+
 ### XTRA Channels
 
 Beyond the numbered channels, the lineup includes SXM's XTRA channels —
@@ -218,29 +226,33 @@ reach for `SXMClientAsync` when the proxy is embedded in an existing
 
 ### SXM Client
 
-Construct the client, then authenticate before making requests. Both clients
-accept the region, the stream `quality`, an optional `user_agent` (a random
-real-browser user agent is generated when omitted), and an optional
-`update_handler` callback that receives the raw live-channel data each time
-a playlist refreshes:
+Construct the client, then authenticate. Both clients accept the stream
+`quality`, an optional `user_agent` (a random real-browser user agent is
+generated when omitted), and an optional `update_handler` callback that
+receives a live channel's data when the channel is tuned and then again each
+time its playlist is fetched, which a player does about every 10 seconds
+(`update_interval`, 5 by default, is the shortest gap in seconds between two
+refreshes). A `region` argument is still accepted but no longer does
+anything:
 
 ```python
-from sxm import QualitySize, RegionChoice, SXMClient
+from sxm import QualitySize, SXMClient
 
 sxm = SXMClient(
     'username',
     'password',
-    region=RegionChoice.US,
     quality=QualitySize.LARGE_256k,
 )
 assert sxm.authenticate()
 ```
 
-`authenticate()` logs in, establishes a streaming session with SXM, and
-returns `False` if the session could not be established — it retries
-transient failures automatically. An expired or rejected session raises
-`AuthenticationError`; call `reset_session()` and authenticate again to
-recover.
+`authenticate()` logs in and returns `False` when SXM rejects the credentials
+or cannot be reached; it does not raise. Calling it up front is optional —
+any request logs in on demand — but it is how to find out early that the
+credentials are wrong. One login is enough: the session token renews itself
+shortly before it expires and whenever SXM stops accepting it. When the
+password is rejected the client falls back to an anonymous session, which can
+still browse the channel lineup but cannot play anything.
 
 The client is a context manager: `with SXMClient(...) as sxm:` closes the
 underlying HTTP session when the block exits.
@@ -297,45 +309,66 @@ recently — comes back through `get_now_playing()`:
 ```python
 from sxm.models import XMLiveChannel
 
-now_playing = XMLiveChannel(sxm.get_now_playing(octane))
+data = sxm.get_now_playing(octane)
+now_playing = XMLiveChannel.from_dict(data['moduleList']['modules'][0])
 current_song = now_playing.get_latest_cut().cut
 ```
 
 `XMLiveChannel` parses the raw response into episode and cut markers; its
 `get_latest_cut()`, `get_latest_episode()`, and `get_latest_song()` return
 the marker airing at a given time (defaulting to now), and `song_cuts`
-filters the cut history down to songs.
+filters the cut history down to songs. `get_now_playing()` returns `None`
+when SXM has no live data for the channel, which is always the case for XTRA
+channels. The dictionary keeps the shape of the SXM API `sxm` was first built
+against, so code written for older releases keeps working.
 
 The stream pieces the proxy is built on are also public. `get_playlist()`
-returns the HLS playlist text for a channel ID, and `get_segment()` fetches a
-single AAC segment by path:
+returns the HLS playlist text for a channel ID, `get_segment()` fetches a
+single AAC segment by the path the playlist lists it under, and
+`get_playback_key()` fetches a decryption key:
 
 ```python
 playlist = sxm.get_playlist('octane')
-segment = sxm.get_segment('AAC_Data/4s/primary/octane/123456.aac')
+paths = [line for line in playlist.splitlines() if line.endswith('.aac')]
+segment = sxm.get_segment(paths[-1])
 ```
 
-Segments are AES-128 encrypted; players decrypt them with the shared
-`HLS_AES_KEY` from `sxm`, which the proxy also serves at its `/key/1` route.
+Segment paths look like `live/<channel guid>/<stream>/...` for live channels
+and `xtra/<clip id>/...` for XTRA channels, and only resolve on the client
+that built the playlist. Segments are AES-128 encrypted: each `#EXT-X-KEY`
+line in a playlist names its key as `/key/<key-id>`, and
+`get_playback_key('<key-id>')` returns the 16 key bytes (the proxy serves
+them at that same path).
 
-Sessions are cached: the channel list, configuration, and playlists are only
-re-downloaded when missing or after `set_primary()` toggles the HLS root
-(pass `reset_playlists=False` to keep buffered playlists across the switch).
-`is_logged_in` and `is_session_authenticated` report the underlying session
-state. A closed session is tolerated: the session properties degrade to
-logged-out/empty values, and a request made afterwards lazily opens a fresh
-session.
+The channel list is downloaded once and cached. A live channel is tuned once
+and its stream URLs are reused until shortly before they expire, about a day
+later; `get_playlist('octane', use_cache=False)` tunes the channel again
+right away. `is_logged_in` reports whether the client holds an unexpired
+authenticated session (`is_session_authenticated` is the same check under its
+older name). A closed session is tolerated: `is_logged_in` reads `False`, and
+a request made afterwards lazily opens a fresh session and logs in again.
 
-Segment and playlist fetches fail over to the other HLS root automatically
-when one root misbehaves, and a playlist refresh that fails mid-stream
-degrades to the buffered playlist instead of erroring out. A 403 is treated
-as an authentication problem on both roots and still raises.
+Every live channel has a primary and a secondary stream. Playlists come from
+the primary one until `set_primary(False)` selects the secondary, or until a
+playlist fetch fails on the selected stream and the other one answers, in
+which case the client switches over and stays there. The two streams are
+packaged differently (segment names, sequence numbers, and keys all differ),
+so a player may need a moment to pick the stream back up after a switch.
+`set_primary()` drops the buffered playlists unless `reset_playlists=False`
+is passed. A refresh that fails on both streams degrades to the last playlist
+served instead of erroring out.
+
+`get_segment()` returns `None` for a segment SXM does not have, and retries a
+dropped connection for a few seconds before giving up. A segment SXM refuses
+with a `401` or `403` means the channel's stream URLs lapsed: the call raises
+a `tenacity.RetryError` wrapping `SegmentRetrievalException` once its retries
+run out, and the next `get_playlist()` call tunes the channel again.
 
 ### Async Client
 
 `SXMClientAsync` is the same client for `asyncio` code. Every method that
-makes a network request is a coroutine, and the session properties
-(`channels`, `favorite_channels`, `configuration`) are awaited:
+makes a network request is a coroutine, and the lineup properties
+(`channels`, `favorite_channels`) are awaited:
 
 ```python
 import asyncio
@@ -349,7 +382,8 @@ async def main() -> None:
 
     if await sxm.authenticate():
         octane = await sxm.get_channel('octane')
-        now_playing = XMLiveChannel(await sxm.get_now_playing(octane))
+        data = await sxm.get_now_playing(octane)
+        now_playing = XMLiveChannel.from_dict(data['moduleList']['modules'][0])
         print(now_playing.get_latest_cut().cut.title)
 
     await sxm.close()

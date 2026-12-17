@@ -18,7 +18,7 @@ except ImportError:
 
 from aiohttp import web
 
-from sxm.client import HLS_AES_KEY, SegmentRetrievalException, SXMClient, SXMClientAsync
+from sxm.client import SegmentRetrievalException, SXMClient, SXMClientAsync
 from sxm.models import XMLiveChannel, XMSong
 
 __all__ = ["make_http_handler", "run_http_server"]
@@ -97,7 +97,7 @@ def make_http_handler(
             while len(aac_cache) > 10:
                 await sleep(1)
 
-            if not item.startswith(("AAC_Data", "xtra/")):
+            if not item.startswith(("live/", "xtra/")):
                 continue
 
             data = await get_segment(item)
@@ -223,15 +223,9 @@ def make_http_handler(
                 )
             else:
                 response = web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
-        elif request.path.endswith("/key/1"):
-            response = web.Response(
-                status=HTTPStatus.OK,
-                body=HLS_AES_KEY,
-                headers={"Content-Type": "text/plain"},
-            )
         elif "/key/" in request.path:
-            # XTRA clip segments carry per-key AES keys fetched by id from
-            # the playlist's #EXT-X-KEY URI
+            # segments are AES-128 encrypted with keys fetched by the id in
+            # the playlist's `#EXT-X-KEY` URI
             key_id = request.path.rstrip("/").rsplit("/", 1)[-1]
             key = await sxm.get_playback_key(key_id)
 
@@ -298,10 +292,6 @@ def run_http_server(
 
     if not sxm.authenticate():
         logging.fatal("Could not log into SXM")
-        sys.exit(1)
-
-    if not sxm.configuration:
-        logging.fatal("Could not get SXM configuration")
         sys.exit(1)
 
     app = web.Application()

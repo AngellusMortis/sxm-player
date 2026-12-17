@@ -3,22 +3,24 @@
 Findings and implementation notes for moving `sxm` onto the newer
 edge-gateway API that backs the SXM web player (`api.edge-gateway.siriusxm.com`),
 reverse-engineered from the web player bundle and verified with live probes
-and a HAR capture on 2026-12-15/16. The XTRA-channel work (listing + playback)
-and the unified channel catalog are **implemented** (Phase 1). Phase 2 — full
-Everest removal — is planned below; see
+and a HAR capture on 2026-12-15/16. Both phases are **implemented**: Phase 1
+brought the unified channel catalog and XTRA channels (listing + playback),
+and Phase 2 moved login, linear playback, and live metadata over, so `sxm` no
+longer contacts the legacy Everest API at all; see
 "Phase 2: full Everest removal".
 
-Closes [issues.md](issues.md) #2.
+Closes [issues.md](issues.md) #2 and supersedes #1.
 
 ## Background
 
-The legacy Everest REST API (`player.siriusxm.com/rest/v2/...`) still works
-for login, session resume, configuration, live-channel metadata, and linear
-HLS streams, but its `ChannelListing` module only returns the linear lineup.
-The web player instead talks to the edge-gateway API, which exposes the
-unified catalog (linear **plus** XTRA channels) and the XTRA playback flow.
-Live linear playback (now-playing metadata + Akamai HLS) is unchanged and
-still flows through Everest/CDN.
+The legacy Everest REST API (`player.siriusxm.com/rest/v2/...`) is what `sxm`
+was built on: login, session resume, configuration, live-channel metadata,
+and linear HLS streams. Its `ChannelListing` module only returns the linear
+lineup, and the web player stopped using it altogether in favor of the
+edge-gateway API, which exposes the unified catalog (linear **plus** XTRA
+channels) and both playback flows. Phase 1 moved the catalog and XTRA
+playback onto the edge gateway while live linear playback kept flowing
+through Everest; Phase 2 moved the rest.
 
 ## Auth chain
 
@@ -42,8 +44,15 @@ Notes:
 - Failure at step 3/4 falls back to the anonymous token, so the catalog keeps
   working; playback entitlement is what actually needs the upgrade.
 - Tokens expire (the response carries `accessTokenExpiresAt`, ISO 8601);
-  `sxm` caches the token until 2 minutes before expiry, and re-authenticates
-  on any 401/403 response.
+  `sxm` caches the token until 2 minutes before expiry and logs in again on a
+  401. A missing or garbage Bearer gets a 401 with an empty body.
+- A 403 means two different things on the playback endpoints. With an
+  anonymous token it has an empty body and says the call wants the
+  authenticated session; `sxm` then tries the login again, at most once a
+  minute so a rejected password is not hammered. With an authenticated token
+  it carries `{"code": "playbackServicesTeam.playbackService.not-entitled"}`
+  and says the account may not play that channel; logging in again does not
+  help, so `sxm` passes it through.
 - Probing the browse endpoints without a session returns 403 — the free
   holiday-listening event did **not** open them anonymously.
 
@@ -110,6 +119,8 @@ base64({"key": <key>, "edits": [resize, format]})`, like the web player does.
 
 ## Implementation map (done)
 
+Phase 1:
+
 - `src/sxm/client.py` — edge auth chain, token cache, browse fetch/iterate
   with retry, `get_channels`/`get_xtra_channels` (+ `iter_*`), filters and
   sort parameters, `XtraPlaybackState` (tune/peek queue + stitched timeline),
@@ -122,6 +133,24 @@ base64({"key": <key>, "edits": [resize, format]})`, like the web player does.
 - Tests: edge-shaped `FakeSXM` serving device/session/auth, paginated
   browse, tune/peek/key, and clip manifests/segments.
 
+Phase 2:
+
+- `src/sxm/client.py` — `login`/`authenticate`/`is_logged_in` run on the edge
+  token; one `_tune_source()` for linear and XTRA; a `LinearPlaybackState`
+  per channel (stream urls, their expiry, the last playlist served);
+  `_trim_live_playlist()` for the live-edge window; `get_segment` resolves
+  `live/<guid>/<stream>/...` paths; `get_now_playing` runs on `liveUpdate`
+  with the lookAround fallback and maps the result back into the legacy
+  response shape, so `models.py` is untouched. Everything Everest is gone:
+  `get_configuration`, the cookie properties, the HLS root getters,
+  `HLS_AES_KEY`, `REST_V2_FORMAT`, `AuthenticationError`, and
+  `ConfigurationError`.
+- `src/sxm/http.py` — the `/key/1` route is gone (the generic `/key/<id>`
+  route serves linear keys too) and the precache loop follows `live/`
+  segments.
+- Tests: `FakeSXM` is edge-only and also serves linear tunes, both stream
+  packagings, `liveUpdate`, and the lookAround feed.
+
 ## Web player API surface (full session, 2026-12-16 HAR + live probe)
 
 A complete web-player session (login, catalog browsing, filters, linear
@@ -130,42 +159,44 @@ tune, XTRA tune, ~12 min of playback) makes **zero requests to Everest**
 runs on `api.edge-gateway.siriusxm.com` plus three streaming hosts:
 
 - `live-*-prod-device.streaming.siriusxm.com` — live HLS manifests/segments
-  (host rotates: `live-ftc`/`live-akc`; `feed-akc` served the secondary
-  unencrypted stream)
+  for both the primary and the secondary stream (host rotates:
+  `live-ftc`/`live-akc`); `feed-*-prod-device` serves the XTRA clips
 - `lookaround-cache-prod.streaming.siriusxm.com` — per-channel
   now-playing "cuts" and episode lists
 - `settings.client-config.siriusxm.com` — static client boot config
 
-A live probe (`.cache/probe/linear_probe.py`, run 2026-12-16) reproduced the
-entire linear chain with sxm's own device-registration auth and no Everest:
+A live probe (run 2026-12-16) reproduced the entire linear chain with sxm's
+own device-registration auth and no Everest:
 device grant → anonymous session → identity password (`handle` key) →
 authenticated session → `tuneSource` (channel-linear, WEB) → master →
 `256k_slide_long.m3u8` → key fetch → segment download → AES-CBC decrypt
 (decrypted payload starts with an ID3 header followed by ADTS audio).
 
-## Phase 2: full Everest removal (planned, not implemented)
+## Phase 2: full Everest removal (implemented)
 
 Policy call (2026-12-16): since the web player no longer uses Everest at
 all, `sxm` should drop it too — an unused-by-the-official-client API is a
 breakage/blocking risk. Everything below is verified against the HAR and
-the live probe; endpoint shapes go here before any code changes.
+live probes, and the finished client was checked end to end against live SXM
+through the proxy: Octane, SiriusXM Turbo, and an XTRA channel all served
+playlists, keys, and segments that decrypt to audio.
 
 ### Endpoint map (Everest → edge)
 
-| Everest piece                                                           | Edge replacement                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `login` (`modify/authentication`)                                       | edge auth chain — already implemented for browse/XTRA (device v2 → anon → identity password → authenticated session)                                                                                                                                                                                                                                                                                                |
-| `authenticate` (`resume`)                                               | re-run the auth chain; tokens cached until 2 min before `accessTokenExpiresAt`, re-auth on 401/403 — already implemented                                                                                                                                                                                                                                                                                            |
-| `is_logged_in` (SXMAUTHNEW cookie)                                      | token-validity check against the cached edge token. **Supersedes issues.md #1** — no cookies exist in the edge flow, so the SXMDATA cookie fix is moot once this lands                                                                                                                                                                                                                                              |
-| `gup_id` / `sxmak_token` (cookies)                                      | gone; a single Bearer token covers everything                                                                                                                                                                                                                                                                                                                                                                       |
-| `get_configuration` (HLS roots `Live_Primary_HLS`/`Live_Secondary_HLS`) | drop entirely — `tuneSource` returns stream URLs directly. (`configservice/v2/applications/sxm_web_prod/configs/<ver>` exists and carries an endpoint-href map, but hardcoding paths is fine; we already hardcode browse paths)                                                                                                                                                                                     |
-| linear tune module (`_get_playlist_url`)                                | `POST /playback/play/v1/tuneSource` with `{"id": <guid>, "type": "channel-linear", "manifestVariant": "WEB", "trackResumeSupported": false, "hlsVersion": "V3", "mtcVersion": "V2"}` — same endpoint XTRA already uses, just `channel-linear` + `WEB` (WEB 404s for XTRA; FULL works for both, the player sends WEB for linear). **Now urgent**: the Everest module rejects browse-slug ids with 309 (see findings) |
-| linear HLS (na.siriusxm.com/Akamai + `/key/1` shared key)               | primary URL from `tuneSource` → master `mv_long.m3u8` → `<q>/<q>_slide_long.m3u8` variants; segments are relative to the **variant** directory and presigned (no auth headers needed)                                                                                                                                                                                                                               |
-| AES key (`/key/1` + hardcoded `HLS_AES_KEY`)                            | `GET /playback/key/v1/<keyId>` (Bearer required) — the generic `/key/<id>` proxy route added for XTRA already serves this shape                                                                                                                                                                                                                                                                                     |
-| `get_now_playing` (liveChannelData module)                              | initial: `streams[0].metadata.live.episodes` rides in the tuneSource response; ongoing: `POST /playback/play/v1/liveUpdate` `{"channelId", "startTimestamp", "endTimestamp"}` (player polls ~60–90 s windows). Song-level cuts: `lookaround-cache-prod…/playbackservices/v1/live/lookAround?delta=` returns per-channel `{cuts: [{name, artistName, validFrom, isAd}], shows}` — same shape the old `Playlist` used |
-| `updateFrequency` from tune module                                      | derive from `#EXT-X-TARGETDURATION` (10 s) / the liveUpdate cadence                                                                                                                                                                                                                                                                                                                                                 |
-| server time (implicit)                                                  | `GET /time/v1/metronome` → `{"time": <epoch ms>}` for building liveUpdate windows                                                                                                                                                                                                                                                                                                                                   |
-| (new, optional) concurrency guard                                       | `GET /playback/stream-enforcement/v1/status` → `{"state": "ACTIVE"}`; consult on 409/403 playback failures                                                                                                                                                                                                                                                                                                          |
+| Everest piece                                                           | Edge replacement                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `login` (`modify/authentication`)                                       | edge auth chain, shared with browse/XTRA (device v2 → anon → identity password → authenticated session)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `authenticate` (`resume`)                                               | re-run the auth chain; tokens cached until 2 min before `accessTokenExpiresAt`, re-auth on 401 (see the 403 notes under the auth chain)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `is_logged_in` (SXMAUTHNEW cookie)                                      | token-validity check against the cached edge token. **Supersedes issues.md #1** — no cookies exist in the edge flow, so the SXMDATA cookie fix is moot                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `gup_id` / `sxmak_token` (cookies)                                      | gone; a single Bearer token covers everything                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `get_configuration` (HLS roots `Live_Primary_HLS`/`Live_Secondary_HLS`) | dropped entirely — `tuneSource` returns stream URLs directly. (`configservice/v2/applications/sxm_web_prod/configs/<ver>` exists and carries an endpoint-href map, but hardcoding paths is fine; we already hardcode browse paths)                                                                                                                                                                                                                                                                                                                                                                                                  |
+| linear tune module (`_get_playlist_url`)                                | `POST /playback/play/v1/tuneSource` with `{"id": <guid>, "type": "channel-linear", "manifestVariant": "WEB", "trackResumeSupported": false, "hlsVersion": "V3", "mtcVersion": "V2"}` — same endpoint XTRA already uses, just `channel-linear` + `WEB` (WEB 404s for XTRA; FULL works for both, the player sends WEB for linear). This also fixes the channels the Everest module rejected with 309 (see findings)                                                                                                                                                                                                                   |
+| linear HLS (na.siriusxm.com/Akamai + `/key/1` shared key)               | primary URL from `tuneSource` → master `mv_long.m3u8` → `<q>/<q>_slide_long.m3u8` variants; segments are relative to the **variant** directory and presigned (no auth headers needed)                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| AES key (`/key/1` + hardcoded `HLS_AES_KEY`)                            | `GET /playback/key/v1/<keyId>` (Bearer required) — the generic `/key/<id>` proxy route added for XTRA already serves this shape                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `get_now_playing` (liveChannelData module)                              | initial: `streams[0].metadata.live` (`episodes` + `items`) rides in the tuneSource response; ongoing: `POST /playback/play/v1/liveUpdate` `{"channelId", "startTimestamp", "endTimestamp"}` (both timestamps required; the player polls every 55 s with a window from the last response's `nextLiveUpdateStartTimestamp` to about a minute ahead, and the server ignores the window and returns the whole ~5 h timeline). Fallback for channels with an empty timeline: `lookaround-cache-prod…/playbackservices/v1/live/lookAround?delta=` returns per-channel `{cuts: [{name, artistName, validFrom, isAd}], shows}` with no auth |
+| `updateFrequency` from tune module                                      | the shortest gap between `liveUpdate` refreshes, 5 s (`LIVE_UPDATE_INTERVAL`), so every playlist reload brings fresh data; the player's own cadence is 55 s                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| server time (implicit)                                                  | `GET /time/v1/metronome` → `{"time": <epoch ms>}`; not needed for liveUpdate after all (the window is ignored), so the local clock builds it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| (new, optional) concurrency guard                                       | `GET /playback/stream-enforcement/v1/status` → `{"state": "ACTIVE"}`; consult on 409/403 playback failures. **Not implemented**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Not needed by `sxm` (player-only): `interactive/v1/interactives` (fan
 polls/free-form prompts), `ondemand/*` (podcast library), `account/v3`,
@@ -175,75 +206,159 @@ account anyway), `user-event`, `telemetry`, `search/v1`, `configservice
 player threads into on-demand/library/channel-guide calls — peek works
 without it).
 
-### Findings that shape the implementation
+### Findings that shaped the implementation
 
-- **Everest linear tune is already breaking live (observed 2026-12-16):**
-  SiriusXM Turbo (channel 41, guid `f936a498-…`) fails to tune with
-  message code **309 "Unavailable Now Playing Channel Id"** from the
-  legacy live-channel module, while channels like Octane still work.
-  Cause: since the lineup moved to the browse catalog, `XMChannel.id`
-  holds the browse `texts.slug`, not the Everest tuning id (`_browse_item_to_channel_dict`
-  maps `channelId <- slug`). Turbo's legacy Everest id is `9413` (a
-  numeric string); channels whose slug happens to coincide with an
-  Everest id (Octane → `octane`) tune fine and masked this during the
-  live playback verification. The legacy id appears nowhere in the
-  browse response, so **no lookup fix is possible** — linear
-  playback via Everest is dead-ended for every channel whose slug
-  differs from its Everest id. Caveat noted: if Turbo also fails in
-  the official web player, an account-entitlement problem for that XL
-  channel would be the alternative explanation (check
-  `channel.is_available` / browse `unentitled` decoration). The
-  `tuneSource` flow below is the durable fix. Tests cannot catch this
-  class of bug: `FakeSXM._to_browse_item` builds the slug from the
-  legacy `channelId`, so the fake equates the two ids by construction.
-
-- **Linear keyIds look channel-static**: the probe and the user's browser
+- **Everest could not tune every channel**: SiriusXM Turbo (channel 41, guid
+  `f936a498-…`) failed with message code **309 "Unavailable Now Playing
+  Channel Id"** from the legacy live-channel module while channels like
+  Octane worked. Since the lineup moved to the browse catalog,
+  `XMChannel.id` holds the browse `texts.slug`, not the Everest tuning id
+  (Turbo's is `9413`), and the legacy id appears nowhere in the browse
+  response, so no lookup fix was possible. `tuneSource` takes the guid and
+  Turbo plays through it, which rules out the entitlement explanation.
+  Tests could not catch this class of bug: `FakeSXM` built the slug from the
+  legacy `channelId`, so the fake equated the two ids by construction.
+- **Linear keyIds are channel-static**: the probes and the user's browser
   HAR (different sessions, days apart) got the _same_ keyId (`963f1ef2-…`)
-  and the same IV (`0x8AA8D6AF…`) for Octane. The manifest carries an
-  explicit IV; still fetch the key via the API — it may rotate even if the
-  id is stable.
+  and the same IV (`0x8AA8D6AF…`) for Octane; Turbo has its own
+  (`a86bcff6-…`). The manifest carries an explicit IV, and one key line
+  covers the whole playlist.
 - **Linear has a real 128k rendition** (`128k/128k_slide_long.m3u8`),
-  unlike XTRA (96k). `QualitySize` maps 1:1 for linear; keep the XTRA
-  96k fallback for XTRA streams only.
-- **The slide playlist is a ~5 h rewind window** (~1850 segments of 9.75 s
-  each), not a tight live edge. Old segments 404 once the CDN ages them
-  out, so the proxy must trim to the last ~N segments (live edge) when
-  restitching — otherwise players stall on expired entries. The XTRA
-  sliding-window logic is the template; linear just trims instead of
-  stitching clips.
-- **The `secondary` stream URL is unencrypted** (`sec-1/AAC_Data/…`, no
-  `enc/` path segment, zero keyId). Optional simplification path: proxy
-  the secondary stream and skip AES handling for linear entirely. The
-  player uses the encrypted primary; matching it is the safer default.
+  unlike XTRA (96k). `QualitySize` maps 1:1 for linear; the 96k fallback is
+  for XTRA streams only. The primary master lists 128k first, so the
+  variant is picked by name, not by position.
+- **The slide playlist is a ~5 h rewind window** (1846 segments of 9.75 s
+  when probed), not a tight live edge, with a single
+  `#EXT-X-PROGRAM-DATE-TIME` at the top. Players start three segments from
+  the end, but a playlist that size is ~80 KB per refresh, so `sxm` serves
+  only the newest 30 segments.
+- **The `secondary` stream is the Everest-era packaging, and it is
+  encrypted** (`sec-1/AAC_Data/…`, no `enc/` path segment). Its key line
+  names the all-zero keyId, which the key endpoint resolves to the shared
+  key `sxm` used to hardcode as `HLS_AES_KEY`, and it has no `IV`
+  attribute, so the IV is the segment's media sequence number. Segment
+  names, sequence numbers, and the playlist layout (a date-time tag per
+  segment, `#EXT-X-ALLOW-CACHE:NO`) all differ from the primary stream, so
+  a player sees a discontinuity when `sxm` switches between the two.
 - `validUntil` on stream URLs is ~24 h; retune (not just refetch the
   manifest) when the URLs lapse — the presigned path embeds session ids.
+  Both streams' URLs are signed and carry their own `validUntil`.
+- An unentitled channel still answers `liveUpdate` with a 200, and
+  `liveUpdate` works without a prior tune; XTRA and unknown guids get a 404.
+- **The web player learns of a new song late**: in a 20 min HAR capture of
+  the player on Octane it polls `liveUpdate` every 55 s and the lookAround
+  feed about every 30 s. The capture has no websocket and the playlists
+  carry no cut tags, so those two polls are where cuts come from. A new
+  song first showed up in a `liveUpdate` response 22–39 s after its start,
+  and in lookAround 10–29 s after (once 69 s). SXM itself publishes a cut
+  sooner: polling Octane every 3 s around two song changes first saw them
+  3.4 s and 5.7 s after their start. Cuts run back to back, each starting
+  within ~3 s of the previous one's `timestamp + duration`. A `liveUpdate`
+  response is about 80 KB (about 14 KB gzipped).
 - Streams now carry `mtc` (skip/restart/goLive) capabilities; `skipLimits`
   ride in the tune response. Out of scope, but they exist if skips are
   ever wanted.
 
-### Implementation sketch
+### As built
 
-- `client.py`: retarget `login`/`authenticate`/`is_logged_in` at the edge
-  chain (thin wrappers or removal); replace the Everest tune module with
-  `tuneSource` (sharing one `_tune_source()` helper for linear + XTRA);
-  `get_playlist`/`get_segment` switch to the slide-manifest flow; port
-  `get_now_playing` to `metadata.live` + `liveUpdate` (fall back to
-  lookaround cuts for song granularity); drop `get_configuration`, the
-  cookie properties, `HLS_AES_KEY`, and `REST_V2_FORMAT`.
-- `http.py`: linear playlist route serves the trimmed slide window;
-  `/key/<id>` already serves both linear and XTRA keys unchanged; segment
-  route is a plain presigned passthrough (no more token params).
-- Tests: teach `FakeSXM` linear `tuneSource` + slide manifests +
-  shared/expired-segment behavior; keep an eye on the py3.9-era stubs when
-  deleting the Everest plumbing.
-- Docs: usage.md auth/endpoint notes; HISTORY.md entry.
+- **An adapter, not a model rewrite**: `get_now_playing` and
+  `update_handler` still hand out the Everest `now-playing-live` shape
+  (`moduleList.modules[0].moduleResponse.liveChannelData.markerLists`),
+  built from the liveUpdate `items` and `episodes`. `wallClockRenderTime`
+  is the local clock and `channelId` the browse slug. A `SONG` cut flag
+  becomes `cutContentType: "Song"`, and album art is tagged
+  `size: "MEDIUM"`, the name consumers look it up by.
+- **Proxy paths**: a linear playlist lists its segments as
+  `live/<guid>/<primary|secondary>/<path relative to the variant playlist>`
+  and its keys as `/key/<keyId>`. `get_segment` joins the relative path
+  onto the directory of the variant url from the channel's latest tune, so
+  paths out of an older playlist keep resolving after a retune.
+- **Live edge**: playlists are cut down to the newest 30 segments
+  (`LINEAR_WINDOW_SEGMENTS`). The media sequence, the discontinuity
+  sequence, the key lines, and a computed `#EXT-X-PROGRAM-DATE-TIME` carry
+  across the cut.
+- **Retunes**: a channel is tuned once, then again 120 s before
+  `validUntil`, on `use_cache=False`, or when both streams stop answering
+  (at most one tune per 30 s). A refused segment (401/403) marks the urls
+  as lapsed.
+- **Failover**: a playlist that fails on the selected stream is fetched
+  from the other one, which then stays selected (`set_primary`). When both
+  fail, the last playlist served goes out again. There is no per-segment
+  failover because the two streams share no segment names.
+- **Live metadata cadence**: the handler is fed from the tune response and
+  then from `liveUpdate` on every playlist fetch that comes more than 5 s
+  (`update_interval`) after the last refresh. A player reloads the playlist
+  once per segment, so that is about every 10 s. Run live through the proxy
+  with a playlist reload every 10 s, three new cuts on Octane reached the
+  handler 4.7 s, 6.3 s and 10.8 s after they started. Nothing is fetched
+  when no handler is registered.
+- **Login semantics**: `authenticate()` and `login()` return a bool and
+  never raise. A failure at any step of the chain (HTTP error, unreachable
+  host, malformed body) reports False.
+- **One HTTP session per event loop**: a pooled connection only works on
+  the loop that opened it. The sync client runs every call on a loop of its
+  own, and the proxy logs in before aiohttp starts the loop it serves from.
+  A client that finds itself on another loop opens a new HTTP session there
+  and keeps its session token, so there is still one login. Closing works
+  the same way: `close_session()` closes a session on its own loop and lets
+  go of one left behind on another. That used to raise
+  `Event loop is closed` once the other loop was gone, as it is after a
+  sync `iter_channels()`. The Everest client had the same flaw, hidden by
+  its retry wrapper: the first attempt of a back-to-back sync call failed
+  and the retry succeeded.
 
-### Open questions
+### Answered questions
 
-- How far back segments stay downloadable on the streaming host
-  (trim heuristic; probe older entries when implementing).
-- Whether the static IV/key pair ever rotates mid-stream — watch for
-  decryption glitches during long listens.
-- Whether region selection (the old `app-region` config param) has an
-  edge equivalent — no region parameter appears anywhere in the player's
-  requests, so it may simply be obsolete.
+- **Segment retention**: every segment in the ~5 h window downloads, and
+  one that had aged ~1.5 h past the window still did, so the CDN keeps more
+  than the playlist lists. The trim is about playlist size, not expired
+  entries. A made-up segment or playlist name is a 404, while a tampered or
+  truncated signed path is a 403, which is how `get_segment` tells a
+  missing segment from lapsed urls.
+- **Key/IV rotation**: none seen. Octane kept one keyId and IV across days
+  and sessions. The trim carries any number of key lines, so a rotation
+  inside the window would still play. `sxm` caches keys by id for the life
+  of the client, which would only go stale if SXM changed a key without
+  changing its id.
+- **Region**: obsolete. The web player bundle talks to one gateway host
+  with one tenant (`sxm`) for both countries; it derives the country from
+  the page's hostname and uses it for localization, privacy, and legal
+  text. `region` and `--region` are still accepted and ignored. Not
+  verified against a Canadian account.
+
+### Follow-ups (not done)
+
+- **sxm-player** must drop `_ = self.sxm.configuration` in
+  `workers/server.py` (the attribute is gone) and should check what
+  `authenticate()` returns, since a failed login no longer raises. Its show
+  art lookup (`get_art_thumb_url`) matches on Everest art names and a
+  100–200 px size that the edge images do not have; album art still
+  matches.
+- The optional concurrency guard
+  (`GET /playback/stream-enforcement/v1/status`) is not implemented.
+- `http.py` still wraps segment fetches in the Everest-era "403 → new
+  session → retry" recovery. It cannot fire: the client's retry decorator
+  turns `SegmentRetrievalException` into a `tenacity.RetryError` (as it did
+  before Phase 2), which reaches the player as a 500. Lapsed urls heal on
+  the next playlist fetch instead.
+- The precache loop walks a playlist from the top. For a linear channel
+  that is the oldest of the 30 segments, ~5 min behind the live edge, so
+  what it downloads is never requested; it also fetches the same segments
+  again on every pass until 11 are cached, then parks. The loop predates
+  Phase 2 and was further off target before it: at the default quality
+  Everest served the whole 5 h window (1845 segments when measured).
+- `XMHLSInfo`, `XMPosition`, `XMLiveChannel.primary_hls`/`secondary_hls`,
+  and `set_hls_roots` in `models.py` describe Everest stream info that is
+  no longer filled in.
+- The lookAround fallback only knows a cut's title and artist (no album,
+  art, or duration), and its `shows` are not mapped to episodes.
+- XTRA `update_handler` payloads are still the raw tune/peek responses.
+- Live data is asked for on every playlist reload: about six `liveUpdate`
+  requests a minute against the web player's one, and a channel with an
+  empty timeline fetches the whole lookAround feed (about 60 KB gzipped)
+  each time as well. Asking only once the newest cut is due to end
+  (`timestamp + duration`), with a slow poll behind it, should be as fresh
+  on about two requests a minute.
+- The sync client opens a new connection for every call. The previous
+  call's connection and event loop (`make_it_sync` never closes its loops)
+  are only released by garbage collection.

@@ -19,6 +19,7 @@ except ImportError:
     from concurrent.futures import CancelledError
 from email.utils import parsedate_to_datetime
 from enum import Enum
+from http import HTTPStatus
 from typing import (
     Any,
     AsyncGenerator,
@@ -46,34 +47,22 @@ from sxm.models import (
     SportsChannelType,
     TalkChannelType,
     XMChannel,
-    XMLiveChannel,
 )
 
-__all__ = [
-    "HLS_AES_KEY",
-    "AuthenticationError",
-    "SXMClient",
-    "SXMClientAsync",
-    "SegmentRetrievalException",
-]
+__all__ = ["SXMClient", "SXMClientAsync", "SegmentRetrievalException"]
 
 
-SXM_APP_VERSION = "5.36.514"
-SXM_DEVICE_MODEL = "EverestWebClient"
-HLS_AES_KEY = base64.b64decode("0Nsco7MAgxowGvkUT8aYag==")
 FALLBACK_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:89.0) Gecko/20100101 Firefox/89.0"
 )
-REST_V2_FORMAT = "https://player.siriusxm.com/rest/v2/experience/modules/{}"
-SESSION_MAX_LIFE = 14400
 
 # metronome clock-sync endpoint and the refresh cadence the web player
 # settles into after its startup burst
 METRONOME_PATH = "/time/v1/metronome"
 METRONOME_INTERVAL = 15 * 60
 
-# edge-gateway api (the newer api behind the SXM web player) that serves
-# the unified channel catalog and XTRA channel playback
+# edge-gateway api behind the SXM web player: sessions, the unified
+# channel catalog, playback and live metadata
 EDGE_GATEWAY_BASE = "https://api.edge-gateway.siriusxm.com"
 EDGE_IMAGE_BASE = "https://imgsrv-sxm-prod-device.streaming.siriusxm.com/"
 # the "all channels" curated grouping page the web player browses
@@ -81,6 +70,9 @@ BROWSE_ALL_CHANNELS_PAGE_ID = "403ab6a5-d3c9-4c2a-a722-a94a6a5fd056"
 BROWSE_ALL_CHANNELS_CONTAINER_ID = "3JoBfOCIwo6FmTpzM1S2H7"
 BROWSE_ALL_CHANNELS_SET_ID = "5mqCLZ21qAwnufKT8puUiM"
 BROWSE_PAGE_SIZE = 100
+# seconds an anonymous fallback session waits before logging in again
+# after playback turns it down, so a rejected password is not hammered
+EDGE_LOGIN_COOLDOWN = 60
 BROWSE_SUPPORTED_ENTITY_TYPES = [
     "interactive-free-form",
     "interactive-poll",
@@ -123,6 +115,29 @@ XTRA_QUALITY_VARIANTS = {
 }
 XTRA_KEY_RE = re.compile(r"/playback/key/v1/([0-9a-f-]+)")
 
+# linear playback: stream urls are tuned again this many seconds before
+# they lapse, and a failed tune waits this long before the next one
+LINEAR_RETUNE_MARGIN = 120
+LINEAR_RETUNE_COOLDOWN = 30
+# SXM's playlists hold a ~5h rewind window; only the newest segments are
+# served so playlists stay small and players start near the live edge
+LINEAR_WINDOW_SEGMENTS = 30
+LINEAR_QUALITY_VARIANTS = {
+    QualitySize.LARGE_256k: "256k",
+    QualitySize.MEDIUM_128k: "128k",
+    QualitySize.SMALL_64k: "64k",
+}
+LINEAR_KEY_URI_RE = re.compile(r'URI="[^"]*/playback/key/v1/([0-9a-f-]+)"')
+
+# shortest gap in seconds between live metadata refreshes: well under a
+# segment (about 10 s) so that every playlist reload brings fresh data
+LIVE_UPDATE_INTERVAL = 5
+# seconds past now a liveUpdate window reaches (SXM wants a window, then
+# answers with its whole timeline whatever the window is)
+LIVE_UPDATE_LOOKAHEAD = 100
+# public feed of the cut airing right now on every linear channel
+LOOKAROUND_URL = "https://lookaround-cache-prod.streaming.siriusxm.com/playbackservices/v1/live/lookAround"
+
 # any of the filter enums, or a raw browse filter id string
 ChannelTypeFilter = Union[
     ChannelType, MusicChannelType, TalkChannelType, SportsChannelType, str
@@ -140,15 +155,54 @@ def _enum_value(value: Optional[Any]) -> Optional[str]:
     return str(value)
 
 
+def _json_object(response: httpx.Response) -> dict:
+    """Decodes a JSON object body, treating anything else as an empty one"""
+
+    try:
+        data = response.json()
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _parse_edge_time(value: Optional[str]) -> Optional[float]:
+    """Parses an edge-gateway ISO timestamp into an epoch timestamp"""
+
+    if not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.timestamp()
+
+
 def _parse_edge_expiry(value: Optional[str]) -> float:
     """Parses an edge-gateway ISO expiry into an epoch timestamp"""
 
-    if value:
-        with contextlib.suppress(ValueError):
-            dt = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
-            return dt.timestamp()
-    # sessions last ~3h; be conservative when the expiry is missing
+    expiry = _parse_edge_time(value)
+    if expiry is not None:
+        return expiry
+    # sessions last ~3h and stream urls ~24h; be conservative when the
+    # expiry is missing
     return time.time() + 7200
+
+
+def _format_edge_time(timestamp: float) -> str:
+    """Formats an epoch timestamp as the millisecond ISO time SXM uses"""
+
+    dt = datetime.datetime.fromtimestamp(timestamp, tz=datetime.timezone.utc)
+    return f"{dt:%Y-%m-%dT%H:%M:%S}.{dt.microsecond // 1000:03d}Z"
+
+
+def _redact_url(url: str) -> str:
+    """Strips the signed part of a stream url so the rest is safe to log"""
+
+    parsed = urllib.parse.urlparse(url)
+    tail = "/".join(parsed.path.rsplit("/", 2)[-2:])
+    return f"{parsed.scheme}://{parsed.netloc}/.../{tail}"
 
 
 def _encode_browse_query(view_input: dict) -> str:
@@ -246,6 +300,212 @@ def _browse_item_to_channel_dict(item: dict) -> dict:
     }
 
 
+def _edge_arts(images: Optional[dict]) -> List[dict]:
+    """Maps a playback image set into legacy `creativeArts` entries"""
+
+    arts = []
+    for kind, aspects in (images or {}).items():
+        for aspect, variants in (aspects or {}).items():
+            if not variants:
+                continue
+            image = variants.get("preferredImage") or variants.get("defaultImage")
+            if not image or not image.get("url"):
+                continue
+
+            url = image["url"]
+            if not url.startswith("http"):
+                # the image server only serves a key along with a resize
+                if not image.get("width") or not image.get("height"):
+                    continue
+                url = _edge_image_url(url, image["width"], image["height"])
+            arts.append(
+                {
+                    "type": "IMAGE",
+                    "name": f"{kind}_{aspect}",
+                    "url": url,
+                    "height": image.get("height"),
+                    "width": image.get("width"),
+                }
+            )
+
+    return arts
+
+
+def _edge_item_to_cut_marker(item: dict) -> Optional[dict]:
+    """Maps a live timeline item into a legacy cut marker"""
+
+    timestamp = _parse_edge_time(item.get("timestamp"))
+    if timestamp is None or not item.get("id"):
+        return None
+
+    cut: dict = {"title": item.get("name") or "", "artists": []}
+    if item.get("artistName"):
+        cut["artists"].append({"name": item["artistName"]})
+    if "SONG" in (item.get("cutFlags") or []):
+        cut["cutContentType"] = "Song"
+
+    arts = _edge_arts(item.get("images"))
+    for art in arts:
+        # consumers pick album art by the legacy size names
+        art["size"] = "MEDIUM"
+    if item.get("albumName") or arts:
+        cut["album"] = {"title": item.get("albumName"), "creativeArts": arts}
+
+    return {
+        "assetGUID": item["id"],
+        "time": round(timestamp * 1000),
+        "duration": (item.get("duration") or 0) / 1000,
+        "cut": cut,
+    }
+
+
+def _edge_episode_to_marker(episode: dict) -> Optional[dict]:
+    """Maps a live timeline episode into a legacy episode marker"""
+
+    timestamp = _parse_edge_time(episode.get("startTimestamp"))
+    if timestamp is None or not episode.get("id"):
+        return None
+
+    name = episode.get("name") or ""
+    show_name = episode.get("showName") or name
+
+    return {
+        "assetGUID": episode["id"],
+        "time": round(timestamp * 1000),
+        "duration": (episode.get("duration") or 0) / 1000,
+        "episode": {
+            "episodeGUID": episode["id"],
+            "mediumTitle": name,
+            "longTitle": name,
+            "shortDescription": "",
+            "longDescription": "",
+            "show": {
+                "showGUID": episode.get("showId") or "",
+                "mediumTitle": show_name,
+                "longTitle": show_name,
+                "shortDescription": "",
+                "longDescription": "",
+                "creativeArts": _edge_arts(episode.get("showImages")),
+            },
+        },
+    }
+
+
+def _lookaround_cut_to_marker(channel: XMChannel, cut: dict) -> Optional[dict]:
+    """Maps a lookAround cut into a legacy cut marker"""
+
+    timestamp = _parse_edge_time(cut.get("validFrom"))
+    if timestamp is None:
+        return None
+
+    time_ms = round(timestamp * 1000)
+    legacy: dict = {"title": cut.get("name") or "", "artists": []}
+    if cut.get("artistName"):
+        legacy["artists"].append({"name": cut["artistName"]})
+
+    return {
+        # the feed has no cut ids; this one stays the same across polls
+        "assetGUID": f"{channel.guid}-{time_ms}",
+        "time": time_ms,
+        # the feed does not say how long a cut runs
+        "duration": 0,
+        "cut": legacy,
+    }
+
+
+def _trim_live_playlist(text: str, prefix: str) -> Optional[str]:
+    """
+    Cuts a linear playlist down to its live edge and points it at the proxy
+
+    only the newest `LINEAR_WINDOW_SEGMENTS` are kept, with segment paths
+    moved under `prefix` and key uris rewritten to the `/key/<id>` route;
+    returns None when the text is not a playlist with segments
+
+    Raises
+    ------
+    ValueError
+        If a sequence number or segment duration is malformed
+
+    """
+
+    header: List[str] = []
+    segments: List[dict] = []
+    media_sequence = 0
+    discontinuity_sequence: Optional[int] = None
+    key: Optional[str] = None
+    # wall-clock time of the upcoming segment, tracked so the first segment
+    # served still carries a date-time once the one SXM tagged is trimmed
+    clock: Optional[float] = None
+    tags: List[str] = []
+    duration = 0.0
+
+    for raw_line in text.split("\n"):
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        name, _, value = line.partition(":")
+        if name == "#EXT-X-MEDIA-SEQUENCE":
+            media_sequence = int(value)
+        elif name == "#EXT-X-DISCONTINUITY-SEQUENCE":
+            discontinuity_sequence = int(value)
+        elif name == "#EXT-X-KEY":
+            # the key applies to every segment up to the next key line
+            key = LINEAR_KEY_URI_RE.sub(r'URI="/key/\1"', line)
+        elif not line.startswith("#"):
+            segments.append({"tags": tags, "uri": line, "key": key, "clock": clock})
+            if clock is not None:
+                clock += duration
+            tags = []
+            duration = 0.0
+        elif (
+            segments
+            or tags
+            or name in {"#EXTINF", "#EXT-X-DISCONTINUITY", "#EXT-X-PROGRAM-DATE-TIME"}
+        ):
+            if name == "#EXTINF":
+                duration = float(value.split(",")[0])
+            elif name == "#EXT-X-PROGRAM-DATE-TIME":
+                clock = _parse_edge_time(value)
+            tags.append(line)
+        else:
+            header.append(line)
+
+    if header[:1] != ["#EXTM3U"] or not segments:
+        return None
+
+    dropped = segments[:-LINEAR_WINDOW_SEGMENTS]
+    kept = segments[-LINEAR_WINDOW_SEGMENTS:]
+
+    lines = [*header, f"#EXT-X-MEDIA-SEQUENCE:{media_sequence + len(dropped)}"]
+    # each discontinuity trimmed off the top moves the sequence along
+    gone = sum("#EXT-X-DISCONTINUITY" in segment["tags"] for segment in dropped)
+    if discontinuity_sequence is not None or gone:
+        lines.append(
+            f"#EXT-X-DISCONTINUITY-SEQUENCE:{(discontinuity_sequence or 0) + gone}"
+        )
+
+    first = kept[0]
+    dated = any(tag.startswith("#EXT-X-PROGRAM-DATE-TIME") for tag in first["tags"])
+    if first["clock"] is not None and not dated:
+        first["tags"].insert(
+            0, f"#EXT-X-PROGRAM-DATE-TIME:{_format_edge_time(first['clock'])}"
+        )
+
+    key = None
+    for segment in kept:
+        if segment["key"] != key:
+            key = segment["key"]
+            lines.append(key)
+        lines.extend(segment["tags"])
+        uri = segment["uri"]
+        lines.append(uri if "://" in uri else f"{prefix}/{uri}")
+    # anything after the last segment, such as an end-of-stream tag
+    lines.extend(tags)
+
+    return "\n".join(lines)
+
+
 def _ensure_event_loop() -> asyncio.AbstractEventLoop:
     """
     Returns this thread's event loop, creating one when it has none
@@ -322,20 +582,39 @@ class XtraPlaybackState:
         )
 
 
+class LinearPlaybackState:
+    """Tuned stream urls and playlist bookkeeping for one linear channel"""
+
+    def __init__(self):
+        # master playlist urls from the last tune, keyed by stream name,
+        # which is either primary or secondary
+        self.masters: Dict[str, str] = {}
+        # variant playlist url resolved for each stream, same keys
+        self.variants: Dict[str, str] = {}
+        # epoch time the tuned urls lapse at
+        self.valid_until = 0.0
+        # monotonic time of the last tune attempt
+        self.last_tune: Optional[float] = None
+        # last playlist served, kept so an outage can degrade to it
+        self.playlist: Optional[str] = None
+        # monotonic time live channel data was last refreshed
+        self.last_update: Optional[float] = None
+
+    @property
+    def can_retune(self) -> bool:
+        """Whether the last tune attempt is far enough back to tune again"""
+        return (
+            self.last_tune is None
+            or time.monotonic() - self.last_tune >= LINEAR_RETUNE_COOLDOWN
+        )
+
+
 class SXMError(Exception):
     """Base class for all other SXM Errors"""
 
 
-class ConfigurationError(SXMError):
-    """SXM Configuration retrive failed, renew session, and try again later"""
-
-
-class AuthenticationError(SXMError):
-    """SXM Authentication failed, renew session"""
-
-
 class SegmentRetrievalException(SXMError):
-    """failed to get HLS segment, renew session"""
+    """failed to get HLS segment because its stream urls lapsed"""
 
 
 class SXMClientAsync:
@@ -350,7 +629,8 @@ class SXMClientAsync:
     password : str
         SXM password
     region : str ("US" or "CA")
-        Sets your SXM account region
+        Unused: the SXM api no longer takes a region. Kept so existing
+        callers do not break
     user_agent : Optional[str]
         User Agent string to use for making requests to SXM. If `None` is
         passed, it will attempt to generate one based on real browser usage
@@ -362,15 +642,10 @@ class SXMClientAsync:
     Attributes
     ----------
     is_logged_in : bool
-        Returns if account is logged into SXM's servers
+        Returns if the client holds an unexpired authenticated session
+        token for the account
     is_session_authenticated : bool
-        Returns if session is valid and ready to use
-    sxmak_token : str
-        Session token from the SXMAKTOKEN cookie; sent with every playlist
-        and segment request
-    gup_id : str
-        Account ID from the SXMDATA cookie; sent with every playlist and
-        segment request
+        Same as `is_logged_in`
     channels : Dict[str, XMChannel]
         Retrieves and returns every `XMChannel` available to the logged
         in account as a dict keyed by channel `guid`, insertion-ordered
@@ -394,22 +669,29 @@ class SXMClientAsync:
 
     _channels: Optional[Dict[str, XMChannel]]
     _favorite_channels: Optional[Dict[str, XMChannel]]
-    _playlists: Dict[str, str]
     _use_primary: bool
     _ua: Dict[str, Any]
     _session: Optional[httpx.AsyncClient]
-    _configuration: Optional[Dict] = None
-    _urls: Optional[Dict[str, str]] = None
-    # edge-gateway session token (unified catalog + XTRA playback)
+    # event loop `_session` last made a request on
+    _session_loop: Optional[asyncio.AbstractEventLoop] = None
+    # what opens each HTTP session, so a fake server can stand in for SXM
+    _session_factory: Callable[[], httpx.AsyncClient] = httpx.AsyncClient
+    # edge-gateway session token and whether it is an authenticated one
+    # (the anonymous kind can browse the catalog but not play anything)
     _edge_token: Optional[str] = None
     _edge_token_expiry: float = 0.0
+    _edge_authenticated: bool = False
+    # monotonic time of the last login
+    _edge_login_time: float = 0.0
+    # linear playback state, keyed by channel guid
+    _linear_states: Dict[str, LinearPlaybackState]
     # XTRA playback state, keyed by channel guid
     _xtra_states: Dict[str, XtraPlaybackState]
     # base url of the variant playlist each clip's segments live under,
     # keyed by clip stream id
     _xtra_bases: Dict[str, str]
-    # AES-128 keys for XTRA clip segments, keyed by key id
-    _xtra_keys: Dict[str, bytes]
+    # AES-128 keys for stream segments, keyed by key id
+    _playback_keys: Dict[str, bytes]
     # latest clock offset measured by the metronome background task;
     # None until the first measurement completes
     _offset: Optional[datetime.timedelta]
@@ -437,7 +719,7 @@ class SXMClientAsync:
         password : str
             Password for the SXM account
         region : RegionChoice
-            Region of the SXM account
+            Unused: the SXM api no longer takes a region
         quality : QualitySize
             Quality of the HLS streams
         user_agent : str
@@ -473,13 +755,14 @@ class SXMClientAsync:
 
         self.reset_session()
 
-        self._edge_token = None
         self._edge_token_expiry = 0.0
-        # XTRA playback state; deliberately not cleared by reset_session so
-        # a mid-stream session reset does not wipe the stitched timeline
+        self._edge_authenticated = False
+        # playback state; deliberately not cleared by reset_session so a
+        # mid-stream session reset does not wipe what players are reading
+        self._linear_states = {}
         self._xtra_states = {}
         self._xtra_bases = {}
-        self._xtra_keys = {}
+        self._playback_keys = {}
 
         # metronome clock-offset tracking; the background task only runs
         # for directly-owned async clients
@@ -492,7 +775,6 @@ class SXMClientAsync:
         self.region = region
         self.stream_quality = quality
 
-        self._playlists = {}
         # lineup map of channel guid -> XMChannel, insertion-ordered
         # by channel number, built once after the catalog first loads
         self._channels: Optional[Dict[str, XMChannel]] = None
@@ -502,9 +784,10 @@ class SXMClientAsync:
         self._channel_lookup: Optional[Dict[str, str]] = None
         self._use_primary = True
 
-        # vars to manage session cache
+        # monotonic time live channel data was last refreshed, and the
+        # seconds between refreshes while a playlist keeps being fetched
         self.last_renew = None
-        self.update_interval = 30
+        self.update_interval = LIVE_UPDATE_INTERVAL
 
         # hook function to call whenever the playlist updates
         self.update_handler = update_handler
@@ -540,39 +823,17 @@ class SXMClientAsync:
 
     @property
     def is_logged_in(self) -> bool:
-        session = self._session
-        return session is not None and "SXMAUTHNEW" in session.cookies
-
-    @property
-    def is_session_authenticated(self) -> bool:
-        session = self._session
+        """Whether the client holds an unexpired authenticated session token"""
         return (
-            session is not None
-            and "AWSALB" in session.cookies
-            and "JSESSIONID" in session.cookies
+            self._edge_token is not None
+            and self._edge_authenticated
+            and time.time() < self._edge_token_expiry
         )
 
     @property
-    def sxmak_token(self) -> Union[str, None]:
-        session = self._session
-        if session is None:
-            return None
-        try:
-            token = session.cookies["SXMAKTOKEN"]
-            return token.split("=", 1)[1].split(",", 1)[0]
-        except (KeyError, IndexError):
-            return None
-
-    @property
-    def gup_id(self) -> Union[str, None]:
-        session = self._session
-        if session is None:
-            return None
-        try:
-            data = session.cookies["SXMDATA"]
-            return json.loads(urllib.parse.unquote(data))["gupId"]
-        except (KeyError, ValueError):
-            return None
+    def is_session_authenticated(self) -> bool:
+        """Same as `is_logged_in`: one token is both the login and the session"""
+        return self.is_logged_in
 
     @property
     async def channels(self) -> Dict[str, XMChannel]:
@@ -618,145 +879,45 @@ class SXMClientAsync:
             }
         return self._favorite_channels
 
-    def _extract_configuration(self, data: dict):
-        _config = {}
-        config = data["moduleList"]["modules"][0]["moduleResponse"]["configuration"][
-            "components"
-        ]
-        for item in config:
-            _config[item["name"]] = item
-        return _config
-
-    @property
-    async def configuration(self) -> dict:
-        return await self._load_configuration()
-
-    async def _load_configuration(self) -> dict:
-        if self._configuration is not None:
-            return self._configuration
-
-        data = await self.get_configuration()
-        if data is None:
-            raise ConfigurationError
-
-        self._configuration = self._extract_configuration(data)
-        return self._configuration
-
-    def _extract_urls(self, urls: dict):
-        _urls = {}
-        for url in urls["settings"][0]["relativeUrls"]:
-            if "url" in url:
-                _urls[url["name"]] = url["url"]
-
-        return _urls
-
-    @property
-    async def urls(self) -> Dict[str, str]:
-        return await self._load_urls()
-
-    async def _load_urls(self) -> Dict[str, str]:
-        if self._urls is not None:
-            return self._urls
-
-        urls = (await self.configuration)["relativeUrls"]
-        self._urls = self._extract_urls(urls)
-        return self._urls
-
     @property
     def primary(self) -> bool:
         return self._use_primary
 
-    async def get_primary_hls_root(self) -> str:
-        urls = await self.urls
-
-        return urls["Live_Primary_HLS"]
-
-    async def get_secondary_hls_root(self) -> str:
-        urls = await self.urls
-
-        return urls["Live_Secondary_HLS"]
-
-    async def get_hls_root(self) -> str:
-        if self._use_primary:
-            return await self.get_primary_hls_root()
-        return await self.get_secondary_hls_root()
-
     def set_primary(self, value: bool, reset_playlists: bool = True):
         """
-        Switches the HLS root used for playlists and segments.
+        Switches linear channels between their primary and secondary stream.
 
         Buffered playlists are dropped unless `reset_playlists` is false,
-        which lets a failover cut over seamlessly.
+        which lets a failover cut over without losing them.
         """
 
         self._use_primary = value
         if reset_playlists:
-            self._playlists = {}
+            for state in self._linear_states.values():
+                state.playlist = None
 
     async def login(self) -> bool:
-        """Attempts to log into SXM with stored username/password"""
+        """
+        Logs into SXM with the stored username/password, replacing any
+        session token the client already holds
+        """
 
         self._log.debug(f"Logging in as {self.username}...")
-        postdata = self._get_device_info()
-        postdata.update(
-            {
-                "standardAuth": {
-                    "username": self.username,
-                    "password": self.password,
-                }
-            }
-        )
+        self._edge_token = None
+        await self._get_edge_token()
+        return self.is_logged_in
 
-        data = await self._post("modify/authentication", postdata, authenticate=False)
-        if not data:
-            return False
-
-        try:
-            return data["status"] == 1 and self.is_logged_in
-        except KeyError:
-            self._log.error("Error decoding json response for login")
-            return False
-
-    @retry(wait=wait_fixed(3), stop=stop_after_attempt(10))
     async def authenticate(self) -> bool:
         """
-        Attempts to create a valid session for use with the client
+        Makes sure the client holds an authenticated session with SXM,
+        logging in when it does not
 
-        Raises
-        ------
-        AuthenticationError
-            If login failed and session now needs to be reset
-
+        Returns False when SXM turns the login down or cannot be reached.
+        Session tokens renew on their own afterwards, so calling this once
+        up front is enough.
         """
 
-        if not self.is_logged_in and not await self.login():
-            self._log.error("Unable to authenticate because login failed")
-            await self.close_session()
-            self.reset_session()
-            raise AuthenticationError("Reset session")
-
-        data = await self._post(
-            "resume?OAtrial=false", self._get_device_info(), authenticate=False
-        )
-        if not data:
-            return False
-
-        try:
-            return data["status"] == 1 and self.is_session_authenticated
-        except KeyError:
-            self._log.error("Error parsing json response for authentication")
-            self._log.error(traceback.format_exc())
-            return False
-
-    @retry(wait=wait_fixed(3), stop=stop_after_attempt(10))
-    async def get_configuration(self) -> Optional[Dict[str, Any]]:
-        params = {
-            "result-template": "html5",
-            "app-region": self.region.value,
-            "cacheBuster": str(int(time.time())),
-        }
-
-        return await self._get("get/configuration", params=params)
+        return self.is_logged_in or await self.login()
 
     @retry(
         stop=stop_after_attempt(5),
@@ -778,7 +939,8 @@ class SXMClientAsync:
         channel_id : str
             ID of SXM channel to retrieve playlist for
         use_cache : bool
-            Use cached playlists for force new retrival. Defaults to `True`
+            Reuse the stream urls from the channel's last tune. Pass
+            `False` to tune the channel again. Defaults to `True`
 
         """
 
@@ -787,163 +949,79 @@ class SXMClientAsync:
         )
 
         channel = await self.get_channel(channel_id)
-        if channel is not None and channel.is_xtra:
+        if channel is None:
+            self._log.info(f"No channel for {channel_id}")
+            return None
+
+        if channel.is_xtra:
             # XTRA channels stitch VOD clips into a live-style playlist
             # instead of rebroadcasting a live HLS stream
             return await self._get_xtra_playlist(channel)
 
-        url = await self._get_playlist_url(channel_id, use_cache)
-        if url is None:
-            self._log.warning(f"Unable to get playlist URL for channel {channel_id}")
-            return None
-
-        response = None
-        try:
-            response = await self._make_request("GET", url, self._token_params())
-
-            if response.status_code == 403:
-                self._log.info("Received status code 403 on playlist, renewing session")
-                return await self.get_playlist(channel_id, False)
-
-            if response.is_error:
-                self._log.warning(
-                    f"Received status code {response.status_code} on playlist"
-                    f" for channel {channel_id} from {url}"
-                )
-                self._log.warning(f"Playlist response body: {response.text[:500]}")
-                response = None
-
-        except httpx.RequestError as e:
-            self._log.error(f"Error getting playlist for {channel_id} from {url}: {e}")
-
-        if response is None:
-            return None
-
-        # rewrite segment paths to be HLS-root-relative so segment requests
-        # keep flowing through the proxy instead of straight to the CDN
-        playlist_entries = []
-        url_path = urllib.parse.urlparse(url).path
-        aac_path_matches = re.findall("AAC_Data.*", url_path)
-        aac_path = aac_path_matches[0] if aac_path_matches else None
-        base_dir = url_path.rsplit("/", 1)[0]
-
-        for raw_line in response.text.split("\n"):
-            line = raw_line.strip()
-            if not line:
-                continue
-
-            if line.split("?", 1)[0].endswith(".aac"):
-                if line.startswith("http"):
-                    # absolute segment url: keep only its path so the client
-                    # still controls which HLS root and auth it is fetched with
-                    playlist_entries.append(
-                        urllib.parse.urlparse(line).path.lstrip("/")
-                    )
-                elif aac_path is not None:
-                    # swap the variant's .m3u8 filename for the segment name
-                    playlist_entries.append(
-                        re.sub(r"[^/]+\.m3u8$", line.lstrip("/"), aac_path)
-                    )
-                else:
-                    # no AAC_Data in the playlist url: anchor relative
-                    # segments on the playlist's own directory
-                    playlist_entries.append(
-                        f"{base_dir.lstrip('/')}/{line.lstrip('/')}"
-                    )
-            else:
-                playlist_entries.append(line)
-
-        return "\n".join(playlist_entries)
+        return await self._get_linear_playlist(channel, use_cache)
 
     @retry(wait=wait_fixed(1), stop=stop_after_attempt(5))
     async def get_segment(self, path: str) -> Union[bytes, None]:
         """
         Gets raw HLS segment for given path
 
-        Paths resolve against the current HLS root first, then the other
-        root, so a bad CDN edge does not kill the stream. A 403 is an auth
-        problem on both roots and still raises.
+        Returns None for a path no playlist listed and for a segment SXM
+        does not have. A dropped connection or a refused segment is tried
+        again, up to 5 attempts a second apart, before a
+        `tenacity.RetryError` wrapping the last failure is raised.
 
         Parameters
         ----------
         path : str
-            SXM path
+            Segment path as listed in a playlist from `get_playlist`
 
         Raises
         ------
         SegmentRetrievalException
-            If segments are starting to come back forbidden and session
-            needs reset
+            If the segment comes back unauthorized or forbidden because
+            its stream urls lapsed; the next `get_playlist` call for the
+            channel tunes it again
 
         """
 
         self._ensure_metronome_task()
 
+        url: Optional[str] = None
+        state: Optional[LinearPlaybackState] = None
         if path.startswith("xtra/"):
-            # XTRA clip segment; the stream's base url was recorded when its
-            # manifest was stitched, and clip fetches need no auth params
+            # xtra/<clip id>/<path under the clip's variant playlist>
             parts = path.split("/", 2)
             base = self._xtra_bases.get(parts[1]) if len(parts) == 3 else None
-            if base is None:
-                self._log.warning(f"Unknown XTRA segment path: {path}")
-                return None
+            if base is not None:
+                url = f"{base}/{parts[2]}"
+        elif path.startswith("live/"):
+            # live/<channel guid>/<stream name>/<path under its variant playlist>
+            parts = path.split("/", 3)
+            state = self._linear_states.get(parts[1]) if len(parts) == 4 else None
+            variant = state.variants.get(parts[2]) if state is not None else None
+            if variant is not None:
+                # segments sit next to the variant playlist
+                directory = variant.split("?", 1)[0].rsplit("/", 1)[0]
+                url = f"{directory}/{parts[3]}"
 
-            res = await self._get_session().get(f"{base}/{parts[2]}")
-        else:
-            current_primary = self._use_primary
-            roots = [await self.get_hls_root()]
-            other_root = (
-                await self.get_secondary_hls_root()
-                if current_primary
-                else await self.get_primary_hls_root()
-            )
-            if other_root not in roots:
-                roots.append(other_root)
-
-            session = self._get_session()
-            for idx, root in enumerate(roots):
-                base = root if root.endswith("/") else root + "/"
-                # root-relative join keeps the HLS root's own path when the
-                # segment path is absolute
-                url = urllib.parse.urljoin(base, path.lstrip("/"))
-
-                try:
-                    res = await session.get(url, params=self._token_params())
-                except httpx.RequestError as e:
-                    self._log.error(f"Error getting segment {path} from {url}: {e}")
-                    continue
-
-                if res.status_code == 403:
-                    raise SegmentRetrievalException(
-                        "Received status code 403 on segment, renew session"
-                    )
-
-                if res.is_error:
-                    self._log.warning(
-                        f"Received status code {res.status_code} on segment"
-                    )
-                    if idx < len(roots) - 1:
-                        continue
-                    return None
-
-                if idx > 0:
-                    # the root that answered takes over without discarding
-                    # the playlists buffered for the old one
-                    self.set_primary(not current_primary, reset_playlists=False)
-                return res.content
-
+        if url is None:
+            self._log.warning(f"Unknown segment path: {path}")
             return None
 
-        if res.status_code == 403:
-            raise SegmentRetrievalException(
-                "Received status code 403 on segment, renew session"
-            )
+        # stream urls are presigned; no auth headers or params
+        res = await self._get_session().get(url)
 
-        if res.is_error:
-            self._log.warning(f"Received status code {res.status_code} on segment")
-            return None
+        if not res.is_error:
+            return res.content
 
-        return res.content
+        self._log.warning(f"Received status code {res.status_code} on segment")
+        if res.status_code in {HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN}:
+            if state is not None:
+                # makes the channel's next playlist tune it again
+                state.valid_until = 0.0
+            raise SegmentRetrievalException("Segment refused, stream urls lapsed")
+
+        return None
 
     async def get_channels(
         self,
@@ -1115,14 +1193,20 @@ class SXMClientAsync:
 
     async def get_now_playing(self, channel: XMChannel) -> Union[Dict[str, Any], None]:
         """
-        Gets raw dictionary of response data for the live channel.
+        Gets raw dictionary of live channel data: the show airing on the
+        channel and the cuts (songs, links, ads) played over the last few
+        hours. Returns None when SXM has none for the channel, which is
+        always the case for XTRA channels.
+
+        The dictionary keeps the shape of the SXM api `sxm` was first
+        built against:
 
         `data['messages'][0]['code']`
-            will have the status response code from SXM
+            is always 100, the old success code
 
-        `data['moduleList']['modules'][0]['moduleResponse']['liveChannelData']`
-            will have the raw data that can be passed into
-            `XMLiveChannel` constructor to create an object
+        `data['moduleList']['modules'][0]`
+            is the raw data that can be passed into
+            `XMLiveChannel.from_dict` to create an object
 
         Parameters
         ----------
@@ -1131,23 +1215,31 @@ class SXMClientAsync:
 
         """
 
+        if channel.is_xtra:
+            return None
+
         now = time.time()
-        now_dt = datetime.datetime.fromtimestamp(now).replace(
-            tzinfo=datetime.timezone.utc
+        response = await self._edge_api(
+            "POST",
+            "/playback/play/v1/liveUpdate",
+            json_body={
+                "channelId": channel.guid,
+                "startTimestamp": _format_edge_time(now),
+                "endTimestamp": _format_edge_time(now + LIVE_UPDATE_LOOKAHEAD),
+            },
         )
 
-        params = {
-            "assetGUID": channel.guid,
-            "ccRequestType": "AUDIO_VIDEO",
-            "channelId": channel.id,
-            "hls_output_mode": "custom",
-            "marker_mode": "all_separate_cue_points",
-            "result-template": "web",
-            "time": str(round(now * 1000.0)),
-            "timestamp": now_dt.isoformat("T") + "Z",
-        }
+        live: Optional[dict] = None
+        if response is None or response.is_error:
+            status = "no response" if response is None else response.status_code
+            self._log.warning(
+                f"Unable to get live update for channel {channel.pretty_name}"
+                f" ({status})"
+            )
+        else:
+            live = _json_object(response)
 
-        return await self._get("tune/now-playing-live", params)
+        return await self._legacy_live_channel(channel, live)
 
     async def close_session(self):
         if self._session is not None:
@@ -1156,9 +1248,15 @@ class SXMClientAsync:
                 with contextlib.suppress(CancelledError):
                     await self._metronome_task
                 self._metronome_task = None
-            await self._session.aclose()
+            # connections can only be closed on the event loop that opened them
+            # a session left behind on another loop is let go of instead
+            if self._session_loop in (None, asyncio.get_running_loop()):
+                await self._session.aclose()
             # a later request lazily recreates the session via _get_session
+            # and logs in again
             self._session = None
+            self._session_loop = None
+            self._edge_token = None
 
     async def close(self) -> None:
         """Closes the client's HTTP session. Safe to call more than once."""
@@ -1167,348 +1265,404 @@ class SXMClientAsync:
     def reset_session(self) -> httpx.AsyncClient:
         """Resets session used by client"""
 
-        self._session_start = time.monotonic()
-        self._session = httpx.AsyncClient()
+        # a new session logs in again
+        self._edge_token = None
+        return self._open_session()
+
+    def _open_session(self) -> httpx.AsyncClient:
+        """Opens a new HTTP session, leaving any SXM login in place"""
+
+        self._session = self._session_factory()
         self._session.headers.update({"User-Agent": self._ua["string"]})
-        self._urls = None
-        self._configuration = None
+        # claimed by the first event loop to make a request on it
+        self._session_loop = None
         return self._session
 
     def _get_session(self) -> httpx.AsyncClient:
         """
-        Returns the HTTP session, (re)creating one if it was closed
+        Returns the HTTP session, opening a new one if it was closed or
+        last used on another event loop
 
         the session is Optional once closed; every request goes through
-        here so a closed client degrades instead of raising on None
+        here so a closed client degrades instead of raising on None. Its
+        connections only work on the event loop that opened them, so a
+        client that moves to another loop (the sync client runs every
+        call on a loop of its own) gets a new session there and keeps
+        its SXM login
         """
 
-        if self._session is None:
-            return self.reset_session()
-        return self._session
+        loop = asyncio.get_running_loop()
+        session = self._session
+        if session is None or self._session_loop not in (None, loop):
+            session = self._open_session()
+        self._session_loop = loop
+        return session
 
-    def _token_params(self) -> Dict[str, Union[str, None]]:
-        return {
-            "token": self.sxmak_token,
-            "consumer": "k2",
-            "gupId": self.gup_id,
-        }
+    async def _tune_source(self, channel: XMChannel) -> Optional[dict]:
+        """Tunes a channel and returns the raw `tuneSource` response"""
 
-    def _get_device_info(self) -> dict:
-        """Generates a dict of device info to pass to SXM"""
+        if channel.is_xtra:
+            # the WEB variant points at a phantom manifest for XTRA; FULL
+            # with track resume support is what the web player sends
+            source = {
+                "type": "channel-xtra",
+                "manifestVariant": "FULL",
+                "trackResumeSupported": True,
+            }
+        else:
+            source = {
+                "type": "channel-linear",
+                "manifestVariant": "WEB",
+                "trackResumeSupported": False,
+            }
 
-        browser_version = self._ua["user_agent"]["major"]
-        if self._ua["user_agent"]["minor"] is not None:
-            browser_version = f"{browser_version}.{self._ua['user_agent']['minor']}"
-        if self._ua["user_agent"]["patch"] is not None:
-            browser_version = f"{browser_version}.{self._ua['user_agent']['patch']}"
-
-        return {
-            "resultTemplate": "web",
-            "deviceInfo": {
-                "osVersion": self._ua["os"]["family"],
-                "platform": "Web",
-                "sxmAppVersion": SXM_APP_VERSION,
-                "browser": self._ua["user_agent"]["family"],
-                "browserVersion": browser_version,
-                "appRegion": self.region.value,
-                "deviceModel": SXM_DEVICE_MODEL,
-                "clientDeviceId": "null",
-                "player": "html5",
-                "clientDeviceType": "web",
+        response = await self._edge_api(
+            "POST",
+            "/playback/play/v1/tuneSource",
+            json_body={
+                "id": channel.guid,
+                **source,
+                "hlsVersion": "V3",
+                "mtcVersion": "V2",
             },
-        }
+        )
+        if response is None or response.is_error:
+            status = "no response" if response is None else response.status_code
+            body = "" if response is None else f", body: {response.text[:500]}"
+            self._log.warning(
+                f"Unable to tune channel {channel.pretty_name} ({status}{body})"
+            )
+            return None
 
-    async def _make_request(
-        self,
-        method: str,
-        path: str,
-        params: Dict[str, Any],
-        url_format: str = REST_V2_FORMAT,
-    ) -> httpx.Response:
+        data = _json_object(response)
+        if not data:
+            self._log.error(f"Error decoding tune response for {channel.pretty_name}")
+            return None
+        return data
+
+    async def _get_linear_playlist(
+        self, channel: XMChannel, use_cache: bool
+    ) -> Union[str, None]:
+        """Builds the live-edge playlist for a linear channel"""
+
+        state = self._linear_states.get(channel.guid)
+        if state is None:
+            state = LinearPlaybackState()
+            self._linear_states[channel.guid] = state
+
+        # set when this call tunes the channel; live metadata rides along
+        live: Optional[dict] = None
+        lapsing = time.time() >= state.valid_until - LINEAR_RETUNE_MARGIN
+        if not use_cache or not state.masters or (lapsing and state.can_retune):
+            live = await self._linear_tune(state, channel)
+
+        playlist = await self._fetch_linear_playlist(state, channel)
+        if playlist is None and live is None and state.masters and state.can_retune:
+            # SXM can pull stream urls ahead of their expiry
+            live = await self._linear_tune(state, channel)
+            if live is not None:
+                playlist = await self._fetch_linear_playlist(state, channel)
+
+        if playlist is None:
+            if state.playlist is not None:
+                self._log.info(
+                    f"Failed to refresh playlist for channel {channel.pretty_name},"
+                    " serving cached playlist"
+                )
+            return state.playlist
+
+        state.playlist = playlist
+        await self._update_live(state, channel, live)
+        return playlist
+
+    async def _linear_tune(
+        self, state: LinearPlaybackState, channel: XMChannel
+    ) -> Optional[dict]:
+        """
+        Tunes a linear channel and stores its stream urls
+
+        returns the live metadata that rides along with the tune, or None
+        when the tune failed
+        """
+
+        state.last_tune = time.monotonic()
+        data = await self._tune_source(channel)
+        if data is None:
+            return None
+
+        try:
+            stream = data["streams"][0]
+            entries = stream["urls"]
+        except (KeyError, IndexError, TypeError):
+            stream = {}
+            entries = []
+
+        masters: Dict[str, str] = {}
+        expiries: List[float] = []
+        for entry in entries or []:
+            if not entry.get("url"):
+                continue
+            name = "primary" if entry.get("isPrimary") else "secondary"
+            masters.setdefault(name, entry["url"])
+            expiries.append(_parse_edge_expiry(entry.get("validUntil")))
+
+        if not masters:
+            self._log.warning(
+                f"Tune response for channel {channel.pretty_name} has no stream urls"
+            )
+            return None
+
+        state.masters = masters
+        state.variants = {}
+        state.valid_until = min(expiries)
+
+        return (stream.get("metadata") or {}).get("live") or {}
+
+    async def _fetch_linear_playlist(
+        self, state: LinearPlaybackState, channel: XMChannel
+    ) -> Optional[str]:
+        """Fetches the selected stream's playlist, failing over to the other"""
+
+        selected = "primary" if self._use_primary else "secondary"
+        other = "secondary" if self._use_primary else "primary"
+
+        playlist = await self._fetch_linear_stream(state, channel, selected)
+        if playlist is None and other in state.masters:
+            # bad CDN edge or a poisoned variant: try the other stream
+            self._log.warning(
+                f"Playlist fetch failed on {selected} stream for channel"
+                f" {channel.pretty_name}, trying the {other} stream"
+            )
+            playlist = await self._fetch_linear_stream(state, channel, other)
+            if playlist is not None:
+                # the working stream takes over; buffered playlists stay so
+                # a later outage can still degrade to them
+                self.set_primary(not self._use_primary, reset_playlists=False)
+
+        return playlist
+
+    async def _fetch_linear_stream(
+        self, state: LinearPlaybackState, channel: XMChannel, name: str
+    ) -> Optional[str]:
+        """Fetches one stream's live playlist and rewrites it for the proxy"""
+
+        url = state.variants.get(name)
+        if url is None:
+            master = state.masters.get(name)
+            if master is None:
+                return None
+
+            url = await self._get_playlist_variant_url(master)
+            if url is None:
+                return None
+            state.variants[name] = url
+
         self._ensure_metronome_task()
 
-        url = path if path.startswith("http") else url_format.format(path)
-
-        session = self._get_session()
         try:
-            if method == "GET":
-                response = await session.get(url, params=params)
-            elif method == "POST":
-                response = await session.post(url, json=params)
-            else:
-                raise httpx.RequestError("only GET and POST")
+            # stream urls are presigned; no auth headers or params
+            res = await self._get_session().get(url)
         except httpx.RequestError as e:
             self._log.error(
-                f"An Exception occurred when trying to perform the {method} request"
-                f" to {url}!"
+                f"Error getting playlist for channel {channel.pretty_name}"
+                f" from {_redact_url(url)}: {e}"
             )
-            # token is the sxmak session credential; never log its value
-            logged_params = {
-                key: ("<redacted>" if key == "token" else value)
-                for key, value in params.items()
-            }
-            self._log.error(f"Params: {logged_params}")
-            self._log.error(f"Method: {method}")
-            self._log.error(f"Request: {e.request}")
+            return None
 
-            if isinstance(e, httpx.HTTPStatusError):
-                self._log.error(f"Response: {e.response}")
-            raise
-
-        return response
-
-    async def _request(
-        self,
-        method: str,
-        path: str,
-        params: Dict[str, str],
-        authenticate: bool = True,
-        url_format: str = REST_V2_FORMAT,
-    ) -> Union[Dict[str, Any], None]:
-        """Makes a GET or POST request to SXM servers"""
-
-        method = method.upper()
-
-        if authenticate:
-            now = time.monotonic()
-            if (now - self._session_start) > SESSION_MAX_LIFE:
-                self._log.info("Session exceed max time, reseting")
-                await self.close_session()
-                self.reset_session()
-
-            if not self.is_session_authenticated and not await self.authenticate():
-                self._log.error("Unable to authenticate")
-                return None
-
-        response = await self._make_request(method, path, params, url_format=url_format)
-
-        if response.is_error:
+        if res.is_error:
             self._log.warning(
-                f"Received status code {response.status_code} for path '{path}'"
+                f"Received status code {res.status_code} on playlist for channel"
+                f" {channel.pretty_name} from {_redact_url(url)}"
             )
-            self._log.warning(f"Response: {response.text}")
             return None
 
         try:
-            return response.json()["ModuleListResponse"]
-        except (KeyError, ValueError):
-            self._log.error(f"Error decoding json for path '{path}'")
-            return None
-
-    async def _get(
-        self,
-        path: str,
-        params: Dict[str, str],
-        authenticate: bool = True,
-        url_format: str = REST_V2_FORMAT,
-    ) -> Union[Dict[str, Any], None]:
-        """Makes a GET request to SXM servers"""
-
-        return await self._request(
-            "GET", path, params, authenticate, url_format=url_format
-        )
-
-    async def _post(
-        self,
-        path: str,
-        postdata: dict,
-        channel_list: bool = False,
-        authenticate: bool = True,
-        url_format: str = REST_V2_FORMAT,
-    ) -> Union[Dict[str, Any], None]:
-        """Makes a POST request to SXM servers"""
-        postdata = {"moduleList": {"modules": [{"moduleRequest": postdata}]}}
-
-        if channel_list:
-            # the chained dict literal defeats the pinned py3.9-era stubs' inference
-            postdata["moduleList"]["modules"][0].update(  # type: ignore[ty:no-matching-overload]
-                {
-                    "moduleArea": "Discovery",
-                    "moduleType": "ChannelListing",
-                    "moduleRequest": {"resultTemplate": "responsive"},
-                }
-            )
-
-        return await self._request(
-            "POST", path, postdata, authenticate, url_format=url_format
-        )
-
-    async def _get_playlist_url(
-        self,
-        channel_id: str,
-        use_cache: bool = True,
-        max_attempts: int = 5,
-    ) -> Union[str, None]:
-        """Returns HLS live stream URL for a given `XMChannel`"""
-
-        channel = await self.get_channel(channel_id)
-        if channel is None:
-            self._log.info(f"No channel for {channel_id}")
-            return None
-
-        now = time.monotonic()
-        # a stale copy stays buffered so an outage can degrade to it
-        # instead of erroring out mid-stream
-        cached_playlist = self._playlists.get(channel.id)
-        if (
-            use_cache
-            and cached_playlist is not None
-            and self.last_renew is not None
-            and (now - self.last_renew) <= self.update_interval
-        ):
-            return cached_playlist
-
-        data = await self.get_now_playing(channel)
-        if data is None:
-            self._log.warning(
-                f"Unable to get now playing data for channel {channel_id}"
-            )
-            if cached_playlist is not None:
-                self._log.info(
-                    "Live channel data unavailable, serving cached playlist"
-                    f" for channel {channel_id}"
-                )
-                return cached_playlist
-            return None
-
-        # parse response
-        try:
-            message = data["messages"][0]["message"]
-            message_code = data["messages"][0]["code"]
-
-        except (KeyError, IndexError):
-            self._log.error(
-                f"Error parsing json response for playlist for channel {channel_id}"
-            )
-            self._log.error(traceback.format_exc())
-            return None
-
-        # login if session expired
-        if message_code in {201, 208}:
-            if max_attempts > 0:
-                self._log.info("Session expired, logging in and authenticating")
-                if await self.authenticate():
-                    self._log.info("Successfully authenticated")
-                    return await self._get_playlist_url(
-                        channel.id, use_cache, max_attempts - 1
-                    )
-                self._log.error("Failed to authenticate")
-                return None
-            self._log.warning("Reached max attempts for playlist")
-            return None
-        if message_code == 204:
-            self._log.warning("Multiple login error received, reseting session")
-            await self.close_session()
-            self.reset_session()
-            if await self.authenticate():
-                self._log.info("Successfully authenticated")
-                return await self._get_playlist_url(
-                    channel.id, use_cache, max_attempts - 1
-                )
-            self._log.error("Failed to authenticate")
-            return None
-        if message_code != 100:
-            self._log.warning(
-                f"Received error {message_code} {message} for channel "
-                f"{channel.pretty_name} (tuned with channelId={channel.id}, "
-                f"assetGUID={channel.guid})"
-            )
-            if cached_playlist is not None:
-                self._log.info(f"Serving cached playlist for channel {channel_id}")
-                return cached_playlist
-            return None
-
-        live_channel_raw = data["moduleList"]["modules"][0]
-        live_channel = XMLiveChannel.from_dict(live_channel_raw)
-        live_channel.set_stream_quality(self.stream_quality)
-        live_channel.set_hls_roots(
-            await self.get_primary_hls_root(), await self.get_secondary_hls_root()
-        )
-
-        self.update_interval = int(data["moduleList"]["modules"][0]["updateFrequency"])
-
-        # get m3u8 url
-        selected_primary = self._use_primary
-        url = live_channel.primary_hls.url
-        if not selected_primary:
-            url = live_channel.secondary_hls.url
-        self._log.debug(f"Live channel HLS url for {channel.pretty_name}: {url}")
-
-        playlist = await self._get_playlist_variant_url(url)
+            playlist = _trim_live_playlist(res.text, f"live/{channel.guid}/{name}")
+        except ValueError:
+            playlist = None
         if playlist is None:
-            # bad CDN edge or a poisoned variant: try the other HLS root
-            alt_url = live_channel.secondary_hls.url
-            if not selected_primary:
-                alt_url = live_channel.primary_hls.url
             self._log.warning(
-                f"Playlist fetch failed on "
-                f"{'primary' if selected_primary else 'secondary'} HLS for "
-                f"channel {channel.pretty_name}, trying the other endpoint"
+                f"Unusable playlist for channel {channel.pretty_name}"
+                f" from {_redact_url(url)}"
             )
-            playlist = await self._get_playlist_variant_url(alt_url)
-            if playlist is not None:
-                selected_primary = not selected_primary
 
-        if playlist is not None:
-            if selected_primary != self._use_primary:
-                # the working root takes over without discarding buffered
-                # playlists so the cutover is seamless
-                self.set_primary(selected_primary, reset_playlists=False)
-            self._playlists[channel.id] = playlist
-            self.last_renew = time.monotonic()
-
-            if self.update_handler is not None:
-                self.update_handler(live_channel_raw)
-            return self._playlists[channel.id]
-
-        self._log.warning(
-            f"Unable to get playlist variant url for channel {channel.pretty_name}"
-        )
-        if cached_playlist is not None:
-            self._log.info(
-                f"Failed to refresh playlist for channel {channel_id},"
-                " serving cached playlist"
-            )
-            return cached_playlist
-        return None
+        return playlist
 
     async def _get_playlist_variant_url(self, url: str) -> Union[str, None]:
+        """Picks the variant playlist for the stream quality out of a master"""
+
         self._ensure_metronome_task()
 
         try:
-            res = await self._get_session().get(url, params=self._token_params())
+            res = await self._get_session().get(url)
         except httpx.RequestError as e:
-            self._log.error(f"Error retrieving playlist variant url from {url}: {e}")
+            self._log.error(
+                f"Error retrieving playlist variant url from {_redact_url(url)}: {e}"
+            )
             return None
 
         if res.is_error:
             self._log.warning(
                 f"Received status code {res.status_code} on playlist variant retrieval"
-                f" from {url}"
+                f" from {_redact_url(url)}"
             )
             self._log.warning(f"Variant response body: {res.text[:500]}")
             return None
 
+        quality = re.compile(
+            rf"(?<![0-9A-Za-z]){LINEAR_QUALITY_VARIANTS[self.stream_quality]}"
+            r"(?![0-9A-Za-z])"
+        )
+        variant: Optional[str] = None
         for raw_line in res.text.split("\n"):
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
 
             if line.split("?", 1)[0].endswith(".m3u8"):
-                # first variant should be the 256k one
-                if line.startswith("http"):
-                    return line
-                # resolve against the master playlist's directory; building
-                # the base through urljoin drops any query string on `url`
-                return urllib.parse.urljoin(urllib.parse.urljoin(url, "./"), line)
+                if quality.search(line):
+                    variant = line
+                    break
+                if variant is None:
+                    # a master without the wanted quality still plays
+                    variant = line
 
-        self._log.warning(f"No variant playlist (.m3u8) found in response from {url}")
-        self._log.warning(f"Variant response body: {res.text[:500]}")
-        return None
+        if variant is None:
+            self._log.warning(
+                f"No variant playlist (.m3u8) found in response from {_redact_url(url)}"
+            )
+            self._log.warning(f"Variant response body: {res.text[:500]}")
+            return None
 
-    # ------------------------------------------------------------
-    # edge-gateway api: unified channel catalog + XTRA playback
-    # ------------------------------------------------------------
+        if variant.startswith("http"):
+            return variant
+        # resolve against the master playlist's directory; building
+        # the base through urljoin drops any query string on `url`
+        return urllib.parse.urljoin(urllib.parse.urljoin(url, "./"), variant)
+
+    async def _update_live(
+        self,
+        state: LinearPlaybackState,
+        channel: XMChannel,
+        live: Optional[dict],
+    ) -> None:
+        """
+        Hands live channel data to `update_handler` after a tune (which
+        brings its own in `live`) and then on every playlist fetch that
+        comes more than `update_interval` seconds after the last refresh
+        """
+
+        now = time.monotonic()
+        if (
+            live is None
+            and state.last_update is not None
+            and now - state.last_update <= self.update_interval
+        ):
+            return
+
+        state.last_update = now
+        self.last_renew = now
+        if self.update_handler is None:
+            return
+
+        if live is None:
+            data = await self.get_now_playing(channel)
+        else:
+            data = await self._legacy_live_channel(channel, live)
+
+        if data is not None:
+            self.update_handler(data["moduleList"]["modules"][0])
+
+    async def _legacy_live_channel(
+        self, channel: XMChannel, live: Optional[dict]
+    ) -> Union[Dict[str, Any], None]:
+        """
+        Maps live metadata into the legacy live channel response shape
+
+        the output matches what the old Everest `now-playing-live` module
+        sent so `XMLiveChannel.from_dict` keeps working
+        """
+
+        live = live or {}
+        episodes = [
+            marker
+            for marker in map(_edge_episode_to_marker, live.get("episodes") or [])
+            if marker is not None
+        ]
+        cuts = [
+            marker
+            for marker in map(_edge_item_to_cut_marker, live.get("items") or [])
+            if marker is not None
+        ]
+        if not cuts:
+            # play-by-play and some talk channels have an empty timeline
+            cuts = await self._get_lookaround_cuts(channel)
+
+        if not cuts and not episodes:
+            return None
+
+        now = _format_edge_time(time.time())
+        module = {
+            "updateFrequency": self.update_interval,
+            # same millisecond ISO time, with the legacy UTC offset suffix
+            "wallClockRenderTime": now.replace("Z", "+0000"),
+            "moduleResponse": {
+                "liveChannelData": {
+                    "channelId": channel.id,
+                    "hlsAudioInfos": [],
+                    "customAudioInfos": [],
+                    "markerLists": [
+                        {
+                            "layer": "episode",
+                            "markers": sorted(episodes, key=lambda m: m["time"]),
+                        },
+                        {
+                            "layer": "cut",
+                            "markers": sorted(cuts, key=lambda m: m["time"]),
+                        },
+                    ],
+                }
+            },
+        }
+
+        return {
+            "messages": [{"message": "Successful", "code": 100}],
+            "status": 1,
+            "moduleList": {"modules": [module]},
+        }
+
+    async def _get_lookaround_cuts(self, channel: XMChannel) -> List[dict]:
+        """Gets a channel's cuts from the lookAround feed as legacy cut markers"""
+
+        self._ensure_metronome_task()
+
+        try:
+            # the feed is public; no auth headers
+            response = await self._get_session().get(
+                LOOKAROUND_URL, params={"delta": ""}
+            )
+        except httpx.RequestError as e:
+            self._log.error(f"Error getting lookAround feed: {e}")
+            return []
+
+        if response.is_error:
+            self._log.warning(
+                f"Received status code {response.status_code} on lookAround feed"
+            )
+            return []
+
+        try:
+            cuts = response.json()["channels"][channel.guid]["cuts"]
+        except (KeyError, TypeError, ValueError):
+            return []
+
+        return [
+            marker
+            for marker in (
+                _lookaround_cut_to_marker(channel, cut) for cut in cuts or []
+            )
+            if marker is not None
+        ]
 
     async def _edge_api(
         self,
@@ -1537,8 +1691,15 @@ class SXMClientAsync:
                 self._log.error(f"Error making edge-gateway request to {path}: {e}")
                 return None
 
-            if response.status_code in (401, 403):
-                # token expired or revoked mid-flight; re-auth and retry
+            # a 401 means the token expired or was revoked mid-flight, and
+            # a 403 on the anonymous fallback session means playback wants
+            # the authenticated one, so another login is worth a try now
+            # and then (any other 403 is SXM turning the account down)
+            if response.status_code == HTTPStatus.UNAUTHORIZED or (
+                response.status_code == HTTPStatus.FORBIDDEN
+                and not self._edge_authenticated
+                and time.monotonic() - self._edge_login_time >= EDGE_LOGIN_COOLDOWN
+            ):
                 self._edge_token = None
                 continue
 
@@ -1554,19 +1715,21 @@ class SXMClientAsync:
             return self._edge_token
 
         for _ in range(max_attempts):
-            token, expiry = await self._authenticate_edge()
+            token, expiry, authenticated = await self._authenticate_edge()
             if token is not None:
                 self._edge_token = token
                 self._edge_token_expiry = expiry
+                self._edge_authenticated = authenticated
+                self._edge_login_time = time.monotonic()
                 return token
 
         self._log.error("Unable to get an edge-gateway session token")
         return None
 
-    async def _authenticate_edge(self) -> Tuple[Optional[str], float]:
+    async def _authenticate_edge(self) -> Tuple[Optional[str], float, bool]:
         """
         Runs the edge-gateway device/identity/session auth chain and
-        returns `(token, expiry_epoch)`"""
+        returns `(token, expiry_epoch, authenticated)`"""
 
         # 1. register a device and collect its grant
         session = self._get_session()
@@ -1582,12 +1745,15 @@ class SXMClientAsync:
             )
         except httpx.RequestError as e:
             self._log.error(f"Error registering edge-gateway device: {e}")
-            return None, 0.0
+            return None, 0.0, False
         if response.is_error:
             self._log.warning("Edge-gateway device registration failed")
-            return None, 0.0
+            return None, 0.0, False
 
-        device_grant = response.json().get("grant")
+        device_grant = _json_object(response).get("grant")
+        if device_grant is None:
+            self._log.warning("Edge-gateway device registration returned no grant")
+            return None, 0.0, False
 
         # 2. open an anonymous session with the device grant
         try:
@@ -1598,13 +1764,16 @@ class SXMClientAsync:
             )
         except httpx.RequestError as e:
             self._log.error(f"Error opening anonymous edge session: {e}")
-            return None, 0.0
+            return None, 0.0, False
         if response.is_error:
             self._log.warning("Edge-gateway anonymous session failed")
-            return None, 0.0
+            return None, 0.0, False
 
-        anon_data = response.json()
+        anon_data = _json_object(response)
         token: Optional[str] = anon_data.get("accessToken")
+        if token is None:
+            self._log.warning("Edge-gateway anonymous session returned no token")
+            return None, 0.0, False
         expiry = _parse_edge_expiry(anon_data.get("accessTokenExpiresAt"))
 
         # 3. upgrade to an authenticated session so playback works; fall
@@ -1617,14 +1786,19 @@ class SXMClientAsync:
             )
         except httpx.RequestError as e:
             self._log.error(f"Error authenticating edge identity: {e}")
-            return token, expiry
+            return token, expiry, False
         if response.is_error:
             self._log.warning(
                 "Edge-gateway identity auth failed; using anonymous session"
             )
-            return token, expiry
+            return token, expiry, False
 
-        identity_grant = response.json().get("grant")
+        identity_grant = _json_object(response).get("grant")
+        if identity_grant is None:
+            self._log.warning(
+                "Edge-gateway identity auth returned no grant; using anonymous session"
+            )
+            return token, expiry, False
 
         try:
             response = await session.post(
@@ -1634,22 +1808,26 @@ class SXMClientAsync:
             )
         except httpx.RequestError as e:
             self._log.error(f"Error opening authenticated edge session: {e}")
-            return token, expiry
+            return token, expiry, False
         if response.is_error:
             self._log.warning(
                 "Edge-gateway authenticated session failed; using anonymous session"
             )
-            return token, expiry
+            return token, expiry, False
 
-        auth_data = response.json()
+        auth_data = _json_object(response)
         auth_token = auth_data.get("accessToken")
         if auth_token is None:
             self._log.warning(
                 "Authenticated edge session missing a token; using anonymous session"
             )
-            return token, expiry
+            return token, expiry, False
 
-        return auth_token, _parse_edge_expiry(auth_data.get("accessTokenExpiresAt"))
+        return (
+            auth_token,
+            _parse_edge_expiry(auth_data.get("accessTokenExpiresAt")),
+            True,
+        )
 
     async def get_offset(self) -> Optional[datetime.timedelta]:
         """
@@ -1802,29 +1980,10 @@ class SXMClientAsync:
         Tunes an XTRA channel, seeding the playback queue; returns the
         number of new clips queued"""
 
-        response = await self._edge_api(
-            "POST",
-            "/playback/play/v1/tuneSource",
-            json_body={
-                "id": channel.guid,
-                "type": "channel-xtra",
-                # the WEB variant points at a phantom manifest; FULL with
-                # track resume support is what the web player sends
-                "manifestVariant": "FULL",
-                "trackResumeSupported": True,
-                "hlsVersion": "V3",
-                "mtcVersion": "V2",
-            },
-        )
-        if response is None or response.is_error:
-            status = "no response" if response is None else response.status_code
-            body = "" if response is None else f", body: {response.text[:500]}"
-            self._log.warning(
-                f"Unable to tune XTRA channel {channel.pretty_name} ({status}{body})"
-            )
+        data = await self._tune_source(channel)
+        if data is None:
             return 0
 
-        data = response.json()
         state.tuned = True
         new_streams = state.ingest(data)
 
@@ -2061,7 +2220,7 @@ class SXMClientAsync:
 
     async def get_playback_key(self, key_id: str) -> Union[bytes, None]:
         """
-        Gets the AES-128 key for an XTRA clip segment
+        Gets the AES-128 key a stream's segments are encrypted with
 
         Parameters
         ----------
@@ -2070,8 +2229,8 @@ class SXMClientAsync:
 
         """
 
-        if key_id in self._xtra_keys:
-            return self._xtra_keys[key_id]
+        if key_id in self._playback_keys:
+            return self._playback_keys[key_id]
 
         response = await self._edge_api("GET", f"/playback/key/v1/{key_id}")
         if response is None or response.is_error:
@@ -2080,7 +2239,7 @@ class SXMClientAsync:
 
         try:
             key = base64.b64decode(response.json()["key"])
-        except (KeyError, ValueError):
+        except (KeyError, TypeError, ValueError):
             self._log.error(f"Malformed playback key response for {key_id}")
             return None
 
@@ -2088,7 +2247,7 @@ class SXMClientAsync:
             self._log.error(f"Playback key {key_id} is not 16 bytes")
             return None
 
-        self._xtra_keys[key_id] = key
+        self._playback_keys[key_id] = key
         return key
 
 
@@ -2103,7 +2262,8 @@ class SXMClient:
     password : str
         SXM password
     region : str ("US" or "CA")
-        Sets your SXM account region
+        Unused: the SXM api no longer takes a region. Kept so existing
+        callers do not break
     user_agent : Optional[str]
         User Agent string to use for making requests to SXM. If `None` is
         passed, it will attempt to generate one based on real browser usage
@@ -2116,15 +2276,10 @@ class SXMClient:
     ----------
     async_client : SXMClientAsync
     is_logged_in : bool
-        Returns if account is logged into SXM's servers
+        Returns if the client holds an unexpired authenticated session
+        token for the account
     is_session_authenticated : bool
-        Returns if session is valid and ready to use
-    sxmak_token : str
-        Session token from the SXMAKTOKEN cookie; sent with every playlist
-        and segment request
-    gup_id : str
-        Account ID from the SXMDATA cookie; sent with every playlist and
-        segment request
+        Same as `is_logged_in`
     channels : Dict[str, XMChannel]
         Retrieves and returns every `XMChannel` available to the logged
         in account as a dict keyed by channel `guid`, insertion-ordered
@@ -2205,14 +2360,6 @@ class SXMClient:
         return self.async_client.is_session_authenticated
 
     @property
-    def sxmak_token(self) -> Union[str, None]:
-        return self.async_client.sxmak_token
-
-    @property
-    def gup_id(self) -> Union[str, None]:
-        return self.async_client.gup_id
-
-    @property
     def offset(self) -> Optional[datetime.timedelta]:
         """Clock offset from the async client's metronome, if it ran one"""
         return self.async_client.offset
@@ -2228,25 +2375,8 @@ class SXMClient:
         return make_sync(self.async_client._load_favorite_channels)()
 
     @property
-    def configuration(self) -> dict:
-        return make_sync(self.async_client._load_configuration)()
-
-    @property
-    def urls(self) -> Dict[str, str]:
-        return make_sync(self.async_client._load_urls)()
-
-    @property
     def primary(self) -> bool:
         return self.async_client._use_primary
-
-    def get_primary_hls_root(self) -> str:
-        return make_sync(self.async_client.get_primary_hls_root)()
-
-    def get_secondary_hls_root(self) -> str:
-        return make_sync(self.async_client.get_secondary_hls_root)()
-
-    def get_hls_root(self) -> str:
-        return make_sync(self.async_client.get_hls_root)()
 
     def set_primary(self, value: bool, reset_playlists: bool = True):
         self.async_client.set_primary(value, reset_playlists=reset_playlists)
@@ -2256,9 +2386,6 @@ class SXMClient:
 
     def authenticate(self) -> bool:
         return make_sync(self.async_client.authenticate)()
-
-    def get_configuration(self) -> Optional[Dict[str, Any]]:
-        return make_sync(self.async_client.get_configuration)()
 
     def get_playlist(self, channel_id: str, use_cache: bool = True) -> Union[str, None]:
         return make_sync(self.async_client.get_playlist)(

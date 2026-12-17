@@ -1,9 +1,6 @@
 """Top-level package for sxm."""
 
 from sxm.client import (
-    HLS_AES_KEY,
-    AuthenticationError,
-    ConfigurationError,
     SegmentRetrievalException,
     SXMClient,
     SXMClientAsync,
@@ -39,11 +36,8 @@ from sxm.models import (
 __author__ = "Christopher Bailey"
 __email__ = "cbailey@mort.is"
 __all__ = [
-    "HLS_AES_KEY",
-    "AuthenticationError",
     "ChannelSort",
     "ChannelType",
-    "ConfigurationError",
     "MusicChannelType",
     "QualitySize",
     "RegionChoice",

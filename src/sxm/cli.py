@@ -47,7 +47,7 @@ OPTION_REGION = typer.Option(
     RegionChoice.US,
     "--region",
     "-r",
-    help="Sets the SXM client's region",
+    help="No longer used: SXM stopped taking a region. Kept for compatibility",
     envvar="SXM_REGION",
 )
 OPTION_QUALITY = typer.Option(
