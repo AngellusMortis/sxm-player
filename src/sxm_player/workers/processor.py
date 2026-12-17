@@ -10,6 +10,8 @@ from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
 from sxm_player.models import DBEpisode, DBSong
 from sxm_player.utils import (
     CUT_PADDING,
+    CUT_TAIL_PADDING,
+    METADATA_LEAD,
     from_fs_datetime,
     get_art_thumb_url,
     get_files,
@@ -24,15 +26,6 @@ from sxm_player.workers.base import HLSLoopedWorker
 __all__ = ["ProcessorWorker"]
 
 MAX_DUPLICATE_COUNT = 3
-# a stream-file splice pads each side of the cut: the anchor maps the file's
-# position 0 to radio time only approximately (ffmpeg startup latency is
-# absorbed in phi), so over-capture a few seconds rather than clip a song
-STREAM_SPLICE_GUARD = timedelta(seconds=10)
-# SXM's air_time metadata runs ahead of the actual audio by roughly 22s
-# (measured range 20-22.5s), so a cut's media sits this far after its
-# stamped time. Windows are shifted by this before their padding is applied
-# so the whole song is captured rather than its tail clipped
-METADATA_LEAD = timedelta(seconds=22)
 # consecutive archive chunks are expected to butt together exactly; anything
 # beyond this gap is a real hole in the recording (a recorder outage), and
 # splicing across it would silently eat part of the cut
@@ -259,9 +252,10 @@ class ProcessorWorker(HLSLoopedWorker):
         ):
             phi, spawn = anchor
             cut_epoch = cut.time.timestamp() + METADATA_LEAD.total_seconds()
-            guard = STREAM_SPLICE_GUARD.total_seconds()
-            p_start = cut_epoch - phi - guard
-            p_end = p_start + cut.duration.total_seconds() + 2 * guard
+            head = CUT_PADDING.total_seconds()
+            tail = CUT_TAIL_PADDING.total_seconds()
+            p_start = cut_epoch - phi - head
+            p_end = cut_epoch + cut.duration.total_seconds() + tail - phi
             if p_start < -1.0:
                 # the cut aired before the stream file started; the archive
                 # chunks may still hold it
@@ -301,7 +295,7 @@ class ProcessorWorker(HLSLoopedWorker):
         chunks.sort(key=lambda chunk: chunk[0])
 
         start = cut.time + METADATA_LEAD - CUT_PADDING
-        end = start + cut.duration + 2 * CUT_PADDING
+        end = cut.time + METADATA_LEAD + cut.duration + CUT_TAIL_PADDING
 
         selected = [chunk for chunk in chunks if chunk[1] > start and chunk[0] < end]
         if not selected:

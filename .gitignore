@@ -3,6 +3,7 @@ output
 *.mp3
 .env.yml
 *.log
+channels.json
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

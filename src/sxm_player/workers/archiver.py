@@ -8,6 +8,8 @@ from sxm_player.models import DBEpisode
 from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.utils import (
     CUT_PADDING,
+    CUT_TAIL_PADDING,
+    METADATA_LEAD,
     create_fs_datetime,
     from_fs_datetime,
     get_files,
@@ -190,8 +192,8 @@ class ArchiveWorker(HLSLoopedWorker):
                 continue
             windows.append(
                 (
-                    marker.time - CUT_PADDING,
-                    marker.time + marker.duration + 2 * CUT_PADDING,
+                    marker.time + METADATA_LEAD - CUT_PADDING,
+                    marker.time + METADATA_LEAD + marker.duration + CUT_TAIL_PADDING,
                 )
             )
         return windows

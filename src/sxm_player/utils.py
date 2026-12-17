@@ -35,9 +35,18 @@ FS_DATETIME_FORMAT = "%Y%m%d-%H%M%S%z"
 # bitrate for MP3 transcodes (`--export-mp3`); 320k is the highest
 # constant bitrate commonly decoded by music players
 MP3_BITRATE = "320k"
-# padding added to each side of a cut's splice window: over-capture a
-# few seconds rather than clip the start or end of a song/show
+# padding added before a cut's splice window: over-capture a few seconds
+# rather than clip the start of a song/show
 CUT_PADDING = timedelta(seconds=20)
+# SXM's air_time metadata runs ahead of the actual audio by roughly 22s
+# (measured range 20-22.5s), so a cut's media sits this far after its
+# stamped time
+METADATA_LEAD = timedelta(seconds=22)
+# tail padding is deliberately much larger than the head padding: the
+# measured lead drifts to ~32s and SXM's duration metadata can
+# under-report a track by ~15s, so the tail must absorb both to keep the
+# whole song intact; an over-long tail is cheap, a clipped song is lost
+CUT_TAIL_PADDING = timedelta(seconds=60)
 
 
 def find_free_port(ip: str, *, udp: bool = False) -> int:
