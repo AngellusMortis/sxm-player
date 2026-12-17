@@ -1,4 +1,5 @@
 import copy
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from multiprocessing import Event
@@ -943,3 +944,87 @@ def test_loop_skips_cuts_past_a_chunks_real_end(
     assert splice_calls == []
     session = _db_session(tmp_path)
     assert session.query(DBSong).filter_by(guid=cut.guid).first() is None
+
+
+def _write_headless_archive(tmp_path: Path, cut) -> Path:
+    """An archive that starts after the cut's padded head, so the cut's
+    head can never be spliced."""
+
+    return _write_archive(
+        tmp_path, cut.time + WINDOW_PAD, cut.time + cut.duration + 2 * WINDOW_PAD
+    )
+
+
+def _splice_failures_path(tmp_path: Path) -> Path:
+    return tmp_path / "processed" / "octane" / ".splice_failures.json"
+
+
+def test_loop_records_headless_splice_failure_once(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    # the archive begins after the cut's start: record the guid once so
+    # later passes skip the cut silently instead of re-warning forever
+    worker, splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    cut = live.song_cuts[0]
+    _write_headless_archive(tmp_path, cut)
+    caplog.set_level("INFO")
+
+    worker.loop()
+    assert splice_calls == []
+    state = json.loads(_splice_failures_path(tmp_path).read_text())
+    assert cut.guid in state
+    assert f"{cut.guid}, cannot splice; will not retry" in caplog.text
+
+    caplog.clear()
+    worker.loop()
+    assert splice_calls == []
+    assert "cannot splice; will not retry" not in caplog.text
+    assert _db_session(tmp_path).query(DBSong).filter_by(guid=cut.guid).count() == 0
+
+
+def test_loop_tolerates_corrupt_splice_failure_state(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # a hand-edited or half-written state file must not crash the pass
+    worker, splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    cut = live.song_cuts[0]
+    _write_headless_archive(tmp_path, cut)
+    state_path = _splice_failures_path(tmp_path)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text("not json")
+
+    worker.loop()
+
+    assert splice_calls == []
+    state = json.loads(state_path.read_text())
+    assert cut.guid in state
+
+
+def test_loop_retries_splice_failure_after_ttl_expires(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    # stale entries expire so a restored archive folder gets another try
+    worker, splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    cut = live.song_cuts[0]
+    _write_headless_archive(tmp_path, cut)
+    state_path = _splice_failures_path(tmp_path)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    stale = datetime.now(timezone.utc).timestamp() - 48 * 3600
+    state_path.write_text(json.dumps({cut.guid: stale}))
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    assert splice_calls == []
+    assert f"{cut.guid}, cannot splice; will not retry" in caplog.text
+    state = json.loads(state_path.read_text())
+    assert state[cut.guid] > stale

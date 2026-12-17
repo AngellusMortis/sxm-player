@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 from datetime import datetime, timedelta, timezone
@@ -36,6 +37,13 @@ METADATA_LEAD = timedelta(seconds=22)
 # beyond this gap is a real hole in the recording (a recorder outage), and
 # splicing across it would silently eat part of the cut
 CONTINUITY_TOLERANCE = timedelta(seconds=1)
+# a cut whose head predates the archive's earliest coverage can never be
+# spliced: no recording of its start exists. Recording that guid in a
+# per-channel state file lets the scan skip it instead of re-warning on
+# every pass. Entries expire so a restored archive folder eventually gets
+# its retry, and the file stays small on its own
+SPLICE_FAILURE_TTL = timedelta(hours=24)
+SPLICE_FAILURE_MAX = 1000
 
 
 class ProcessorWorker(HLSLoopedWorker):
@@ -70,6 +78,11 @@ class ProcessorWorker(HLSLoopedWorker):
         self.channel_id = channel_id
         self.stream_folder = stream_folder
         self.export_mp3 = export_mp3
+
+        # known-unrecoverable cut guids for the current channel, loaded from
+        # and persisted to `.splice_failures.json` beside the spliced files
+        self._known_splice_failures: Optional[Dict[str, float]] = None
+        self._splice_failures_path: Optional[str] = None
 
         # first loop runs in 90 seconds, then every ARCHIVE_CHUNK — ~30
         # seconds after each Archiver pass, once its chunks are complete
@@ -158,6 +171,65 @@ class ProcessorWorker(HLSLoopedWorker):
             self._archive_durations[archive_file] = duration
         return duration
 
+    def _splice_failures(self) -> Optional[Dict[str, float]]:
+        """
+        Known-unrecoverable cut guids for the current channel, lazily
+        loaded from the per-channel state file (None when channel-less)."""
+
+        if self._channel is None:
+            return None
+
+        path = os.path.join(
+            self.processed_folder, self._channel, ".splice_failures.json"
+        )
+        if path != self._splice_failures_path or self._known_splice_failures is None:
+            self._splice_failures_path = path
+            try:
+                with open(path) as state_file:
+                    raw = json.load(state_file)
+            except (OSError, ValueError):
+                # no state yet, or a hand-edited/corrupt file: start fresh
+                raw = {}
+            cutoff = (
+                datetime.now(timezone.utc).timestamp()
+                - SPLICE_FAILURE_TTL.total_seconds()
+            )
+            self._known_splice_failures = {
+                guid: at for guid, at in raw.items() if at >= cutoff
+            }
+
+        return self._known_splice_failures
+
+    def _record_splice_failure(self, cut: Union[XMCutMarker, XMEpisodeMarker]) -> None:
+        """
+        Marks a cut as permanently unsplicable: warns once, then persists
+        the guid so later passes skip it instead of re-warning."""
+
+        failures = self._splice_failures()
+        if failures is None or cut.guid in failures:
+            return
+
+        self._log.warning(
+            f"{self._channel}: archive begins after the start of "
+            f"{cut.guid}, cannot splice; will not retry"
+        )
+        failures[cut.guid] = datetime.now(timezone.utc).timestamp()
+
+        path = self._splice_failures_path
+        if path is None:
+            return
+        pathlib.Path(path).parent.mkdir(exist_ok=True, parents=True)
+
+        # keep the file bounded on its own: newest entries within the cap
+        entries = sorted(failures.items(), key=lambda item: -item[1])
+        payload = dict(entries[:SPLICE_FAILURE_MAX])
+        self._known_splice_failures = payload
+
+        temp_path = f"{path}.tmp"
+        with open(temp_path, "w") as state_file:
+            json.dump(payload, state_file)
+        os.replace(temp_path, path)
+
     def _resolve_splice(
         self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
     ) -> Optional[tuple]:
@@ -237,11 +309,8 @@ class ProcessorWorker(HLSLoopedWorker):
 
         if selected[0][0] > start:
             # the archive begins inside the padded span: the cut's head is
-            # not on disk (yet)
-            self._log.warning(
-                f"{self._channel}: archive begins after the start of "
-                f"{cut.guid}, cannot splice"
-            )
+            # not on disk and no later chunk can ever backfill it
+            self._record_splice_failure(cut)
             return None
 
         return self._archive_windows(selected, start, end, cut)
@@ -487,10 +556,16 @@ class ProcessorWorker(HLSLoopedWorker):
             return 0
 
         processed = 0
+        failures = self._splice_failures()
         for cut in cuts:
             # `duration` is a timedelta, which never compares equal to
             # the float 0.0; only a zero timedelta matches here
             if cut.duration == timedelta(seconds=0):
+                continue
+
+            if failures is not None and cut.guid in failures:
+                # a head-less cut was already warned and persisted: the
+                # scan keeps skipping it without another word
                 continue
 
             db_item: Union[DBSong, DBEpisode, None] = None
