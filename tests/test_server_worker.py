@@ -13,13 +13,32 @@ from sxm_player.workers import ServerWorker
 
 
 class FakeAsyncClient:
-    """Stands in for the async SXM client the proxy serves: offset polls
-    return queued values (None, a float, or an exception to raise), and
-    the session close is recorded."""
+    """Stands in for the async SXM client the proxy serves: auth and
+    channel fetches are recorded, offset polls return queued values (None,
+    a float, or an exception to raise), and the session close is recorded."""
 
     def __init__(self):
+        self.authenticated = False
+        self.authentication_error = None
+        self.auth_loop = None
+        self.channel_calls = []
+        self.channels = []
+        self.configuration = {}
         self.offsets = []
         self.closed = False
+
+    async def authenticate(self):
+        self.auth_loop = asyncio.get_running_loop()
+        if self.authentication_error is not None:
+            raise self.authentication_error
+        self.authenticated = True
+
+    async def get_configuration(self):
+        return self.configuration
+
+    async def get_channels(self, xtra_channels):
+        self.channel_calls.append(xtra_channels)
+        return self.channels
 
     async def get_offset(self):
         value = self.offsets.pop(0)
@@ -32,26 +51,12 @@ class FakeAsyncClient:
 
 
 class FakeSXMClient:
-    """Stands in for the sync SXM client: construction parameters, auth,
-    and channel fetches are recorded; nothing touches the network."""
+    """Stands in for the sync SXM client: construction parameters are
+    recorded and the async client is faked; nothing touches the network."""
 
     def __init__(self, **kwargs):
         self.constructor_kwargs = kwargs
-        self.authenticated = False
-        self.authentication_error = None
-        self.channel_calls = []
-        self.channels = []
-        self.configuration = {}
         self.async_client = FakeAsyncClient()
-
-    def authenticate(self):
-        if self.authentication_error is not None:
-            raise self.authentication_error
-        self.authenticated = True
-
-    def get_channels(self, xtra_channels):
-        self.channel_calls.append(xtra_channels)
-        return self.channels
 
 
 @pytest.fixture
@@ -137,11 +142,11 @@ def test_server_worker_publishes_channel_list(runtime, monkeypatch):
     # send_channel_list ships the startup lineup with the extra channels
     # included, matching what the proxy serves at /channels/
     worker, sxm = _build_server_worker(runtime, monkeypatch)
-    sxm.channels = [{"channelId": "octane", "name": "Octane"}]
+    sxm.async_client.channels = [{"channelId": "octane", "name": "Octane"}]
 
-    worker.send_channel_list()
+    asyncio.run(worker.send_channel_list())
 
-    assert sxm.channel_calls == [True]
+    assert sxm.async_client.channel_calls == [True]
     event = runtime.event_queue.safe_get(timeout=5)
     assert event is not None
     assert event.msg_type == EventTypes.UPDATE_CHANNELS
@@ -151,13 +156,15 @@ def test_server_worker_publishes_channel_list(runtime, monkeypatch):
 def test_server_worker_run_serves_the_proxy_until_terminated(
     runtime, monkeypatch, caplog
 ):
-    # run wires the whole server: authenticate, ship the channel list, mount
-    # the proxy handler on every route, serve on the CLI host/port; a
-    # termination during run_app is swallowed so shutdown stays graceful
+    # run wires the whole server: authenticate on the serving loop, ship
+    # the channel list, mount the proxy handler on every route, serve on
+    # the CLI host/port; a termination during run_app is swallowed so
+    # shutdown stays graceful
     worker, sxm = _build_server_worker(runtime, monkeypatch)
-    sxm.channels = []
+    sxm.async_client.channels = []
     handlers = []
     apps = []
+    loops = []
     caplog.set_level(logging.INFO)
 
     def fake_make_http_handler(client, precache=None):
@@ -170,7 +177,17 @@ def test_server_worker_run_serves_the_proxy_until_terminated(
 
     def fake_run_app(app, **kwargs):
         apps.append((app, kwargs))
-        raise TerminateInterrupt
+        loop = asyncio.new_event_loop()
+        loops.append(loop)
+        # mirrors AppRunner.setup: freeze the startup signal, run startup,
+        # then unwind the entered cleanup contexts on the same loop
+        app.on_startup.freeze()
+        try:
+            loop.run_until_complete(app.startup())
+            raise TerminateInterrupt
+        finally:
+            loop.run_until_complete(app.cleanup())
+            loop.close()
 
     monkeypatch.setattr(
         "sxm_player.workers.server.make_http_handler", fake_make_http_handler
@@ -188,8 +205,12 @@ def test_server_worker_run_serves_the_proxy_until_terminated(
         request_logger.__dict__.pop("info", None)
         request_logger.__dict__.pop("_info", None)
 
-    assert sxm.authenticated is True
-    assert sxm.channel_calls == [True]
+    assert sxm.async_client.authenticated is True
+    # the session authenticates on the loop that serves it, so the shared
+    # HTTP session never opens connections on a foreign event loop
+    assert sxm.async_client.auth_loop is loops[0]
+    assert sxm.async_client.channel_calls == [True]
+    assert sxm.async_client.closed is True
     assert handlers == [(sxm.async_client, False)]
 
     app, kwargs = apps[0]
@@ -210,14 +231,25 @@ def test_server_worker_run_raises_when_auth_fails(runtime, monkeypatch, caplog):
     # a failed login is fatal for the worker: run re-raises so the parent
     # reaps it, and the channel list is never shipped
     worker, sxm = _build_server_worker(runtime, monkeypatch)
-    sxm.authentication_error = RuntimeError("bad credentials")
+    sxm.async_client.authentication_error = RuntimeError("bad credentials")
     caplog.set_level(logging.ERROR)
+
+    def fake_run_app(app, **kwargs):
+        loop = asyncio.new_event_loop()
+        app.on_startup.freeze()
+        try:
+            loop.run_until_complete(app.startup())
+        finally:
+            loop.run_until_complete(app.cleanup())
+            loop.close()
+
+    monkeypatch.setattr("sxm_player.workers.server.web.run_app", fake_run_app)
 
     with pytest.raises(RuntimeError, match="bad credentials"):
         worker.run()
 
     assert "SXM authentication failed" in caplog.text
-    assert sxm.channel_calls == []
+    assert sxm.async_client.channel_calls == []
 
 
 def test_server_worker_metronome_ships_offsets(runtime, monkeypatch, caplog):
@@ -252,9 +284,11 @@ def test_server_worker_cleanup_context_releases_client(runtime, monkeypatch):
     # on the still-alive loop
     worker, sxm = _build_server_worker(runtime, monkeypatch)
     sxm.async_client.offsets = [7.0]
+    drive_loops = []
 
     async def drive_context():
         ctx = worker._sxm_client_ctx(web.Application())
+        drive_loops.append(asyncio.get_running_loop())
         await ctx.__anext__()
         # let the metronome task take its first step
         await asyncio.sleep(0)
@@ -262,8 +296,13 @@ def test_server_worker_cleanup_context_releases_client(runtime, monkeypatch):
 
     asyncio.run(drive_context())
 
+    assert sxm.async_client.auth_loop is drive_loops[0]
     assert sxm.async_client.closed is True
 
+    # the startup lineup ships before the first metronome offset
     events = list(runtime.event_queue.drain())
-    assert [event.msg for event in events] == [7.0]
-    assert all(event.msg_type == EventTypes.UPDATE_OFFSET for event in events)
+    assert [event.msg_type for event in events] == [
+        EventTypes.UPDATE_CHANNELS,
+        EventTypes.UPDATE_OFFSET,
+    ]
+    assert events[-1].msg == 7.0

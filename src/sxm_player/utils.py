@@ -25,9 +25,15 @@ ACTIVE_PROCESS_STATUSES = [
 FS_DATETIME_FORMAT = "%Y%m%d-%H%M%S%z"
 
 
-unrelated_loggers = [
-    "urllib3.connectionpool",
-]
+# third-party loggers that are noisier than the player's INFO root level,
+# keyed by the level each logger is capped at. Routine chatter stays hidden
+# (httpx logs one line per HTTP request at INFO) while warnings and errors
+# remain visible
+unrelated_loggers = {
+    "httpx": logging.WARNING,
+    "httpcore": logging.INFO,
+    "urllib3.connectionpool": logging.INFO,
+}
 
 logger = logging.getLogger("sxm_player.utils")
 
@@ -164,8 +170,8 @@ def configure_root_logger(level: str, log_file: Optional[Path] = None):
             root_logger.addHandler(fh)
         coloredlogs.install(level=level, logger=root_logger)
 
-    for logger in unrelated_loggers:
-        logging.getLogger(logger).setLevel(logging.INFO)
+    for name, cap in unrelated_loggers.items():
+        logging.getLogger(name).setLevel(cap)
 
 
 class FFmpeg:

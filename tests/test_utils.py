@@ -3,7 +3,7 @@ from datetime import datetime
 from pathlib import Path
 
 from sxm_player.models import DBEpisode, DBSong
-from sxm_player.utils import init_db
+from sxm_player.utils import configure_root_logger, init_db, unrelated_loggers
 
 
 def _song(guid: str, media: Path, exists: bool = True) -> DBSong:
@@ -42,6 +42,25 @@ def _media(tmp_path: Path) -> Path:
     folder = tmp_path / "media"
     folder.mkdir()
     return folder
+
+
+def test_configure_root_logger_caps_noisy_third_party_loggers():
+    # httpx logs one line per HTTP request at INFO, so it is capped below the
+    # root level; transport-level loggers keep only their warnings visible
+    root = logging.getLogger()
+    saved_handlers = root.handlers[:]
+    saved_levels = {name: logging.getLogger(name).level for name in unrelated_loggers}
+
+    try:
+        configure_root_logger("INFO")
+
+        assert logging.getLogger("httpx").level == logging.WARNING
+        assert logging.getLogger("httpcore").level == logging.INFO
+        assert logging.getLogger("urllib3.connectionpool").level == logging.INFO
+    finally:
+        for name, level in saved_levels.items():
+            logging.getLogger(name).setLevel(level)
+        root.handlers[:] = saved_handlers
 
 
 def test_init_db_reset_drops_existing_database(tmp_path, caplog):
