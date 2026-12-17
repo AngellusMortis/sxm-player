@@ -14,6 +14,8 @@ from sxm_player.queue import Queue
 from sxm_player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,
+    XTRA_HEAD_PAD,
+    XTRA_TAIL_PAD,
     create_fs_datetime,
     init_db,
 )
@@ -533,13 +535,15 @@ def _stream_cut() -> XMCutMarker:
     )
 
 
-def _write_stream_file(tmp_path: Path, export_mp3: bool = False) -> Path:
-    """The continuous stream file a recorder writes for octane."""
+def _write_stream_file(
+    tmp_path: Path, export_mp3: bool = False, channel: str = "octane"
+) -> Path:
+    """The continuous stream file a recorder writes for `channel`."""
 
     streams = tmp_path / "streams"
     streams.mkdir(exist_ok=True)
     ext = "mp3" if export_mp3 else "aac"
-    stream_file = streams / f"octane.{ext}"
+    stream_file = streams / f"{channel}.{ext}"
     stream_file.write_bytes(b"s" * 64)
     return stream_file
 
@@ -590,6 +594,76 @@ def test_resolve_splice_exports_mp3_when_requested(
     result = worker._resolve_splice({}, cut)
 
     assert result == ([(str(stream_file), 112, 372)], "mp3")
+
+
+def test_resolve_splice_uses_xtra_pads_on_the_stream_file(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # XTRA cut timestamps are exact clip starts, so no metadata lead
+    # applies: the stream-file window keeps only the small
+    # anchor-jitter pads instead of the wide linear ones
+    stream_file = _write_stream_file(tmp_path, channel="octane-top-hits")
+    worker, _splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        channel_id="octane-top-hits",
+        stream_folder=str(tmp_path / "streams"),
+    )
+    cut = _stream_cut()
+    # position 0 of the stream file sits 110 radio seconds before the cut,
+    # and the file has an hour of media on disk
+    phi = cut.time.timestamp() - 110
+    spawn = monotonic() - 3600
+    worker._state.set_stream_anchor(("octane-top-hits", phi, spawn))
+
+    result = worker._resolve_splice({}, cut)
+
+    head = XTRA_HEAD_PAD.total_seconds()
+    tail = XTRA_TAIL_PAD.total_seconds()
+    assert result == (
+        ([(str(stream_file), int(110 - head), int(110 + 180 + tail))], "m4a")
+    )
+
+
+def test_resolve_splice_uses_xtra_pads_on_the_archive(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # without a stream anchor the splice falls back to the archive chunks
+    # with the cut's padded span shifted to the XTRA geometry (no lead)
+    worker, _splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        channel_id="octane-top-hits",
+    )
+    cut = _stream_cut()
+    archive = _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+
+    result = worker._resolve_splice(_archives_for(archive), cut)
+
+    # the archive starts 90s before the cut; the XTRA padded span is
+    # [cut - 5s, cut + duration + 5s]
+    head = XTRA_HEAD_PAD.total_seconds()
+    tail = XTRA_TAIL_PAD.total_seconds()
+    assert result == (
+        (
+            [
+                (
+                    str(archive),
+                    int(WINDOW_PAD.total_seconds() - head),
+                    int(
+                        WINDOW_PAD.total_seconds() + cut.duration.total_seconds() + tail
+                    ),
+                )
+            ],
+            "mp3",
+        )
+    )
 
 
 def test_resolve_splice_waits_for_media_not_yet_on_disk(

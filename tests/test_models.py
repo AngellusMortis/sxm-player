@@ -1,11 +1,50 @@
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import List
 
 import pytest
 from sqlalchemy.orm.session import Session
 
 from sxm_player import DBEpisode, DBSong, Episode, Song
-from sxm_player.models import COOLDOWN_SCHEDULE, PlayerState
+from sxm_player.models import (
+    COOLDOWN_SCHEDULE,
+    XTRA_ITEMS_CAP,
+    PlayerState,
+)
+
+# the `Octane Top Hits` XTRA channel from the sample catalog
+XTRA_CHANNEL_GUID = "54bb62a4-c098-0866-12db-bb2f4e149a3d"
+
+
+def _xtra_item(guid: str, index: int) -> dict:
+    """A whole-track clip item shaped like sxm-client's XTRA payloads.
+
+    Each clip starts 180s after the last, so timestamps stay strictly
+    ordered and the parsed markers keep their merge order.
+    """
+
+    when = datetime(2021, 7, 15, 1, tzinfo=timezone.utc) + timedelta(
+        seconds=180 * index
+    )
+    return {
+        "id": guid,
+        "timestamp": f"{when:%Y-%m-%dT%H:%M:%S}.{when.microsecond // 1000:03d}Z",
+        "duration": 180000,
+        "cutFlags": ["SONG"],
+        "name": f"Song {guid}",
+        "artistName": "Artist",
+    }
+
+
+def _xtra_payload(channel_guid: str, items: List[dict]) -> dict:
+    """A live payload carrying only the clips in `items`."""
+
+    return {
+        "id": channel_guid,
+        "type": "channel-xtra",
+        "episodes": [],
+        "items": list(items),
+    }
 
 
 class FakeClock:
@@ -298,6 +337,90 @@ def test_set_raw_live_none_clears_live_state(state, xm_live_channel):
     assert state.live is None
     assert state.start_time is None
     assert state.radio_time is None
+
+
+def test_set_raw_live_accumulates_xtra_incremental_items(state):
+    # XTRA payloads only carry clips appended since the previous
+    # notification, so a worker must merge them into its timeline or
+    # cuts turn over before the processor ever sees them
+    state.set_raw_live(
+        (None, None, _xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-1", 0)]), None)
+    )
+    state.set_raw_live(
+        (None, None, _xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-2", 3)]), None)
+    )
+
+    assert [cut.guid for cut in state.live.cut_markers] == ["cut-1", "cut-2"]
+
+
+def test_set_raw_live_accumulation_deduplicates_clips(state):
+    # a re-sent clip (same id) is a refresh of a clip already in the
+    # timeline, not a second copy
+    state.set_raw_live(
+        (None, None, _xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-1", 0)]), None)
+    )
+    state.set_raw_live(
+        (None, None, _xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-1", 0)]), None)
+    )
+
+    assert [cut.guid for cut in state.live.cut_markers] == ["cut-1"]
+
+
+def test_update_live_accumulates_xtra_incremental_items(state):
+    # the runner-side path accumulates too, so a restarted worker's
+    # spawn snapshot keeps the timeline the previous worker built
+    state.update_live(_xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-1", 0)]))
+    state.update_live(_xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-2", 3)]))
+
+    assert [cut.guid for cut in state.live.cut_markers] == ["cut-1", "cut-2"]
+
+
+def test_xtra_accumulation_caps_the_timeline(state):
+    # the accumulated timeline keeps only the newest clips, bounding the
+    # merge's memory however long the channel runs
+    first = [_xtra_item(f"cut-{i:03d}", i) for i in range(XTRA_ITEMS_CAP // 2)]
+    second = [
+        _xtra_item(f"cut-{i:03d}", i)
+        for i in range(XTRA_ITEMS_CAP // 2, XTRA_ITEMS_CAP + XTRA_ITEMS_CAP // 2)
+    ]
+    state.update_live(_xtra_payload(XTRA_CHANNEL_GUID, first))
+    state.update_live(_xtra_payload(XTRA_CHANNEL_GUID, second))
+
+    guids = [cut.guid for cut in state.live.cut_markers]
+    assert len(guids) == XTRA_ITEMS_CAP
+    # the newest clips survive the cap; the oldest half is dropped
+    assert guids[-1] == f"cut-{len(first) + len(second) - 1:03d}"
+    assert guids[0] == f"cut-{len(first):03d}"
+
+
+def test_xtra_accumulation_resets_when_the_channel_changes(state):
+    # a payload for a different channel starts a fresh timeline instead
+    # of mixing two channels' clips
+    state.set_raw_live(
+        (None, None, _xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-1", 0)]), None)
+    )
+    state.set_raw_live(
+        (
+            None,
+            None,
+            _xtra_payload("another-channel", [_xtra_item("cut-2", 3)]),
+            None,
+        )
+    )
+
+    assert [cut.guid for cut in state.live.cut_markers] == ["cut-2"]
+
+
+def test_linear_payloads_replace_the_timeline(state, xm_live_channel):
+    # linear payloads carry the full live window, so they replace the
+    # timeline whole; no accumulation means no duplicated cuts
+    state.update_live(xm_live_channel)
+    state.update_live(xm_live_channel)
+
+    payload_cuts = len(
+        [item for item in xm_live_channel["items"] if item.get("timestamp")]
+    )
+    assert len(state.live.cut_markers) == payload_cuts
 
 
 def test_update_offset_shifts_both_clock_reads_equally(state, xm_live_channel):

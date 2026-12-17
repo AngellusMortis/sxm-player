@@ -47,6 +47,11 @@ METADATA_LEAD = timedelta(seconds=22)
 # under-report a track by ~15s, so the tail must absorb both to keep the
 # whole song intact; an over-long tail is cheap, a clipped song is lost
 CUT_TAIL_PADDING = timedelta(seconds=60)
+# XTRA cut timestamps are the exact start of their clip on the stitched
+# timeline, so no metadata lead applies; the pads only absorb a couple
+# of seconds of stream-anchor jitter around the clip boundary
+XTRA_HEAD_PAD = timedelta(seconds=5)
+XTRA_TAIL_PAD = timedelta(seconds=5)
 
 
 def find_free_port(ip: str, *, udp: bool = False) -> int:

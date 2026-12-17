@@ -29,6 +29,12 @@ COOLDOWN_SCHEDULE = (
     600,
 )
 
+# XTRA live payloads only carry the clips appended since the previous
+# notification, while consumers like the processor poll far slower than
+# XTRA clips turn over; accumulated items rebuild the full timeline and
+# this cap keeps the merge bounded
+XTRA_ITEMS_CAP = 200
+
 Base = declarative_base()
 
 
@@ -153,6 +159,40 @@ class Episode(BaseModel):
         return Episode.get_pretty_name(self.title, self.show, self.air_time, True)
 
 
+def _merge_xtra_live(current: Optional[dict], incoming: dict) -> dict:
+    """
+    Merges an incoming live payload over the previous one.
+
+    Linear payloads carry the full live window and simply replace it.
+    XTRA payloads carry only their newest clips, so their items merge
+    into the accumulated timeline (deduplicated by clip id) instead of
+    replacing it; a payload for a different channel starts a fresh
+    timeline.
+    """
+
+    if (
+        current is None
+        or current.get("id") != incoming.get("id")
+        or current.get("type") != incoming.get("type")
+        or incoming.get("type") != "channel-xtra"
+        or not isinstance(incoming.get("items"), list)
+    ):
+        return incoming
+
+    items = [item for item in current.get("items") or [] if isinstance(item, dict)]
+    known = {item.get("id") for item in items}
+    for item in incoming["items"]:
+        # clips without an id cannot be deduplicated and are dropped;
+        # a clip already in the timeline keeps its first copy
+        if isinstance(item, dict) and item.get("id") and item.get("id") not in known:
+            items.append(item)
+            known.add(item["id"])
+
+    merged = dict(incoming)
+    merged["items"] = items[-XTRA_ITEMS_CAP:]
+    return merged
+
+
 class PlayerState(BaseModel):
     stream_url: Optional[str] = None
     stream_channel: Optional[str] = None
@@ -273,6 +313,9 @@ class PlayerState(BaseModel):
 
         now = self._radio_now()
         self._live = None
+
+        if value is not None:
+            value = _merge_xtra_live(self._raw_live, value)
         self._raw_live = value
 
         if self._raw_live is not None:
@@ -310,7 +353,6 @@ class PlayerState(BaseModel):
     ):
         self._start_time = live_data[0]
         self._time_offset = live_data[1]
-        self._raw_live = live_data[2]
 
         # callers predating the server-offset slot ship 3-tuples
         # (sxm-discord's default worker args); a missing fourth slot
@@ -318,7 +360,10 @@ class PlayerState(BaseModel):
         self._server_offset = live_data[3] if len(live_data) > 3 else None
 
         self._live = None
-        if self._raw_live is not None:
+        if live_data[2] is None:
+            self._raw_live = None
+        else:
+            self._raw_live = _merge_xtra_live(self._raw_live, live_data[2])
             self._live = XMLiveChannel.from_dict(self._raw_live)
 
     @property

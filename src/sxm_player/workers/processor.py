@@ -3,7 +3,7 @@ import os
 import pathlib
 from datetime import datetime, timedelta, timezone
 from time import monotonic
-from typing import ClassVar, Dict, List, Optional, Union
+from typing import ClassVar, Dict, List, Optional, Tuple, Union
 
 from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
 
@@ -12,6 +12,8 @@ from sxm_player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,
     METADATA_LEAD,
+    XTRA_HEAD_PAD,
+    XTRA_TAIL_PAD,
     from_fs_datetime,
     get_art_thumb_url,
     get_files,
@@ -98,6 +100,24 @@ class ProcessorWorker(HLSLoopedWorker):
         """Channel this processor splices: its own scope, or the shared one."""
 
         return self.channel_id or self._state.stream_channel
+
+    def _cut_pads(self) -> Tuple[timedelta, timedelta, timedelta]:
+        """
+        Splice geometry for the processor's channel.
+
+        Returns `(metadata lead, head pad, tail pad)`. Linear air-time
+        stamps run ahead of the audio by `METADATA_LEAD` and drift, so
+        cuts get wide padding. XTRA timestamps are exact clip starts on
+        the stitched timeline, so no lead applies and the pads only
+        absorb a couple seconds of stream-anchor jitter.
+        """
+
+        channel = None
+        if self._channel is not None:
+            channel = self._state.get_channel(self._channel)
+        if channel is not None and channel.is_xtra:
+            return (timedelta(), XTRA_HEAD_PAD, XTRA_TAIL_PAD)
+        return (METADATA_LEAD, CUT_PADDING, CUT_TAIL_PADDING)
 
     def _stream_file(self) -> Optional[str]:
         """The channel's continuous stream file, if there is one."""
@@ -251,9 +271,10 @@ class ProcessorWorker(HLSLoopedWorker):
             and os.path.exists(stream_file)
         ):
             phi, spawn = anchor
-            cut_epoch = cut.time.timestamp() + METADATA_LEAD.total_seconds()
-            head = CUT_PADDING.total_seconds()
-            tail = CUT_TAIL_PADDING.total_seconds()
+            lead, head_pad, tail_pad = self._cut_pads()
+            cut_epoch = cut.time.timestamp() + lead.total_seconds()
+            head = head_pad.total_seconds()
+            tail = tail_pad.total_seconds()
             p_start = cut_epoch - phi - head
             p_end = cut_epoch + cut.duration.total_seconds() + tail - phi
             if p_start < -1.0:
@@ -294,8 +315,9 @@ class ProcessorWorker(HLSLoopedWorker):
 
         chunks.sort(key=lambda chunk: chunk[0])
 
-        start = cut.time + METADATA_LEAD - CUT_PADDING
-        end = cut.time + METADATA_LEAD + cut.duration + CUT_TAIL_PADDING
+        lead, head_pad, tail_pad = self._cut_pads()
+        start = cut.time + lead - head_pad
+        end = cut.time + lead + cut.duration + tail_pad
 
         selected = [chunk for chunk in chunks if chunk[1] > start and chunk[0] < end]
         if not selected:
@@ -307,7 +329,7 @@ class ProcessorWorker(HLSLoopedWorker):
             self._record_splice_failure(cut)
             return None
 
-        return self._archive_windows(selected, start, end, cut)
+        return self._archive_windows(selected, start, end, cut, lead)
 
     def _archive_windows(
         self,
@@ -315,6 +337,7 @@ class ProcessorWorker(HLSLoopedWorker):
         start: datetime,
         end: datetime,
         cut: Union[XMCutMarker, XMEpisodeMarker],
+        lead: timedelta,
     ) -> Optional[tuple]:
         """Maps the selected chunks onto their slices of a padded span."""
 
@@ -382,7 +405,7 @@ class ProcessorWorker(HLSLoopedWorker):
         # the windows cover `start` through `prev_effective_end` continuously
         # (holes bail out above). The cut itself must be fully covered; a
         # short last chunk may clip the padding, but never the cut
-        cut_end = cut.time + METADATA_LEAD + cut.duration
+        cut_end = cut.time + lead + cut.duration
         if prev_effective_end is None or prev_effective_end < cut_end:
             now = datetime.now(timezone.utc)
             if cut_end > now:
