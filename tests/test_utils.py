@@ -44,6 +44,11 @@ def test_path_uri_builds_an_absolute_linkable_uri():
     assert uri == (Path.cwd() / "tmp" / "out.aac").as_uri()
     assert uri.startswith("file:///")
 
+    # only spaces are escaped: terminal URL sniffers stop at `%`, so a
+    # fully-quoted URI never becomes a clickable link
+    assert path_uri("/tmp/my songs/x.m4a") == "file:///tmp/my%20songs/x.m4a"
+    assert path_uri("/tmp/chunk.+0000.m4a") == "file:///tmp/chunk.+0000.m4a"
+
 
 def test_find_free_port_returns_bindable_tcp_port(socket_enabled):
     # --port 0 coexistence: the probe returns a concrete port the proxy can

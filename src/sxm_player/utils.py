@@ -447,7 +447,18 @@ def splice_files(
 
 def path_uri(path: Union[str, Path]) -> str:
     """Renders a filesystem path as a file:// URI so terminals link it."""
-    return Path(path).resolve().as_uri()
+
+    # only whitespace gets percent-encoded. Terminals sniff URLs out of
+    # the rendered text and several (GNOME Terminal/VTE among them) end
+    # the match at `%`, so a fully-quoted URI (+ as %2B, space as %20)
+    # never turns clickable; a bare space would end the sniffed URL
+    # early, so it is the one character that still needs escaping
+    raw_path = str(Path(path).resolve())
+    encoded = "".join(
+        "".join(f"%{byte:02X}" for byte in char.encode()) if char.isspace() else char
+        for char in raw_path
+    )
+    return f"file://{encoded}"
 
 
 def create_fs_datetime(dt):
