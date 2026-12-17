@@ -21,13 +21,13 @@ personal use only (see README.md).
 
 ## Layout
 
-- `sxm_player/`: package. `cli.py` is the typer CLI and `__main__.py` builds it;
+- `src/sxm_player/`: package. `cli.py` is the typer CLI and `__main__.py` builds it;
   `command.py` custom command; `runner.py` spawns and supervises worker
   processes; `queue.py` event queue + signal handling; `handlers.py` music
   event handlers; `models.py` pydantic models; `utils.py`; `debug/` debug
   player/worker.
-- `sxm_player/players/`: audio player implementations (`base.py`, `cli.py`).
-- `sxm_player/workers/`: multiprocessing workers (`hls`, `archiver`,
+- `src/sxm_player/players/`: audio player implementations (`base.py`, `cli.py`).
+- `src/sxm_player/workers/`: multiprocessing workers (`hls`, `archiver`,
   `processor`, `server`, `status`).
 - `tests/`: pytest suite + sample SXM API JSON fixtures (fixtures live in
   `tests/conftest.py`).

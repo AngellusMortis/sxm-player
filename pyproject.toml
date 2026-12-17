@@ -65,7 +65,7 @@ source = "vcs"
 
 [tool.hatch.build.targets.sdist]
 only-include = [
-    "sxm_player",
+    "src/sxm_player",
     "docs",
     "tests",
     "AUTHORS.md",
@@ -76,7 +76,7 @@ only-include = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["sxm_player"]
+packages = ["src/sxm_player"]
 
 
 [tool.ruff]
@@ -84,7 +84,7 @@ exclude = [".*", "dist", "venv", "docs"]
 line-length = 88
 # practical floor for the toolchain; the package itself still supports >=3.7
 target-version = "py39"
-src = ["sxm_player", "tests"]
+src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -159,13 +159,13 @@ max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 # The debug worker exists to drop into an interactive debugger.
-"sxm_player/debug/**" = ["T100"]
+"src/sxm_player/debug/**" = ["T100"]
 "tests/conftest.py" = ["INP001"]
 # Command line entry points print their output.
 "**/__main__.py" = ["T201"]
-"sxm_player/cli.py" = ["T201"]
-"sxm_player/players/cli.py" = ["T201"]
-"sxm_player/workers/cli.py" = ["T201"]
+"src/sxm_player/cli.py" = ["T201"]
+"src/sxm_player/players/cli.py" = ["T201"]
+"src/sxm_player/workers/cli.py" = ["T201"]
 "tests/**/*.py" = [
     "FBT",
     "D",
@@ -183,7 +183,7 @@ max-complexity = 10
 [tool.ty.src]
 # the suite's own imports (mock patch targets, fixture shapes) drift from
 # the package stubs; check it against the same environment as the package
-include = ["sxm_player", "tests"]
+include = ["src/sxm_player", "tests"]
 
 [tool.ty.rules]
 # pinned py3.9-era deps ship imprecise stubs on modern local interpreters;
