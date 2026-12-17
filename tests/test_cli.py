@@ -1,12 +1,22 @@
+import logging
 import re
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
+import psutil
 import pytest
+from sxm import QualitySize, RegionChoice
 from typer.testing import CliRunner
 
 from sxm_player import __main__ as sxm_player_main
-from sxm_player.cli import check_workers
+from sxm_player.cli import (
+    check_player,
+    check_workers,
+    event_loop,
+    spawn_sxm_worker,
+)
 from sxm_player.models import PlayerState
+from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.runner import Runner, Worker
 from sxm_player.workers import (
     ArchiveWorker,
@@ -28,6 +38,7 @@ class FakeWorker(Worker):
         self.stopped = False
         self.sxm_status_queue = None
         self.hls_stream_queue = None
+        self.spawn_kwargs = None
 
     def full_stop(self, wait_time: float = 3.0) -> None:
         self.stopped = True
@@ -248,6 +259,7 @@ def supervisor(monkeypatch):
 
     def fake_create_worker(worker_class, name, *args, **kwargs):
         worker = FakeWorker(name)
+        worker.spawn_kwargs = kwargs
         fake_runner.workers[name] = worker
         created.append(worker)
         return worker
@@ -256,6 +268,22 @@ def supervisor(monkeypatch):
     monkeypatch.setattr(fake_runner, "check_dead_workers", lambda: dict(dead))
 
     return fake_runner, PlayerState(), created, dead
+
+
+def _event_loop_kwargs():
+    # the kwargs `main` forwards into event_loop from its locals: the SXM
+    # connect params plus the fields the handlers consume
+    return {
+        "host": "127.0.0.1",
+        "port": 9999,
+        "username": "u",
+        "password": "p",
+        "region": RegionChoice.US,
+        "quality": QualitySize.LARGE_256k,
+        "precache": False,
+        "verbose": False,
+        "output_folder": None,
+    }
 
 
 def test_check_workers_resets_sxm_when_server_dies(supervisor):
@@ -325,3 +353,176 @@ def test_check_workers_restarts_other_workers_from_spec(supervisor):
 
     assert [worker.name for worker in created] == [StatusWorker.NAME]
     assert list(fake_runner.workers) == [StatusWorker.NAME]
+
+
+def test_spawn_sxm_worker_records_credentials(supervisor):
+    # the spawned server worker must carry the connection parameters the
+    # CLI collected; the recorded kwargs are also what a respawn replays
+    fake_runner, _, created, _ = supervisor
+
+    spawn_sxm_worker(fake_runner, **_event_loop_kwargs())
+
+    assert [worker.name for worker in created] == [ServerWorker.NAME]
+    kwargs = created[0].spawn_kwargs
+    assert kwargs["ip"] == "127.0.0.1"
+    assert kwargs["port"] == 9999
+    assert kwargs["username"] == "u"
+    assert kwargs["password"] == "p"
+    assert kwargs["region"] == RegionChoice.US
+    assert kwargs["quality"] == QualitySize.LARGE_256k
+    assert kwargs["precache"] is False
+
+
+def test_event_loop_spawns_sxm_worker_when_disconnected(supervisor, caplog):
+    # a fresh state connects on the first loop; the failed-attempt cooldown
+    # then paces retries, an immediate second loop must not respawn
+    fake_runner, state, created, _ = supervisor
+    caplog.set_level(logging.INFO)
+
+    event_loop(fake_runner, state, **_event_loop_kwargs())
+    event_loop(fake_runner, state, **_event_loop_kwargs())
+
+    assert [worker.name for worker in created] == [ServerWorker.NAME]
+    assert caplog.text.count("Attempting to connect SXM Client") == 1
+
+
+def test_event_loop_failed_spawn_enters_cooldown(supervisor, caplog, monkeypatch):
+    # a server worker that never finishes starting up is recorded as a
+    # failure so the cooldown ladder owns the retry cadence
+    fake_runner, state, created, _ = supervisor
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("never started")
+
+    monkeypatch.setattr("sxm_player.cli.spawn_sxm_worker", boom)
+
+    event_loop(fake_runner, state, **_event_loop_kwargs())
+
+    assert created == []
+    assert state.can_connect is False
+    assert "Failed to start SXM worker" in caplog.text
+
+
+def test_event_loop_marks_client_started_on_channels(
+    supervisor, xm_channels_response, caplog
+):
+    # when the server worker delivers the channel list, the client is up:
+    # the started transition logs, flips sxm_running, and relays the status
+    # to subscribers while the spawn cooldown holds off a respawn
+    fake_runner, state, created, _ = supervisor
+    caplog.set_level(logging.INFO)
+
+    event_loop(fake_runner, state, **_event_loop_kwargs())
+
+    observer = FakeWorker("observer")
+    observer.sxm_status_queue = fake_runner.create_queue()
+    fake_runner.workers["observer"] = observer
+
+    try:
+        fake_runner.event_queue.safe_put(
+            EventMessage(
+                ServerWorker.NAME, EventTypes.UPDATE_CHANNELS, xm_channels_response
+            )
+        )
+
+        event_loop(fake_runner, state, **_event_loop_kwargs())
+
+        status_event = observer.sxm_status_queue.safe_get(timeout=1)
+    finally:
+        observer.sxm_status_queue.safe_close()
+
+    assert [worker.name for worker in created] == [ServerWorker.NAME]
+    assert state.is_connected is True
+    assert state.sxm_running is True
+    assert "SXM Client started" in caplog.text
+    assert status_event is not None
+    assert status_event.msg_type == EventTypes.SXM_STATUS
+    assert status_event.msg is True
+
+
+def test_event_loop_survives_failed_worker_spawn(
+    supervisor, xm_channels_response, caplog, monkeypatch
+):
+    # a worker spawn failing inside an event handler (e.g. missing ffmpeg)
+    # must not take down the main loop; the error is logged and the loop
+    # keeps serving events
+    fake_runner, state, _, _ = supervisor
+    original_create_worker = fake_runner.create_worker
+
+    def fail_hls_spawn(worker_class, name, *args, **kwargs):
+        if name == HLSWorker.NAME:
+            raise RuntimeError("no ffmpeg")
+        return original_create_worker(worker_class, name, *args, **kwargs)
+
+    monkeypatch.setattr(fake_runner, "create_worker", fail_hls_spawn)
+
+    state.update_channels(xm_channels_response)
+
+    fake_runner.event_queue.safe_put(
+        EventMessage("test", EventTypes.TRIGGER_HLS_STREAM, ("octane", "udp"))
+    )
+
+    event_loop(fake_runner, state, **_event_loop_kwargs())
+
+    assert HLSWorker.NAME not in fake_runner.workers
+    assert "Error while handling TRIGGER_HLS_STREAM event" in caplog.text
+
+
+def test_check_player_shuts_down_when_player_missing(supervisor, caplog):
+    # a pruned player entry means the player process is gone; the loop
+    # observes a clean stop and shuts the runner down
+    fake_runner, state, _, _ = supervisor
+    state.player_name = "player1"
+    caplog.set_level(logging.INFO)
+
+    check_player(fake_runner, state)
+
+    assert fake_runner.shutdown_event.is_set()
+    assert "Player has stopped" in caplog.text
+
+
+def _player_with_status(supervisor, monkeypatch, status):
+    # registers a player worker whose process reports the given psutil
+    # status; psutil is patched at the cli import site so no real process
+    # is looked up
+    fake_runner, state, _, _ = supervisor
+    state.player_name = "player1"
+    player = FakeWorker("player1")
+    # a bare pid stub: check_player only reads .pid and hands it to the
+    # patched psutil.Process, never the real process object
+    player.process = SimpleNamespace(pid=1234)  # type: ignore[ty:invalid-assignment]
+    fake_runner.workers["player1"] = player
+
+    monkeypatch.setattr(
+        "sxm_player.cli.psutil.Process",
+        lambda pid: SimpleNamespace(status=lambda: status),
+    )
+
+    return fake_runner, state
+
+
+def test_check_player_keeps_running_while_player_alive(supervisor, monkeypatch):
+    # a player process still in an active state leaves the runner alone
+    fake_runner, state = _player_with_status(
+        supervisor, monkeypatch, psutil.STATUS_RUNNING
+    )
+
+    check_player(fake_runner, state)
+
+    assert not fake_runner.shutdown_event.is_set()
+
+
+def test_check_player_shuts_down_when_player_process_dead(
+    supervisor, monkeypatch, caplog
+):
+    # a player process that left the active states (e.g. a zombie) is a
+    # stopped player and shuts the runner down
+    fake_runner, state = _player_with_status(
+        supervisor, monkeypatch, psutil.STATUS_ZOMBIE
+    )
+    caplog.set_level(logging.INFO)
+
+    check_player(fake_runner, state)
+
+    assert fake_runner.shutdown_event.is_set()
+    assert "Player has stopped" in caplog.text
