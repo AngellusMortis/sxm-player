@@ -1,12 +1,12 @@
 import logging
 import time
 from datetime import datetime, timedelta
-from multiprocessing import synchronize
 from typing import List, Optional, Tuple
 
 from ..models import PlayerState
 from ..queue import EventMessage, EventTypes, Queue
 from ..signals import (
+    SharedFlag,
     default_signal_handler,
     init_signals,
     interrupt_signal_handler,
@@ -37,15 +37,15 @@ class BaseWorker:
     name: str = NAME
     int_handler: staticmethod = staticmethod(default_signal_handler)
     term_handler: staticmethod = staticmethod(default_signal_handler)
-    startup_event: synchronize.Event
-    shutdown_event: synchronize.Event
-    local_shutdown_event: synchronize.Event
+    startup_event: SharedFlag
+    shutdown_event: SharedFlag
+    local_shutdown_event: SharedFlag
 
     def __init__(
         self,
-        startup_event: synchronize.Event,
-        shutdown_event: synchronize.Event,
-        local_shutdown_event: synchronize.Event,
+        startup_event: SharedFlag,
+        shutdown_event: SharedFlag,
+        local_shutdown_event: SharedFlag,
         event_queue: Queue,
         name: str = "worker",
         *args,

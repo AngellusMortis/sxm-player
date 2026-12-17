@@ -1,5 +1,4 @@
 from datetime import timedelta
-from multiprocessing import Event
 from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
@@ -9,6 +8,7 @@ from sxm_player.debug.worker import DebugWorker
 from sxm_player.models import PlayerState
 from sxm_player.queue import EventTypes, Queue
 from sxm_player.runner import STOP_WAIT_SECS, Runner, Worker
+from sxm_player.signals import SharedFlag
 from sxm_player.workers import (
     ArchiveWorker,
     HLSWorker,
@@ -80,9 +80,9 @@ def debug_harness(monkeypatch):
     runner = Runner(log_file=None, debug=False)
     state = PlayerState()
     debug = DebugWorker(
-        startup_event=Event(),
+        startup_event=SharedFlag(),
         shutdown_event=runner.shutdown_event,
-        local_shutdown_event=Event(),
+        local_shutdown_event=SharedFlag(),
         event_queue=runner.event_queue,
         name="debug",
     )

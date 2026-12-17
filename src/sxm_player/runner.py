@@ -1,14 +1,18 @@
 import contextlib
 import logging
 import time
-from multiprocessing import Event, Process, current_process, synchronize
+from multiprocessing import Process, current_process
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
 
 import psutil
 
 from sxm_player.queue import Queue
-from sxm_player.signals import default_signal_handler, init_signals
+from sxm_player.signals import (
+    SharedFlag,
+    default_signal_handler,
+    init_signals,
+)
 from sxm_player.utils import (
     LogFileHandlerChoice,
     LogHandlerChoice,
@@ -45,9 +49,9 @@ def worker_wrapper(
     log_file: Optional[Path],
     log_handler: Optional[LogHandlerChoice],
     log_file_handler: LogFileHandlerChoice,
-    startup_event: synchronize.Event,
-    shutdown_event: synchronize.Event,
-    local_shutdown_event: synchronize.Event,
+    startup_event: SharedFlag,
+    shutdown_event: SharedFlag,
+    local_shutdown_event: SharedFlag,
     event_queue: Queue,
     sxm_status_queue: Optional[Queue],
     hls_stream_queue: Optional[Queue],
@@ -77,9 +81,9 @@ def worker_wrapper(
 
 
 class Worker:
-    startup_event: synchronize.Event
-    shutdown_event: synchronize.Event
-    local_shutdown_event: synchronize.Event
+    startup_event: SharedFlag
+    shutdown_event: SharedFlag
+    local_shutdown_event: SharedFlag
     process: Process
     name: str
     sxm_status_queue: Optional[Queue] = None
@@ -99,7 +103,7 @@ class Worker:
         log_handler: Optional[LogHandlerChoice],
         log_file_handler: LogFileHandlerChoice,
         worker_class: Type[BaseWorker],
-        shutdown_event: synchronize.Event,
+        shutdown_event: SharedFlag,
         event_queue: Queue,
         sxm_status_queue: Optional[Queue],
         hls_stream_queue: Optional[Queue],
@@ -111,9 +115,9 @@ class Worker:
 
         self.name = name
         self.log = logger
-        self.startup_event = Event()
+        self.startup_event = SharedFlag()
         self.shutdown_event = shutdown_event
-        self.local_shutdown_event = Event()
+        self.local_shutdown_event = SharedFlag()
         self.sxm_status_queue = sxm_status_queue
         self.hls_stream_queue = hls_stream_queue
 
@@ -230,7 +234,7 @@ RunnerType = TypeVar("RunnerType", bound="Runner")
 class Runner:
     workers: Dict[str, Worker]
     queues: List[Queue]
-    shutdown_event: synchronize.Event
+    shutdown_event: SharedFlag
     event_queue: Queue
     log: logging.Logger
     log_level: str
@@ -249,7 +253,7 @@ class Runner:
     ):
         self.workers = {}
         self.queues = []
-        self.shutdown_event = Event()
+        self.shutdown_event = SharedFlag()
         self.event_queue = self.create_queue()
         self._next_check = 0.0
         self._restarts: Dict[str, float] = {}

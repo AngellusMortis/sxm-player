@@ -1,10 +1,13 @@
+import multiprocessing
 import os
 import signal
 import threading
+import time
 
 import pytest
 
 from sxm_player.signals import (
+    SharedFlag,
     SignalObject,
     TerminateInterrupt,
     default_signal_handler,
@@ -75,7 +78,34 @@ def test_init_signals_returns_tracker_for_shutdown_event():
         signal.signal(signal.SIGTERM, original_term)
 
 
-def test_installed_sigterm_handler_sets_shutdown_event():
+def test_shared_flag_round_trips_through_spawned_process():
+    # SharedFlag replaces multiprocessing.Event for the shutdown/startup
+    # flags, so it must pickle to a spawned worker process and stay
+    # settable from there; multiprocessing.Event's semaphore is not
+    # released when a holder dies mid-set(), which is exactly the
+    # deadlock SharedFlag exists to prevent
+    ctx = multiprocessing.get_context("spawn")
+    flag = SharedFlag()
+    assert not flag.is_set()
+
+    # target the bound method directly: the child sets the flag without
+    # needing a picklable local function
+    process = ctx.Process(target=flag.set)
+    process.start()
+    process.join(10)
+
+    assert process.exitcode == 0
+    assert flag.is_set()
+    assert flag.wait(0)
+
+
+def test_shared_flag_wait_times_out():
+    flag = SharedFlag()
+
+    started = time.monotonic()
+    assert not flag.wait(0.2)
+
+    assert time.monotonic() - started >= 0.2
     # delivering a real SIGTERM to this process runs the installed default
     # handler: the shutdown event is set on the first request
     shutdown_event = threading.Event()

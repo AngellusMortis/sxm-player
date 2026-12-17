@@ -1,9 +1,57 @@
+import ctypes
 import functools
 import signal
+import time
+from multiprocessing import sharedctypes
+from typing import Optional
+
+# how often SharedFlag.wait polls the shared byte: short enough that
+# waiters react quickly, rare enough not to burn CPU
+FLAG_POLL_SECS = 0.05
 
 
 class TerminateInterrupt(BaseException):
     pass
+
+
+class SharedFlag:
+    """
+    A process-shared boolean flag with no lock to deadlock on.
+
+    ``multiprocessing.Event`` is a condition variable over a POSIX
+    semaphore. If a process dies while inside ``Event.set()`` or
+    ``is_set()``, the semaphore is never posted again and every later
+    ``set()``/``is_set()`` in any process blocks forever — including the
+    ones inside signal handlers, which wedges the entire tree so even
+    Ctrl-C dies. A lock-free shared ``c_bool`` cannot block: reads and
+    writes are single-byte operations, so they finish inside signal
+    handlers and survive any process dying mid-operation.
+    """
+
+    def __init__(self, value: bool = False) -> None:
+        # lock=False keeps the raw ctypes object, with no embedded
+        # multiprocessing lock that a dead process could leak
+        self._flag = sharedctypes.Value(ctypes.c_bool, value, lock=False)
+
+    def set(self) -> None:
+        self._flag.value = True
+
+    def is_set(self) -> bool:
+        return bool(self._flag.value)
+
+    def wait(self, timeout: Optional[float] = None) -> bool:
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while not self.is_set():
+            remaining = deadline - time.monotonic() if deadline else None
+            if remaining is not None and remaining <= 0:
+                return False
+            sleep_for = (
+                FLAG_POLL_SECS
+                if remaining is None
+                else min(FLAG_POLL_SECS, max(remaining, 0.0))
+            )
+            time.sleep(sleep_for)
+        return True
 
 
 class SignalObject:
