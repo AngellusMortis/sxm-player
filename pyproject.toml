@@ -49,7 +49,11 @@ sxm-player = "sxm_player.__main__:start"
 
 [dependency-groups]
 test = [
+    # coverage-rich reads its config from pyproject.toml through anyconfig,
+    # which needs its TOML extra to parse the file
+    "anyconfig[toml]",
     "coverage",
+    "coverage-rich",
     "pytest",
     "pytest-clarity",
     "pytest-cov",
@@ -198,3 +202,8 @@ testpaths = ["tests"]
 # `just test`, the IDE launcher, and CI alike (--no-rich turns it off)
 addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm_player --cov-append --rich"
 markers = ["live: hits the real SXM API (skipped without credentials)"]
+
+[tool.coverage_rich]
+# targeted runs append partial data, so coverage is informational only —
+# never a gate
+fail-under = 0

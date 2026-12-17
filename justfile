@@ -44,9 +44,27 @@ lint-check: docker-lint
     uv run --no-sync ty check --error-on-warning
 
 # Run the test suite (extra args pass through: `just test -k foo`).
+# Coverage always rides along via the pytest addopts in pyproject.toml.
+# A full run (no extra args) erases the coverage data first so --cov-append
+# starts from a clean slate; targeted runs keep appending so partial coverage
+# accumulates across them.
 # Requires `just install` first; --no-sync preserves a local sxm overlay.
+# pytest-rich's live display replaces pytest's terminal summary, which hides
+# pytest-cov's report on a terminal — the data file is still written, so the
+# recipe prints it with coverage-rich instead, even when tests fail.
+# coverage-rich 0.2.0's CLI never registers a report command (only
+# `config show`), so the recipe calls its report function directly; this
+# also skips the CLI's typer deprecation warning.
 test *ARGS:
-    uv run --no-sync pytest {{ ARGS }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "{{ ARGS }}" ]; then
+        uv run --no-sync coverage erase
+    fi
+    status=0
+    uv run --no-sync pytest {{ ARGS }} || status=$?
+    uv run --no-sync python -c "from coverage_rich.report import report; report()"
+    exit $status
 
 # Build the sdist and wheel into dist/
 build *ARGS:
