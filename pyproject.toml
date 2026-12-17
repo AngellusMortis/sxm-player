@@ -23,6 +23,7 @@ classifiers = [
 ]
 dependencies = [
     "aiohttp",
+    "cryptography",
     "fake-useragent",
     "httpx",
     "make-it-sync",

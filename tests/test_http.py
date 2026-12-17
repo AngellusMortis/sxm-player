@@ -1,14 +1,23 @@
 import asyncio
 import json
+from asyncio.exceptions import CancelledError
 from http import HTTPStatus
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, List, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from aiohttp import web
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from sxm.http import make_http_handler, run_http_server
+from sxm.http import (
+    STREAM_JOIN_SEGMENTS,
+    _find_adts,
+    _hls_decrypt,
+    _parse_stream_playlist,
+    make_http_handler,
+    run_http_server,
+)
 
 
 class StubSXM:
@@ -50,6 +59,375 @@ def stub_sxm():
 @pytest.fixture
 def handler(stub_sxm):
     return make_http_handler(stub_sxm, precache=False)
+
+
+# the key and iv a stream playlist advertises for its segments
+STREAM_KEY = bytes(range(16))
+STREAM_IV = bytes(range(16, 32))
+
+
+def encrypt_segment(payload: bytes, iv: bytes = STREAM_IV) -> bytes:
+    pad = 16 - len(payload) % 16
+    encryptor = Cipher(algorithms.AES(STREAM_KEY), modes.CBC(iv)).encryptor()
+    return encryptor.update(payload + bytes([pad]) * pad) + encryptor.finalize()
+
+
+def adts_frames(count: int, frame_len: int = 400) -> bytes:
+    # each frame is a 7-byte adts header whose length field spans the same
+    # bytes the sync finder reads
+    header = bytearray([0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC])
+    header[3] = (header[3] & 0xFC) | ((frame_len >> 11) & 0x03)
+    header[4] = (frame_len >> 3) & 0xFF
+    header[5] = (header[5] & 0x1F) | ((frame_len & 0x07) << 5)
+    return (bytes(header) + b"\x00" * (frame_len - 7)) * count
+
+
+def stream_playlist(uris, iv_hex=None, media_sequence=100) -> str:
+    key_line = '#EXT-X-KEY:METHOD=AES-128,URI="/key/stream-key"'
+    if iv_hex is not None:
+        key_line += f",IV=0x{iv_hex}"
+    lines = ["#EXTM3U", f"#EXT-X-MEDIA-SEQUENCE:{media_sequence}", key_line, *uris]
+    return "\n".join(lines)
+
+
+class FakeStreamResponse:
+    # stands in for aiohttp's StreamResponse, recording what the handler
+    # writes and dropping the connection after writes_limit writes
+
+    writes_limit: Optional[int] = None
+
+    def __init__(self, *, headers=None):
+        self.headers = headers
+        self.chunks: List[bytes] = []
+
+    def enable_chunked_encoding(self):
+        pass
+
+    async def prepare(self, request):
+        pass
+
+    async def write(self, data):
+        self.chunks.append(data)
+        if self.writes_limit is not None and len(self.chunks) >= self.writes_limit:
+            raise ConnectionResetError
+
+
+class CancelingSleep:
+    # stands in for sleep, passing the first `budget` calls through and
+    # cancelling the caller on the next one, which is how a stream loop
+    # test ends
+
+    def __init__(self, budget: int):
+        self.budget = budget
+
+    async def __call__(self, _delay: float):
+        if self.budget <= 0:
+            raise CancelledError
+        self.budget -= 1
+        await asyncio.sleep(0)
+
+
+def run_stream(handler, path, sleeps=0, writes_limit=None):
+    # runs one stream request until the sleep budget runs out, returning
+    # the fake response the handler wrote to
+    FakeStreamResponse.writes_limit = writes_limit
+
+    async def scenario():
+        with patch("sxm.http.web.StreamResponse", FakeStreamResponse):
+            return await handler(SimpleNamespace(path=path, query={}))
+
+    try:
+        with patch("sxm.http.sleep", CancelingSleep(sleeps)):
+            return asyncio.run(scenario())
+    finally:
+        FakeStreamResponse.writes_limit = None
+
+
+def test_hls_decrypt_strips_padding():
+    ciphertext = encrypt_segment(b"audio-bytes")
+
+    assert _hls_decrypt(ciphertext, STREAM_KEY, STREAM_IV) == b"audio-bytes"
+
+
+def test_hls_decrypt_keeps_unpadded_segment():
+    # a last byte that merely falls in the pad range is not padding unless
+    # it validates, so unpadded audio keeps every byte
+    payload = b"a" * 15 + b"\x05"
+    encryptor = Cipher(algorithms.AES(STREAM_KEY), modes.CBC(STREAM_IV)).encryptor()
+    ciphertext = encryptor.update(payload) + encryptor.finalize()
+
+    assert _hls_decrypt(ciphertext, STREAM_KEY, STREAM_IV) == payload
+
+
+def test_hls_decrypt_rejects_unaligned_segment():
+    with pytest.raises(ValueError, match="multiple of the block length"):
+        _hls_decrypt(b"short", STREAM_KEY, STREAM_IV)
+
+
+def test_find_adts_returns_zero_for_audio_at_start():
+    assert _find_adts(adts_frames(3)) == 0
+
+
+def test_find_adts_skips_lead_in_bytes():
+    lead_in = b"ID3" + b"\x00" * 49
+    data = lead_in + adts_frames(3)
+
+    assert _find_adts(data) == len(lead_in)
+
+
+def test_find_adts_returns_zero_without_frames():
+    assert _find_adts(b"\x00" * 200) == 0
+
+
+def test_parse_stream_playlist_reads_segments_in_order():
+    playlist = stream_playlist(
+        ["live/guid/primary/0.aac", "live/guid/primary/1.aac"], iv_hex=STREAM_IV.hex()
+    )
+
+    segments = _parse_stream_playlist(playlist)
+
+    assert [(s.seq, s.uri, s.key_id, s.iv) for s in segments] == [
+        (100, "live/guid/primary/0.aac", "stream-key", STREAM_IV),
+        (101, "live/guid/primary/1.aac", "stream-key", STREAM_IV),
+    ]
+
+
+def test_parse_stream_playlist_tracks_key_lines():
+    # xtra playlists restitch one key line per segment, each with its own iv
+    playlist = "\n".join(
+        [
+            "#EXTM3U",
+            "#EXT-X-MEDIA-SEQUENCE:5",
+            '#EXT-X-KEY:METHOD=AES-128,URI="/key/first",IV=0x' + "ab" * 16,
+            "xtra/clip-a/0.aac",
+            '#EXT-X-KEY:METHOD=AES-128,URI="/key/second",IV=0x' + "cd" * 16,
+            "xtra/clip-b/0.aac",
+        ]
+    )
+
+    segments = _parse_stream_playlist(playlist)
+
+    assert [(s.seq, s.key_id, s.iv) for s in segments] == [
+        (5, "first", b"\xab" * 16),
+        (6, "second", b"\xcd" * 16),
+    ]
+
+
+def test_parse_stream_playlist_defaults_iv_to_none():
+    playlist = stream_playlist(["live/guid/primary/0.aac"], iv_hex=None)
+
+    segment = _parse_stream_playlist(playlist)[0]
+
+    # the caller derives the iv from the media sequence instead
+    assert segment.iv is None
+    assert segment.seq == 100
+
+
+def test_stream_unknown_channel_404(handler, stub_sxm):
+    stub_sxm.get_channel.return_value = None
+
+    response = fetch(handler, "/bogus.aac")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+    stub_sxm.get_playlist.assert_not_awaited()
+
+
+def test_stream_serves_decrypted_segments(handler, stub_sxm):
+    uris = [f"live/guid/primary/{i}.aac" for i in range(3)]
+    payloads = [adts_frames(2), adts_frames(3), adts_frames(4)]
+    segments = {uri: encrypt_segment(payload) for uri, payload in zip(uris, payloads)}
+    stub_sxm.get_playlist.return_value = stream_playlist(uris, iv_hex=STREAM_IV.hex())
+    stub_sxm.get_segment.side_effect = lambda path: segments[path]
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    response = run_stream(handler, "/octane.aac", sleeps=1)
+
+    assert response.headers["Content-Type"] == "audio/aac"
+    # the second poll sees the same playlist and must not replay segments
+    assert response.chunks == payloads
+    assert stub_sxm.get_segment.await_count == 3
+    stub_sxm.get_playback_key.assert_awaited_once_with("stream-key")
+
+
+def test_stream_trims_lead_in_before_first_frame(handler, stub_sxm):
+    lead_in = b"ID3" + b"\x00" * 49
+    payload = adts_frames(2)
+    uri = "live/guid/primary/0.aac"
+    stub_sxm.get_playlist.return_value = stream_playlist([uri], iv_hex=STREAM_IV.hex())
+    stub_sxm.get_segment.return_value = encrypt_segment(lead_in + payload)
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    response = run_stream(handler, "/octane.aac", sleeps=1)
+
+    assert response.chunks == [payload]
+
+
+def test_stream_derives_iv_from_media_sequence(handler, stub_sxm):
+    # a key line without an iv leaves it to the media sequence number
+    uri = "live/guid/primary/0.aac"
+    payload = adts_frames(2)
+    stub_sxm.get_playlist.return_value = stream_playlist([uri], media_sequence=100)
+    stub_sxm.get_segment.return_value = encrypt_segment(
+        payload, iv=(100).to_bytes(16, "big")
+    )
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    response = run_stream(handler, "/octane.aac", sleeps=1)
+
+    assert response.chunks == [payload]
+
+
+def test_stream_joins_near_the_live_edge(handler, stub_sxm):
+    uris = [f"live/guid/primary/{i}.aac" for i in range(6)]
+    plains = {
+        uri: adts_frames(1, frame_len=300 + 100 * i) for i, uri in enumerate(uris)
+    }
+    segments = {uri: encrypt_segment(plain) for uri, plain in plains.items()}
+    stub_sxm.get_playlist.return_value = stream_playlist(uris, iv_hex=STREAM_IV.hex())
+    stub_sxm.get_segment.side_effect = lambda path: segments[path]
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    response = run_stream(handler, "/octane.aac", sleeps=0)
+
+    # only the last window of segments is sent so the stream starts at the
+    # live edge instead of replaying the rewind window
+    assert response.chunks == [plains[uri] for uri in uris[-STREAM_JOIN_SEGMENTS:]]
+
+
+def test_stream_join_does_not_dump_backlog(handler, stub_sxm):
+    uris = [f"live/guid/primary/{i}.aac" for i in range(6)]
+    plains = {
+        uri: adts_frames(1, frame_len=300 + 100 * i) for i, uri in enumerate(uris)
+    }
+    segments = {uri: encrypt_segment(plain) for uri, plain in plains.items()}
+    stub_sxm.get_playlist.return_value = stream_playlist(uris, iv_hex=STREAM_IV.hex())
+    stub_sxm.get_segment.side_effect = lambda path: segments[path]
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    response = run_stream(handler, "/octane.aac", sleeps=1)
+
+    # segments sliced away at join must count as consumed, so the second
+    # poll only streams whatever is new instead of replaying the backlog
+    assert response.chunks == [plains[uri] for uri in uris[-STREAM_JOIN_SEGMENTS:]]
+
+
+def test_stream_rotates_keys(handler, stub_sxm):
+    second_key = bytes(range(16, 32))
+    first_uri, second_uri = "live/guid/primary/0.aac", "live/guid/primary/1.aac"
+    first, second = adts_frames(2), adts_frames(3)
+
+    # each key line re-encrypts what follows it, so the two segments are
+    # encrypted with different keys
+    second_pad = 16 - len(second) % 16
+    second_encryptor = Cipher(
+        algorithms.AES(second_key), modes.CBC(STREAM_IV)
+    ).encryptor()
+    stub_sxm.get_segment.side_effect = {
+        first_uri: encrypt_segment(first),
+        second_uri: second_encryptor.update(second + bytes([second_pad]) * second_pad)
+        + second_encryptor.finalize(),
+    }.get
+    stub_sxm.get_playback_key.side_effect = {
+        "first": STREAM_KEY,
+        "second": second_key,
+    }.get
+
+    playlist = "\n".join(
+        [
+            "#EXTM3U",
+            "#EXT-X-MEDIA-SEQUENCE:0",
+            '#EXT-X-KEY:METHOD=AES-128,URI="/key/first",IV=0x' + STREAM_IV.hex(),
+            first_uri,
+            '#EXT-X-KEY:METHOD=AES-128,URI="/key/second",IV=0x' + STREAM_IV.hex(),
+            second_uri,
+        ]
+    )
+    stub_sxm.get_playlist.return_value = playlist
+
+    response = run_stream(handler, "/octane.aac", sleeps=0)
+
+    assert response.chunks == [first, second]
+    assert stub_sxm.get_playback_key.await_count == 2
+
+
+def test_stream_skips_segments_without_a_key(handler, stub_sxm):
+    uri = "live/guid/primary/0.aac"
+    playlist = f"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-KEY:METHOD=NONE\n{uri}"
+    stub_sxm.get_playlist.return_value = playlist
+    stub_sxm.get_segment.return_value = b"whatever"
+
+    response = run_stream(handler, "/octane.aac", sleeps=0)
+
+    assert response.chunks == []
+    stub_sxm.get_playback_key.assert_not_awaited()
+
+
+def test_stream_skips_upstream_passthrough_urls(handler, stub_sxm):
+    stub_sxm.get_playlist.return_value = stream_playlist(
+        ["http://ads.example.com/preroll.ts"]
+    )
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    response = run_stream(handler, "/octane.aac", sleeps=0)
+
+    assert response.chunks == []
+    stub_sxm.get_segment.assert_not_awaited()
+
+
+def test_stream_drops_undecryptable_segment(handler, stub_sxm):
+    # a segment that is not block aligned is corrupt; it is skipped
+    # without stalling the rest of the stream
+    good_uri, bad_uri = "live/guid/primary/0.aac", "live/guid/primary/1.aac"
+    payload = adts_frames(2)
+    stub_sxm.get_playlist.return_value = stream_playlist(
+        [good_uri, bad_uri], iv_hex=STREAM_IV.hex()
+    )
+    stub_sxm.get_segment.side_effect = {
+        good_uri: encrypt_segment(payload),
+        bad_uri: b"not-aligned",
+    }.get
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    response = run_stream(handler, "/octane.aac", sleeps=0)
+
+    assert response.chunks == [payload]
+
+
+def test_stream_sends_unseen_segment_after_sequence_rewind(handler, stub_sxm):
+    # a playlist restart rewinds its sequence numbers; segments the stream
+    # has not played are still picked up
+    first_uri, second_uri = "live/guid/primary/0.aac", "live/guid/primary/1.aac"
+    first, second = adts_frames(1, frame_len=300), adts_frames(1, frame_len=350)
+    playlists = [
+        stream_playlist([first_uri], iv_hex=STREAM_IV.hex(), media_sequence=100),
+        stream_playlist([second_uri], iv_hex=STREAM_IV.hex(), media_sequence=100),
+        stream_playlist([second_uri], iv_hex=STREAM_IV.hex(), media_sequence=100),
+    ]
+    stub_sxm.get_playlist.side_effect = playlists
+    stub_sxm.get_segment.side_effect = {
+        first_uri: encrypt_segment(first),
+        second_uri: encrypt_segment(second),
+    }.get
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    response = run_stream(handler, "/octane.aac", sleeps=1)
+
+    assert response.chunks == [first, second]
+
+
+def test_stream_disconnect_stops_writing(handler, stub_sxm):
+    uris = [f"live/guid/primary/{i}.aac" for i in range(4)]
+    payload = adts_frames(1)
+    stub_sxm.get_playlist.return_value = stream_playlist(
+        uris, iv_hex=STREAM_IV.hex(), media_sequence=0
+    )
+    stub_sxm.get_segment.return_value = encrypt_segment(payload)
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    # the listener hangs up after the second write
+    response = run_stream(handler, "/octane.aac", sleeps=5, writes_limit=2)
+
+    assert len(response.chunks) == 2
 
 
 def test_playback_key(handler, stub_sxm):

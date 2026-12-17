@@ -25,6 +25,7 @@ service.
 ## Features
 
 - A simple HTTP Proxy server that can serve HLS streams for sxm-client channels
+- A continuous decrypted AAC stream per channel, for players without HLS support
 - A now-playing lookup for the song currently airing, via CLI or JSON endpoint
 - Python sxm Client
 - Python classes for interfacing with sxm channel data

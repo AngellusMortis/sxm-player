@@ -91,15 +91,23 @@ reachable at {{ stream_url('octane') }}, or equivalently
 `{{ stream_url('37') }}`, `{{ stream_url('Octane') }}`, or
 `{{ stream_url('0fed9647-cc82-24d7-526d-98762e8a52cd') }}`.
 
-The proxy serves five kinds of requests:
+The proxy serves six kinds of requests:
 
 | Route             | Serves                                                      | Content type            |
 | ----------------- | ----------------------------------------------------------- | ----------------------- |
 | `/<channel>.m3u8` | HLS playlist for the channel                                | `application/x-mpegURL` |
+| `/<channel>.aac`  | Continuous decrypted AAC stream for the channel             | `audio/aac`             |
 | `/<segment>.aac`  | Raw AAC audio segment (`live/` and `xtra/` paths)           | `audio/x-aac`           |
 | `/key/<key-id>`   | AES-128 decryption key a playlist's `#EXT-X-KEY` line names | `text/plain`            |
 | `/channels/`      | Raw channel lineup JSON, as returned by SXM (includes XTRA) | `application/json`      |
 | `/now-playing`    | JSON metadata for the cut currently airing                  | `application/json`      |
+
+A top-level `/<channel>.aac` (no `/` after the first one) is a plain AAC
+stream, not a segment: the proxy decrypts the channel's segments and writes
+them out as one continuous ADTS stream, so any player that speaks ordinary
+audio URLs — MPD, moOde, `ffplay`, an icecast-style client — can listen
+without HLS or AES-128 support. A new listener joins a few segments behind
+the live edge and follows it from there.
 
 An unknown channel id returns `404`; failed playlist, segment, key, and
 channel-list lookups return `503`. While a channel is active, the proxy
@@ -123,9 +131,17 @@ sxm server
 ffmpeg -y -i http://127.0.0.1:9999/octane.m3u8 -f mp2 output.mp3
 ```
 
+The continuous stream works the same way: strip the `.m3u8` and the player
+follows the channel without touching a playlist.
+
+```bash
+ffmpeg -y -i http://127.0.0.1:9999/octane.aac -f mp2 output.mp3
+```
+
 `output.mp3` should be a valid audio file with output from the stream. The same
 check with any channel id, name, number, or GUID is available as a just recipe:
-`just ffmpeg nitro` (extra arguments pass through to ffmpeg).
+`just ffmpeg nitro` records the HLS playlist and `just ffmpeg nitro aac`
+records the continuous AAC stream (extra arguments pass through to ffmpeg).
 
 ### SXM Channels
 

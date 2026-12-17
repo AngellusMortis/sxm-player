@@ -3,11 +3,13 @@
 import contextlib
 import json
 import logging
+import re
 import sys
 from asyncio import Task, get_event_loop, sleep
+from collections import deque
 from http import HTTPStatus
 from time import monotonic
-from typing import Any, Callable, Coroutine, Dict, List, Optional
+from typing import Any, Callable, Coroutine, Deque, Dict, List, NamedTuple, Optional
 
 # ty's stubs miss asyncio's CancelledError re-export; import it from the
 # exceptions submodule instead (py3.8+), falling back to where py3.7 keeps it
@@ -17,16 +19,111 @@ except ImportError:
     from concurrent.futures import CancelledError
 
 from aiohttp import web
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from sxm.client import SXMClient, SXMClientAsync
 from sxm.models import XMLiveChannel, XMSong
 
 __all__ = ["make_http_handler", "run_http_server"]
 
+# a joined stream starts this many segments behind the live edge instead
+# of replaying the whole rewind window
+STREAM_JOIN_SEGMENTS = 3
+# how many recently sent segment paths stay remembered, so overlapping
+# windows are not replayed even when the playlist's sequence numbers rewind
+STREAM_REMEMBERED_SEGMENTS = 60
+
+# how far into a decrypted segment to look for the first adts frame
+ADTS_SYNC_SCAN_LIMIT = 1024
+
+KEY_ID_RE = re.compile(r'URI="/key/([^\"]+)"')
+KEY_IV_RE = re.compile(r"IV=0x([0-9A-Fa-f]+)")
+
+
+class _StreamSegment(NamedTuple):
+    # one media segment of a served playlist, carrying the key line above it
+    seq: int
+    uri: str
+    key_id: Optional[str]
+    iv: Optional[bytes]
+
+
+def _hls_decrypt(data: bytes, key: bytes, iv: bytes) -> bytes:
+    """Decrypts an AES-128-CBC media segment and strips PKCS7 padding"""
+
+    decryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+    plain = decryptor.update(data) + decryptor.finalize()
+
+    # padding is only stripped when it validates, so a segment that was not
+    # padded keeps every byte
+    pad = plain[-1] if plain else 0
+    if 0 < pad <= 16 and plain[-pad:] == bytes([pad]) * pad:
+        plain = plain[:-pad]
+    return plain
+
+
+def _find_adts(data: bytes) -> int:
+    """
+    Finds where a decrypted segment's audio starts
+
+    The first ADTS frame is only accepted once the frame it claims to have
+    also carries a sync word, so ID3 tags and other lead-in bytes drop off.
+    Returns 0 when nothing validates, which stands for "keep everything".
+    """
+
+    limit = min(len(data) - 7, ADTS_SYNC_SCAN_LIMIT)
+    for i in range(limit):
+        if data[i] != 0xFF or (data[i + 1] & 0xF6) != 0xF0:
+            continue
+        frame_len = (
+            (data[i + 3] & 0x03) << 11 | data[i + 4] << 3 | (data[i + 5] & 0xE0) >> 5
+        )
+        next_frame = i + frame_len
+        if frame_len < 7 or next_frame + 2 > len(data):
+            continue
+        if data[next_frame] == 0xFF and (data[next_frame + 1] & 0xF6) == 0xF0:
+            return i
+    return 0
+
+
+def _parse_stream_playlist(text: str) -> List[_StreamSegment]:
+    """
+    Collects a served playlist's segments in play order
+
+    Each segment carries the `#EXT-X-KEY` line above it; a key line without
+    an `IV` leaves it to the caller, which then derives it from the segment's
+    media sequence number the way the HLS spec tells players to
+    """
+
+    seq = 0
+    key_id: Optional[str] = None
+    iv: Optional[bytes] = None
+    segments: List[_StreamSegment] = []
+
+    for raw_line in text.split("\n"):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+            seq = int(line.split(":", 1)[1])
+        elif line.startswith("#EXT-X-KEY:"):
+            match = KEY_ID_RE.search(line)
+            key_id = match.group(1) if match else None
+            match = KEY_IV_RE.search(line)
+            if match is None:
+                iv = None
+            else:
+                iv = bytes.fromhex(f"{int(match.group(1), 16):032x}")
+        elif not line.startswith("#"):
+            segments.append(_StreamSegment(seq, line, key_id, iv))
+            seq += 1
+
+    return segments
+
 
 def make_http_handler(
     sxm: SXMClientAsync, precache: bool = True
-) -> Callable[[web.Request], Coroutine[Any, Any, web.Response]]:
+) -> Callable[[web.Request], Coroutine[Any, Any, web.StreamResponse]]:
     """
     Creates and returns a configured `aiohttp` request handler ready to be used
     by a `aiohttp.web.run_app` instance with your
@@ -200,6 +297,102 @@ def make_http_handler(
             else:
                 set_active(None)
                 response = web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
+        elif request.path.endswith(".aac") and "/" not in request.path[1:]:
+            channel_id = request.path[1:-4]
+
+            if await sxm.get_channel(channel_id) is None:
+                # an unknown channel is a permanent miss, not a service failure
+                return web.Response(status=HTTPStatus.NOT_FOUND)
+
+            # top-level .aac paths are continuous adts streams, not segments:
+            # decrypted media spliced end to end for players with no HLS
+            # support (mpd, moode, plain ffplay)
+            response = web.StreamResponse(headers={"Content-Type": "audio/aac"})
+            response.enable_chunked_encoding()
+            await response.prepare(request)
+
+            stream_keys: Dict[str, bytes] = {}
+            sent: Deque[str] = deque(maxlen=STREAM_REMEMBERED_SEGMENTS)
+            last_seq: Optional[int] = None
+
+            try:
+                while True:
+                    playlist = await get_playlist(channel_id)
+                    if playlist is None:
+                        await sleep(0.5)
+                        continue
+
+                    try:
+                        segments = _parse_stream_playlist(playlist)
+                    except ValueError:
+                        # a malformed line is treated like an empty window
+                        # and retried on the next poll
+                        segments = []
+                    if last_seq is None and segments:
+                        # the backlog ahead of the join point counts as played,
+                        # or the next poll streams it as unheard audio
+                        for skipped in segments[:-STREAM_JOIN_SEGMENTS]:
+                            sent.append(skipped.uri)
+                        segments = segments[-STREAM_JOIN_SEGMENTS:]
+
+                    wrote = False
+                    for segment in segments:
+                        stale = last_seq is not None and segment.seq <= last_seq
+                        if stale and segment.uri in sent:
+                            # the sliding window overlapped what the stream
+                            # already delivered
+                            continue
+                        if not segment.uri.startswith(("live/", "xtra/")):
+                            # upstream passthrough urls (ads) are not the
+                            # proxy's segments to decrypt
+                            continue
+                        if segment.key_id is None:
+                            continue
+
+                        data = await get_playlist_chunk(segment.uri)
+                        if not data:
+                            # a dead segment is remembered so it cannot
+                            # stall every later poll
+                            sent.append(segment.uri)
+                            continue
+
+                        key = stream_keys.get(segment.key_id)
+                        if key is None:
+                            key = await sxm.get_playback_key(segment.key_id)
+                            if key is None:
+                                continue
+                            stream_keys[segment.key_id] = key
+
+                        if segment.iv is not None:
+                            iv = segment.iv
+                        else:
+                            # the hls spec derives the iv from the media
+                            # sequence number when the key line leaves it out
+                            iv = segment.seq.to_bytes(16, "big")
+
+                        try:
+                            plain = _hls_decrypt(data, key, iv)
+                        except ValueError:
+                            # an unaligned segment cannot be decrypted and
+                            # will not become decryptable; drop it
+                            sent.append(segment.uri)
+                            continue
+
+                        offset = _find_adts(plain)
+                        await response.write(plain[offset:])
+                        sent.append(segment.uri)
+                        if last_seq is None or segment.seq > last_seq:
+                            last_seq = segment.seq
+                        wrote = True
+
+                    # poll slowly at the live edge and quickly while
+                    # catching up
+                    await sleep(0.5 if wrote else 8.0)
+            except (ConnectionResetError, ConnectionAbortedError, CancelledError):
+                # the listener hung up or the server is shutting down
+                pass
+
+            return response
         elif request.path.endswith(".aac"):
             segment_path = request.path[1:]
             data = await get_playlist_chunk(segment_path)

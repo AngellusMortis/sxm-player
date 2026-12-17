@@ -65,6 +65,8 @@ def _setup_logging(verbose: bool, quiet: bool) -> None:
         logging.basicConfig(level=logging.ERROR)
     else:
         logging.basicConfig(level=logging.INFO)
+        # httpx logs every request at INFO, which drowns out useful output
+        logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 @app.command()

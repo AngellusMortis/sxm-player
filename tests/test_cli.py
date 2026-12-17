@@ -114,6 +114,24 @@ def test_default_logging_level(app, monkeypatch):
     assert basic_config.call_args.kwargs["level"] == logging.INFO
 
 
+def test_default_logging_quiets_httpx(app, monkeypatch):
+    # httpx logs one line per request at INFO, so the default level pins it
+    # to WARNING; --verbose leaves it inheriting the root DEBUG level
+    basic_config = MagicMock()
+    monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
+    _mock_cli_client(monkeypatch)
+    httpx_logger = logging.getLogger("httpx")
+    original_level = httpx_logger.level
+
+    try:
+        result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
+
+        assert result.exit_code == 0
+        assert httpx_logger.level == logging.WARNING
+    finally:
+        httpx_logger.setLevel(original_level)
+
+
 def test_main_entry_point(monkeypatch):
     # importing the module must register the console entry point without
     # executing the server; the `sxm` command dispatches through this wiring
