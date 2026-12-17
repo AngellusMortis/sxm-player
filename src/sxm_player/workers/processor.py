@@ -27,6 +27,11 @@ MAX_DUPLICATE_COUNT = 3
 # position 0 to radio time only approximately (ffmpeg startup latency is
 # absorbed in phi), so over-capture a few seconds rather than clip a song
 STREAM_SPLICE_GUARD = timedelta(seconds=10)
+# SXM's air_time metadata runs ahead of the actual audio by roughly 22s
+# (measured range 20-22.5s), so a cut's media sits this far after its
+# stamped time. Windows are shifted by this before their padding is applied
+# so the whole song is captured rather than its tail clipped
+METADATA_LEAD = timedelta(seconds=22)
 # consecutive archive chunks are expected to butt together exactly; anything
 # beyond this gap is a real hole in the recording (a recorder outage), and
 # splicing across it would silently eat part of the cut
@@ -42,7 +47,7 @@ class ProcessorWorker(HLSLoopedWorker):
 
     # probed durations of archive chunks, keyed by path: a chunk file is
     # immutable once written, so one probe serves the worker's lifetime
-    _archive_durations: ClassVar[Dict[str, Optional[float]]] = {}
+    _archive_durations: ClassVar[Dict[str, float]] = {}
 
     _delay: float = ARCHIVE_CHUNK.total_seconds()
 
@@ -136,15 +141,22 @@ class ProcessorWorker(HLSLoopedWorker):
             .replace("@", "")
             .replace("(", "")
             .replace(")", "")
+            .replace('"', "")
             .strip()
         )
 
     def _archive_duration(self, archive_file: str) -> Optional[float]:
         """A chunk's real play time, or None when it cannot be measured."""
 
-        if archive_file not in self._archive_durations:
-            self._archive_durations[archive_file] = probe_duration(archive_file)
-        return self._archive_durations[archive_file]
+        if archive_file in self._archive_durations:
+            return self._archive_durations[archive_file]
+
+        duration = probe_duration(archive_file)
+        # failures are not cached: a chunk being written can fail to probe
+        # once and report its real length on a later pass
+        if duration is not None:
+            self._archive_durations[archive_file] = duration
+        return duration
 
     def _resolve_splice(
         self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
@@ -174,7 +186,7 @@ class ProcessorWorker(HLSLoopedWorker):
             and os.path.exists(stream_file)
         ):
             phi, spawn = anchor
-            cut_epoch = cut.time.timestamp()
+            cut_epoch = cut.time.timestamp() + METADATA_LEAD.total_seconds()
             guard = STREAM_SPLICE_GUARD.total_seconds()
             p_start = cut_epoch - phi - guard
             p_end = p_start + cut.duration.total_seconds() + 2 * guard
@@ -216,8 +228,8 @@ class ProcessorWorker(HLSLoopedWorker):
 
         chunks.sort(key=lambda chunk: chunk[0])
 
-        start = cut.time + CUT_PADDING
-        end = start + cut.duration + CUT_PADDING
+        start = cut.time + METADATA_LEAD - CUT_PADDING
+        end = start + cut.duration + 2 * CUT_PADDING
 
         selected = [chunk for chunk in chunks if chunk[1] > start and chunk[0] < end]
         if not selected:
@@ -250,11 +262,16 @@ class ProcessorWorker(HLSLoopedWorker):
         for named_start, named_end, archive_file in selected:
             duration = self._archive_duration(archive_file)
             if duration is None:
+                # an unprobeable chunk is assumed to hold its whole named
+                # window rather than discarding the cut: a failed splice
+                # retries on a later pass, a skipped cut is lost
                 self._log.debug(
-                    f"skipping unreadable archive chunk {path_uri(archive_file)}"
+                    f"could not probe {path_uri(archive_file)}, "
+                    "assuming its named window"
                 )
-                return None
-            real_end = named_start + timedelta(seconds=duration)
+                real_end = named_end
+            else:
+                real_end = named_start + timedelta(seconds=duration)
             # a chunk never holds media past its named window; a short probe
             # (a recorder restart cut the media) is what shrinks it below that
             effective_end = min(named_end, real_end)
@@ -302,7 +319,7 @@ class ProcessorWorker(HLSLoopedWorker):
         # the windows cover `start` through `prev_effective_end` continuously
         # (holes bail out above). The cut itself must be fully covered; a
         # short last chunk may clip the padding, but never the cut
-        cut_end = cut.time + cut.duration
+        cut_end = cut.time + METADATA_LEAD + cut.duration
         if prev_effective_end is None or prev_effective_end < cut_end:
             now = datetime.now(timezone.utc)
             if cut_end > now:

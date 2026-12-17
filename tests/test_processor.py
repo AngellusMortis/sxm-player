@@ -168,12 +168,13 @@ def test_loop_splices_song_into_processed_tree(
     # travels with the database
     assert song.file_path == os.path.relpath(expected, tmp_path / "processed")
 
-    # splice offsets: cut start + pad measured from the archive's start;
-    # the archive filename truncates to whole seconds, hence the .284 of
-    # the cut's timestamp surviving into the offsets
+    # splice offsets: cut start shifted by the metadata lead minus the pad,
+    # measured from the archive's start; the archive filename truncates to
+    # whole seconds, hence the .284 of the cut's timestamp surviving into
+    # the offsets
     assert splice_calls[0][:2] == (str(archive), str(expected))
-    assert splice_calls[0][2] == 80
-    assert splice_calls[0][3] == 313
+    assert splice_calls[0][2] == 62
+    assert splice_calls[0][3] == 315
 
     # a second pass over the same archive finds the DB row and skips it
     worker.loop()
@@ -185,7 +186,7 @@ def test_loop_filters_unfriendly_characters_out_of_song_paths(
     tmp_path, monkeypatch, xm_channels_response, xm_live_channel
 ):
     marker = copy.deepcopy(_song_marker(xm_live_channel))
-    marker["name"] = "Bad (Song) @Home"
+    marker["name"] = 'Bad (Song) @Home "Live"'
     marker["artistName"] = "P.O.D."
     marker.pop("albumName", None)
     module = _with_song_markers(xm_live_channel, [marker])
@@ -206,7 +207,7 @@ def test_loop_filters_unfriendly_characters_out_of_song_paths(
         / "octane"
         / "songs"
         / "POD"
-        / f"Bad Song Home.{cut.guid}.mp3"
+        / f"Bad Song Home Live.{cut.guid}.mp3"
     )
     assert expected.is_file()
 
@@ -541,8 +542,8 @@ def test_resolve_splice_reads_the_anchored_stream_file(
     tmp_path, monkeypatch, xm_channels_response, xm_live_channel
 ):
     # with a stream anchor the cut splices straight out of the continuous
-    # stream file: cut start minus the 10s guard, plus duration and both
-    # guards, exported in the stream's own container
+    # stream file: cut start plus the metadata lead minus the 10s guard,
+    # plus duration and both guards, exported in the stream's own container
     stream_file = _write_stream_file(tmp_path)
     worker, _splice_calls = _build_worker(
         tmp_path,
@@ -560,7 +561,7 @@ def test_resolve_splice_reads_the_anchored_stream_file(
 
     result = worker._resolve_splice({}, cut)
 
-    assert result == ([(str(stream_file), 100, 300)], "m4a")
+    assert result == ([(str(stream_file), 122, 322)], "m4a")
 
 
 def test_resolve_splice_exports_mp3_when_requested(
@@ -582,7 +583,7 @@ def test_resolve_splice_exports_mp3_when_requested(
 
     result = worker._resolve_splice({}, cut)
 
-    assert result == ([(str(stream_file), 100, 300)], "mp3")
+    assert result == ([(str(stream_file), 122, 322)], "mp3")
 
 
 def test_resolve_splice_waits_for_media_not_yet_on_disk(
@@ -636,9 +637,9 @@ def test_resolve_splice_falls_back_to_the_archive_for_predates_cuts(
     result = worker._resolve_splice(archives, cut)
 
     # the source is the archive chunk, not the stream file: the offsets
-    # measure from the archive's start (cut + 20s padding in, archive
-    # starts 60s before the cut)
-    assert result == ([(str(archive), 80, 280)], "mp3")
+    # measure from the archive's start (cut + LEAD - 20s padding in,
+    # archive starts 60s before the cut)
+    assert result == ([(str(archive), 62, 282)], "mp3")
 
 
 def _predates_archives(tmp_path, cut):
@@ -701,7 +702,7 @@ def test_resolve_splice_skips_cuts_that_do_not_fit_before_the_real_end(
         tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
     )
     _archive, archives = _predates_archives(tmp_path, cut)
-    # the cut starts 80s into the chunk and runs 180s, but the chunk
+    # the cut starts 62s into the chunk and runs 180s, but the chunk
     # only holds 90s
     monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 90.0)
 
@@ -719,29 +720,32 @@ def test_resolve_splice_trims_padding_to_a_chunks_real_end(
         tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
     )
     archive, archives = _predates_archives(tmp_path, cut)
-    # the cut runs [80, 260) and its padded window would end at 280, so
-    # a 270s chunk loses only tail padding
+    # the cut's audio runs from 62 to 202s into the chunk and its padded
+    # window would end at 222, so a 270s chunk loses only tail padding
     monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 270.0)
 
     assert worker._resolve_splice(archives, cut) == (
-        [(str(archive), 80, 270)],
+        [(str(archive), 62, 270)],
         "mp3",
     )
 
 
-def test_resolve_splice_skips_cuts_when_a_chunk_is_unreadable(
+def test_resolve_splice_falls_back_to_named_window_when_chunk_unreadable(
     tmp_path, monkeypatch, xm_channels_response, xm_live_channel
 ):
-    # a chunk ffprobe cannot read cannot be spliced either: skip it
-    # rather than produce garbage
+    # an unprobeable chunk still holds its named window as far as the
+    # splice is concerned: skip the probe, not the cut
     cut = _stream_cut()
     worker, _splice_calls = _build_archive_fallback_worker(
         tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
     )
-    _archive, archives = _predates_archives(tmp_path, cut)
+    archive, archives = _predates_archives(tmp_path, cut)
     monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: None)
 
-    assert worker._resolve_splice(archives, cut) is None
+    assert worker._resolve_splice(archives, cut) == (
+        [(str(archive), 62, 282)],
+        "mp3",
+    )
 
 
 def _archives_for(*paths: Path) -> dict:
@@ -787,13 +791,13 @@ def test_resolve_splice_spans_a_show_across_multiple_chunks(
 
     result = worker._resolve_splice(_archives_for(chunk_a, chunk_b, chunk_c), cut)
 
-    # padded window [t+20s, t+30m40s]: the first chunk gives up its tail,
+    # padded window [t+2s, t+30m42s]: the first chunk gives up its tail,
     # the middle chunk its whole self, the last chunk its head
     assert result == (
         [
-            (str(chunk_a), 320, 900),
+            (str(chunk_a), 302, 900),
             (str(chunk_b), 0, 900),
-            (str(chunk_c), 0, 340),
+            (str(chunk_c), 0, 342),
         ],
         "mp3",
     )
@@ -822,8 +826,8 @@ def test_resolve_splice_joins_a_song_straddling_a_chunk_boundary(
 
     assert result == (
         [
-            (str(chunk_a), 620, 690),
-            (str(chunk_b), 0, 130),
+            (str(chunk_a), 602, 690),
+            (str(chunk_b), 0, 132),
         ],
         "mp3",
     )

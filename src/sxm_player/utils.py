@@ -343,10 +343,17 @@ def probe_duration(media_file: str) -> Union[float, None]:
     disk should measure the media instead of trusting the name.
     """
 
-    args = shlex.split(
-        f"ffprobe -nostdin -v error -show_entries format=duration "
-        f'-of csv=p=0 "{media_file}"'
-    )
+    args = [
+        "ffprobe",
+        "-nostdin",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "csv=p=0",
+        media_file,
+    ]
 
     try:
         result = subprocess.run(  # nosec
@@ -370,16 +377,27 @@ def splice_file(
     # input: raw ADTS needs aac_adtstoasc to land in an mp4-family
     # container, but the same filter errors on the already-repacked AAC
     # an `.m4a` input holds
-    audio_options = "-c:a copy"
+    audio_options = ["-c:a", "copy"]
     if os.path.splitext(input_file)[1].lower() == ".aac":
-        audio_options += " -bsf:a aac_adtstoasc"
+        audio_options += ["-bsf:a", "aac_adtstoasc"]
 
-    ffmpeg_command = 'ffmpeg -nostdin -y -loglevel fatal -i "{}" {} -ss {} -to {} "{}"'
-    args = shlex.split(
-        ffmpeg_command.format(
-            input_file, audio_options, start_time, end_time, output_file
-        )
-    )
+    # an argv list, not a shell-quoted string: titles with quotes in them
+    # (e.g. `Turn Me On "Mr. Deadman"`) would otherwise split mid-argument
+    args = [
+        "ffmpeg",
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "fatal",
+        "-i",
+        input_file,
+        *audio_options,
+        "-ss",
+        str(start_time),
+        "-to",
+        str(end_time),
+        output_file,
+    ]
 
     Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
 
@@ -421,15 +439,29 @@ def splice_files(
         list_file = os.path.join(temp_dir, "concat.txt")
         with open(list_file, "w") as handle:
             for piece in pieces:
-                handle.write(f"file '{piece}'\n")
+                # a single quote inside the concat list's quoting closes the
+                # string: escape it the way the concat demuxer expects
+                escaped = piece.replace("'", "'\\''")
+                handle.write(f"file '{escaped}'\n")
 
         # pieces share a codec and container, so a plain copy joins them;
         # the aac_adtstoasc repack splice_file applies per piece, not here
-        ffmpeg_command = (
-            "ffmpeg -nostdin -y -loglevel fatal -f concat -safe 0 "
-            '-i "{}" -c:a copy "{}"'
-        )
-        args = shlex.split(ffmpeg_command.format(list_file, output_file))
+        args = [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-loglevel",
+            "fatal",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            list_file,
+            "-c:a",
+            "copy",
+            output_file,
+        ]
 
         Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
         subprocess.run(args, check=True)  # nosec

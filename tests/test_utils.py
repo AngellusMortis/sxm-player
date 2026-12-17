@@ -29,6 +29,7 @@ from sxm_player.utils import (
     is_port_in_use,
     path_uri,
     prepare_db,
+    probe_duration,
     rebase_db_paths,
     splice_file,
     splice_files,
@@ -773,3 +774,38 @@ def test_splice_files_returns_none_when_a_piece_fails(monkeypatch, tmp_path):
     output = str(tmp_path / "out.m4a")
 
     assert splice_files([(str(chunk), 0, 90), (str(chunk), 0, 90)], output) is None
+
+
+def test_splice_file_passes_a_quoted_path_as_one_argument(monkeypatch, tmp_path):
+    # titles like `Turn Me On "Mr. Deadman"` put quotes in the output path;
+    # the argv list carries the whole path as a single argument
+    calls = []
+
+    def fake_run(args, check):
+        calls.append(args)
+
+    monkeypatch.setattr("sxm_player.utils.subprocess.run", fake_run)
+    source = tmp_path / "in.aac"
+    source.write_bytes(b"x")
+    output = str(tmp_path / 'Turn Me On "Mr. Deadman".m4a')
+
+    assert splice_file(str(source), output, 5, 10) == output
+    assert output in calls[0]
+    assert "-c:a" in calls[0]
+
+
+def test_probe_duration_passes_a_quoted_path_as_one_argument(monkeypatch, tmp_path):
+    calls = []
+
+    class _Result:
+        stdout = b"12.5\n"
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        return _Result()
+
+    monkeypatch.setattr("sxm_player.utils.subprocess.run", fake_run)
+    media = str(tmp_path / 'Turn Me On "Mr. Deadman".m4a')
+
+    assert probe_duration(media) == 12.5
+    assert calls[0][-1] == media

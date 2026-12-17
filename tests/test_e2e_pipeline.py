@@ -37,7 +37,7 @@ import pytest
 
 from sxm_player.models import DBSong
 from sxm_player.queue import Queue
-from sxm_player.utils import from_fs_datetime, init_db
+from sxm_player.utils import CUT_PADDING, from_fs_datetime, init_db
 from sxm_player.workers.processor import ProcessorWorker
 from test_metronome_baseline import HAS_SXM_CREDENTIALS, _find_credentials
 
@@ -51,8 +51,8 @@ FULL_PIPELINE_TIMEOUT = 15 * 60.0
 LOG_TAIL_LINES = 40
 
 # the splice window the full-pipeline check drives through the processor:
-# a cut anchored 60s into the chunk leaves room for the 20s cut padding on
-# both sides and keeps the whole window far from the chunk edges
+# a cut anchored 60s into the chunk leaves room for the metadata lead plus
+# the 20s cut padding on both sides and keeps the window far from the edges
 SYNTHETIC_CUT_OFFSET = 60
 SYNTHETIC_CUT_MS = 120_000
 
@@ -459,7 +459,7 @@ def test_live_full_pipeline(tmp_path, socket_enabled):
     song_probe = _ffprobe(song)
     assert song_probe["streams"][0]["codec_name"] == "aac"
     song_duration = float(song_probe["format"]["duration"])
-    expected = (SYNTHETIC_CUT_MS / 1000) + 20
+    expected = (SYNTHETIC_CUT_MS / 1000) + 2 * CUT_PADDING.total_seconds()
     assert expected - 5 <= song_duration <= expected + 5, (
         f"spliced song duration {song_duration}s"
     )
