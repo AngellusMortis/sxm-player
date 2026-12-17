@@ -1082,6 +1082,151 @@ def test_hls_worker_unix_socket_is_keyed_to_the_instance(runtime, queues, tmp_pa
     assert (tmp_path / "sockets").is_dir()
 
 
+class _FakeLocalTime(datetime):
+    # pins the worker's local-clock reads so the scheduled reset fires on
+    # demand regardless of when the test runs
+    now_value = datetime(2026, 12, 17, 4, 0)
+
+    @classmethod
+    def now(cls, tz=None):
+        value = cls.now_value
+        return value if tz is None else value.astimezone(tz)
+
+
+def _drive_reset_worker(
+    runtime, queues, monkeypatch, tmp_path, *, name="hls_octane", now=None
+):
+    # a started scoped recorder with an existing stream buffer; ffmpeg's
+    # lifecycle is recorded instead of run so the reset can be observed
+    stream_folder = tmp_path / "streams"
+    stream_folder.mkdir(exist_ok=True)
+    worker = _build_hls_worker(
+        runtime,
+        queues,
+        name=name,
+        stream_folder=stream_folder,
+        stream_reset_at=(3, 0),
+    )
+    stream_file = pathlib.Path(worker.stream_file)
+    stream_file.write_bytes(b"junk")
+
+    lifecycle = []
+    monkeypatch.setattr(worker, "start_ffmpeg", lambda: lifecycle.append("start"))
+    monkeypatch.setattr(worker, "stop_ffmpeg", lambda: lifecycle.append("stop"))
+    monkeypatch.setattr(worker, "check_process", lambda: True)
+    monkeypatch.setattr("sxm_player.workers.hls.datetime", _FakeLocalTime)
+    monkeypatch.setattr(
+        _FakeLocalTime, "now_value", now or datetime(2026, 12, 17, 4, 0)
+    )
+
+    worker._state.sxm_running = True
+    # the first pass lazily starts the recorder and announces the stream
+    worker.loop()
+    event = runtime.event_queue.safe_get(timeout=5)
+    assert event is not None
+    assert event.msg_type == EventTypes.HLS_STREAM_STARTED
+    lifecycle.clear()
+    return worker, stream_file, lifecycle
+
+
+def test_hls_worker_scheduled_reset_restarts_overlong_buffer(
+    runtime, queues, tmp_path, monkeypatch
+):
+    # a buffer older than 12 hours at the scheduled local time is stopped,
+    # deleted and restarted, and the fresh start re-announces the stream so
+    # the archive anchors re-base against the new file
+    probes = []
+
+    def fake_probe(path):
+        probes.append(path)
+        return 13 * 60 * 60.0
+
+    monkeypatch.setattr("sxm_player.workers.hls.probe_duration", fake_probe)
+    worker, stream_file, lifecycle = _drive_reset_worker(
+        runtime, queues, monkeypatch, tmp_path
+    )
+
+    worker.loop()
+
+    assert lifecycle == ["stop", "start"]
+    assert probes == [str(stream_file)]
+    assert not stream_file.exists()
+    event = runtime.event_queue.safe_get(timeout=5)
+    assert event is not None
+    assert event.msg_type == EventTypes.HLS_STREAM_STARTED
+    assert event.msg == ("octane", worker.playback_url)
+
+    # the day is marked checked before probing, so a later pass is a no-op
+    worker.loop()
+    assert lifecycle == ["stop", "start"]
+    assert len(probes) == 1
+
+
+def test_hls_worker_scheduled_reset_keeps_short_buffer(
+    runtime, queues, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        "sxm_player.workers.hls.probe_duration", lambda path: 1 * 60 * 60.0
+    )
+    worker, stream_file, lifecycle = _drive_reset_worker(
+        runtime, queues, monkeypatch, tmp_path
+    )
+
+    worker.loop()
+
+    assert lifecycle == []
+    assert stream_file.exists()
+    assert runtime.event_queue.safe_get() is None
+
+
+def test_hls_worker_scheduled_reset_waits_for_scheduled_time(
+    runtime, queues, tmp_path, monkeypatch
+):
+    probes = []
+
+    def fake_probe(path):
+        probes.append(path)
+        return 13 * 60 * 60.0
+
+    monkeypatch.setattr("sxm_player.workers.hls.probe_duration", fake_probe)
+    worker, _stream_file, lifecycle = _drive_reset_worker(
+        runtime,
+        queues,
+        monkeypatch,
+        tmp_path,
+        now=datetime(2026, 12, 17, 2, 0),
+    )
+
+    worker.loop()
+    assert probes == []
+    assert lifecycle == []
+
+    monkeypatch.setattr(_FakeLocalTime, "now_value", datetime(2026, 12, 17, 3, 30))
+    worker.loop()
+
+    assert len(probes) == 1
+    assert lifecycle == ["stop", "start"]
+
+
+def test_hls_worker_scheduled_reset_skips_shared_recorder(
+    runtime, queues, tmp_path, monkeypatch
+):
+    # the shared recorder backs a live player; a scheduled restart would
+    # kill playback, so it is never probed or restarted
+    def boom(path):
+        raise AssertionError("the shared recorder must not be probed")
+
+    monkeypatch.setattr("sxm_player.workers.hls.probe_duration", boom)
+    worker, stream_file, lifecycle = _drive_reset_worker(
+        runtime, queues, monkeypatch, tmp_path, name="hls"
+    )
+
+    worker.loop()
+
+    assert lifecycle == []
+    assert stream_file.exists()
+
+
 def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, export_mp3):
     # drives one shared-archiver pass over a stream file old enough to
     # hold a full chunk, with the ffmpeg splice replaced by a byte writer

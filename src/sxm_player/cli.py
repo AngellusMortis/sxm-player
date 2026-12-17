@@ -2,6 +2,7 @@
 
 import os
 import sys
+from datetime import datetime
 from multiprocessing import set_start_method
 from pathlib import Path
 from typing import Optional, Tuple, Type
@@ -87,6 +88,22 @@ OPTION_EXPORT_MP3 = typer.Option(
         "audio (stored as .m4a)"
     ),
     envvar="SXM_EXPORT_MP3",
+)
+
+# every archive recorder resets an overlong stream buffer at this local
+# time without the option having to be passed
+DEFAULT_STREAM_RESET_TIME = (3, 0)
+
+OPTION_STREAM_RESET_TIME = typer.Option(
+    "03:00",
+    "--stream-reset-time",
+    help=(
+        "Local HH:MM time to reset overly long archive stream buffers: at "
+        "this time each buffer longer than 12 hours restarts so it cannot "
+        "grow forever. Pick a low-contention hour; the archive block live "
+        "at the reset loses its tail"
+    ),
+    envvar="SXM_STREAM_RESET_TIME",
 )
 
 OPTION_CONFIG_FILE = typer.Option(
@@ -228,6 +245,20 @@ def _resolve_log_levels(
     return verbose, file_verbose
 
 
+def _parse_stream_reset_time(value: str) -> Tuple[int, int]:
+    """Parses an --stream-reset-time HH:MM value into (hour, minute)."""
+
+    try:
+        parsed = datetime.strptime(value, "%H:%M")
+    except ValueError:
+        raise typer.BadParameter(
+            "expected a HH:MM local time like 03:00",
+            param_hint="--stream-reset-time",
+        ) from None
+
+    return (parsed.hour, parsed.minute)
+
+
 def main(
     ctx: typer.Context,
     config_file: Optional[Path] = OPTION_CONFIG_FILE,
@@ -247,6 +278,7 @@ def main(
     rebase_paths: Optional[str] = OPTION_REBASE_PATHS,
     precache: bool = OPTION_PRECACHE,
     export_mp3: bool = OPTION_EXPORT_MP3,
+    stream_reset_time: str = OPTION_STREAM_RESET_TIME,
     player_class: Optional[str] = ARG_PLAYER_CLASS,
 ):
     """Command line interface for sxm-player"""
@@ -261,6 +293,8 @@ def main(
 
     if ctx.args:
         typer.echo(f"Ignoring unrecognized arguments: {' '.join(ctx.args)}", err=True)
+
+    stream_reset_at = _parse_stream_reset_time(stream_reset_time)
 
     klass: Optional[Type[BasePlayer]] = None
     if player_class is not None:
@@ -310,6 +344,10 @@ def main(
 
         runner.log.info(
             f"SXM client setup: quality {quality.name}, precache {precache}"
+        )
+        runner.log.info(
+            f"Stream buffer reset: daily at {stream_reset_time} local time "
+            "when the buffer is over 12 hours long"
         )
         if output_folder is not None:
             runner.log.info(f"output folder: {path_uri(output_folder)}")
@@ -369,6 +407,7 @@ def start_archive_streams(
     host: str,
     port: int,
     output_folder: Optional[Path],
+    stream_reset_at: Tuple[int, int] = DEFAULT_STREAM_RESET_TIME,
     **kwargs,
 ):
     """
@@ -404,6 +443,7 @@ def start_archive_streams(
                 playback_port=0 if kwargs.get("auto_ports") else port + 1 + index,
                 socket_folder=socket_folder,
                 export_mp3=bool(kwargs.get("export_mp3")),
+                stream_reset_at=stream_reset_at,
                 sxm_status=state.sxm_running,
             )
         except RuntimeError as e:

@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from sxm_player import __main__ as sxm_player_main
 from sxm_player.cli import (
+    _parse_stream_reset_time,
     _resolve_log_destinations,
     _resolve_log_levels,
     check_player,
@@ -193,6 +194,24 @@ def test_resolve_log_destinations_rejects_quiet_rich():
 )
 def test_resolve_log_levels(verbose, log_file_verbose, expected):
     assert _resolve_log_levels(verbose, log_file_verbose) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("03:00", (3, 0)),
+        ("00:00", (0, 0)),
+        ("23:59", (23, 59)),
+    ],
+)
+def test_parse_stream_reset_time(value, expected):
+    assert _parse_stream_reset_time(value) == expected
+
+
+@pytest.mark.parametrize("value", ["3pm", "25:00", "03:60", "", "03:00:00"])
+def test_parse_stream_reset_time_rejects_invalid(value):
+    with pytest.raises(typer.BadParameter):
+        _parse_stream_reset_time(value)
 
 
 def test_log_handler_invalid_choice(app, monkeypatch):
@@ -525,6 +544,39 @@ def test_start_archive_streams_auto_mode_lets_recorders_pick_ports(
         worker.spawn_kwargs["socket_folder"] == str(tmp_path / "sockets")
         for worker in created
     )
+
+
+def test_start_archive_streams_defaults_stream_reset_time(supervisor, tmp_path):
+    # the daily 3 AM buffer reset is automatic: recorders get it even when
+    # no --stream-reset-time was passed
+    fake_runner, state, created, _ = supervisor
+    state.archive_channels = ["octane"]
+
+    start_archive_streams(
+        fake_runner,
+        state,
+        "127.0.0.1",
+        9999,
+        tmp_path,
+    )
+
+    assert [worker.spawn_kwargs["stream_reset_at"] for worker in created] == [(3, 0)]
+
+
+def test_start_archive_streams_honors_stream_reset_time(supervisor, tmp_path):
+    fake_runner, state, created, _ = supervisor
+    state.archive_channels = ["octane"]
+
+    start_archive_streams(
+        fake_runner,
+        state,
+        "127.0.0.1",
+        9999,
+        tmp_path,
+        stream_reset_at=(4, 30),
+    )
+
+    assert [worker.spawn_kwargs["stream_reset_at"] for worker in created] == [(4, 30)]
 
 
 def _event_loop_kwargs():

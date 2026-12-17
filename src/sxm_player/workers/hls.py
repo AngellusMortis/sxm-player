@@ -3,10 +3,17 @@ import pathlib
 import shlex
 import tempfile
 import time
+from datetime import date, datetime
 from typing import Optional, Tuple
 
 from ..queue import EventMessage, EventTypes
-from ..utils import FFmpeg, ffmpeg_audio_options, find_free_port, path_uri
+from ..utils import (
+    FFmpeg,
+    ffmpeg_audio_options,
+    find_free_port,
+    path_uri,
+    probe_duration,
+)
 from .base import SXMLoopedWorker
 
 __all__ = ["HLSWorker"]
@@ -31,6 +38,10 @@ STREAM_FILE_GRACE = 30.0
 # dir; the proxy-port keyed filenames keep concurrent instances apart
 SOCKET_TEMP_DIR = "sxm-player-sockets"
 
+# a stream buffer longer than this at the scheduled reset time forces a
+# recorder restart, capping the rolling buffer's growth
+STREAM_RESET_MIN_DURATION = 12 * 60 * 60
+
 
 class HLSWorker(SXMLoopedWorker, FFmpeg):
     NAME = "hls"
@@ -43,6 +54,8 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
 
     _start: float = 0
     _stream_started: bool = False
+    _stream_reset_at: Optional[Tuple[int, int]] = None
+    _reset_last_check: Optional[date] = None
 
     def __init__(
         self,
@@ -54,6 +67,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         playback_port: Optional[int] = None,
         socket_folder: Optional[str] = None,
         export_mp3: bool = False,
+        stream_reset_at: Optional[Tuple[int, int]] = None,
         *args,
         **kwargs,
     ):
@@ -91,6 +105,8 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
                 f"{output_options} {ffmpeg_audio_options(self.stream_file)} "
                 f"file:/{shlex.quote(self.stream_file)}"
             )
+
+        self._stream_reset_at = stream_reset_at
 
         self._log.info(log_message)
         self.command = FFMPEG_COMMAND.format(self.stream_url, output_options)
@@ -169,6 +185,11 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             self.local_shutdown_event.set()
             return
 
+        if self._check_scheduled_reset():
+            # the buffer reset swapped ffmpeg underneath us; stderr from
+            # the old process was drained at its stop, so this pass is done
+            return
+
         lines = self.read_errors()
 
         if len(lines) > 0:
@@ -176,6 +197,66 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             self.push_event(
                 EventMessage(self.name, EventTypes.HLS_STDERROR_LINES, lines)
             )
+
+    def _check_scheduled_reset(self) -> bool:
+        """
+        Restarts the recorder once a day once the rolling buffer outgrew
+        the maximum length; the announced start re-anchors the archive
+        math against the fresh stream file.
+
+        The reset lands on a hard recorder restart (the buffer cannot be
+        trimmed while ffmpeg appends to it), so the scheduled time defaults
+        to a low-contention hour; only the archive block straddling the
+        reset loses its tail, nothing spliced from the archive is affected.
+        """
+
+        if (
+            self._stream_reset_at is None
+            or self.stream_file is None
+            # the shared recorder backs a live player; taking it down on
+            # a schedule would kill playback. Scoped recorders rebuild
+            # their own pipeline and no player listens to them directly
+            or self.name == HLSWorker.NAME
+        ):
+            return False
+
+        local = datetime.now()
+        today = local.date()
+        if self._reset_last_check == today:
+            return False
+
+        reset_hour, reset_minute = self._stream_reset_at
+        if (local.hour, local.minute) < (reset_hour, reset_minute):
+            return False
+
+        # the moment the reset time passes, one probe decides for the day;
+        # probing on every loop pass would hammer ffprobe
+        self._reset_last_check = today
+
+        duration = probe_duration(self.stream_file)
+        if duration is None or duration <= STREAM_RESET_MIN_DURATION:
+            return False
+
+        self._log.info(
+            f"stream file is {duration / 3600:.1f} hours long, resetting it "
+            f"at the scheduled {reset_hour:02d}:{reset_minute:02d} local time"
+        )
+        self.stop_ffmpeg()
+        if pathlib.Path(self.stream_file).exists():
+            pathlib.Path(self.stream_file).unlink()
+        # the missing-file grace must start over with the new ffmpeg
+        self._start = time.monotonic()
+        self.start_ffmpeg()
+        # a fresh start re-anchors the parent's spawn time for this
+        # channel; the server's next segment refreshes the anchor
+        self.push_event(
+            EventMessage(
+                self.name,
+                EventTypes.HLS_STREAM_STARTED,
+                (self.channel_id, self.playback_url),
+            )
+        )
+        return True
 
     def cleanup(self):
         self.stop_ffmpeg()

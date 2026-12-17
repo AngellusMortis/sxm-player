@@ -45,19 +45,20 @@ sxm-player
 
 The commonly-used options also read from environment variables:
 
-| Option                 | Flag       | Environment variable   | Default             |
-| ---------------------- | ---------- | ---------------------- | ------------------- |
-| `--port` / `-p`        | port       | `SXM_PORT`             | 9999                |
-| `--host` / `-h`        | bind IP    | `SXM_HOST`             | `127.0.0.1`         |
-| `--region` / `-r`      | US or CA   | `SXM_REGION`           | `US`                |
-| `--quality`            | see below  | `SXM_QUALITY`          | `LARGE_256k`        |
-| `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`         | on                  |
-| `--export-mp3`         | MP3 export | `SXM_EXPORT_MP3`       | off                 |
-| `--log-handler`        | log format | `SXM_LOG_HANDLER`      | auto                |
-| `--log-file-handler`   | file fmt   | `SXM_LOG_FILE_HANDLER` | json                |
-| `--log-file-verbose`   | file level | `SXM_LOG_FILE_VERBOSE` | follows `--verbose` |
-| `--quiet` / `-q`       | mute       | `SXM_QUIET`            | off                 |
-| `--verbose` / `-v`     | debug logs | `SXM_DEBUG`            | off                 |
+| Option                 | Flag       | Environment variable    | Default             |
+| ---------------------- | ---------- | ----------------------- | ------------------- |
+| `--port` / `-p`        | port       | `SXM_PORT`              | 9999                |
+| `--host` / `-h`        | bind IP    | `SXM_HOST`              | `127.0.0.1`         |
+| `--region` / `-r`      | US or CA   | `SXM_REGION`            | `US`                |
+| `--quality`            | see below  | `SXM_QUALITY`           | `LARGE_256k`        |
+| `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`          | on                  |
+| `--export-mp3`         | MP3 export | `SXM_EXPORT_MP3`        | off                 |
+| `--stream-reset-time`  | HH:MM      | `SXM_STREAM_RESET_TIME` | 03:00               |
+| `--log-handler`        | log format | `SXM_LOG_HANDLER`       | auto                |
+| `--log-file-handler`   | file fmt   | `SXM_LOG_FILE_HANDLER`  | json                |
+| `--log-file-verbose`   | file level | `SXM_LOG_FILE_VERBOSE`  | follows `--verbose` |
+| `--quiet` / `-q`       | mute       | `SXM_QUIET`             | off                 |
+| `--verbose` / `-v`     | debug logs | `SXM_DEBUG`             | off                 |
 
 Console logs render rich-formatted when attached to a terminal and JSON
 when piped; `--log-handler rich` / `json` / `plain` forces a format (plain
@@ -197,6 +198,14 @@ chunk — a show, or a song straddling a chunk boundary — is assembled
 from every chunk it spans. Archive chunks are kept for 24 hours, but a
 chunk a show still needs is never deleted by this cleanup, so a slow
 processor cannot cause a show to be recorded over before it is spliced.
+
+Stream buffers grow for as long as their recorder runs, so each one is
+restarted once a day: at the local time set by `--stream-reset-time`
+(default `03:00`, not UTC), any buffer longer than 12 hours is stopped,
+deleted, and started fresh. The reset defaults to a low-contention hour
+and disconnects that channel briefly; only the archive chunk live at the
+reset loses its tail, and nothing already spliced from the archive is
+affected.
 
 ### Config File
 
