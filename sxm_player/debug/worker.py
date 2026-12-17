@@ -54,3 +54,20 @@ class DebugWorker(InterruptableWorker):
 
     def kill_hls(self):
         self.push_event(EventMessage(self.name, EventTypes.KILL_HLS_STREAM, None))
+
+    def update_channels(self, channels):
+        self.push_event(EventMessage(self.name, EventTypes.UPDATE_CHANNELS, channels))
+
+    def update_metadata(self, live_data):
+        self.push_event(EventMessage(self.name, EventTypes.UPDATE_METADATA, live_data))
+
+    def update_offset(self, offset):
+        self.push_event(EventMessage(self.name, EventTypes.UPDATE_OFFSET, offset))
+
+    def hls_started(self, stream_data):
+        self.push_event(
+            EventMessage(self.name, EventTypes.HLS_STREAM_STARTED, stream_data)
+        )
+
+    def stderr_lines(self, lines):
+        self.push_event(EventMessage(self.name, EventTypes.HLS_STDERROR_LINES, lines))

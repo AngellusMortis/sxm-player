@@ -239,7 +239,9 @@ class ProcessorWorker(HLSLoopedWorker):
 
         processed = 0
         for cut in cuts:
-            if cut.duration == 0.0:
+            # `duration` is a timedelta, which never compares equal to
+            # the float 0.0; only a zero timedelta matches here
+            if cut.duration == timedelta(seconds=0):
                 continue
 
             db_item: Union[DBSong, DBEpisode, None] = None
