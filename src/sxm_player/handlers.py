@@ -164,8 +164,10 @@ def handle_trigger_hls_stream_event(
 
     hls_worker = runner.workers.get(HLSWorker.NAME)
     stream_folder: Optional[str] = None
+    socket_folder: Optional[str] = None
     if output_folder is not None:
         stream_folder = os.path.join(output_folder, "streams")
+        socket_folder = os.path.join(output_folder, "sockets")
 
     if hls_worker is not None:
         src_worker = runner.workers.get(event.msg_src)
@@ -200,6 +202,10 @@ def handle_trigger_hls_stream_event(
             channel_id=event.msg[0],
             stream_folder=stream_folder,
             stream_protocol=event.msg[1],
+            # auto mode ("--port 0") records pick their own playback port;
+            # otherwise None keeps the historic proxy-port + 1 derivation
+            playback_port=0 if kwargs.get("auto_ports") else None,
+            socket_folder=socket_folder,
             export_mp3=bool(kwargs.get("export_mp3")),
             sxm_status=state.sxm_running,
         )

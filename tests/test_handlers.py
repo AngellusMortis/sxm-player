@@ -147,6 +147,58 @@ def test_trigger_sets_stream_channel_to_id(monkeypatch):
     assert HLSWorker.NAME in runner.workers
 
 
+def test_trigger_fixed_mode_keeps_playback_port_derivation(monkeypatch):
+    # one fixed-port instance's shared recorder stays at the historic
+    # derivation (proxy port + 1): an implicit external contract for
+    # anything already listening there
+    state = PlayerState()
+    monkeypatch.setattr(PlayerState, "get_channel", lambda self, name: object())
+    runner, created = _make_runner(monkeypatch)
+
+    _trigger(runner, state)
+
+    assert created[0].spawn_kwargs["playback_port"] is None
+
+
+def test_trigger_auto_mode_picks_dynamic_playback_port(monkeypatch):
+    # --port 0 coexistence: the shared recorder gets playback_port=0 and
+    # picks its own free UDP port in the worker process
+    state = PlayerState()
+    monkeypatch.setattr(PlayerState, "get_channel", lambda self, name: object())
+    runner, created = _make_runner(monkeypatch)
+
+    handle_trigger_hls_stream_event(
+        _trigger_event("octane"),
+        runner,
+        state,
+        host="localhost",
+        port=8000,
+        output_folder="/tmp/sxm-player-test",
+        auto_ports=True,
+    )
+
+    assert created[0].spawn_kwargs["playback_port"] == 0
+
+
+def test_trigger_puts_unix_sockets_in_the_output_folder(monkeypatch, tmp_path):
+    # with an output folder every unix socket lands in its sockets
+    # subfolder instead of the shared temp dir
+    state = PlayerState()
+    monkeypatch.setattr(PlayerState, "get_channel", lambda self, name: object())
+    runner, created = _make_runner(monkeypatch)
+
+    handle_trigger_hls_stream_event(
+        _trigger_event("octane"),
+        runner,
+        state,
+        host="localhost",
+        port=8000,
+        output_folder=str(tmp_path),
+    )
+
+    assert created[0].spawn_kwargs["socket_folder"] == str(tmp_path / "sockets")
+
+
 def test_kill_stops_and_removes_all_stream_workers(monkeypatch):
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)

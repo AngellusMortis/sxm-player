@@ -19,6 +19,8 @@ from sxm_player.runner import Runner, WorkerSpec
 from sxm_player.utils import (
     ACTIVE_PROCESS_STATUSES,
     LogHandlerChoice,
+    find_free_port,
+    is_port_in_use,
     prepare_db,
     rebase_db_paths,
 )
@@ -39,7 +41,14 @@ OPTION_PASSWORD = typer.Option(
     envvar="SXM_PASSWORD",
 )
 OPTION_PORT = typer.Option(
-    9999, "--port", "-p", help="Port to run SXM server on", envvar="SXM_PORT"
+    9999,
+    "--port",
+    "-p",
+    help=(
+        "Port to run SXM server on; 0 auto-selects a free port so "
+        "multiple sxm-player instances can coexist"
+    ),
+    envvar="SXM_PORT",
 )
 OPTION_HOST = typer.Option(
     "127.0.0.1", "--host", "-h", help="IP to bind SXM server to", envvar="SXM_HOST"
@@ -173,6 +182,8 @@ def main(
         # typer validates the class string into a BasePlayer downstream
         klass = player_class  # type: ignore[ty:invalid-assignment]
 
+    auto_ports = port == 0
+
     with Runner(log_file, verbose, log_handler) as runner:
         state = PlayerState()
 
@@ -187,6 +198,19 @@ def main(
             )
             runner.log.info(f"rebased {rebased} song database file paths")
             return 0
+
+        if auto_ports:
+            # resolve before any worker (or player spec) learns the port;
+            # every downstream consumer then sees the concrete value
+            port = find_free_port(host)
+            runner.log.info(f"Auto-selected SXM server port: {port}")
+        elif is_port_in_use(host, port):
+            # a second fixed-port instance fails when the proxy binds;
+            # pointing at --port 0 beats guessing what is holding it
+            runner.log.warning(
+                f"Port {host}:{port} is already in use — another "
+                "sxm-player running? Use --port 0 to auto-select a free port"
+            )
 
         runner.log.info(
             f"SXM client setup: quality {quality.name}, precache {precache}"
@@ -260,6 +284,7 @@ def start_archive_streams(
         return
 
     stream_folder = os.path.join(output_folder, "streams")
+    socket_folder = os.path.join(output_folder, "sockets")
     for index, raw_channel in enumerate(state.archive_channels):
         channel = state.get_channel(raw_channel)
         channel_id = channel.id if channel is not None else raw_channel
@@ -278,7 +303,10 @@ def start_archive_streams(
                 channel_id=channel_id,
                 stream_folder=stream_folder,
                 stream_protocol="udp",
-                playback_port=port + 1 + index,
+                # auto mode ("--port 0") records pick their own playback
+                # port; otherwise the historic port + 1 + index derivation
+                playback_port=0 if kwargs.get("auto_ports") else port + 1 + index,
+                socket_folder=socket_folder,
                 export_mp3=bool(kwargs.get("export_mp3")),
                 sxm_status=state.sxm_running,
             )

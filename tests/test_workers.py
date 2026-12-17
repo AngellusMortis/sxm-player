@@ -1,6 +1,7 @@
 import logging
 import os
 import pathlib
+import tempfile
 import time
 
 import httpx
@@ -22,6 +23,7 @@ from sxm_player.workers import (
     SXMLoopedWorker,
 )
 from sxm_player.workers.cli import FFMPEG_HLS_COMMAND, FFMPEG_MPEGTS_COMMAND
+from sxm_player.workers.hls import SOCKET_TEMP_DIR
 from sxm_player.workers.status import StatusWorker
 
 # CLIPlayerWorker mixes in the ffmpeg process manager. These commands stand
@@ -870,6 +872,56 @@ def test_hls_worker_stream_file_options_follow_export_flag(runtime, queues, tmp_
     assert export.stream_file == str(stream_folder / "octane.mp3")
     assert f"-c:a libmp3lame -b:a {MP3_BITRATE} file:" in export.command
     assert "-bsf:a" not in export.command
+
+
+def test_hls_worker_auto_playback_port_picks_a_free_udp_port(
+    runtime, queues, socket_enabled
+):
+    # --port 0 coexistence: playback_port=0 (auto mode) picks a concrete
+    # free UDP port at spawn time instead of deriving proxy port + 1, so
+    # a second instance's recorders do not collide with the first's
+    worker = _build_hls_worker(runtime, queues, name="hls_auto", playback_port=0)
+
+    port = int(worker.playback_url.rsplit(":", 1)[1])
+    assert worker.playback_url.startswith("udp://127.0.0.1:")
+    assert 0 < port < 65536
+    # not the historic default derivation (proxy port + 1)
+    assert port != 10000
+
+
+def test_hls_worker_unix_socket_is_keyed_to_the_instance(runtime, queues, tmp_path):
+    # coexisting instances recording the same channel over unix sockets
+    # must not fight over one socket file: the proxy port keys it. With an
+    # output folder the socket lands in its sockets subfolder; without one
+    # every socket shares one temp dir
+    worker_one = _build_hls_worker(
+        runtime, queues, name="hls_unix_one", stream_protocol="unix"
+    )
+    worker_two = runtime.build(
+        HLSWorker,
+        "127.0.0.1",
+        9998,
+        "octane",
+        None,
+        stream_protocol="unix",
+        sxm_status=False,
+        sxm_status_queue=queues(),
+        name="hls_unix_two",
+    )
+    worker_three = _build_hls_worker(
+        runtime,
+        queues,
+        name="hls_unix_three",
+        stream_protocol="unix",
+        socket_folder=str(tmp_path / "sockets"),
+    )
+
+    shared_dir = os.path.join(tempfile.gettempdir(), SOCKET_TEMP_DIR)
+    assert worker_one.playback_url == f"unix:/{shared_dir}/octane.9999.sock"
+    assert worker_two.playback_url == f"unix:/{shared_dir}/octane.9998.sock"
+    assert worker_one.playback_url != worker_two.playback_url
+    assert worker_three.playback_url == f"unix:/{tmp_path}/sockets/octane.9999.sock"
+    assert (tmp_path / "sockets").is_dir()
 
 
 def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, export_mp3):

@@ -82,6 +82,17 @@ name, channel number, channel ID, or GUID — Octane, for example, is reachable
 at {{ stream_url('octane') }}, or equivalently `{{ stream_url('37') }}` or
 `{{ stream_url('Octane') }}`.
 
+Two sxm-player instances cannot share one proxy port. Pass `--port 0` to the
+second instance and it auto-selects a free TCP port for the proxy (logged as
+`Auto-selected SXM server port: <port>` at startup) plus a free UDP playback
+port per recorder, so it coexists with an instance already running on the
+default port. The fixed-port playback derivation (`--port` + 1 per recorder)
+is unchanged; only `--port 0` instances allocate dynamically. Unix-socket
+playback keeps its sockets in the output folder's `sockets/` subfolder — or
+one shared temp dir (`sxm-player-sockets` under the system temp folder)
+when no output folder is set — with the instance's proxy port in the file
+name so concurrent runs stay out of each other's way.
+
 XTRA shuffle channels — channel numbers of 1000 and up, like Nitro or
 Octane Top Hits — are part of the lineup and tune like any other channel
 at `<channel>.m3u8`. They play curated clips instead of a live broadcast,
@@ -139,12 +150,17 @@ processed
         songs
             ... organized m4a files for songs here
     songs.db
+sockets
+    <channel_id>.<port>.sock
 streams
     <channel_id>.aac
 ```
 
 You should never touch any of these files while `sxm-player` is running,
-especially the growing stream files in the `streams` folder.
+especially the growing stream files in the `streams` folder. The
+`sockets` folder only appears when a player uses unix-socket playback;
+its transient socket files are recreated on demand and safe to delete
+between runs.
 
 The song database stores every file path relative to the `processed`
 folder, so the output tree moves without orphaning cataloged files. A

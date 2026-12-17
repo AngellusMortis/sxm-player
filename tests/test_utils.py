@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import socket
 import sqlite3
 from datetime import datetime
 from multiprocessing import current_process
@@ -21,12 +22,44 @@ from sxm_player.utils import (
     LogHandlerChoice,
     configure_root_logger,
     ffmpeg_audio_options,
+    find_free_port,
     init_db,
+    is_port_in_use,
     prepare_db,
     rebase_db_paths,
     splice_file,
     unrelated_loggers,
 )
+
+
+def test_find_free_port_returns_bindable_tcp_port(socket_enabled):
+    # --port 0 coexistence: the probe returns a concrete port the proxy can
+    # actually bind moments later
+    port = find_free_port("127.0.0.1")
+
+    assert 0 < port < 65536
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", port))  # no OSError -> really free
+
+
+def test_find_free_port_udp_returns_bindable_port(socket_enabled):
+    port = find_free_port("127.0.0.1", udp=True)
+
+    assert 0 < port < 65536
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1", port))
+
+
+def test_is_port_in_use_reports_a_live_listener(socket_enabled):
+    # the preflight warns (instead of failing) when a fixed --port is held
+    assert not is_port_in_use("127.0.0.1", find_free_port("127.0.0.1"))
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(1)
+        held_port = sock.getsockname()[1]
+
+        assert is_port_in_use("127.0.0.1", held_port)
 
 
 def _song(guid: str, media: Path, exists: bool = True) -> DBSong:

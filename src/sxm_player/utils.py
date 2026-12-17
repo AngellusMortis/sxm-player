@@ -3,6 +3,7 @@ import logging
 import os
 import select
 import shlex
+import socket
 import subprocess  # nosec
 import sys
 from datetime import datetime
@@ -32,6 +33,45 @@ FS_DATETIME_FORMAT = "%Y%m%d-%H%M%S%z"
 # bitrate for MP3 transcodes (`--export-mp3`); 320k is the highest
 # constant bitrate commonly decoded by music players
 MP3_BITRATE = "320k"
+
+
+def find_free_port(ip: str, *, udp: bool = False) -> int:
+    """
+    Binds a temporary socket to an OS-assigned port and returns the port.
+
+    Used for ``--port 0`` coexistence: each sxm-player instance picks a
+    free TCP port for its HTTP proxy (and a free UDP port per playback
+    stream) instead of colliding with a concurrently running instance.
+    The probe socket is closed before the caller binds for real, so a
+    brief race window remains between probe and use.
+    """
+
+    sock_type = socket.SOCK_DGRAM if udp else socket.SOCK_STREAM
+    with socket.socket(socket.AF_INET, sock_type) as sock:
+        sock.bind((ip, 0))
+        return int(sock.getsockname()[1])
+
+
+def is_port_in_use(ip: str, port: int) -> bool:
+    """
+    Returns whether a TCP port already has a listener.
+
+    Advisory preflight for an explicit ``--port``: binding the real
+    server port is what actually decides, so a true answer here can
+    still lose the race moments later.
+    """
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            # REUSEADDR ignores a previous instance's TIME_WAIT leftovers
+            # but still refuses a port with an active listener
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((ip, port))
+    except OSError:
+        return True
+    return False
+
+
 # seconds to let a stopped ffmpeg flush and exit on its own before a
 # hard kill; an mp4 container only writes its moov atom at a clean
 # shutdown, so an immediate kill would leave the file unusable

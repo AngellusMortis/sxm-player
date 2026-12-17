@@ -19,6 +19,7 @@ Skipped unless SXM credentials are available (environment or the repo's
 import contextlib
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -309,6 +310,41 @@ def test_live_record_stream_and_shut_down(tmp_path, socket_enabled):
 
     # no `--filename` passed: the archive layout is the only output
     assert not list(output.rglob("player.*"))
+    assert not _ffmpeg_leftovers(output, port)
+
+
+def test_live_auto_selects_free_proxy_port(tmp_path, socket_enabled):
+    # --port 0 coexistence: the instance picks its own proxy port (logged
+    # at startup) and records through it like a fixed-port run
+    output = tmp_path / "output"
+    args = _record_args(output, 0, ["octane"])
+
+    with _player_run(args, output) as run:
+        _wait_until(
+            run,
+            lambda: "Auto-selected SXM server port: " in run.read_log(),
+            CONNECT_TIMEOUT,
+            "the auto-selected proxy port to be logged",
+        )
+        _wait_until(
+            run,
+            lambda: "SXM Client started" in run.read_log(),
+            CONNECT_TIMEOUT,
+            "the SXM client to come up",
+        )
+        _wait_until(
+            run,
+            _stream_grew(run, "octane", "aac"),
+            GROWTH_TIMEOUT,
+            "the octane stream buffer to grow",
+        )
+        assert run.stop() == 0
+
+    log = run.read_log()
+    match = re.search(r"Auto-selected SXM server port: (\d+)", log)
+    assert match is not None
+    port = int(match.group(1))
+    assert port != 9999
     assert not _ffmpeg_leftovers(output, port)
 
 

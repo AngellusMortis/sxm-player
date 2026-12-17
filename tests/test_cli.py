@@ -17,6 +17,7 @@ from sxm_player.cli import (
     check_workers,
     event_loop,
     spawn_sxm_worker,
+    start_archive_streams,
 )
 from sxm_player.models import DBSong, PlayerState
 from sxm_player.queue import EventMessage, EventTypes
@@ -354,6 +355,56 @@ def supervisor(monkeypatch):
     monkeypatch.setattr(fake_runner, "check_dead_workers", lambda: dict(dead))
 
     return fake_runner, PlayerState(), created, dead
+
+
+def test_start_archive_streams_fixed_ports_derive_from_proxy_port(supervisor, tmp_path):
+    # one fixed-port instance's recorders stay reachable at the historic
+    # derivation (--port + 1 + index): an implicit external contract for
+    # anything already listening on those ports
+    fake_runner, state, created, _ = supervisor
+    state.archive_channels = ["octane", "nitro"]
+
+    start_archive_streams(
+        fake_runner,
+        state,
+        "127.0.0.1",
+        9999,
+        tmp_path,
+    )
+
+    assert [worker.spawn_kwargs["playback_port"] for worker in created] == [
+        10000,
+        10001,
+    ]
+    assert all(
+        worker.spawn_kwargs["socket_folder"] == str(tmp_path / "sockets")
+        for worker in created
+    )
+
+
+def test_start_archive_streams_auto_mode_lets_recorders_pick_ports(
+    supervisor, tmp_path
+):
+    # --port 0 coexistence: every recorder gets playback_port=0 and picks
+    # its own free UDP port in the worker process, so a second instance
+    # never collides with the first's fixed-derived ports
+    fake_runner, state, created, _ = supervisor
+    state.archive_channels = ["octane", "nitro"]
+
+    start_archive_streams(
+        fake_runner,
+        state,
+        "127.0.0.1",
+        0,
+        tmp_path,
+        auto_ports=True,
+    )
+
+    assert [worker.spawn_kwargs["playback_port"] for worker in created] == [0, 0]
+    assert all(
+        worker.spawn_kwargs["socket_folder"] == str(tmp_path / "sockets")
+        for worker in created
+    )
 
 
 def _event_loop_kwargs():

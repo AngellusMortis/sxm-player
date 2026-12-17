@@ -6,7 +6,7 @@ import time
 from typing import Optional, Tuple
 
 from ..queue import EventMessage, EventTypes
-from ..utils import FFmpeg, ffmpeg_audio_options
+from ..utils import FFmpeg, ffmpeg_audio_options, find_free_port
 from .base import SXMLoopedWorker
 
 __all__ = ["HLSWorker"]
@@ -26,6 +26,10 @@ FFMPEG_PROTOCOLS = [
 # the first segment can lag ffmpeg's launch by several seconds; the
 # missing-stream-file check only fires once this window has passed
 STREAM_FILE_GRACE = 30.0
+
+# without an output folder every unix socket lands in one shared temp
+# dir; the proxy-port keyed filenames keep concurrent instances apart
+SOCKET_TEMP_DIR = "sxm-player-sockets"
 
 
 class HLSWorker(SXMLoopedWorker, FFmpeg):
@@ -48,6 +52,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         stream_folder: Optional[str],
         stream_protocol: str = "udp",
         playback_port: Optional[int] = None,
+        socket_folder: Optional[str] = None,
         export_mp3: bool = False,
         *args,
         **kwargs,
@@ -58,12 +63,15 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         self.channel_id = channel_id
 
         # several scoped recorders share one proxy port, so each gets its
-        # own playback port; the shared worker keeps the historic port + 1
+        # own playback port; the shared worker keeps the historic port + 1,
+        # and 0 lets a coexisting instance pick a free port at spawn time
         if playback_port is None:
             playback_port = port + 1
+        elif playback_port == 0:
+            playback_port = find_free_port(ip, udp=True)
 
         self.playback_url, output_options = self._get_playback_url(
-            stream_protocol, ip, playback_port, channel_id
+            stream_protocol, ip, playback_port, channel_id, port, socket_folder
         )
 
         log_message = f"playing {self.stream_url} via {self.playback_url}"
@@ -88,7 +96,13 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         self.command = FFMPEG_COMMAND.format(self.stream_url, output_options)
 
     def _get_playback_url(
-        self, stream_protocol: str, ip: str, port: int, channel_id: str
+        self,
+        stream_protocol: str,
+        ip: str,
+        port: int,
+        channel_id: str,
+        proxy_port: int,
+        socket_folder: Optional[str],
     ) -> Tuple[str, str]:
         if stream_protocol not in FFMPEG_PROTOCOLS:
             self._log.warning(
@@ -101,7 +115,14 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             playback_url = f"udp://{ip}:{port}"
             output_options = f"{playback_url}"
         else:
-            socket_file = os.path.join(tempfile.gettempdir(), f"{channel_id}.sock")
+            if socket_folder is None:
+                socket_folder = os.path.join(tempfile.gettempdir(), SOCKET_TEMP_DIR)
+
+            # the proxy port keys the socket to this instance, so
+            # coexisting players recording the same channel do not
+            # fight over one socket file in the shared folder
+            pathlib.Path(socket_folder).mkdir(parents=True, exist_ok=True)
+            socket_file = os.path.join(socket_folder, f"{channel_id}.{proxy_port}.sock")
             if pathlib.Path(socket_file).exists():
                 pathlib.Path(socket_file).unlink()
 
