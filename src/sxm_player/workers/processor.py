@@ -47,8 +47,9 @@ class ProcessorWorker(HLSLoopedWorker):
         # keeps the shared behavior of following whatever the state says
         self.channel_id = channel_id
 
-        # run in 90 seconds and run ~30 seconds after Archiver
-        self._last_loop = monotonic() + 90 - ARCHIVE_CHUNK.total_seconds()
+        # first loop runs in 90 seconds, then every ARCHIVE_CHUNK — ~30
+        # seconds after each Archiver pass, once its chunks are complete
+        self._next_loop = monotonic() + 90
         self._state.processed_folder = self.processed_folder
 
         # force db initialization

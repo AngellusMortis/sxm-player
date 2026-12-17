@@ -267,6 +267,47 @@ def test_evented_worker_contains_exceptions(runtime, clock, queues, caplog):
     assert any(record.exc_info for record in caplog.records)
 
 
+def test_evented_worker_first_loop_ignores_clock_epoch(runtime, queues, monkeypatch):
+    # `time.monotonic()` has no defined epoch: on a freshly-booted (or
+    # VM-restored) machine it can still be seconds away from zero, and a
+    # worker that never set a loop deadline must still run its first loop
+    # on the first pass instead of waiting for the clock to pass its delay
+    class FreshBootClock:
+        def monotonic(self):
+            return 5.0
+
+        def sleep(self, seconds):
+            pass
+
+    monkeypatch.setattr(worker_base, "time", FreshBootClock())
+
+    inbox = queues()
+
+    class DelayedWorker(EventedWorker):
+        _delay = 600
+
+        def __init__(self, *args, **kwargs):
+            self.loops = 0
+            super().__init__(*args, **kwargs)
+            self._event_queues = [inbox]
+
+        def _handle_event(self, event):
+            # a shutdown event queued before start guarantees the run loop
+            # exits after its first pass, so a regression can fail this
+            # test instead of hanging it
+            self.local_shutdown_event.set()
+
+        def loop(self):
+            self.loops += 1
+
+    inbox.safe_put(_event("shutdown"))
+
+    worker = runtime.build(DelayedWorker)
+    worker.start()
+
+    assert worker.loops == 1
+
+
 def test_sxm_looped_worker_tracks_status(runtime, clock, queues, caplog):
     status_queue = queues()
 

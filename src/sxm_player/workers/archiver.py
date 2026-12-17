@@ -36,9 +36,9 @@ class ArchiveWorker(HLSLoopedWorker):
     ):
         super().__init__(*args, **kwargs)
 
-        # run in 11 minutes (ARCHIVE_CHUNK + 1 minute) to ensure a
-        # full 10 minutes of audio exists
-        self._last_loop = monotonic() + 60
+        # first loop runs in 11 minutes (ARCHIVE_CHUNK + 1 minute) to
+        # ensure a full 10 minutes of audio exists
+        self._next_loop = monotonic() + ARCHIVE_CHUNK.total_seconds() + 60
 
         self.stream_folder = stream_folder
         self.archive_folder = archive_folder

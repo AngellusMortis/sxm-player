@@ -125,7 +125,12 @@ class HLSStatusSubscriber:
 
 
 class EventedWorker(LoopedWorker):
-    _last_loop: float = 0
+    # Monotonic deadline for the next loop() call; `time.monotonic()` has no
+    # defined epoch (it starts near zero on a freshly-booted or VM-restored
+    # machine), so the absence of a deadline must be an explicit `None`,
+    # never a numeric sentinel — and unset means the first loop runs now.
+    # Workers that delay their first pass set it in __init__
+    _next_loop: Optional[float] = None
     _event_queues: List[Queue]
     _event_delay: float = 0
 
@@ -146,9 +151,9 @@ class EventedWorker(LoopedWorker):
                         )
                         self._handle_event(event)
 
-                if time.monotonic() > (self._last_loop + self._delay):
+                if self._next_loop is None or time.monotonic() >= self._next_loop:
                     self.loop()
-                    self._last_loop = time.monotonic()
+                    self._next_loop = time.monotonic() + self._delay
         except Exception:
             # the supervisor in cli.py restarts this worker; the traceback
             # says why it died
