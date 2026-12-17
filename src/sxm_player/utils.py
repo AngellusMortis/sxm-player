@@ -157,18 +157,25 @@ def from_fs_datetime(dt_string):
     return datetime.strptime(dt_string, FS_DATETIME_FORMAT)
 
 
+# log line shape shared by the console and file handlers: timestamp, the
+# process's worker name (set by the runner when spawning), logger name,
+# pid, level, message. The worker name replaces the machine's hostname —
+# which worker spoke matters more than which host it ran on
+LOG_FORMAT = (
+    "%(asctime)s %(processName)s %(name)s[%(process)d] %(levelname)s %(message)s"
+)
+
+
 def configure_root_logger(level: str, log_file: Optional[Path] = None):
     root_logger = logging.getLogger()
     if len(root_logger.handlers) == 0:
         if log_file is not None:
             fh = logging.FileHandler(log_file)
-            formatter = logging.Formatter(
-                "%(asctime)s %(name)s[%(process)d] %(levelname)s %(message)s"
-            )
+            formatter = logging.Formatter(LOG_FORMAT)
             fh.setLevel(level)
             fh.setFormatter(formatter)
             root_logger.addHandler(fh)
-        coloredlogs.install(level=level, logger=root_logger)
+        coloredlogs.install(level=level, logger=root_logger, fmt=LOG_FORMAT)
 
     for name, cap in unrelated_loggers.items():
         logging.getLogger(name).setLevel(cap)

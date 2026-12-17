@@ -31,6 +31,7 @@ dependencies = [
     "sxm>=0.2.8",
     "tomli; python_version < '3.11'",
     "typer",
+    "ua-parser",
 ]
 dynamic = ["version"]
 

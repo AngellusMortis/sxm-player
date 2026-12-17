@@ -139,6 +139,28 @@ def test_mark_attempt_backoff(clock):
     assert player_state.mark_attempt(logger) is True
 
 
+def test_mark_attempt_announces_cooldown_once(clock, caplog):
+    # attempts log the plain connect message; skipped attempts announce
+    # the retry wait once per cooldown window instead of on every spin
+    caplog.set_level(logging.INFO)
+    logger = logging.getLogger("sxm_player.test")
+    player_state = PlayerState()
+
+    assert player_state.mark_attempt(logger) is True
+    assert "Attempting to connect SXM Client" in caplog.text
+
+    assert player_state.mark_attempt(logger) is False
+    assert player_state.mark_attempt(logger) is False
+    assert caplog.text.count("retrying in 10 seconds") == 1
+
+    clock.now += 11
+    assert player_state.mark_attempt(logger) is True
+
+    # the fresh window announced its own wait
+    assert player_state.mark_attempt(logger) is False
+    assert caplog.text.count("retrying in 10 seconds") == 2
+
+
 def test_cooldown_ladder(clock):
     # consecutive failures scale the cooldown: 10s -> 60s -> 600s
     player_state = PlayerState()

@@ -152,6 +152,7 @@ class PlayerState(BaseModel):
     _live: Optional[XMLiveChannel] = PrivateAttr(None)
     _failures: int = PrivateAttr(0)
     _cooldown: float = PrivateAttr(0)
+    _cooldown_announced: bool = PrivateAttr(False)
     _last_failure: float = PrivateAttr(0)
     _start_time: Optional[datetime] = PrivateAttr(None)
     _time_offset: Optional[timedelta] = PrivateAttr(None)
@@ -324,15 +325,22 @@ class PlayerState(BaseModel):
     def can_connect(self) -> bool:
         return time.monotonic() > self._cooldown
 
-    def mark_attempt(self, logger: logging.Logger) -> float:
+    def mark_attempt(self, logger: logging.Logger) -> bool:
         if self.can_connect:
             self.mark_failure()
-            extra_seconds = self.increase_cooldown()
-
-            logger.info(
-                f"Attempting to connect SXM Client (next in {extra_seconds} seconds)"
-            )
+            self.increase_cooldown()
+            logger.info("Attempting to connect SXM Client")
             return True
+
+        if not self._cooldown_announced:
+            # the event loop spins far faster than the retry window, so
+            # skipped attempts say so once instead of on every pass
+            remaining = self._cooldown - time.monotonic()
+            logger.info(
+                f"SXM Client connection on cooldown, "
+                f"retrying in {remaining:.0f} seconds"
+            )
+            self._cooldown_announced = True
         return False
 
     def increase_cooldown(self) -> float:
@@ -345,6 +353,8 @@ class PlayerState(BaseModel):
             extra_seconds = COOLDOWN_LONG
 
         self._cooldown = time.monotonic() + extra_seconds
+        # a fresh retry window gets its own cooldown announcement
+        self._cooldown_announced = False
 
         return extra_seconds
 

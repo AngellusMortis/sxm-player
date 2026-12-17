@@ -1,6 +1,6 @@
 import logging
 import time
-from multiprocessing import Event, Process, synchronize
+from multiprocessing import Event, Process, current_process, synchronize
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
 
@@ -10,9 +10,11 @@ from sxm_player.utils import configure_root_logger
 from sxm_player.workers import BaseWorker, HLSStatusSubscriber, SXMStatusSubscriber
 
 STOP_WAIT_SECS = 3.0
-STARTUP_WAIT_SECS = 10.0
 RESTART_COOLDOWN = 30.0
 DEAD_CHECK_INTERVAL = 1.0
+# how often the startup wait checks whether the process died first; the
+# readiness signal itself is the startup event
+STARTUP_POLL_SECS = 0.1
 
 # how to spawn a worker again from scratch: (class, args, kwargs). Queues are
 # deliberately absent -- create_worker builds fresh ones for the new process
@@ -93,6 +95,9 @@ class Worker:
 
         self.process = Process(
             target=worker_wrapper,
+            # naming the process puts the worker name in the %(processName)s
+            # log field, replacing the hostname in the log line
+            name=name,
             args=(
                 worker_class,
                 log_level,
@@ -112,18 +117,37 @@ class Worker:
         self.log.debug(f"Starting worker: {name}")
         self.process.start()
 
-        timeout = STARTUP_WAIT_SECS
+        timeout = worker_class.STARTUP_TIMEOUT
         if debug:
+            # a debug session may sit at a breakpoint before run() starts
             timeout = 999_999_999_999_999
 
-        started = self.startup_event.wait(timeout=timeout)
+        started, detail = self._wait_for_startup(timeout)
 
         self.log.debug(f"Startup Event: {name} got {started}")
         if not started:
             self.terminate()
-            raise RuntimeError(
-                f"Process {name} failed to startup after {timeout} seconds"
-            )
+            raise RuntimeError(f"Process {name} failed to startup: {detail}")
+
+    def _wait_for_startup(self, timeout: float) -> Tuple[bool, str]:
+        """
+        Waits for the worker's startup ("ready") event, watching for the
+        process dying first.
+
+        Readiness is event driven: the poll loop exists only because a
+        bare `Event.wait` cannot notice a worker that crashed before
+        signalling ready.
+        """
+
+        deadline = time.monotonic() + timeout
+        while not self.startup_event.wait(STARTUP_POLL_SECS):
+            if not self.process.is_alive():
+                exitcode = self.process.exitcode
+                self.process.join()
+                return False, f"died during startup (exitcode {exitcode})"
+            if time.monotonic() >= deadline:
+                return False, f"did not signal ready after {timeout} seconds"
+        return True, ""
 
     def full_stop(self, wait_time=STOP_WAIT_SECS):
         self.log.debug(f"stopping: {self.name}")
@@ -174,6 +198,10 @@ class Runner:
         log_level = "INFO"
         if debug:
             log_level = "DEBUG"
+
+        # label the parent process so its logs carry a name instead of the
+        # generic MainProcess
+        current_process().name = "runner"
 
         configure_root_logger(log_level, log_file)
         self.log = logging.getLogger("sxm_player")

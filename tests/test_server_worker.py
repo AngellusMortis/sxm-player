@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from multiprocessing import Event
+from time import monotonic
 
 import pytest
 from aiohttp import web
@@ -10,6 +11,14 @@ from sxm.client import METRONOME_INTERVAL
 from sxm_player import TerminateInterrupt
 from sxm_player.queue import EventTypes, Queue
 from sxm_player.workers import ServerWorker
+from sxm_player.workers.server import (
+    DISCONNECT_AFTER_SEGMENTS,
+    LIVE_SEGMENT_SECONDS,
+    PLAYLIST_POLL_DISCONNECT_SECONDS,
+    SEGMENT_CHANNEL_TTL_SECONDS,
+    XTRA_SEGMENT_SECONDS,
+    _describe_user_agent,
+)
 
 
 class FakeAsyncClient:
@@ -111,6 +120,516 @@ def _build_server_worker(runtime, monkeypatch):
         False,
     )
     return worker, created[0]
+
+
+class FakeRequest:
+    """Carries just the request attributes the stream tracking reads."""
+
+    def __init__(self, path, remote, user_agent=""):
+        self.path = path
+        self.remote = remote
+        self.headers = {"User-Agent": user_agent}
+
+
+CHROME_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+FFMPEG_USER_AGENT = "Lavf/58.76.100"
+
+OCTANE_XTRA_PLAYLIST = (
+    b"#EXTM3U\n"
+    b"#EXT-X-TARGETDURATION:10\n"
+    b"#EXTINF:10,\n"
+    b"xtra/octane-stream/octane_clip1.aac\n"
+    b"#EXTINF:10,\n"
+    b"xtra/octane-stream/octane_clip2.aac\n"
+)
+NITRO_XTRA_PLAYLIST = (
+    b"#EXTM3U\n"
+    b"#EXT-X-TARGETDURATION:10\n"
+    b"#EXTINF:10,\n"
+    b"xtra/nitro-stream/nitro_clip1.aac\n"
+    b"#EXTINF:10,\n"
+    b"xtra/nitro-stream/nitro_clip2.aac\n"
+)
+# live playlists on token-style urls carry relative segment paths with no
+# channel in them, mirroring what SXM serves today
+OCTANE_LIVE_PLAYLIST = (
+    b"#EXTM3U\n"
+    b"#EXT-X-TARGETDURATION:10\n"
+    b"#EXTINF:9.75,\n"
+    b"v1/token-octane/256k/octane_seg1.aac\n"
+)
+NITRO_LIVE_PLAYLIST = (
+    b"#EXTM3U\n"
+    b"#EXT-X-TARGETDURATION:10\n"
+    b"#EXTINF:9.75,\n"
+    b"v1/token-nitro/256k/nitro_seg1.aac\n"
+)
+
+
+def test_describe_user_agent_summarizes_client_types():
+    # ffmpeg is named as a client type by recognizing its `Lavf/...` agent;
+    # a browser summarizes to its family, version and OS; unknown agents say so
+    assert _describe_user_agent(FFMPEG_USER_AGENT) == "ffmpeg 58.76.100"
+    assert _describe_user_agent(CHROME_USER_AGENT) == "Chrome 120, Windows"
+    assert _describe_user_agent("") == "unknown client"
+
+
+def test_describe_user_agent_parses_each_string_once(monkeypatch):
+    # descriptions are cached per user agent string, so a stream that fetches
+    # segments for hours never repeats the ua_parser work
+    parses = []
+
+    def fake_parse(user_agent):
+        parses.append(user_agent)
+        return {
+            "user_agent": {"family": "Widget", "major": "3"},
+            "os": {"family": "WidgOS"},
+            "device": {"family": "Other"},
+        }
+
+    monkeypatch.setattr("sxm_player.workers.server.user_agent_parser.Parse", fake_parse)
+
+    assert _describe_user_agent("widget-ua/3") == "Widget 3, WidgOS"
+    assert _describe_user_agent("widget-ua/3") == "Widget 3, WidgOS"
+
+    assert parses == ["widget-ua/3"]
+
+
+def test_server_worker_tracks_client_stream_lifecycle(runtime, monkeypatch, caplog):
+    # the first segment fetch of a client logs a start naming the channel and
+    # the client; playlist fetches and non-stream requests stay silent, and
+    # repeat segment fetches only reschedule the disconnect timer
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+    served = []
+
+    async def handler(request):
+        served.append(request.path)
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+
+    async def fetches():
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/AAC_Data/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
+        # channel catalog and now-playing probes do not count as streaming
+        await tracked(FakeRequest("/channels/", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest("/now-playing?channel=octane", "127.0.0.1", CHROME_USER_AGENT)
+        )
+
+    asyncio.run(fetches())
+
+    assert caplog.text.count("started streaming") == 1
+    assert (
+        "client 127.0.0.1 started streaming channel octane (Chrome 120, Windows)"
+        in caplog.text
+    )
+    # the disconnect timer never fired inside the fetch window
+    assert "stopped streaming" not in caplog.text
+    assert len(served) == 5
+
+
+def test_server_worker_segment_fetches_reset_the_disconnect_timer(
+    runtime, monkeypatch, caplog
+):
+    # every segment fetch cancels the pending disconnect timer and schedules a
+    # fresh one, so a steady stream never logs a stop
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+
+    async def handler(request):
+        pass
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+    stream_key = ("127.0.0.1", CHROME_USER_AGENT, "octane")
+
+    async def fetches():
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        first_timer = worker._active_streams[stream_key]
+        await tracked(FakeRequest("/AAC_Data/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
+        second_timer = worker._active_streams[stream_key]
+        # let the cancelled timer settle
+        await asyncio.sleep(0)
+
+        assert second_timer is not first_timer
+        assert first_timer.cancelled()
+        assert not second_timer.done()
+
+    asyncio.run(fetches())
+
+    assert caplog.text.count("started streaming") == 1
+    assert "stopped streaming" not in caplog.text
+
+
+def test_server_worker_playlist_polls_renew_active_streams(
+    runtime, monkeypatch, caplog
+):
+    # segment fetches land in bursts (a playlist rotation can hand a client
+    # several at once), while a streaming client polls its playlist steadily
+    # about once per target-duration window; those polls renew an active
+    # stream's disconnect timer and stay silent in the logs. Polling alone
+    # never starts a stream, since players preload playlists they never play
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+
+    async def handler(request):
+        pass
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+    stream_key = ("127.0.0.1", CHROME_USER_AGENT, "octane")
+
+    async def fetches():
+        # a playlist poll before any segment fetch starts nothing
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        assert worker._active_streams == {}
+
+        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        segment_timer = worker._active_streams[stream_key]
+
+        # a poll after the segment burst renews the stream on the poll window
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        poll_timer = worker._active_streams[stream_key]
+        await asyncio.sleep(0)
+
+        assert poll_timer is not segment_timer
+        assert segment_timer.cancelled()
+        assert not poll_timer.done()
+
+    asyncio.run(fetches())
+
+    assert caplog.text.count("started streaming") == 1
+    assert "stopped streaming" not in caplog.text
+
+
+def test_server_worker_playlist_polls_use_the_poll_window(runtime, monkeypatch, caplog):
+    # a poll renews the stream on the playlist poll window, sized for the
+    # steady poll cadence rather than the segment window
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+    sleeps = []
+    real_sleep = asyncio.sleep
+    # the release event must belong to the loop scenario() runs on, so it
+    # is created inside scenario and stashed here for gated_sleep
+    holder = {}
+
+    async def gated_sleep(seconds):
+        # record the window, then park so the poll can cancel the timer
+        # before it fires
+        sleeps.append(seconds)
+        await holder["release"].wait()
+
+    monkeypatch.setattr("sxm_player.workers.server.asyncio.sleep", gated_sleep)
+
+    async def handler(request):
+        pass
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+    stream_key = ("127.0.0.1", CHROME_USER_AGENT, "octane")
+
+    async def scenario():
+        holder["release"] = asyncio.Event()
+        # the client tunes its channel, starts streaming, then keeps polling
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        # let the segment timer start and park
+        await real_sleep(0)
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        # release the parked poll timer and let the stop land
+        holder["release"].set()
+        await asyncio.wait_for(worker._active_streams[stream_key], timeout=1)
+
+    asyncio.run(scenario())
+
+    # the segment started the segment window and the poll replaced it with
+    # the poll window; the cancelled segment timer never fired, so the one
+    # stop comes from the poll window
+    assert sleeps == [
+        LIVE_SEGMENT_SECONDS * DISCONNECT_AFTER_SEGMENTS,
+        PLAYLIST_POLL_DISCONNECT_SECONDS,
+    ]
+    assert caplog.text.count("started streaming") == 1
+    assert "stopped streaming" in caplog.text
+
+
+def test_server_worker_logs_disconnect_after_a_missed_window(
+    runtime, monkeypatch, caplog
+):
+    # the disconnect timer fires DISCONNECT_AFTER_SEGMENTS segment windows
+    # after the last fetch, logs the stop once, and a resumed fetch logs a
+    # fresh start
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+    sleeps = []
+    real_sleep = asyncio.sleep
+
+    async def quick_sleep(seconds):
+        # record the window, then yield once so the timer still runs as a task
+        sleeps.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr("sxm_player.workers.server.asyncio.sleep", quick_sleep)
+
+    async def handler(request):
+        pass
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+    stream_key = ("127.0.0.1", CHROME_USER_AGENT, "octane")
+
+    async def scenario():
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await asyncio.wait_for(worker._active_streams[stream_key], timeout=1)
+        # a fetch after the disconnect starts a fresh session
+        await tracked(FakeRequest("/AAC_Data/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
+
+    asyncio.run(scenario())
+
+    # only the first timer runs to completion; the resumed session's timer
+    # gets cancelled at loop shutdown, though the loop may give it a first
+    # step first, so later recordings are not asserted
+    assert sleeps[0] == LIVE_SEGMENT_SECONDS * DISCONNECT_AFTER_SEGMENTS
+    assert caplog.text.count("started streaming") == 2
+    assert caplog.text.count("stopped streaming") == 1
+    assert (
+        "client 127.0.0.1 stopped streaming channel octane (Chrome 120, Windows)"
+        in caplog.text
+    )
+
+
+def test_server_worker_keeps_clients_sharing_an_ip_distinct(
+    runtime, monkeypatch, caplog
+):
+    # a stream is keyed by IP, user agent and channel, so the player's own
+    # ffmpeg recorder and a browser behind the same IP stream separately
+    # and each keeps its own channel attribution
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+
+    async def handler(request):
+        pass
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+
+    async def fetches():
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/nitro.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", FFMPEG_USER_AGENT))
+
+    asyncio.run(fetches())
+
+    assert caplog.text.count("started streaming") == 2
+    assert (
+        "client 127.0.0.1 started streaming channel octane (Chrome 120, Windows)"
+        in caplog.text
+    )
+    assert (
+        "client 127.0.0.1 started streaming channel nitro (ffmpeg 58.76.100)"
+        in caplog.text
+    )
+    assert set(worker._active_streams) == {
+        ("127.0.0.1", CHROME_USER_AGENT, "octane"),
+        ("127.0.0.1", FFMPEG_USER_AGENT, "nitro"),
+    }
+
+
+def test_server_worker_attributes_live_segments_from_their_path(
+    runtime, monkeypatch, caplog
+):
+    # live segment paths embed their channel, so a segment fetch attributes
+    # with no playlist fetch at all and interleaved playlists of another
+    # channel cannot steal the attribution
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+
+    async def handler(request):
+        return web.Response(body=b"")
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+
+    async def fetches():
+        # the client tunes nitro first; the octane segment still attributes to
+        # octane because the channel comes from the segment path
+        await tracked(FakeRequest("/nitro.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/AAC_Data/octane/HLS_octane_256k_v3/octane_256k_1.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/AAC_Data/nitro/HLS_nitro_256k_v3/nitro_256k_1.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
+            )
+        )
+
+    asyncio.run(fetches())
+
+    assert caplog.text.count("started streaming") == 2
+    assert (
+        "client 127.0.0.1 started streaming channel octane (ffmpeg 58.76.100)"
+        in caplog.text
+    )
+    assert (
+        "client 127.0.0.1 started streaming channel nitro (ffmpeg 58.76.100)"
+        in caplog.text
+    )
+    assert set(worker._active_streams) == {
+        ("127.0.0.1", FFMPEG_USER_AGENT, "octane"),
+        ("127.0.0.1", FFMPEG_USER_AGENT, "nitro"),
+    }
+
+
+def test_server_worker_attributes_live_segments_from_playlist_contents(
+    runtime, monkeypatch, caplog
+):
+    # live playlists served from token-style urls carry relative segment
+    # paths with no channel in them, so serving a playlist records the
+    # channel of each segment name it handed out; identical clients (same IP,
+    # same ffmpeg user agent) streaming different live channels interleave
+    # their playlist refreshes and each segment still attributes to the
+    # channel of the playlist that carried it
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+
+    playlist_bodies = {
+        "/octane.m3u8": OCTANE_LIVE_PLAYLIST,
+        "/nitro.m3u8": NITRO_LIVE_PLAYLIST,
+    }
+
+    async def handler(request):
+        if request.path in playlist_bodies:
+            return web.Response(body=playlist_bodies[request.path])
+        return web.Response(body=b"")
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+
+    async def fetches():
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(FakeRequest("/nitro.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/v1/token-nitro/256k/nitro_seg1.aac", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/v1/token-octane/256k/octane_seg1.aac", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
+
+    asyncio.run(fetches())
+
+    assert caplog.text.count("started streaming") == 2
+    # nitro's segment was fetched first even though octane's playlist was
+    # served last, so nitro's start lands before octane's
+    assert caplog.text.index("channel nitro") < caplog.text.index("channel octane")
+    assert set(worker._active_streams) == {
+        ("127.0.0.1", FFMPEG_USER_AGENT, "octane"),
+        ("127.0.0.1", FFMPEG_USER_AGENT, "nitro"),
+    }
+
+
+def test_server_worker_attributes_xtra_segments_from_playlist_contents(
+    runtime, monkeypatch, caplog
+):
+    # xtra segment paths carry no channel, so serving a playlist records the
+    # channel of each segment name it handed out; identical clients (same IP,
+    # same ffmpeg user agent) streaming different xtra channels interleave
+    # their playlist refreshes and each segment still attributes to the channel
+    # of the playlist that carried it
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+
+    playlist_bodies = {
+        "/octane.m3u8": OCTANE_XTRA_PLAYLIST,
+        "/nitro.m3u8": NITRO_XTRA_PLAYLIST,
+    }
+
+    async def handler(request):
+        if request.path in playlist_bodies:
+            return web.Response(body=playlist_bodies[request.path])
+        return web.Response(body=b"")
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+
+    async def fetches():
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(FakeRequest("/nitro.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/xtra/octane-stream/octane_clip1.aac", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/xtra/nitro-stream/nitro_clip1.aac", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
+
+    asyncio.run(fetches())
+
+    assert caplog.text.count("started streaming") == 2
+    # octane's segment was fetched first even though nitro's playlist was
+    # served last, so octane's start lands before nitro's
+    assert caplog.text.index("channel octane") < caplog.text.index("channel nitro")
+    assert set(worker._active_streams) == {
+        ("127.0.0.1", FFMPEG_USER_AGENT, "octane"),
+        ("127.0.0.1", FFMPEG_USER_AGENT, "nitro"),
+    }
+
+
+def test_server_worker_forgets_stale_segment_mappings(runtime, monkeypatch):
+    # an xtra segment name no playlist has carried recently is gone from the
+    # map, so a client replaying it attributes nothing
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    stale_seen = monotonic() - SEGMENT_CHANNEL_TTL_SECONDS - 1
+    worker._segment_channels["xtra/stream/gone.aac"] = ("octane", stale_seen)
+
+    assert worker._segment_channel("xtra/stream/gone.aac") is None
+    assert "xtra/stream/gone.aac" not in worker._segment_channels
+    assert worker._segment_channel("xtra/stream/unknown.aac") is None
+
+
+def test_server_worker_xtra_streams_disconnect_on_xtra_windows(
+    runtime, monkeypatch, caplog
+):
+    # XTRA playlists carry longer segments than live channels, so an xtra
+    # stream's disconnect timer waits 1.5 xtra windows, not live ones
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+    sleeps = []
+    real_sleep = asyncio.sleep
+
+    async def quick_sleep(seconds):
+        sleeps.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr("sxm_player.workers.server.asyncio.sleep", quick_sleep)
+
+    async def handler(request):
+        pass
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+    stream_key = ("127.0.0.1", CHROME_USER_AGENT, "bleeps")
+
+    async def scenario():
+        await tracked(FakeRequest("/bleeps.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/xtra/clip/seg.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await asyncio.wait_for(worker._active_streams[stream_key], timeout=1)
+
+    asyncio.run(scenario())
+
+    assert sleeps == [XTRA_SEGMENT_SECONDS * DISCONNECT_AFTER_SEGMENTS]
+    assert "client 127.0.0.1 stopped streaming channel bleeps" in caplog.text
 
 
 def test_server_worker_hands_credentials_to_sxm_client(runtime, monkeypatch):
@@ -250,6 +769,28 @@ def test_server_worker_run_raises_when_auth_fails(runtime, monkeypatch, caplog):
 
     assert "SXM authentication failed" in caplog.text
     assert sxm.async_client.channel_calls == []
+    assert not worker.startup_event.is_set()
+
+
+def test_server_worker_signals_ready_once_client_is_ready(runtime, monkeypatch):
+    # the startup event is the "client ready" signal: it fires from the
+    # aiohttp startup context after authentication and the channel lineup
+    # ship, not when the worker process launches
+    worker, sxm = _build_server_worker(runtime, monkeypatch)
+    assert not worker.startup_event.is_set()
+
+    async def drive_context():
+        ctx = worker._sxm_client_ctx(web.Application())
+        # the ready signal fires before the yield hands control back to
+        # aiohttp, i.e. before the listener accepts requests
+        await ctx.__anext__()
+        assert worker.startup_event.is_set()
+        await ctx.aclose()
+
+    asyncio.run(drive_context())
+
+    assert worker.startup_event.is_set()
+    assert sxm.async_client.authenticated
 
 
 def test_server_worker_metronome_ships_offsets(runtime, monkeypatch, caplog):
@@ -306,3 +847,33 @@ def test_server_worker_cleanup_context_releases_client(runtime, monkeypatch):
         EventTypes.UPDATE_OFFSET,
     ]
     assert events[-1].msg == 7.0
+
+
+def test_server_worker_cleanup_context_cancels_stream_timers(
+    runtime, monkeypatch, caplog
+):
+    # streams still live at shutdown lose their disconnect timers silently;
+    # a stop would be misleading once the server has already stopped
+    worker, sxm = _build_server_worker(runtime, monkeypatch)
+    sxm.async_client.offsets = []
+    caplog.set_level(logging.INFO)
+
+    async def handler(request):
+        pass
+
+    async def drive_context():
+        ctx = worker._sxm_client_ctx(web.Application())
+        await ctx.__anext__()
+        tracked = worker._wrap_with_stream_tracking(handler)
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        timer = next(iter(worker._active_streams.values()))
+        await ctx.aclose()
+        return timer
+
+    timer = asyncio.run(drive_context())
+
+    assert timer.cancelled()
+    assert sxm.async_client.closed is True
+    assert "started streaming channel octane" in caplog.text
+    assert "stopped streaming" not in caplog.text

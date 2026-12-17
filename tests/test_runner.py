@@ -40,6 +40,28 @@ class CrashingWorker(InterruptableWorker):
         raise ValueError("worker exploded")
 
 
+class DyingStartupWorker(InterruptableWorker):
+    # overrides start() so the startup event never fires, like a worker
+    # that dies while authenticating
+    NAME = "dying_startup_worker"
+
+    def start(self):
+        self.init_signals()
+        raise ValueError("setup exploded")
+
+
+class WedgedStartupWorker(InterruptableWorker):
+    # overrides start() so the startup event never fires, like a worker
+    # hung inside its own setup; the short timeout bounds the test
+    NAME = "wedged_startup_worker"
+    STARTUP_TIMEOUT = 0.5
+
+    def start(self):
+        self.init_signals()
+        while True:
+            time.sleep(0.01)
+
+
 class QuietStatusWorker(SXMLoopedWorker):
     # drains its status feed and exits on the first loop tick
     NAME = "quiet_status_worker"
@@ -81,6 +103,9 @@ def test_create_worker_starts_process_and_reports_events():
     assert worker.name == "sleepy_worker"
     assert worker in runner.workers.values()
     assert worker.process.is_alive()
+    # the spawned process carries the worker name, which is what the log
+    # format's process-name field renders for every line the worker logs
+    assert worker.process.name == SleepyWorker.NAME
 
     # the worker announces itself on the shared event queue
     event = runner.event_queue.safe_get(timeout=5)
@@ -174,6 +199,29 @@ def test_stop_workers_reports_crashed_worker():
 
     # terminated == 2 marks a worker found dead with a nonzero exit code
     assert (num_failed, num_terminated) == (0, 2)
+    assert runner.stop_queues() >= 0
+
+
+def test_create_worker_fails_fast_when_worker_dies_before_ready():
+    # readiness is the startup event: a worker that dies before signalling
+    # is noticed right away instead of stranding the parent for the full
+    # hang-guard timeout
+    runner = Runner(None, False)
+
+    with pytest.raises(RuntimeError, match="died during startup"):
+        runner.create_worker(DyingStartupWorker, DyingStartupWorker.NAME)
+
+    assert runner.stop_queues() >= 0
+
+
+def test_create_worker_times_out_when_never_ready():
+    # the startup wait only guards against a hung worker: one that stays
+    # alive but never signals ready is terminated after its class timeout
+    runner = Runner(None, False)
+
+    with pytest.raises(RuntimeError, match="did not signal ready"):
+        runner.create_worker(WedgedStartupWorker, WedgedStartupWorker.NAME)
+
     assert runner.stop_queues() >= 0
 
 

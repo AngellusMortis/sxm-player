@@ -1,11 +1,14 @@
 import asyncio
 import contextlib
 import logging
-from typing import AsyncIterator, Callable
+from functools import lru_cache
+from time import monotonic
+from typing import Any, AsyncIterator, Callable, Coroutine, Dict, Optional, Tuple
 
 from aiohttp import web
 from sxm import QualitySize, RegionChoice, SXMClient, make_http_handler
 from sxm.client import METRONOME_INTERVAL
+from ua_parser import user_agent_parser
 
 from ..queue import EventMessage, EventTypes
 from ..signals import TerminateInterrupt
@@ -20,16 +23,111 @@ except ImportError:
 
 __all__ = ["ServerWorker"]
 
+# SXM live HLS segments run ~9.75s each (#EXTINF:9.75, target duration 10);
+# XTRA stitched playlists target 10s. A streaming client fetches a segment
+# every nominal window, so a stream is declared stopped once slightly more
+# than one window passes without a fetch
+LIVE_SEGMENT_SECONDS = 9.75
+XTRA_SEGMENT_SECONDS = 10.0
+DISCONNECT_AFTER_SEGMENTS = 1.1
+
+# a streaming client also re-requests its playlist about once per
+# target-duration window, and those polls renew an active stream's
+# disconnect timer: segment fetches land in bursts (one playlist rotation
+# can hand a client several at once) while only the poll cadence is steady,
+# so the poll window carries extra headroom for reload jitter
+PLAYLIST_POLL_DISCONNECT_SECONDS = max(LIVE_SEGMENT_SECONDS, XTRA_SEGMENT_SECONDS) * 1.5
+
+# how long an xtra segment name fetched with a playlist is remembered for
+# attribution; a stitched playlist rotates its segments out well inside this
+SEGMENT_CHANNEL_TTL_SECONDS = 60.0
+
+# ffmpeg's HLS client sends `Lavf/<libavformat version>` as its user agent
+FFMPEG_USER_AGENT_PREFIX = "Lavf/"
+
+
+@lru_cache(maxsize=50)
+def _describe_user_agent(user_agent: str) -> str:
+    """
+    Summarizes a client's user agent for the stream logs.
+
+    A user agent always parses to the same description, so results are
+    cached; the bound keeps clients cycling garbage user agents from
+    growing the cache indefinitely.
+    """
+
+    # ua_parser cannot make sense of ffmpeg's `Lavf/...` agent, so recognize
+    # it explicitly and report it as the ffmpeg client type with its
+    # libavformat version
+    prefix_length = len(FFMPEG_USER_AGENT_PREFIX)
+    if user_agent[:prefix_length].lower() == FFMPEG_USER_AGENT_PREFIX.lower():
+        version = user_agent[prefix_length:]
+        return f"ffmpeg {version}" if version else "ffmpeg"
+
+    parsed = user_agent_parser.Parse(user_agent)
+    bits = []
+    agent = parsed["user_agent"]
+    if agent["family"] not in ("", "Other") and agent["major"]:
+        bits.append(f"{agent['family']} {agent['major']}")
+    os_family = parsed["os"]["family"]
+    if os_family and os_family != "Other":
+        bits.append(os_family)
+    device_family = parsed["device"]["family"]
+    if device_family and device_family != "Other":
+        bits.append(device_family)
+
+    return ", ".join(bits) or user_agent or "unknown client"
+
+
+def _channel_from_segment_path(segment_path: str) -> Optional[str]:
+    """
+    Channel embedded in a live HLS segment path.
+
+    Live segment paths carry their channel as the path element right after
+    AAC_Data (AAC_Data/<channel>/HLS_...), so attributing a live segment fetch
+    needs no per-client state and cannot be fooled by other clients on the
+    same IP and user agent.
+    """
+
+    if not segment_path.startswith("AAC_Data/"):
+        # xtra segment paths (xtra/<stream>/<name>) do not embed a channel
+        return None
+
+    parts = segment_path.split("/")
+    if len(parts) > 2 and parts[1]:
+        return parts[1]
+    return None
+
 
 class ServerWorker(InterruptableWorker):
     """SXM Client proxy server for sxm-player to interface with"""
 
     NAME = "sxm"
 
+    # authenticating and pulling the full channel catalog before the proxy
+    # accepts clients takes far longer than the default startup wait; this
+    # only bounds a hung startup, readiness itself is the startup event
+    STARTUP_TIMEOUT = 60.0
+
     _ip: str
     _port: int
     _precache: bool
     sxm: SXMClient
+    # channel each client most recently tuned, from its playlist requests;
+    # a last-resort fallback for segment fetches whose name is not
+    # known. Keyed by IP and user agent so clients sharing an IP stay distinct
+    _playlist_channels: Dict[Tuple[str, str], str]
+    # segment path -> (channel, monotonic of the playlist that carried it).
+    # Most segment paths carry no channel of their own (stitched xtra paths,
+    # token-style live paths), so serving a playlist records the channels
+    # its segments belong to; live paths that embed AAC_Data are parsed
+    # straight from the path instead
+    _segment_channels: Dict[str, Tuple[str, float]]
+    # (IP, user agent, channel) -> pending disconnect timer for that stream.
+    # Each segment fetch or playlist poll cancels the timer and schedules a
+    # fresh one, so the timer only fires once the client stops fetching
+    # entirely
+    _active_streams: Dict[Tuple[str, str, str], "asyncio.Task[None]"]
 
     def __init__(
         self,
@@ -48,6 +146,10 @@ class ServerWorker(InterruptableWorker):
         self._port = port
         self._ip = ip
         self._precache = precache
+
+        self._playlist_channels = {}
+        self._segment_channels = {}
+        self._active_streams = {}
 
         self.sxm = SXMClient(
             username=username,
@@ -74,6 +176,117 @@ class ServerWorker(InterruptableWorker):
 
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_CHANNELS, channels))
 
+    def _note_playlist_request(
+        self, remote: str, user_agent: str, channel_id: str
+    ) -> None:
+        # remember which channel a client tuned; playlist requests alone do
+        # not mean the client is streaming
+        self._playlist_channels[(remote, user_agent)] = channel_id
+
+        # but a client still polling a channel's playlist is attached to that
+        # stream, so an active stream's disconnect timer is renewed; polling
+        # alone never starts one, since players preload playlists they never
+        # play
+        stream = (remote, user_agent, channel_id)
+        if stream in self._active_streams:
+            self._touch_stream(stream, PLAYLIST_POLL_DISCONNECT_SECONDS)
+
+    def _note_playlist_segments(self, channel_id: str, response: Any) -> None:
+        # most segment paths carry no channel of their own (stitched xtra
+        # paths, token-style live paths), so record each segment name the
+        # playlist handed to the client; paths that do embed a channel are
+        # attributed from the path first
+        body = getattr(response, "body", None)
+        if not isinstance(body, bytes):
+            # a non-playlist response (an error, a test stub) has no segments
+            return
+
+        now = monotonic()
+        for line in body.decode("utf-8", "ignore").split("\n"):
+            segment = line.strip().split("?", 1)[0]
+            if segment.endswith(".aac"):
+                self._segment_channels[segment] = (channel_id, now)
+
+        # forget segments no playlist has carried recently; they cannot be
+        # legitimately requested anymore
+        for segment, (_, seen) in list(self._segment_channels.items()):
+            if now - seen > SEGMENT_CHANNEL_TTL_SECONDS:
+                del self._segment_channels[segment]
+
+    def _segment_channel(self, segment_path: str) -> Optional[str]:
+        """Channel whose playlist most recently carried the segment."""
+
+        entry = self._segment_channels.get(segment_path)
+        if entry is None:
+            return None
+
+        channel, seen = entry
+        if monotonic() - seen > SEGMENT_CHANNEL_TTL_SECONDS:
+            # the segment aged out of every live playlist; a client fetching
+            # it now is replaying something stale, so attribute nothing
+            del self._segment_channels[segment_path]
+            return None
+        return channel
+
+    def _note_segment_request(
+        self, remote: str, user_agent: str, segment_path: str
+    ) -> None:
+        # a segment path that embeds its channel attributes straight from the
+        # path; otherwise the channel comes from the playlist body that
+        # carried the segment, and the tuned channel is only a fallback for
+        # segments the proxy never saw in a playlist body
+        channel = (
+            _channel_from_segment_path(segment_path)
+            or self._segment_channel(segment_path)
+            or self._playlist_channels.get((remote, user_agent))
+            or "unknown channel"
+        )
+        nominal = (
+            XTRA_SEGMENT_SECONDS
+            if segment_path.startswith("xtra/")
+            else LIVE_SEGMENT_SECONDS
+        )
+
+        stream = (remote, user_agent, channel)
+        if stream not in self._active_streams:
+            self._log.info(
+                f"client {remote} started streaming channel {channel} "
+                f"({_describe_user_agent(user_agent)})"
+            )
+        self._touch_stream(stream, nominal * DISCONNECT_AFTER_SEGMENTS)
+
+    def _touch_stream(
+        self, stream: Tuple[str, str, str], disconnect_after: float
+    ) -> None:
+        """Reschedules a stream's disconnect timer."""
+
+        timer = self._active_streams.get(stream)
+        if timer is not None:
+            timer.cancel()
+        self._active_streams[stream] = asyncio.ensure_future(
+            self._stream_disconnect_timer(stream, disconnect_after)
+        )
+
+    def _disconnect_stream(self, stream: Tuple[str, str, str]) -> None:
+        # a late timer firing after a shutdown teardown must not re-add or
+        # re-log the stream
+        if self._active_streams.pop(stream, None) is None:
+            return
+
+        remote, user_agent, channel = stream
+        self._log.info(
+            f"client {remote} stopped streaming channel {channel} "
+            f"({_describe_user_agent(user_agent)})"
+        )
+
+    async def _stream_disconnect_timer(
+        self, stream: Tuple[str, str, str], disconnect_after: float
+    ) -> None:
+        """Declares a stream stopped once the client goes quiet."""
+
+        await asyncio.sleep(disconnect_after)
+        self._disconnect_stream(stream)
+
     async def _sxm_client_ctx(self, app: web.Application) -> AsyncIterator[None]:
         """
         aiohttp cleanup context that authenticates the SXM session, ships
@@ -87,9 +300,9 @@ class ServerWorker(InterruptableWorker):
         # loop, and any connection they open crashes later awaits on this
         # loop with a future from a different event loop
         #
-        # run() only starts after the parent's startup_event is set, so a
-        # slow or failing auth is owned by the supervisor, not the parent's
-        # 10s startup wait
+        # everything before the yield runs during app startup, before the
+        # listener accepts requests, so the client is authenticated and the
+        # lineup is out by the time any client connects
         try:
             await self.sxm.async_client.authenticate()
             # force the configuration object to be fetched and cached
@@ -102,13 +315,27 @@ class ServerWorker(InterruptableWorker):
 
         self._log.info(f"{self.name} has started on http://{self._ip}:{self._port}")
 
-        task = asyncio.ensure_future(self._metronome_loop())
+        # the client is ready: authenticated, configuration cached and the
+        # lineup shipped. This is the startup event the parent waits on,
+        # making readiness event driven instead of a fixed timer
+        self.startup_event.set()
+
+        tasks = [asyncio.ensure_future(self._metronome_loop())]
         try:
             yield
         finally:
-            task.cancel()
-            with contextlib.suppress(CancelledError):
-                await task
+            for task in tasks:
+                task.cancel()
+                with contextlib.suppress(CancelledError):
+                    await task
+
+            # streams still live at shutdown never fire their disconnect log
+            timers = list(self._active_streams.values())
+            self._active_streams.clear()
+            for timer in timers:
+                timer.cancel()
+                with contextlib.suppress(CancelledError):
+                    await timer
 
             # close inside the still-running loop; the sync `close()` shim
             # would run on the already-closed loop after `run_app` returns
@@ -139,6 +366,48 @@ class ServerWorker(InterruptableWorker):
 
             await asyncio.sleep(METRONOME_INTERVAL)
 
+    def _wrap_with_stream_tracking(
+        self,
+        handler: Callable[[web.Request], Coroutine[Any, Any, web.Response]],
+    ) -> Callable[[web.Request], Coroutine[Any, Any, web.Response]]:
+        """
+        Wraps the proxy handler with streaming-client lifecycle logging.
+
+        Only playlist and segment requests are examined. Segment fetches
+        attribute to the channel embedded in the segment path, the playlist
+        body that carried the segment, or the client's tuned channel, in
+        that order. A stream is keyed by the client's IP, user agent and
+        channel; each segment fetch and playlist poll reschedules that
+        stream's disconnect timer. A running stream stays quiet in the logs
+        and clients behind one IP stay distinct.
+        """
+
+        async def tracked_handler(request: web.Request) -> web.Response:
+            remote = request.remote
+            user_agent = request.headers.get("User-Agent", "")
+            response = await handler(request)
+            if remote is None:
+                return response
+
+            if request.path.endswith(".m3u8"):
+                channel_id = request.path.rsplit("/", 1)[1][:-5]
+                self._note_playlist_request(remote, user_agent, channel_id)
+                self._note_playlist_segments(channel_id, response)
+            elif request.path.endswith(".aac"):
+                self._note_segment_request(remote, user_agent, request.path[1:])
+
+            return response
+
+        return tracked_handler
+
+    def start(self):
+        # the startup event doubles as the "client ready" signal: it is set
+        # by the aiohttp startup context once the SXM session is
+        # authenticated and the channel lineup is out, so the parent's
+        # spawn returns only once the proxy can actually serve streams
+        self.init_signals()
+        return self.run()
+
     def run(self) -> None:
         """Runs SXM proxy server"""
 
@@ -151,7 +420,9 @@ class ServerWorker(InterruptableWorker):
         app.cleanup_ctx.append(self._sxm_client_ctx)
         app.router.add_get(
             "/{_:.*}",
-            make_http_handler(self.sxm.async_client, precache=self._precache),
+            self._wrap_with_stream_tracking(
+                make_http_handler(self.sxm.async_client, precache=self._precache)
+            ),
         )
         try:
             web.run_app(

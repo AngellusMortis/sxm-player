@@ -25,6 +25,13 @@ __all__ = [
 class BaseWorker:
     NAME = "worker"
 
+    # how long the parent waits on this worker's startup ("ready") event.
+    # A hang guard only: readiness itself is event driven, and a worker
+    # that dies before signalling is noticed right away. Workers whose
+    # setup (authentication, channel catalogs) runs before readiness
+    # override this
+    STARTUP_TIMEOUT: float = 10.0
+
     _log: logging.Logger
 
     name: str = NAME
@@ -60,6 +67,9 @@ class BaseWorker:
     def start(self):
         self.init_signals()
 
+        # default readiness: signal immediately. A worker whose setup runs
+        # inside run() overrides this and signals once it is genuinely
+        # ready to serve
         self.startup_event.set()
         return self.run()
 

@@ -1,9 +1,15 @@
 import logging
 from datetime import datetime
+from multiprocessing import current_process
 from pathlib import Path
 
 from sxm_player.models import DBEpisode, DBSong
-from sxm_player.utils import configure_root_logger, init_db, unrelated_loggers
+from sxm_player.utils import (
+    LOG_FORMAT,
+    configure_root_logger,
+    init_db,
+    unrelated_loggers,
+)
 
 
 def _song(guid: str, media: Path, exists: bool = True) -> DBSong:
@@ -61,6 +67,23 @@ def test_configure_root_logger_caps_noisy_third_party_loggers():
         for name, level in saved_levels.items():
             logging.getLogger(name).setLevel(level)
         root.handlers[:] = saved_handlers
+
+
+def test_log_format_carries_the_process_name():
+    # every log line names the speaking process -- the runner labels itself
+    # "runner" and each worker process carries its worker name -- instead of
+    # the machine's hostname, so lines from parallel workers are
+    # distinguishable without memorizing pids
+    assert "%(processName)s" in LOG_FORMAT
+    assert "%(hostname)s" not in LOG_FORMAT
+
+    line = logging.Formatter(LOG_FORMAT).format(
+        logging.LogRecord("sxm_player.sxm", logging.INFO, __file__, 1, "hi", None, None)
+    )
+
+    assert current_process().name in line
+    assert "sxm_player.sxm" in line
+    assert line.endswith("INFO hi")
 
 
 def test_init_db_reset_drops_existing_database(tmp_path, caplog):
