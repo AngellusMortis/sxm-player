@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from sxm import RegionChoice, SXMClient
+from sxm import SXMClient
 
 BASE_DIR = pathlib.Path(__file__).parent.absolute()
 SAMPLE_DIR = BASE_DIR / "sample_data"
@@ -21,47 +21,34 @@ def event_loop():
     # through make_sync, which needs a live loop
 
 
+# a few channels out of SXM's catalog, in lineup order
+# every one is marked as entitled so the sample mirrors no real account
 @pytest.fixture
-def xm_channels_response():
-    with open(SAMPLE_DIR / "xm_channels.json") as json_file:
-        xm_channels_response = json.load(json_file)
-
-    return xm_channels_response["moduleList"]["modules"][0]["moduleResponse"][
-        "contentData"
-    ]["channelListing"]["channels"]
-
-
-@pytest.fixture
-def xtra_channels_response():
-    with open(SAMPLE_DIR / "xtra_channels.json") as json_file:
+def channels_response():
+    with open(SAMPLE_DIR / "channels.json") as json_file:
         return json.load(json_file)
 
 
 @pytest.fixture
-def xm_live_channel_response():
-    with open(SAMPLE_DIR / "xm_live_channel.json") as json_file:
+def live_update_response():
+    with open(SAMPLE_DIR / "live_update.json") as json_file:
         return json.load(json_file)
 
 
 @pytest.fixture
-def edge_live_update_response():
-    with open(SAMPLE_DIR / "edge_live_update.json") as json_file:
-        return json.load(json_file)
-
-
-@pytest.fixture
-def sxm_client(xm_channels_response, xm_live_channel_response):
-    sxm = SXMClient("user", "password", region=RegionChoice.US)
-    get_channels = MagicMock(return_value=xm_channels_response)
+def sxm_client(channels_response, live_update_response):
+    sxm = SXMClient("user", "password")
+    get_channels = MagicMock(return_value=channels_response)
 
     # asyncio.coroutine deprecated this pattern; the plain async wrapper keeps
     # the same await-callable mock behavior and accepts whatever the real
     # get_channels signature allows
-    async def get_channels_async(*_args, **_kwargs):
-        return get_channels()
+    async def get_channels_async(*_args, channel_type=None, **_kwargs):
+        # a filtered lineup is the account's library, which is empty here
+        return [] if channel_type is not None else get_channels()
 
     sxm.get_channels = get_channels
-    sxm.get_now_playing = MagicMock(return_value=xm_live_channel_response)
+    sxm.get_now_playing = MagicMock(return_value=live_update_response)
     sxm.async_client.get_channels = get_channels_async
 
     return sxm

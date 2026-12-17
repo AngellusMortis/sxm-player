@@ -46,15 +46,13 @@ The commonly-used options also read from environment variables:
 | ------------------------------ | ---------- | -------------------- | ------------------- |
 | `--port` / `-p`                | port       | `SXM_PORT`           | `{{ cli.port }}`    |
 | `--host` / `-h`                | bind IP    | `SXM_HOST`           | `{{ cli.host }}`    |
-| `--region` / `-r`              | unused     | `SXM_REGION`         | `{{ cli.region }}`  |
 | `--quality` / `-q`             | see below  | `SXM_QUALITY`        | `{{ cli.quality }}` |
 | `--precache` / `--no-precache` | toggle     | `SXM_PRECACHE`       | on                  |
 | `--verbose` / `-v`             | debug logs | `SXM_DEBUG`          | off                 |
 | `--quiet` / `-Q`               | error logs | `SXM_QUIET`          | off                 |
 
-`--region` no longer has any effect and is only accepted so existing setups
-keep starting: the API `sxm` now talks to serves US and Canadian accounts
-alike and takes no region. Only a US account has been tested against it.
+There is no region option: the API `sxm` talks to serves US and Canadian
+accounts alike. Only a US account has been tested against it.
 
 By default the HTTP server serves on `http://127.0.0.1:9999`; change it with:
 
@@ -181,8 +179,8 @@ curl "http://127.0.0.1:9999/now-playing?channel=octane"
 ```
 
 `played_at_ms` is the epoch time in milliseconds at which the cut started
-airing. A missing `channel` query parameter returns `400`; an unknown channel
-returns `404`; a declined or empty response from SXM returns `503`.
+airing. A missing `channel` query parameter returns `400`, an unknown channel
+returns `404`, and a channel SXM has no live data for returns `503`.
 
 XTRA channels have no live timeline, so there is nothing to report for them:
 the command exits with an error and the endpoint returns `503`. A few live
@@ -229,11 +227,10 @@ reach for `SXMClientAsync` when the proxy is embedded in an existing
 Construct the client, then authenticate. Both clients accept the stream
 `quality`, an optional `user_agent` (a random real-browser user agent is
 generated when omitted), and an optional `update_handler` callback that
-receives a live channel's data when the channel is tuned and then again each
-time its playlist is fetched, which a player does about every 10 seconds
-(`update_interval`, 5 by default, is the shortest gap in seconds between two
-refreshes). A `region` argument is still accepted but no longer does
-anything:
+receives a live channel's data (the dictionary `get_now_playing()` returns)
+when the channel is tuned and then again each time its playlist is fetched,
+which a player does about every 10 seconds (`update_interval`, 5 by default,
+is the shortest gap in seconds between two refreshes):
 
 ```python
 from sxm import QualitySize, SXMClient
@@ -274,7 +271,8 @@ GUID. Name lookups also match the dashed form of the name (`siriusxm turbo`
 lookup key a channel answers to. The lineup includes internet-only channels
 that have no satellite feed; `XMChannel.ip_only` flags them. XTRA shuffle
 channels (channel numbers of 1000+) are part of the lineup too, flagged by
-`XMChannel.is_xtra`; see [XTRA Channels](#xtra-channels).
+`XMChannel.is_xtra`; see [XTRA Channels](#xtra-channels). Favorites are the
+channels saved to the account's library, flagged by `XMChannel.is_favorite`.
 
 Raw lineup data is also available: `get_channels()` returns the raw channel
 dictionaries SXM sends, and `iter_channels()` yields them lazily page by
@@ -310,7 +308,7 @@ recently — comes back through `get_now_playing()`:
 from sxm.models import XMLiveChannel
 
 data = sxm.get_now_playing(octane)
-now_playing = XMLiveChannel.from_dict(data['moduleList']['modules'][0])
+now_playing = XMLiveChannel.from_dict(data)
 current_song = now_playing.get_latest_cut().cut
 ```
 
@@ -319,8 +317,8 @@ current_song = now_playing.get_latest_cut().cut
 the marker airing at a given time (defaulting to now), and `song_cuts`
 filters the cut history down to songs. `get_now_playing()` returns `None`
 when SXM has no live data for the channel, which is always the case for XTRA
-channels. The dictionary keeps the shape of the SXM API `sxm` was first built
-against, so code written for older releases keeps working.
+channels. The dictionary is the channel's live timeline as SXM sends it to its
+web player: `data['episodes']` lists the shows and `data['items']` the cuts.
 
 The stream pieces the proxy is built on are also public. `get_playlist()`
 returns the HLS playlist text for a channel ID, `get_segment()` fetches a
@@ -344,9 +342,9 @@ The channel list is downloaded once and cached. A live channel is tuned once
 and its stream URLs are reused until shortly before they expire, about a day
 later; `get_playlist('octane', use_cache=False)` tunes the channel again
 right away. `is_logged_in` reports whether the client holds an unexpired
-authenticated session (`is_session_authenticated` is the same check under its
-older name). A closed session is tolerated: `is_logged_in` reads `False`, and
-a request made afterwards lazily opens a fresh session and logs in again.
+authenticated session. A closed session is tolerated: `is_logged_in` reads
+`False`, and a request made afterwards lazily opens a fresh session and logs
+in again.
 
 Every live channel has a primary and a secondary stream. Playlists come from
 the primary one until `set_primary(False)` selects the secondary, or until a
@@ -383,7 +381,7 @@ async def main() -> None:
     if await sxm.authenticate():
         octane = await sxm.get_channel('octane')
         data = await sxm.get_now_playing(octane)
-        now_playing = XMLiveChannel.from_dict(data['moduleList']['modules'][0])
+        now_playing = XMLiveChannel.from_dict(data)
         print(now_playing.get_latest_cut().cut.title)
 
     await sxm.close()

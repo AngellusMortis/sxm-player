@@ -7,7 +7,9 @@ and a HAR capture on 2026-12-15/16. Both phases are **implemented**: Phase 1
 brought the unified channel catalog and XTRA channels (listing + playback),
 and Phase 2 moved login, linear playback, and live metadata over, so `sxm` no
 longer contacts the legacy Everest API at all; see
-"Phase 2: full Everest removal".
+"Phase 2: full Everest removal". A cleanup pass after Phase 2 then removed
+the Everest data shapes that were still handed out and split `client.py` up;
+see "Cleanup" in the implementation map.
 
 Closes [issues.md](issues.md) #2 and supersedes #1.
 
@@ -151,6 +153,31 @@ Phase 2:
 - Tests: `FakeSXM` is edge-only and also serves linear tunes, both stream
   packagings, `liveUpdate`, and the lookAround feed.
 
+Cleanup (after Phase 2):
+
+- `src/sxm/models.py` — rebuilt on the edge payloads. `XMChannel.from_dict`
+  reads a browse item and `XMLiveChannel.from_dict` a liveUpdate response;
+  `XMImage` (`name`, `url`, `width`, `height`) replaces `XMArt`. The
+  Everest-only models and fields are gone (`RegionChoice`, `XMArt`,
+  `XMCategory`, `XMHLSInfo`, `XMPosition`, the HLS members of
+  `XMLiveChannel`), and so is the adapter that mapped edge data back into
+  Everest shapes.
+- `src/sxm/client.py` — down to the two public clients (under 900 lines).
+  The rest moved into modules the clients call: `session.py` (`SXMSession`:
+  the HTTP session per event loop, the login chain and token cache,
+  authorized requests, and the metronome), `catalog.py` (browse),
+  `playback.py` (`tuneSource` and keys), `linear.py` and `xtra.py` (playback
+  state, playlists, and segment urls), `now_playing.py` (`liveUpdate` and
+  the lookAround fallback), and `utils.py`. `region`,
+  `is_session_authenticated`, and the user agent parsing that only fed
+  Everest's device info are gone, and with the last one the `ua-parser`
+  dependency.
+- `src/sxm/http.py` — the segment recovery wrapper that could never fire is
+  gone.
+- Tests: the fixtures are real edge payloads (`channels.json` with seven
+  catalog entries, `live_update.json`), stripped of everything that is
+  specific to an account.
+
 ## Web player API surface (full session, 2026-12-16 HAR + live probe)
 
 A complete web-player session (login, catalog browsing, filters, linear
@@ -261,20 +288,30 @@ without it).
 
 ### As built
 
-- **An adapter, not a model rewrite**: `get_now_playing` and
-  `update_handler` still hand out the Everest `now-playing-live` shape
-  (`moduleList.modules[0].moduleResponse.liveChannelData.markerLists`),
-  built from the liveUpdate `items` and `episodes`. `wallClockRenderTime`
-  is the local clock and `channelId` the browse slug. A `SONG` cut flag
-  becomes `cutContentType: "Song"`, and album art is tagged
-  `size: "MEDIUM"`, the name consumers look it up by.
+- **Edge-native data**: `get_now_playing` and `update_handler` hand out
+  the liveUpdate response as SXM sends it (`episodes` and `items`), and
+  `get_channels` the browse items (`entity` and `decorations`). The models
+  read both as they are. The timeline that rides along with a tune has no
+  `id` or `type`, so the client fills them in, and a channel with an empty
+  timeline gets its `items` from the lookAround feed (the cut's `name`,
+  `artistName`, and `timestamp`, under an id made from the channel guid and
+  the timestamp). Phase 2 first mapped all of this back into the Everest
+  `now-playing-live` shape; the cleanup pass dropped that adapter.
+- **Favorites**: the catalog only marks library channels when it is asked
+  for the library. No item of the unfiltered catalog carries
+  `addedTimeToLibrary`, while every item of the `in-library` filter does.
+  Loading the lineup therefore makes a second, filtered catalog request and
+  flags those guids (`XMChannel.is_favorite`, `favorite_channels`). Checked
+  live against a library of three channels. The response for an empty
+  library was not observed; an empty `sets` or `items` list ends the walk
+  without a retry.
 - **Proxy paths**: a linear playlist lists its segments as
   `live/<guid>/<primary|secondary>/<path relative to the variant playlist>`
   and its keys as `/key/<keyId>`. `get_segment` joins the relative path
   onto the directory of the variant url from the channel's latest tune, so
   paths out of an older playlist keep resolving after a retune.
 - **Live edge**: playlists are cut down to the newest 30 segments
-  (`LINEAR_WINDOW_SEGMENTS`). The media sequence, the discontinuity
+  (`WINDOW_SEGMENTS` in `linear.py`). The media sequence, the discontinuity
   sequence, the key lines, and a computed `#EXT-X-PROGRAM-DATE-TIME` carry
   across the cut.
 - **Retunes**: a channel is tuned once, then again 120 s before
@@ -323,33 +360,44 @@ without it).
 - **Region**: obsolete. The web player bundle talks to one gateway host
   with one tenant (`sxm`) for both countries; it derives the country from
   the page's hostname and uses it for localization, privacy, and legal
-  text. `region` and `--region` are still accepted and ignored. Not
-  verified against a Canadian account.
+  text. `region`, `RegionChoice`, `--region`, and `SXM_REGION` were removed
+  in the cleanup pass. Not verified against a Canadian account.
 
 ### Follow-ups (not done)
 
 - **sxm-player** must drop `_ = self.sxm.configuration` in
   `workers/server.py` (the attribute is gone) and should check what
-  `authenticate()` returns, since a failed login no longer raises. Its show
-  art lookup (`get_art_thumb_url`) matches on Everest art names and a
-  100–200 px size that the edge images do not have; album art still
-  matches.
+  `authenticate()` returns, since a failed login no longer raises. It has
+  not been checked against the cleanup pass, and whatever it uses out of
+  the following has to follow:
+    - `region`, `RegionChoice`, and `is_session_authenticated` are gone
+      (`is_logged_in` is the check that stays).
+    - `get_now_playing` and `update_handler` payloads go straight into
+      `XMLiveChannel.from_dict`, with no `moduleList` to unwrap.
+    - `XMLiveChannel.id` is now `guid`, and `tune_time` and the HLS members
+      are gone.
+    - Art is an `XMImage` with `name`, `url`, `width`, and `height`. There
+      is no `art_type`, `size`, or `platform` to match on, so
+      `get_art_thumb_url` has to pick by name (`tile_aspect_1x1`, for
+      example) or by dimensions.
+    - Shows and episodes have one `title` in place of `medium_title` and
+      `long_title`, and no descriptions.
+    - `XMChannel.categories` became `genre`, and `streaming_name`,
+      `sort_order`, and `url` are gone, as are `XMCut.cut_type` and
+      `XMSong.itunes_id`.
+    - Raw channel dictionaries are browse items (`entity` and
+      `decorations`).
 - The optional concurrency guard
   (`GET /playback/stream-enforcement/v1/status`) is not implemented.
-- `http.py` still wraps segment fetches in the Everest-era "403 → new
-  session → retry" recovery. It cannot fire: the client's retry decorator
-  turns `SegmentRetrievalException` into a `tenacity.RetryError` (as it did
-  before Phase 2), which reaches the player as a 500. Lapsed urls heal on
-  the next playlist fetch instead.
+- A refused segment reaches the player as a 500: the client's retry
+  decorator turns `SegmentRetrievalException` into a `tenacity.RetryError`.
+  Lapsed urls heal on the next playlist fetch.
 - The precache loop walks a playlist from the top. For a linear channel
   that is the oldest of the 30 segments, ~5 min behind the live edge, so
   what it downloads is never requested; it also fetches the same segments
   again on every pass until 11 are cached, then parks. The loop predates
   Phase 2 and was further off target before it: at the default quality
   Everest served the whole 5 h window (1845 segments when measured).
-- `XMHLSInfo`, `XMPosition`, `XMLiveChannel.primary_hls`/`secondary_hls`,
-  and `set_hls_roots` in `models.py` describe Everest stream info that is
-  no longer filled in.
 - The lookAround fallback only knows a cut's title and artist (no album,
   art, or duration), and its `shows` are not mapped to episodes.
 - XTRA `update_handler` payloads are still the raw tune/peek responses.

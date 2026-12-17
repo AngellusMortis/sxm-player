@@ -17,7 +17,10 @@ Designed for personal use only (see README.md).
 ## Layout
 
 - `src/sxm/`: package. `client.py` the SXM API clients (sync `SXMClient` and
-  `SXMClientAsync`); `http.py` the HLS proxy server; `models.py` pydantic models;
+  `SXMClientAsync`), built on `session.py` (HTTP session, login, clock sync),
+  `catalog.py` (channel catalog), `playback.py`, `linear.py` and `xtra.py`
+  (stream playback), and `now_playing.py` (live metadata); `http.py` the HLS
+  proxy server; `models.py` pydantic models; `utils.py` shared helpers;
   `cli.py` typer CLI and `__main__.py` builds it (`sxm` entry point).
 - `tests/`: pytest suite + sample SXM API JSON fixtures (fixtures live in
   `tests/conftest.py`).

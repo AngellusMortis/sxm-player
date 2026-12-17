@@ -3647,44 +3647,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/f6/cc/6253133b5bb138fc3
 wheels = [{ url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl", upload-time = 2026-07-02T08:40:04Z, size = 45571, hashes = { sha256 = "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8" } }]
 
 [[packages]]
-name = "ua-parser"
-version = "0.18.0"
-marker = "python_full_version < '3.9'"
-index = "https://pypi.org/simple"
-sdist = { url = "https://files.pythonhosted.org/packages/72/c3/5e715a16a9f8117a9ed92f5112911e07d40cfdf0f81cd4139f0c6307c57c/ua-parser-0.18.0.tar.gz", upload-time = 2023-07-08T11:24:06Z, size = 40659, hashes = { sha256 = "db51f1b59bfaa82ed9e2a1d99a54d3e4153dddf99ac1435d51828165422e624e" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/db/d5/3cf1bdc3401dda1c45894deac836aaab571c26858f83e1b6d6a7c249d444/ua_parser-0.18.0-py2.py3-none-any.whl", upload-time = 2023-07-08T11:24:04Z, size = 38314, hashes = { sha256 = "9d94ac3a80bcb0166823956a779186c746b50ea4c9fd9bf30fdb758553c38950" } }]
-
-[[packages]]
-name = "ua-parser"
-version = "1.0.1"
-marker = "python_full_version == '3.9.*'"
-index = "https://pypi.org/simple"
-sdist = { url = "https://files.pythonhosted.org/packages/70/0e/ed98be735bc89d5040e0c60f5620d0b8c04e9e7da99ed1459e8050e90a77/ua_parser-1.0.1.tar.gz", upload-time = 2025-02-01T14:13:32Z, size = 728106, hashes = { sha256 = "f9d92bf19d4329019cef91707aecc23c6d65143ad7e29a233f0580fb0d15547d" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/94/37/be6dfbfa45719aa82c008fb4772cfe5c46db765a2ca4b6f524a1fdfee4d7/ua_parser-1.0.1-py3-none-any.whl", upload-time = 2025-02-01T14:13:28Z, size = 31410, hashes = { sha256 = "b059f2cb0935addea7e551251cbbf42e9a8872f86134163bc1a4f79e0945ffea" } }]
-
-[[packages]]
-name = "ua-parser"
-version = "1.0.2"
-marker = "python_full_version >= '3.10'"
-index = "https://pypi.org/simple"
-sdist = { url = "https://files.pythonhosted.org/packages/90/98/5e4b52d772a048af122a6fc5ce365c311efb9f5e79c55fd4fdd7c9f59e83/ua_parser-1.0.2.tar.gz", upload-time = 2026-04-05T20:14:28Z, size = 33239, hashes = { sha256 = "bab404ad42fb37f943107da2f6003ffc79724d11cc95076a7a539513371779da" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/a9/7c/6367995ff57aaa2d9e1055adbaec2519cf5a979780a83a93fdf8c6ec37be/ua_parser-1.0.2-py3-none-any.whl", upload-time = 2026-04-05T20:14:26Z, size = 31219, hashes = { sha256 = "0f8e6d0484af2a9ff804bba5a4fe696e87c028eaba98ad9a7dfae873fef7788a" } }]
-
-[[packages]]
-name = "ua-parser-builtins"
-version = "0.18.0.post1"
-marker = "python_full_version == '3.9.*'"
-index = "https://pypi.org/simple"
-wheels = [{ url = "https://files.pythonhosted.org/packages/6f/d3/13adff37f15489c784cc7669c35a6c3bf94b87540229eedf52ef2a1d0175/ua_parser_builtins-0.18.0.post1-py3-none-any.whl", upload-time = 2024-12-05T18:44:36Z, size = 86077, hashes = { sha256 = "eb4f93504040c3a990a6b0742a2afd540d87d7f9f05fd66e94c101db1564674d" } }]
-
-[[packages]]
-name = "ua-parser-builtins"
-version = "202610"
-marker = "python_full_version >= '3.10'"
-index = "https://pypi.org/simple"
-wheels = [{ url = "https://files.pythonhosted.org/packages/97/e4/16e330a5cc8b2fa66d01f1a71c21750693a60fe9fc02751c0d1f43a0269c/ua_parser_builtins-202610-py3-none-any.whl", upload-time = 2026-10-02T00:02:46Z, size = 90695, hashes = { sha256 = "ed4b7c4c665323a5f4b2f118af86369412a9bb92e349a120f58f210127e30586" } }]
-
-[[packages]]
 name = "uc-micro-py"
 version = "1.0.3"
 marker = "python_full_version < '3.10'"

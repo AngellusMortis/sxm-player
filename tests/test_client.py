@@ -27,20 +27,18 @@ from sxm import (
     ChannelType,
     MusicChannelType,
     QualitySize,
-    RegionChoice,
     SXMClient,
     SXMClientAsync,
-    XMImage,
     XMLiveChannel,
     XMSong,
 )
-from sxm.client import (
+from sxm.catalog import (
     BROWSE_ALL_CHANNELS_CONTAINER_ID,
     BROWSE_ALL_CHANNELS_PAGE_ID,
     BROWSE_ALL_CHANNELS_SET_ID,
-    EDGE_IMAGE_BASE,
-    FALLBACK_UA,
 )
+from sxm.models import EDGE_IMAGE_BASE
+from sxm.session import FALLBACK_UA
 
 TEST_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -71,6 +69,12 @@ CLIPS_HOST = "https://clips.test"
 EDGE_TOKEN_EXPIRY = "2099-01-01T00:00:00Z"
 
 OCTANE_GUID = "0fed9647-cc82-24d7-526d-98762e8a52cd"
+NITRO_GUID = "0e96d823-844f-3ab7-fdd7-5d74de02e8a7"
+# the sample catalog lists its linear channels first, then the XTRA ones,
+# and the fake server hands it out three channels to a page
+LINEAR_CHANNELS = 5
+ALL_CHANNELS = 7
+CATALOG_PAGES = 3
 
 # linear streams: the CDN host, the key each stream's playlist names, and
 # the window of segments SXM's playlists hold
@@ -99,8 +103,20 @@ def segment_paths(playlist):
     return [line for line in playlist.split("\n") if line.endswith(".aac")]
 
 
+def slugs(channels):
+    return [channel["entity"]["texts"]["slug"]["default"] for channel in channels]
+
+
+def is_xtra(channel):
+    return channel["entity"]["type"] == "channel-xtra"
+
+
+# the modules of the package that read the clock
+CLOCK_MODULES = ["client", "linear", "now_playing", "session", "utils", "xtra"]
+
+
 class FakeClock:
-    """Hand-driven stand-in for the `time` module the client reads"""
+    """Hand-driven stand-in for the `time` module the package reads"""
 
     def __init__(self):
         self.elapsed = 0.0
@@ -136,7 +152,10 @@ class FakeSXM:
         `browse_statuses` -- HTTP statuses served in order by that
         endpoint (falls back to 200)
       * `browse_body` -- replacement catalog page body
-      * `xtra_channels` -- extra shuffle channels served by the catalog
+      * `page_size` -- most channels a catalog page holds, however many
+        the client asks for
+      * `library` -- guids of the channels saved to the account's library,
+        which is what the `in-library` catalog filter lists
       * `filters_seen` / `sorts_seen` -- filter and sort ids the client
         sent with each catalog page request
       * `tune_requests` / `live_update_requests` -- bodies the client
@@ -163,9 +182,8 @@ class FakeSXM:
         connection error before clips are served again
     """
 
-    def __init__(self, channels, live_update, xtra_channels=()):
+    def __init__(self, channels, live_update):
         self.channels = channels
-        self.xtra_channels = list(xtra_channels)
         self.live_update = live_update
 
         self.error_paths = set()
@@ -176,6 +194,8 @@ class FakeSXM:
         self.tune_statuses = []
         self.live_update_statuses = []
         self.browse_body = None
+        self.page_size = 3
+        self.library = set()
         self.browse_statuses = []
         self.filters_seen = []
         self.sorts_seen = []
@@ -347,7 +367,7 @@ class FakeSXM:
 
         if path.endswith((".m3u8", ".aac")):
             # a playlist can point anywhere, not just at SXM's own layout
-            return self._media_response(request, legacy=False)
+            return self._media_response(request, secondary=False)
 
         return httpx.Response(404)
 
@@ -368,32 +388,6 @@ class FakeSXM:
         )
 
     @staticmethod
-    def _to_browse_item(channel):
-        """Maps a legacy channel dict into a browse catalog item"""
-
-        categories = channel.get("categories", {}).get("categories", [])
-        genre = categories[0]["name"] if categories else ""
-        number = int(channel.get("siriusChannelNumber") or 0)
-        return {
-            "entity": {
-                "id": channel["channelGuid"],
-                "type": "channel-xtra" if channel.get("isXtra") else "channel-linear",
-                "texts": {
-                    "title": {"default": channel["name"]},
-                    "slug": {"default": channel["channelId"]},
-                    "description": {"default": channel.get("shortDescription", "")},
-                },
-                "images": {},
-            },
-            "decorations": {
-                "channelNumber": number,
-                "mature": channel.get("isMature", False),
-                "unentitled": not channel.get("isAvailable", True),
-                "genre": genre,
-            },
-        }
-
-    @staticmethod
     def _decode_browse_query(q):
         # inverse of the client's `_encode_browse_query`: strip the "1."
         # version prefix, restore base64 padding, and decode the ViewInput
@@ -411,24 +405,35 @@ class FakeSXM:
         self.sorts_seen.append(set_input.get("sort", {}).get("sortId"))
         pagination = set_input.get("pagination", {}).get("offset", {})
         offset = pagination.get("setItemsOffset", 0)
-        limit = pagination.get("setItemsLimit", 100)
+        limit = min(pagination.get("setItemsLimit", 100), self.page_size)
 
-        items = [
-            self._to_browse_item(channel)
-            for channel in self.channels + self.xtra_channels
-        ]
+        channels = self.channels
+        if self.filters_seen[-1] == "in-library":
+            # only the library view says when a channel was saved to it
+            channels = [
+                {
+                    **channel,
+                    "decorations": {
+                        **channel["decorations"],
+                        "addedTimeToLibrary": "2026-12-01T00:00:00.000Z",
+                    },
+                }
+                for channel in self.channels
+                if channel["entity"]["id"] in self.library
+            ]
+
         return self._raw_json(
             {
                 "container": {
                     "sets": [
                         {
                             "id": BROWSE_ALL_CHANNELS_SET_ID,
-                            "items": items[offset : offset + limit],
+                            "items": channels[offset : offset + limit],
                             "pagination": {
                                 "offset": {
                                     "offset": offset,
                                     "limit": limit,
-                                    "size": len(items),
+                                    "size": len(channels),
                                 }
                             },
                         }
@@ -444,9 +449,9 @@ class FakeSXM:
         signature = f"sig-{self.signature_counter:04d}"
         base = f"{LIVE_URL}/v1/{signature}"
         slug = next(
-            channel["channelId"]
+            channel["entity"]["texts"]["slug"]["default"]
             for channel in self.channels
-            if channel["channelGuid"] == guid
+            if channel["entity"]["id"] == guid
         )
         valid_until = edge_time(self.time() + self.stream_lifetime)
 
@@ -498,9 +503,9 @@ class FakeSXM:
         if name in self.stream_statuses:
             return httpx.Response(self.stream_statuses[name])
 
-        return self._media_response(request, legacy=name == "secondary")
+        return self._media_response(request, secondary=name == "secondary")
 
-    def _media_response(self, request, legacy):
+    def _media_response(self, request, secondary):
         """Serves a master playlist, a segment playlist or a segment"""
 
         path = request.url.path
@@ -516,16 +521,16 @@ class FakeSXM:
             return httpx.Response(status)
 
         if name == "mv_long.m3u8" or name.endswith("_variant_web_v3.m3u8"):
-            body = self.master_playlist or self._master_playlist(path, legacy)
+            body = self.master_playlist or self._master_playlist(path, secondary)
         else:
-            body = self.segment_playlist or self._segment_playlist(legacy)
+            body = self.segment_playlist or self._segment_playlist(secondary)
         return httpx.Response(200, content=body)
 
     @staticmethod
-    def _master_playlist(path, legacy):
+    def _master_playlist(path, secondary):
         """Builds the master playlist SXM serves for a linear stream"""
 
-        if legacy:
+        if secondary:
             slug = path.strip("/").split("/")[4]
             lines = ["#EXTM3U", "#EXT-X-ALLOW-CACHE:NO", "#EXT-X-VERSION:3"]
             for bandwidth, quality in (
@@ -551,7 +556,7 @@ class FakeSXM:
 
         return ("\n".join(lines) + "\n").encode()
 
-    def _segment_playlist(self, legacy):
+    def _segment_playlist(self, secondary):
         """Builds the live playlist SXM serves for a linear stream"""
 
         def starts_at(sequence):
@@ -564,7 +569,7 @@ class FakeSXM:
             "#EXT-X-TARGETDURATION:10",
             f"#EXT-X-MEDIA-SEQUENCE:{self.live_sequence}",
         ]
-        if legacy:
+        if secondary:
             # the secondary stream dates every segment and leaves the IV
             # out of its key line, which makes it the media sequence number
             lines.append("#EXT-X-ALLOW-CACHE:NO")
@@ -611,7 +616,7 @@ class FakeSXM:
                     "metadata": {
                         "xtra": {
                             "channelName": "Nitro",
-                            "channelNumber": 1000,
+                            "channelNumber": 1049,
                             "sourceContextId": "sample-context-id",
                             "startOffset": 0,
                             "items": [],
@@ -691,10 +696,10 @@ class LoopBoundTransport(httpx.MockTransport):
 
 def attach_fake(client, fake):
     # every HTTP session the client opens is served by the fake server
-    client._session_factory = lambda: httpx.AsyncClient(
+    client._session.factory = lambda: httpx.AsyncClient(
         transport=LoopBoundTransport(fake.handler)
     )
-    client._open_session()
+    client._session.open()
     return client
 
 
@@ -722,17 +727,18 @@ def make_sync_client(fake, update_handler=None):
 
 
 @pytest.fixture
-def fake_sxm(xm_channels_response, edge_live_update_response):
-    return FakeSXM(xm_channels_response, edge_live_update_response)
+def fake_sxm(channels_response, live_update_response):
+    return FakeSXM(channels_response, live_update_response)
 
 
 @pytest.fixture
 def clock(monkeypatch, fake_sxm):
-    # the client only reads time.monotonic()/time.time(), so swapping the
-    # module it sees lets a test move its clock by hand; the fake server
-    # stamps stream url expiries from the same clock
+    # the package only reads time.monotonic()/time.time(), so swapping the
+    # module its code sees lets a test move its clock by hand; the fake
+    # server stamps stream url expiries from the same clock
     fake_clock = FakeClock()
-    monkeypatch.setattr("sxm.client.time", fake_clock)
+    for module in CLOCK_MODULES:
+        monkeypatch.setattr(f"sxm.{module}.time", fake_clock)
     fake_sxm.time = fake_clock.time
     return fake_clock
 
@@ -741,32 +747,20 @@ def test_client_defaults(fake_sxm):
     async def scenario():
         client = make_async_client(fake_sxm)
         return (
-            client.region,
             client.stream_quality,
             client.primary,
             client.update_interval,
             client.last_renew,
             client.is_logged_in,
-            client.is_session_authenticated,
         )
 
-    (
-        region,
-        quality,
-        primary,
-        update_interval,
-        last_renew,
-        logged_in,
-        authenticated,
-    ) = run(scenario())
+    quality, primary, update_interval, last_renew, logged_in = run(scenario())
 
-    assert region == RegionChoice.US
     assert quality == QualitySize.LARGE_256k
     assert primary is True
     assert update_interval == 5
     assert last_renew is None
     assert logged_in is False
-    assert authenticated is False
 
 
 def test_login_and_authentication(fake_sxm):
@@ -782,7 +776,6 @@ def test_login_and_authentication(fake_sxm):
     assert logged_in is True
     assert client.is_logged_in is True
     assert authenticated is True
-    assert client.is_session_authenticated is True
 
     # authenticating reuses the session the login opened
     assert fake_sxm.count(EDGE_DEVICE_PATH) == 1
@@ -807,10 +800,9 @@ def test_sync_client_context_manager_closes_session(fake_sxm):
     # exiting a `with` block closes the underlying HTTP session
     with make_sync_client(fake_sxm) as client:
         assert client.authenticate() is True
-        assert client.is_session_authenticated is True
+        assert client.is_logged_in is True
 
     assert client.is_logged_in is False
-    assert client.is_session_authenticated is False
 
 
 def test_async_client_context_manager_closes_session(fake_sxm):
@@ -818,13 +810,12 @@ def test_async_client_context_manager_closes_session(fake_sxm):
     async def scenario():
         async with make_async_client(fake_sxm) as client:
             assert await client.authenticate() is True
-            assert client.is_session_authenticated is True
+            assert client.is_logged_in is True
         return client
 
     client = run(scenario())
 
     assert client.is_logged_in is False
-    assert client.is_session_authenticated is False
 
 
 def test_get_session_recreates_after_close(fake_sxm):
@@ -833,13 +824,15 @@ def test_get_session_recreates_after_close(fake_sxm):
     async def scenario():
         client = make_async_client(fake_sxm)
         await client.close_session()
-        session = client._get_session()
-        return client, session
+        closed = client._session.closed
+        http = client._session.http()
+        return client, closed, http
 
-    client, session = run(scenario())
+    client, closed, http = run(scenario())
 
-    assert session is not None
-    assert session is client._session
+    assert closed is True
+    assert http is not None
+    assert client._session.closed is False
 
 
 def test_closed_client_logs_in_again(fake_sxm):
@@ -854,7 +847,7 @@ def test_closed_client_logs_in_again(fake_sxm):
         await client.close_session()
         return channels
 
-    assert len(run(scenario())) == 363
+    assert len(run(scenario())) == LINEAR_CHANNELS
     assert fake_sxm.count(EDGE_DEVICE_PATH) == 2
 
 
@@ -862,9 +855,9 @@ def test_session_is_kept_within_an_event_loop(fake_sxm):
     # connections are only reused while requests share one HTTP session
     async def scenario():
         client = make_async_client(fake_sxm)
-        session = client._get_session()
+        http = client._session.http()
         await client.get_channels()
-        kept = client._get_session() is session
+        kept = client._session.http() is http
         await client.close_session()
         return kept
 
@@ -878,7 +871,7 @@ def test_sync_calls_share_one_login(fake_sxm):
 
     assert client.authenticate() is True
     octane = client.get_channel("octane")
-    assert client.get_now_playing(octane)["messages"][0]["code"] == 100
+    assert client.get_now_playing(octane)["id"] == OCTANE_GUID
     client.close_session()
 
     assert fake_sxm.count(EDGE_DEVICE_PATH) == 1
@@ -905,7 +898,7 @@ def test_close_session_from_another_event_loop(fake_sxm):
 
     run(client.close_session())
 
-    assert client._session is None
+    assert client._session.closed
     assert client.is_logged_in is False
 
 
@@ -914,7 +907,7 @@ def test_sync_client_closes_after_iterating(fake_sxm):
     with make_sync_client(fake_sxm) as client:
         channels = list(client.iter_channels())
 
-    assert len(channels) == 363
+    assert len(channels) == LINEAR_CHANNELS
     assert client.is_logged_in is False
 
 
@@ -927,7 +920,7 @@ def test_sync_client_works_from_worker_thread(fake_sxm):
         with make_sync_client(fake_sxm) as client:
             results["authenticated"] = client.authenticate()
             results["playlist"] = client.get_playlist("octane")
-        results["closed"] = not client.is_session_authenticated
+        results["closed"] = not client.is_logged_in
 
     thread = threading.Thread(target=work)
     thread.start()
@@ -952,7 +945,7 @@ def test_login_rejected(fake_sxm):
         await client.close_session()
         return logged_in, authenticated, is_logged_in, len(channels)
 
-    assert run(scenario()) == (False, False, False, 363)
+    assert run(scenario()) == (False, False, False, LINEAR_CHANNELS)
 
 
 def test_login_server_error(fake_sxm):
@@ -1086,7 +1079,7 @@ def test_session_token_renews_before_expiry(fake_sxm, clock):
         await client.close_session()
         return logins, lapsed, len(channels), renewed
 
-    assert run(scenario()) == (1, True, 363, True)
+    assert run(scenario()) == (1, True, LINEAR_CHANNELS, True)
     assert fake_sxm.count(EDGE_DEVICE_PATH) == 2
 
 
@@ -1094,7 +1087,7 @@ def test_fallback_user_agent(monkeypatch):
     # when the browser user-agent generator blows up for any reason the
     # client still works with the hard-coded fallback
     monkeypatch.setattr(
-        "sxm.client.UserAgent", MagicMock(side_effect=RuntimeError("offline"))
+        "sxm.session.UserAgent", MagicMock(side_effect=RuntimeError("offline"))
     )
 
     # reuse the fake server without the explicit user agent
@@ -1118,11 +1111,12 @@ def test_generated_user_agent(fake_sxm):
         client = attach_fake(SXMClientAsync("user", "password"), fake_sxm)
         return await client.login(), client
 
-    logged_in, client = run(scenario())
+    logged_in, _client = run(scenario())
 
     assert logged_in is True
     assert fake_sxm.user_agents[0] != FALLBACK_UA
-    assert client._ua["user_agent"]["family"].startswith("Chrome")
+    # Chrome calls itself CriOS on iOS
+    assert any(name in fake_sxm.user_agents[0] for name in ("Chrome", "CriOS"))
 
 
 def test_browse_channels(fake_sxm):
@@ -1141,7 +1135,7 @@ def test_browse_channels(fake_sxm):
 
     channels, by_id, by_name, favorites, miss = run(scenario())
 
-    assert len(channels) == 363
+    assert len(channels) == ALL_CHANNELS
     numbers = [channel.channel_number for channel in channels.values()]
     assert numbers == sorted(numbers)
     # the lineup is keyed by channel guid, not channel id
@@ -1151,9 +1145,39 @@ def test_browse_channels(fake_sxm):
     assert by_id.pretty_name == "#37 Octane"
     assert by_name is not None
     assert by_name.id == "octane"
-    # no channel in the sample data is a favorite
+    # nothing is saved to the account's library
     assert favorites == {}
     assert miss is None
+
+
+def test_favorite_channels_come_from_the_library(fake_sxm):
+    # the catalog only tells favorites apart when it is asked for the
+    # account's library, so the lineup is matched against that
+    fake_sxm.library = {OCTANE_GUID, NITRO_GUID}
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        channels = await client.channels
+        favorites = await client.favorite_channels
+        raw = await client.get_channels(
+            xtra_channels=True, channel_type=ChannelType.IN_LIBRARY
+        )
+        await client.close_session()
+        return channels, favorites, raw
+
+    channels, favorites, raw = run(scenario())
+
+    assert list(favorites) == [OCTANE_GUID, NITRO_GUID]
+    assert favorites[OCTANE_GUID] is channels[OCTANE_GUID]
+    assert [channel.id for channel in channels.values() if channel.is_favorite] == [
+        "octane",
+        "nitro",
+    ]
+    assert slugs(raw) == ["octane", "nitro"]
+    # the lineup was walked once, then the library was asked for
+    assert fake_sxm.filters_seen[: CATALOG_PAGES + 1] == (
+        [None] * CATALOG_PAGES + ["in-library"]
+    )
 
 
 def test_channels_are_cached(fake_sxm):
@@ -1165,10 +1189,10 @@ def test_channels_are_cached(fake_sxm):
         second = await client.channels
         return len(first), len(second)
 
-    assert run(scenario()) == (363, 363)
+    assert run(scenario()) == (ALL_CHANNELS, ALL_CHANNELS)
     # the second access is served from the client's cache; the first
-    # walked the catalog page by page (100 channels per page)
-    assert fake_sxm.count(BROWSE_PATH) == 4
+    # walked the catalog page by page, then asked for the library
+    assert fake_sxm.count(BROWSE_PATH) == CATALOG_PAGES + 1
 
 
 def test_channels_survive_bad_responses():
@@ -1207,6 +1231,23 @@ def test_channels_survive_bad_responses():
     assert run(outage_scenario()) == []
 
 
+def test_catalog_view_without_sets_is_not_retried():
+    # a view with nothing in it is an answer, so it is not asked for again
+    fake = FakeSXM([], {})
+    fake.browse_body = {"container": {"sets": []}}
+
+    async def scenario():
+        client = attach_fake(
+            SXMClientAsync("user", "password", user_agent=TEST_UA), fake
+        )
+        raw = await client.get_channels()
+        await client.close_session()
+        return raw
+
+    assert run(scenario()) == []
+    assert fake.count(BROWSE_PATH) == 1
+
+
 def test_channels_recover_expired_session(fake_sxm):
     # an expired edge-gateway token triggers a re-authentication and the
     # next catalog request succeeds
@@ -1219,9 +1260,9 @@ def test_channels_recover_expired_session(fake_sxm):
         await client.close_session()
         return channels
 
-    assert len(run(scenario())) == 363
+    assert len(run(scenario())) == ALL_CHANNELS
     # the 401 burned one extra page request and one device re-registration
-    assert fake_sxm.count(BROWSE_PATH) == 5
+    assert fake_sxm.count(BROWSE_PATH) == CATALOG_PAGES + 2
     assert fake_sxm.count(EDGE_DEVICE_PATH) == 2
 
 
@@ -1245,15 +1286,15 @@ def test_iter_channels_yields_full_lineup(fake_sxm):
         client = make_async_client(fake_sxm)
         await client.authenticate()
 
-        ids = [c["channelId"] async for c in client.iter_channels()]
+        channels = [channel async for channel in client.iter_channels()]
         await client.close_session()
-        return ids
+        return slugs(channels)
 
     ids = run(scenario())
-    assert len(ids) == 363
+    assert len(ids) == LINEAR_CHANNELS
     assert ids.count("octane") == 1
-    # the lineup is walked lazily, 100 channels per page
-    assert fake_sxm.count(BROWSE_PATH) == 4
+    # the lineup is walked lazily, a page at a time
+    assert fake_sxm.count(BROWSE_PATH) == CATALOG_PAGES
 
 
 def test_iter_channels_recovers_mid_iteration(fake_sxm):
@@ -1270,21 +1311,19 @@ def test_iter_channels_recovers_mid_iteration(fake_sxm):
 
     # the raw lineup order is whatever SXM sends; only check a channel came
     # back after the mid-iteration recovery
-    assert "channelId" in run(scenario())
+    assert "entity" in run(scenario())
 
 
 def test_sync_iter_channels(fake_sxm):
     client = make_sync_client(fake_sxm)
     client.authenticate()
 
-    ids = [c["channelId"] for c in client.iter_channels()]
-    assert len(ids) == 363
-    assert fake_sxm.count(BROWSE_PATH) == 4
+    ids = slugs(client.iter_channels())
+    assert len(ids) == LINEAR_CHANNELS
+    assert fake_sxm.count(BROWSE_PATH) == CATALOG_PAGES
 
 
-def test_xtra_channels_appended_to_lineup(fake_sxm, xtra_channels_response):
-    fake_sxm.xtra_channels = xtra_channels_response
-
+def test_xtra_channels_appended_to_lineup(fake_sxm):
     async def scenario():
         client = make_async_client(fake_sxm)
         await client.authenticate()
@@ -1298,19 +1337,17 @@ def test_xtra_channels_appended_to_lineup(fake_sxm, xtra_channels_response):
 
     linear, both, xtra, unknown_filter = run(scenario())
 
-    assert len(linear) == 363
-    assert not any(channel["isXtra"] for channel in linear)
-    assert len(both) == 365
-    assert [c["channelId"] for c in both[-2:]] == ["nitro", "octane-top-hits"]
-    assert [c["channelId"] for c in xtra] == ["nitro", "octane-top-hits"]
-    assert all(channel["isXtra"] for channel in xtra)
+    assert len(linear) == LINEAR_CHANNELS
+    assert not any(is_xtra(channel) for channel in linear)
+    assert len(both) == ALL_CHANNELS
+    assert slugs(both[-2:]) == ["octane-top-hits", "nitro"]
+    assert slugs(xtra) == ["octane-top-hits", "nitro"]
+    assert all(is_xtra(channel) for channel in xtra)
     # unknown filter ids silently return the unfiltered lineup, like SXM
-    assert len(unknown_filter) == 363
+    assert len(unknown_filter) == LINEAR_CHANNELS
 
 
-def test_xtra_channel_resolution(fake_sxm, xtra_channels_response):
-    fake_sxm.xtra_channels = xtra_channels_response
-
+def test_xtra_channel_resolution(fake_sxm):
     async def scenario():
         client = make_async_client(fake_sxm)
         await client.authenticate()
@@ -1322,10 +1359,10 @@ def test_xtra_channel_resolution(fake_sxm, xtra_channels_response):
 
     channels, nitro = run(scenario())
 
-    assert len(channels) == 365
+    assert len(channels) == ALL_CHANNELS
     assert nitro is not None
     assert nitro.id == "nitro"
-    assert nitro.pretty_name == "#1000 Nitro"
+    assert nitro.pretty_name == "#1049 Nitro"
     assert nitro.is_xtra
     assert nitro.ip_only
 
@@ -1341,7 +1378,9 @@ def test_channel_filters_are_forwarded(fake_sxm):
 
     run(scenario())
 
-    assert fake_sxm.filters_seen == ["music"] * 4 + ["music--rock"] * 4
+    assert fake_sxm.filters_seen == (
+        ["music"] * CATALOG_PAGES + ["music--rock"] * CATALOG_PAGES
+    )
 
 
 def test_channel_sort_is_forwarded(fake_sxm):
@@ -1354,7 +1393,7 @@ def test_channel_sort_is_forwarded(fake_sxm):
 
     run(scenario())
 
-    assert fake_sxm.sorts_seen == ["ALPHABETICAL_ASC"] * 4
+    assert fake_sxm.sorts_seen == ["ALPHABETICAL_ASC"] * CATALOG_PAGES
 
 
 def test_edge_identity_failure_falls_back_to_anonymous(fake_sxm):
@@ -1372,7 +1411,7 @@ def test_edge_identity_failure_falls_back_to_anonymous(fake_sxm):
     authenticated, channels = run(scenario())
 
     assert authenticated is False
-    assert len(channels) == 363
+    assert len(channels) == LINEAR_CHANNELS
 
 
 def test_playback_logs_in_again_after_anonymous_fallback(fake_sxm, clock):
@@ -1421,9 +1460,7 @@ def test_playback_logs_in_again_after_anonymous_fallback(fake_sxm, clock):
     assert fake_sxm.count(EDGE_IDENTITY_PATH) == 3
 
 
-def test_xtra_playlist_shape(fake_sxm, xtra_channels_response):
-    fake_sxm.xtra_channels = xtra_channels_response
-
+def test_xtra_playlist_shape(fake_sxm):
     async def scenario():
         client = make_async_client(fake_sxm)
         await client.authenticate()
@@ -1453,9 +1490,7 @@ def test_xtra_playlist_shape(fake_sxm, xtra_channels_response):
     assert fake_sxm.tune_requests[0]["manifestVariant"] == "FULL"
 
 
-def test_xtra_playlist_slides_and_peeks(fake_sxm, xtra_channels_response, clock):
-    fake_sxm.xtra_channels = xtra_channels_response
-
+def test_xtra_playlist_slides_and_peeks(fake_sxm, clock):
     async def scenario():
         client = make_async_client(fake_sxm)
         await client.authenticate()
@@ -1484,9 +1519,7 @@ def test_xtra_playlist_slides_and_peeks(fake_sxm, xtra_channels_response, clock)
     assert fake_sxm.count(EDGE_PEEK_PATH) == 3
 
 
-def test_xtra_segment_retrieval(fake_sxm, xtra_channels_response):
-    fake_sxm.xtra_channels = xtra_channels_response
-
+def test_xtra_segment_retrieval(fake_sxm):
     async def scenario():
         client = make_async_client(fake_sxm)
         await client.authenticate()
@@ -1502,8 +1535,7 @@ def test_xtra_segment_retrieval(fake_sxm, xtra_channels_response):
     assert segment == b"clip-segment-" + name.rsplit("/", 1)[1].encode()
 
 
-def test_xtra_playlist_reports_tune_failure(fake_sxm, xtra_channels_response):
-    fake_sxm.xtra_channels = xtra_channels_response
+def test_xtra_playlist_reports_tune_failure(fake_sxm):
     fake_sxm.error_paths.add(EDGE_TUNE_PATH)
 
     async def scenario():
@@ -1516,21 +1548,20 @@ def test_xtra_playlist_reports_tune_failure(fake_sxm, xtra_channels_response):
     assert run(scenario()) is None
 
 
-def test_sync_xtra_channels(fake_sxm, xtra_channels_response):
-    fake_sxm.xtra_channels = xtra_channels_response
+def test_sync_xtra_channels(fake_sxm):
     client = make_sync_client(fake_sxm)
     client.authenticate()
 
-    ids = [c["channelId"] for c in client.get_xtra_channels()]
+    ids = slugs(client.get_xtra_channels())
     nitro = client.get_channel("nitro")
     playlist = client.get_playlist("nitro")
     client.close_session()
 
-    assert ids == ["nitro", "octane-top-hits"]
+    assert ids == ["octane-top-hits", "nitro"]
     assert nitro is not None
     assert nitro.is_xtra
     assert nitro.ip_only
-    assert nitro.channel_number == 1000
+    assert nitro.channel_number == 1049
     assert playlist is not None
     assert playlist.split("\n")[3] == "#EXT-X-MEDIA-SEQUENCE:0"
 
@@ -1595,11 +1626,9 @@ def test_now_playing(fake_sxm):
 
     data = run(scenario())
 
-    assert data is not None
-    assert data["messages"][0]["code"] == 100
-    module = data["moduleList"]["modules"][0]
-    assert module["updateFrequency"] == 5
-    assert module["moduleResponse"]["liveChannelData"]["channelId"] == "octane"
+    # the timeline comes back the way SXM sent it
+    assert data == fake_sxm.live_update
+    assert data["id"] == OCTANE_GUID
 
     # SXM is asked about the channel by guid, for a window reaching past now
     request = fake_sxm.live_update_requests[0]
@@ -1607,9 +1636,8 @@ def test_now_playing(fake_sxm):
     assert request["startTimestamp"] < request["endTimestamp"]
 
 
-def test_now_playing_maps_onto_live_channel_models(fake_sxm):
-    # the timeline keeps the shape the models were built for, so they read
-    # the shows and cuts out of it like they always did
+def test_now_playing_reads_into_live_channel_models(fake_sxm):
+    # the models read the shows and cuts straight out of the timeline
     async def scenario():
         client = make_async_client(fake_sxm)
         octane = await client.get_channel("octane")
@@ -1617,14 +1645,10 @@ def test_now_playing_maps_onto_live_channel_models(fake_sxm):
         await client.close_session()
         return data
 
-    live = XMLiveChannel.from_dict(run(scenario())["moduleList"]["modules"][0])
+    live = XMLiveChannel.from_dict(run(scenario()))
     now = datetime(2026, 12, 17, 0, 45, tzinfo=timezone.utc)
 
-    assert live.id == "octane"
-    # the render time is the client's own clock
-    assert live.tune_time is not None
-    assert abs(live.tune_time - datetime.now(timezone.utc)) < timedelta(minutes=1)
-
+    assert live.guid == OCTANE_GUID
     assert len(live.cut_markers) == 8
     assert len(live.song_cuts) == 6
 
@@ -1639,13 +1663,11 @@ def test_now_playing_maps_onto_live_channel_models(fake_sxm):
     assert [artist.name for artist in song.artists] == ["Chad Gray"]
     assert song.album is not None
     assert song.album.title == "Beautiful"
-    # album art comes as an absolute image server url under the size name
-    # the legacy api used
+    # album art comes as an absolute image server url
     assert len(song.album.arts) == 1
     art = song.album.arts[0]
-    assert isinstance(art, XMImage)
     assert art.url.startswith(EDGE_IMAGE_BASE)
-    assert (art.size, art.width, art.height) == ("MEDIUM", 450, 450)
+    assert (art.name, art.width, art.height) == ("tile_aspect_1x1", 450, 450)
 
     # a song SXM has no album name for still carries its art
     unnamed = live.song_cuts[0].cut
@@ -1667,80 +1689,14 @@ def test_now_playing_maps_onto_live_channel_models(fake_sxm):
     assert episode.guid == "15060103-2363-8c7c-6f05-892f5038939c"
     assert episode.time == datetime(2026, 12, 17, tzinfo=timezone.utc)
     assert episode.duration == timedelta(hours=5)
-    assert episode.episode.long_title == "Octane with Jose Mangin"
+    assert episode.episode.title == "Octane with Jose Mangin"
     show = episode.episode.show
     assert show.guid == "6d94e735-19c7-4523-8103-45083eaca96d"
-    assert show.long_title == "Octane with Jose Mangin"
-    arts = [art for art in show.arts if isinstance(art, XMImage)]
-    assert [(art.name, art.width, art.height) for art in arts] == [
+    assert show.title == "Octane with Jose Mangin"
+    assert [(art.name, art.width, art.height) for art in show.arts] == [
         ("tile_aspect_16x9", 3840, 2160),
         ("tile_aspect_1x1", 1920, 1920),
     ]
-
-
-def test_now_playing_skips_unusable_entries(fake_sxm):
-    # entries without an id or a readable time cannot be placed on the
-    # timeline, and art without a url or (for image server keys) a size
-    # cannot be fetched; both are left out instead of breaking the rest
-    fake_sxm.live_update = {
-        "episodes": [
-            {"name": "No id", "startTimestamp": "2026-12-17T00:00:00Z"},
-            {"id": "episode-1", "name": "No start"},
-            {
-                "id": "episode-2",
-                "name": "Kept",
-                "startTimestamp": "2026-12-17T00:00:00Z",
-                "duration": 3600000,
-            },
-        ],
-        "items": [
-            {"id": "cut-1", "name": "No time"},
-            {"id": "cut-2", "name": "Bad time", "timestamp": "yesterday"},
-            {"name": "No id", "timestamp": "2026-12-17T00:40:00Z"},
-            {
-                "id": "cut-3",
-                "name": "Kept",
-                # no offset reads as UTC
-                "timestamp": "2026-12-17T00:41:00",
-                "cutFlags": ["NAVIGABLE", "SONG"],
-                "images": {
-                    "tile": {
-                        "aspect_1x1": {"preferredImage": {"url": "live/aa/key.jpeg"}},
-                        "aspect_2x1": {"preferredImage": {"width": 10, "height": 5}},
-                        "aspect_4x3": {
-                            "preferredImage": None,
-                            "defaultImage": {
-                                "width": 400,
-                                "height": 300,
-                                "url": "https://images.test/full.jpeg",
-                            },
-                        },
-                        "aspect_16x9": None,
-                    }
-                },
-            },
-        ],
-    }
-
-    async def scenario():
-        client = make_async_client(fake_sxm)
-        octane = await client.get_channel("octane")
-        data = await client.get_now_playing(octane)
-        await client.close_session()
-        return data
-
-    live = XMLiveChannel.from_dict(run(scenario())["moduleList"]["modules"][0])
-
-    assert [marker.guid for marker in live.episode_markers] == ["episode-2"]
-    # an episode without a show name goes by its own
-    assert live.episode_markers[0].episode.show.long_title == "Kept"
-    assert [marker.guid for marker in live.cut_markers] == ["cut-3"]
-    cut = live.cut_markers[0]
-    assert cut.time == datetime(2026, 12, 17, 0, 41, tzinfo=timezone.utc)
-    assert cut.cut.artists == []
-    assert isinstance(cut.cut, XMSong)
-    assert cut.cut.album is not None
-    assert [art.url for art in cut.cut.album.arts] == ["https://images.test/full.jpeg"]
 
 
 def test_now_playing_falls_back_to_lookaround(fake_sxm):
@@ -1769,8 +1725,12 @@ def test_now_playing_falls_back_to_lookaround(fake_sxm):
         await client.close_session()
         return data
 
-    live = XMLiveChannel.from_dict(run(scenario())["moduleList"]["modules"][0])
+    data = run(scenario())
+    # the feed's cuts stand in as timeline items
+    assert [item["name"] for item in data["items"]] == ["Seeing Double"]
+    live = XMLiveChannel.from_dict(data)
 
+    assert live.guid == OCTANE_GUID
     assert live.episode_markers == []
     assert len(live.cut_markers) == 1
     cut = live.cut_markers[0]
@@ -1821,10 +1781,8 @@ def test_now_playing_unavailable(fake_sxm):
     assert run(scenario()) == (None,) * 6
 
 
-def test_now_playing_xtra_channel(fake_sxm, xtra_channels_response):
+def test_now_playing_xtra_channel(fake_sxm):
     # XTRA channels play clips off a queue and have no live timeline
-    fake_sxm.xtra_channels = xtra_channels_response
-
     async def scenario():
         client = make_async_client(fake_sxm)
         nitro = await client.get_channel("nitro")
@@ -1889,13 +1847,7 @@ def test_playlist_stream(fake_sxm):
 
     # the live channel data that rides along with the tune flows to the
     # registered update handler without another request
-    update_handler.assert_called_once()
-    assert (
-        update_handler.call_args.args[0]["moduleResponse"]["liveChannelData"][
-            "channelId"
-        ]
-        == "octane"
-    )
+    update_handler.assert_called_once_with(fake_sxm.live_update)
     assert fake_sxm.count(EDGE_LIVE_UPDATE_PATH) == 0
 
 
@@ -2461,12 +2413,9 @@ def test_update_handler_follows_update_interval(fake_sxm, clock):
     assert client.last_renew == renewed + client.update_interval + 1
     # the tune brought the first update along; the second one was asked for
     assert fake_sxm.count(EDGE_LIVE_UPDATE_PATH) == 1
-    assert (
-        update_handler.call_args.args[0]["moduleResponse"]["liveChannelData"][
-            "channelId"
-        ]
-        == "octane"
-    )
+    # both ways of getting it hand over the same timeline
+    assert update_handler.call_args_list[0].args == (fake_sxm.live_update,)
+    assert update_handler.call_args_list[1].args == (fake_sxm.live_update,)
 
 
 def test_update_handler_fed_on_every_playlist_reload(fake_sxm, clock):
@@ -2638,16 +2587,15 @@ def test_reset_session_clears_credentials(fake_sxm):
     async def scenario():
         client = make_async_client(fake_sxm)
         await client.authenticate()
-        was_authenticated = client.is_session_authenticated
+        was_logged_in = client.is_logged_in
 
         client.reset_session()
-        return was_authenticated, client
+        return was_logged_in, client
 
-    was_authenticated, client = run(scenario())
+    was_logged_in, client = run(scenario())
 
-    assert was_authenticated is True
+    assert was_logged_in is True
     assert client.is_logged_in is False
-    assert client.is_session_authenticated is False
 
 
 def test_sync_client_end_to_end(fake_sxm):
@@ -2658,10 +2606,9 @@ def test_sync_client_end_to_end(fake_sxm):
     assert client.login() is True
     assert client.authenticate() is True
     assert client.is_logged_in is True
-    assert client.is_session_authenticated is True
 
     channels = client.channels
-    assert len(channels) == 363
+    assert len(channels) == ALL_CHANNELS
     assert client.get_channel("octane").pretty_name == "#37 Octane"
     assert client.favorite_channels == {}
     assert client.get_channel("bogus") is None
@@ -2672,10 +2619,10 @@ def test_sync_client_end_to_end(fake_sxm):
     assert client.get_playback_key(PRIMARY_KEY_ID) == bytes(range(16))
 
     octane = client.get_channel("octane")
-    assert client.get_now_playing(octane)["messages"][0]["code"] == 100
+    assert client.get_now_playing(octane) == fake_sxm.live_update
 
     # the raw accessor form stays available alongside the parsed view
-    assert len(client.get_channels()) == 363
+    assert len(client.get_channels()) == LINEAR_CHANNELS
 
     update_handler.assert_called_once()
 
@@ -2689,7 +2636,7 @@ def test_close_releases_the_session(fake_sxm):
         await client.authenticate()
 
         await client.close()
-        closed = client._session is None
+        closed = client._session.closed
         await client.close()  # closing an already-closed client is safe
 
         return closed
@@ -2704,7 +2651,7 @@ def test_sync_client_close(fake_sxm):
     client.close()
     client.close()  # closing an already-closed client is safe
 
-    assert client.async_client._session is None
+    assert client.async_client._session.closed
 
 
 def test_del_inside_running_loop_cleans_up(fake_sxm):
@@ -2714,15 +2661,15 @@ def test_del_inside_running_loop_cleans_up(fake_sxm):
         client = make_async_client(fake_sxm)
         await client.authenticate()
 
-        client.__del__()
+        client._session.__del__()
         # let the scheduled teardown task run; it now cancels and joins the
         # metronome task before closing the session, so it takes a few hops
         for _ in range(10):
-            if client._session is None:
+            if client._session.closed:
                 break
             await asyncio.sleep(0)
 
-        return client._session is None
+        return client._session.closed
 
     assert run(scenario()) is True
 
@@ -2735,9 +2682,9 @@ def test_del_after_loop_closed(fake_sxm):
     loop.run_until_complete(client.authenticate())
     loop.close()
 
-    client.__del__()  # must not raise despite the dead loop
+    client._session.__del__()  # must not raise despite the dead loop
 
-    assert client._session is None
+    assert client._session.closed
     asyncio.set_event_loop(asyncio.new_event_loop())
 
 
@@ -2752,17 +2699,16 @@ def test_del_abandons_session_when_teardown_fails(fake_sxm):
     client = make_async_client(fake_sxm)
     loop.run_until_complete(client.authenticate())
     loop.close()
-    client.close_session = boom
+    client._session.close = boom
 
-    client.__del__()
+    client._session.__del__()
 
-    assert client._session is None
+    assert client._session.closed
     asyncio.set_event_loop(asyncio.new_event_loop())
 
 
-def test_playlist_retries_transient_errors(fake_sxm, xtra_channels_response):
+def test_playlist_retries_transient_errors(fake_sxm):
     # one transient upstream blip should not surface to the caller
-    fake_sxm.xtra_channels = xtra_channels_response
     fake_sxm.clip_failures = 1
 
     async def scenario():
@@ -2778,11 +2724,8 @@ def test_playlist_retries_transient_errors(fake_sxm, xtra_channels_response):
     assert "xtra/clip-0001/" in playlist
 
 
-def test_playlist_gives_up_quickly_on_dead_upstream(
-    fake_sxm, xtra_channels_response, monkeypatch
-):
+def test_playlist_gives_up_quickly_on_dead_upstream(fake_sxm, monkeypatch):
     # a dead upstream must exhaust quickly (~4s), not hang for ~25s
-    fake_sxm.xtra_channels = xtra_channels_response
     fake_sxm.clip_failures = 100
     sleeps = []
 
@@ -2817,7 +2760,6 @@ def test_sync_client_mirrors_async_state():
     client = SXMClient(
         "user",
         "password",
-        region=RegionChoice.CA,
         quality=QualitySize.SMALL_64k,
         update_handler=update_handler,
     )
@@ -2825,7 +2767,6 @@ def test_sync_client_mirrors_async_state():
     # everything configured at construction is visible on the client
     assert client.username == "user"
     assert client.password == "password"
-    assert client.region == RegionChoice.CA
     assert client.stream_quality == QualitySize.SMALL_64k
     assert client.update_handler is update_handler
     assert client.update_interval == 5
@@ -2872,7 +2813,7 @@ def test_metronome_background_task_runs(fake_sxm):
                 break
             await asyncio.sleep(0)
 
-        task = client._metronome_task
+        task = client._session._metronome_task
         task_running = task is not None and not task.done()
         offset = client.offset
         await client.close_session()
@@ -2893,18 +2834,18 @@ def test_metronome_task_restarts(fake_sxm):
         await client.get_channels()
 
         for _ in range(100):
-            if client._metronome_task is not None:
+            if client._session._metronome_task is not None:
                 break
             await asyncio.sleep(0)
 
-        old_task = client._metronome_task
+        old_task = client._session._metronome_task
         old_task.cancel()
         with contextlib.suppress(CancelledError):
             await old_task
 
         # any later API call notices the dead task and restarts it
         await client.get_channels()
-        new_task = client._metronome_task
+        new_task = client._session._metronome_task
         new_task_running = new_task is not None and not new_task.done()
         await client.close_session()
         return old_task, new_task, new_task_running
@@ -2922,12 +2863,12 @@ def test_metronome_disabled_for_sync_client(fake_sxm):
 
     # the sync client cannot keep a loop alive between calls, so the
     # background task must never start for the async client it owns
-    assert client.async_client._metronome_enabled is False
-    assert client.async_client._metronome_task is None
+    assert client.async_client._session._metronome_enabled is False
+    assert client.async_client._session._metronome_task is None
     assert client.offset is None
 
     # the offset can still be measured on demand
     offset = client.get_offset()
     assert offset is not None
     assert timedelta(0) <= offset < timedelta(seconds=1)
-    assert client.async_client._metronome_task is None
+    assert client.async_client._session._metronome_task is None

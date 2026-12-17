@@ -30,7 +30,6 @@ dependencies = [
     "python-dotenv",
     "tenacity",
     "typer",
-    "ua-parser",
 ]
 dynamic = ["version"]
 
@@ -132,6 +131,7 @@ ignore = [
     "PLR0917",  # ditto
     "TRY003",   # long messages in raise() move with the exception-style pass
     "TRY301",   # raising inside try feeds the shared request-error logging path
+    "TRY400",   # failed requests are expected and log one line, not a traceback
     "EM101",    # string literals in raise() ditto
     "SLF001",   # the sync client reaches into the async client's privates by design
     "PGH003",   # blanket type: ignore needs the pinned old stubs to narrow

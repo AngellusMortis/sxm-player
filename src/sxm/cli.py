@@ -6,7 +6,6 @@ import typer
 
 from sxm import (
     QualitySize,
-    RegionChoice,
     SXMClient,
     XMLiveChannel,
     XMSong,
@@ -43,13 +42,6 @@ OPTION_QUIET = typer.Option(
     help="Reduce logging verbosity (ERROR level)",
     envvar="SXM_QUIET",
 )
-OPTION_REGION = typer.Option(
-    RegionChoice.US,
-    "--region",
-    "-r",
-    help="No longer used: SXM stopped taking a region. Kept for compatibility",
-    envvar="SXM_REGION",
-)
 OPTION_QUALITY = typer.Option(
     QualitySize.LARGE_256k,
     "--quality",
@@ -83,14 +75,13 @@ def server(
     host: str = OPTION_HOST,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
-    region: RegionChoice = OPTION_REGION,
     quality: QualitySize = OPTION_QUALITY,
     precache: bool = OPTION_PRECACHE,
 ) -> int:
     """SXM proxy command line application."""
 
     _setup_logging(verbose, quiet)
-    sxm = SXMClient(username, password, region=region, quality=quality)
+    sxm = SXMClient(username, password, quality=quality)
     run_http_server(sxm, port, ip=host, precache=precache)
     return 0
 
@@ -101,13 +92,12 @@ def list_channels(
     password: str = OPTION_PASSWORD,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
-    region: RegionChoice = OPTION_REGION,
     quality: QualitySize = OPTION_QUALITY,
 ) -> int:
     """Lists all available SXM channels."""
 
     _setup_logging(verbose, quiet)
-    sxm = SXMClient(username, password, region=region, quality=quality)
+    sxm = SXMClient(username, password, quality=quality)
     lineup = list(sxm.channels.values())
     l1 = max(len(x.id) for x in lineup)
     l2 = max(len(str(x.channel_number)) for x in lineup)
@@ -129,13 +119,12 @@ def now_playing(
     password: str = OPTION_PASSWORD,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
-    region: RegionChoice = OPTION_REGION,
     quality: QualitySize = OPTION_QUALITY,
 ) -> int:
     """Gets the currently playing song on a SXM channel."""
 
     _setup_logging(verbose, quiet)
-    sxm = SXMClient(username, password, region=region, quality=quality)
+    sxm = SXMClient(username, password, quality=quality)
 
     channel = sxm.get_channel(channel_id)
     if channel is None:
@@ -143,12 +132,12 @@ def now_playing(
         raise typer.Exit(code=1)
 
     data = sxm.get_now_playing(channel)
+    if data is None:
+        typer.echo(f"Could not get live channel data for '{channel_id}'")
+        raise typer.Exit(code=1)
     try:
-        if data is None or data["messages"][0]["code"] != 100:
-            typer.echo(f"Could not get live channel data for '{channel_id}'")
-            raise typer.Exit(code=1)
-        live = XMLiveChannel.from_dict(data["moduleList"]["modules"][0])
-    except (KeyError, IndexError):
+        live = XMLiveChannel.from_dict(data)
+    except (KeyError, ValueError):
         typer.echo("Error parsing SXM live channel response")
         raise typer.Exit(code=1) from None
 

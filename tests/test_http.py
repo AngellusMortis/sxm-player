@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from aiohttp import web
 
-from sxm.client import SegmentRetrievalException
 from sxm.http import make_http_handler, run_http_server
 
 
@@ -22,9 +21,6 @@ class StubSXM:
         self.get_channels = AsyncMock()
         self.get_playback_key = AsyncMock()
         self.get_now_playing = AsyncMock()
-        self.close_session = AsyncMock()
-        self.reset_session = MagicMock()
-        self.authenticate = AsyncMock(return_value=True)
 
 
 # one cacheable segment keeps the precache loop iterating without real sleeps
@@ -128,28 +124,13 @@ def test_segment_service_unavailable(handler, stub_sxm):
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
-def test_segment_reconnects_after_retrieval_error(handler, stub_sxm):
-    stub_sxm.get_segment.side_effect = [
-        SegmentRetrievalException("403 on segment"),
-        b"audio-bytes",
-    ]
-
-    response = fetch(handler, "/live/octane-guid/primary/0001.aac")
-
-    assert response.status == HTTPStatus.OK
-    assert response.body == b"audio-bytes"
-    stub_sxm.close_session.assert_awaited_once()
-    stub_sxm.reset_session.assert_called_once()
-    stub_sxm.authenticate.assert_awaited_once()
-
-
 def test_channels(handler, stub_sxm):
-    stub_sxm.get_channels.return_value = [{"channelId": "octane"}]
+    stub_sxm.get_channels.return_value = [{"entity": {"id": "octane-guid"}}]
 
     response = fetch(handler, "/channels/")
 
     assert response.status == HTTPStatus.OK
-    assert b'"channelId": "octane"' in response.body
+    assert json.loads(response.body) == [{"entity": {"id": "octane-guid"}}]
     assert response.headers["Content-Type"] == "application/json; charset=utf-8"
     # the unified lineup served over the proxy includes XTRA channels
     stub_sxm.get_channels.assert_awaited_once_with(xtra_channels=True)
@@ -194,22 +175,23 @@ def test_now_playing_unknown_channel(handler, stub_sxm):
     stub_sxm.get_now_playing.assert_not_awaited()
 
 
-def test_now_playing(handler, stub_sxm, xm_live_channel_response):
+def test_now_playing(handler, stub_sxm, live_update_response):
     stub_sxm.get_channel.return_value = MagicMock(id="octane")
-    stub_sxm.get_now_playing.return_value = xm_live_channel_response
+    stub_sxm.get_now_playing.return_value = live_update_response
 
     response = fetch(handler, "/now-playing", query={"channel": "octane"})
 
     assert response.status == HTTPStatus.OK
     assert response.headers["Content-Type"] == "application/json; charset=utf-8"
 
+    # the newest cut in the sample started long ago, so it is the one on air
     payload = json.loads(response.body)
     assert payload == {
         "channel_id": "octane",
-        "title": "Ten Thousand Fists",
-        "artist": "Disturbed",
-        "album": "Ten Thousand Fists",
-        "played_at_ms": 1626294400000,
+        "title": "Beautiful",
+        "artist": "Chad Gray",
+        "album": "Beautiful",
+        "played_at_ms": 1797468238000,
     }
     stub_sxm.get_channel.assert_awaited_once_with("octane")
 
@@ -223,31 +205,20 @@ def test_now_playing_no_data(handler, stub_sxm):
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
-def test_now_playing_declined_response(handler, stub_sxm, xm_live_channel_response):
-    # SXM replies 100 = success; anything else means the lookup was declined
-    xm_live_channel_response["messages"][0]["code"] = 115
-    stub_sxm.get_channel.return_value = MagicMock(id="octane")
-    stub_sxm.get_now_playing.return_value = xm_live_channel_response
-
-    response = fetch(handler, "/now-playing", query={"channel": "octane"})
-
-    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
-
-
 def test_now_playing_malformed_payload(handler, stub_sxm):
+    # live channel data always names the channel it is for
     stub_sxm.get_channel.return_value = MagicMock(id="octane")
-    stub_sxm.get_now_playing.return_value = {"messages": [{"code": 100}]}
+    stub_sxm.get_now_playing.return_value = {"items": []}
 
     response = fetch(handler, "/now-playing", query={"channel": "octane"})
 
     assert response.status == HTTPStatus.INTERNAL_SERVER_ERROR
 
 
-def test_now_playing_without_cuts(handler, stub_sxm, xm_live_channel_response):
-    live_data = xm_live_channel_response["moduleList"]["modules"][0]
-    live_data["moduleResponse"]["liveChannelData"]["markerLists"] = []
+def test_now_playing_without_cuts(handler, stub_sxm, live_update_response):
+    live_update_response["items"] = []
     stub_sxm.get_channel.return_value = MagicMock(id="octane")
-    stub_sxm.get_now_playing.return_value = xm_live_channel_response
+    stub_sxm.get_now_playing.return_value = live_update_response
 
     response = fetch(handler, "/now-playing", query={"channel": "octane"})
 

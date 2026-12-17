@@ -6,7 +6,7 @@ from typer.testing import CliRunner
 
 from sxm import __main__ as sxm_main
 from sxm.cli import app as cli_app
-from sxm.models import QualitySize, RegionChoice, XMChannel
+from sxm.models import QualitySize, XMChannel
 
 runner = CliRunner()
 
@@ -22,7 +22,6 @@ def clean_sxm_env(monkeypatch):
         "SXM_HOST",
         "SXM_DEBUG",
         "SXM_QUIET",
-        "SXM_REGION",
         "SXM_QUALITY",
         "SXM_PRECACHE",
     ]:
@@ -54,8 +53,8 @@ def _mock_cli_client(monkeypatch):
 
 
 @pytest.fixture
-def xm_channels(xm_channels_response):
-    return [XMChannel.from_dict(channel) for channel in xm_channels_response]
+def xm_channels(channels_response):
+    return [XMChannel.from_dict(channel) for channel in channels_response]
 
 
 def test_help(app):
@@ -138,9 +137,7 @@ def test_list_channels(app, xm_channels, monkeypatch):
     result = runner.invoke(app, ["list-channels", "--username", "u", "--password", "p"])
 
     assert result.exit_code == 0
-    client_cls.assert_called_once_with(
-        "u", "p", region=RegionChoice.US, quality=QualitySize.LARGE_256k
-    )
+    client_cls.assert_called_once_with("u", "p", quality=QualitySize.LARGE_256k)
     assert "ID" in result.output
     assert "octane" in result.output
     assert "37" in result.output
@@ -191,8 +188,6 @@ def test_run_server_options(app, monkeypatch):
             "9998",
             "-h",
             "0.0.0.0",
-            "-r",
-            "CA",
             "-q",
             "SMALL",
             "--no-precache",
@@ -200,9 +195,7 @@ def test_run_server_options(app, monkeypatch):
     )
 
     assert result.exit_code == 0
-    client_cls.assert_called_once_with(
-        "user", "pass", region=RegionChoice.CA, quality=QualitySize.SMALL_64k
-    )
+    client_cls.assert_called_once_with("user", "pass", quality=QualitySize.SMALL_64k)
     run_server.assert_called_once_with(
         client_cls.return_value, 9998, ip="0.0.0.0", precache=False
     )
@@ -223,11 +216,11 @@ def test_run_server_precache_flag(app, monkeypatch):
     )
 
 
-def test_now_playing(app, xm_live_channel_response, monkeypatch):
+def test_now_playing(app, live_update_response, monkeypatch):
     channel = MagicMock(id="octane")
     client = MagicMock()
     client.get_channel.return_value = channel
-    client.get_now_playing.return_value = xm_live_channel_response
+    client.get_now_playing.return_value = live_update_response
     client_cls = MagicMock(return_value=client)
     monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
@@ -236,8 +229,9 @@ def test_now_playing(app, xm_live_channel_response, monkeypatch):
     assert result.exit_code == 0
     client.get_channel.assert_called_once_with("octane")
     assert "Currently playing on octane:" in result.output
-    assert "Ten Thousand Fists" in result.output
-    assert "Disturbed" in result.output
+    assert "Title: Beautiful" in result.output
+    assert "Artist: Chad Gray" in result.output
+    assert "Album: Beautiful" in result.output
 
 
 def test_now_playing_unknown_channel(app, monkeypatch):
@@ -278,25 +272,4 @@ def test_quality_env_var(app, monkeypatch):
     result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
 
     assert result.exit_code == 0
-    client_cls.assert_called_once_with(
-        "u", "p", region=RegionChoice.US, quality=QualitySize.SMALL_64k
-    )
-
-
-def test_region_env_var_only_feeds_region(app, monkeypatch):
-    # SXM_REGION used to leak into --quality as well, so any region value
-    # aborted CLI startup with a validation error
-    channel = MagicMock(
-        id="octane", channel_number=37, name="Octane", guid="guid-octane"
-    )
-    client = MagicMock(channels={channel.guid: channel})
-    client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
-    monkeypatch.setenv("SXM_REGION", "CA")
-
-    result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
-
-    assert result.exit_code == 0
-    client_cls.assert_called_once_with(
-        "u", "p", region=RegionChoice.CA, quality=QualitySize.LARGE_256k
-    )
+    client_cls.assert_called_once_with("u", "p", quality=QualitySize.SMALL_64k)

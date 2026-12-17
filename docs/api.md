@@ -13,13 +13,9 @@ methods — sync and coroutine respectively.
 
 ## Enums
 
-The clients take their `quality` value from `QualitySize`. `RegionChoice`
-only remains so code that passes a `region` keeps working; the value is no
-longer used.
+The clients take their `quality` value from `QualitySize`.
 
 ::: sxm.QualitySize
-
-::: sxm.RegionChoice
 
 ## Exceptions
 
@@ -42,6 +38,8 @@ routes (playlist, AAC segment, decryption key, channel list, now playing).
 
 Raw SXM API payloads parse into pydantic models. `XMChannel` describes a
 lineup entry; `XMLiveChannel` wraps the live now-playing data, with cut and
-episode markers sorted by air time.
+episode markers sorted by air time. Both read the payloads as SXM sends them:
+pass a dictionary from `get_channels()` to `XMChannel.from_dict` and the one
+from `get_now_playing()` to `XMLiveChannel.from_dict`.
 
 ::: sxm.models

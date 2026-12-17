@@ -1,0 +1,386 @@
+"""XTRA (shuffle) channel playback: clips stitched into a live-style playlist."""
+
+import bisect
+import logging
+import re
+import time
+from collections import deque
+from typing import Callable, Dict, List, Optional
+
+from sxm.models import QualitySize, XMChannel
+from sxm.playback import tune_source
+from sxm.session import SXMSession
+
+_LOGGER = logging.getLogger(__name__)
+
+# seconds of audio kept buffered past the live edge before more content
+# is peeked, seconds exposed ahead of the live edge, and the number of
+# segments kept behind it in the sliding window
+BUFFER_SECONDS = 90.0
+LOOKAHEAD_SECONDS = 30.0
+BACKFILL_SEGMENTS = 3
+# per-attempt cap so a broken upstream cannot spin the tune/peek loop
+MAX_STREAMS_PER_PLAYLIST = 25
+# clips ship 256k/96k/64k/32k variants; the stream qualities map onto them
+# (there is no 128k clip rendition)
+QUALITY_VARIANTS = {
+    QualitySize.LARGE_256k: "256k",
+    QualitySize.MEDIUM_128k: "96k",
+    QualitySize.SMALL_64k: "64k",
+}
+KEY_RE = re.compile(r"/playback/key/v1/([0-9a-f-]+)")
+
+# what the client's `update_handler` is, if it has one
+UpdateHandler = Optional[Callable[[dict], None]]
+
+
+class XtraPlaybackState:
+    """
+    Rolling tune/peek queue and stitched segment timeline for one XTRA channel
+
+    XTRA channels are not live streams: each tune/peek response hands back
+    short VOD clips (songs and interstitials) that get stitched into a
+    live-style sliding window playlist
+    """
+
+    def __init__(self):
+        self.pending: deque = deque()
+        self.segments: List[dict] = []
+        # end offset (seconds from timeline start) of each segment
+        self.ends: List[float] = []
+        # base url of the variant playlist each clip's segments live under,
+        # keyed by clip stream id
+        self.bases: Dict[str, str] = {}
+        self.target_duration: int = 10
+        self.seen_streams: set = set()
+        self.sequence_token: Optional[str] = None
+        self.source_context_id: Optional[str] = None
+        self.tuned = False
+        # monotonic time the stitched timeline starts at
+        self.epoch: Optional[float] = None
+
+    @property
+    def total_duration(self) -> float:
+        return self.ends[-1] if self.ends else 0.0
+
+    def ingest(self, response: dict) -> int:
+        """Adds a tune/peek response to the queue, returning new stream count"""
+
+        streams = response.get("streams", [])
+        new_streams = 0
+        for stream in streams:
+            stream_id = stream.get("id")
+            if stream_id is None or stream_id in self.seen_streams:
+                continue
+            self.seen_streams.add(stream_id)
+            self.pending.append(stream)
+            new_streams += 1
+
+        # the sequence token rotates on every peek and chains the next one
+        if response.get("sequenceToken"):
+            self.sequence_token = response["sequenceToken"]
+
+        if self.source_context_id is None and streams:
+            xtra = streams[0].get("metadata", {}).get("xtra", {})
+            self.source_context_id = xtra.get("sourceContextId")
+
+        return new_streams
+
+    def add_segment(self, duration: float, path: str, key_id: str, iv: int):
+        start = self.total_duration
+        self.ends.append(start + duration)
+        self.segments.append(
+            {"duration": duration, "path": path, "key_id": key_id, "iv": iv}
+        )
+        self.target_duration = max(
+            self.target_duration, int(duration) + int(bool(duration % 1))
+        )
+
+
+def segment_url(states: Dict[str, XtraPlaybackState], path: str) -> Optional[str]:
+    """Resolves an `xtra/` segment path from a playlist to the url SXM serves it at"""
+
+    # xtra/<clip id>/<path under the clip's variant playlist>
+    parts = path.split("/", 2)
+    if len(parts) != 3:
+        return None
+
+    for state in states.values():
+        base = state.bases.get(parts[1])
+        if base is not None:
+            return f"{base}/{parts[2]}"
+    return None
+
+
+async def get_playlist(
+    session: SXMSession,
+    state: XtraPlaybackState,
+    channel: XMChannel,
+    *,
+    quality: QualitySize,
+    update_handler: UpdateHandler,
+) -> Optional[str]:
+    """
+    Builds a live-style sliding-window playlist for an XTRA channel
+
+    `update_handler` is handed every raw tune and peek response on the way
+    """
+
+    if not state.tuned and await _tune(session, state, channel, update_handler) == 0:
+        _LOGGER.warning(
+            "XTRA playlist unavailable for %s (tune failed)", channel.pretty_name
+        )
+        return None
+
+    if not await _ensure_buffer(session, state, channel, quality, update_handler):
+        _LOGGER.warning(
+            "XTRA playlist unavailable for %s (buffering failed)", channel.pretty_name
+        )
+        return None
+
+    if state.epoch is None:
+        # the stitched timeline starts now, and the playlist clock only
+        # moves while somebody keeps asking for the playlist
+        state.epoch = time.monotonic()
+
+    if state.total_duration <= 0:
+        return None
+
+    pos = time.monotonic() - state.epoch
+    if pos < 0:
+        pos = 0.0
+    elif pos >= state.total_duration:
+        pos = state.total_duration - 0.001
+
+    # sliding window around the play position: a few segments of
+    # backfill behind, `LOOKAHEAD_SECONDS` ahead
+    playing = bisect.bisect_right(state.ends, pos)
+    first = max(0, playing - BACKFILL_SEGMENTS)
+    last = bisect.bisect_right(state.ends, pos + LOOKAHEAD_SECONDS) - 1
+    last = min(last, len(state.segments) - 1)
+    last = max(last, min(playing, len(state.segments) - 1))
+
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        f"#EXT-X-TARGETDURATION:{state.target_duration}",
+        f"#EXT-X-MEDIA-SEQUENCE:{first}",
+    ]
+    for idx in range(first, last + 1):
+        seg = state.segments[idx]
+        # restitched key lines: the clip playlists have one implicit-IV
+        # key line, but the segments here come from different clips, so
+        # each segment carries its own explicit key line and IV
+        lines.append(
+            f'#EXT-X-KEY:METHOD=AES-128,URI="/key/{seg["key_id"]}",'
+            f"IV=0x{seg['iv']:032x}"
+        )
+        lines.append(f"#EXTINF:{seg['duration']:.3f},")
+        lines.append(seg["path"])
+
+    return "\n".join(lines)
+
+
+async def _tune(
+    session: SXMSession,
+    state: XtraPlaybackState,
+    channel: XMChannel,
+    update_handler: UpdateHandler,
+) -> int:
+    """
+    Tunes an XTRA channel, seeding the playback queue
+
+    returns the number of new clips queued
+    """
+
+    data = await tune_source(session, channel)
+    if data is None:
+        return 0
+
+    state.tuned = True
+    new_streams = state.ingest(data)
+
+    if update_handler is not None:
+        # raw tune/peek responses, a different shape from the live channel
+        # data the linear path delivers
+        update_handler(data)
+
+    return new_streams
+
+
+async def _peek(
+    session: SXMSession,
+    state: XtraPlaybackState,
+    channel: XMChannel,
+    update_handler: UpdateHandler,
+) -> int:
+    """
+    Requests the next clip in the queue, which rotates the sequence token
+    that chains the peek after it
+
+    returns the number of new clips queued
+    """
+
+    if state.sequence_token is None:
+        return 0
+
+    response = await session.request(
+        "POST",
+        "/playback/play/v1/peek",
+        json_body={
+            "id": channel.guid,
+            "type": "channel-xtra",
+            "sequenceToken": state.sequence_token,
+            "sourceContextId": state.source_context_id,
+        },
+    )
+    if response is None or response.is_error:
+        status = "no response" if response is None else response.status_code
+        body = "" if response is None else f", body: {response.text[:500]}"
+        _LOGGER.warning(
+            "Unable to peek XTRA channel %s (%s%s)", channel.pretty_name, status, body
+        )
+        return 0
+
+    data = response.json()
+    new_streams = state.ingest(data)
+
+    if update_handler is not None:
+        update_handler(data)
+
+    return new_streams
+
+
+async def _append_stream(
+    session: SXMSession, state: XtraPlaybackState, stream: dict, quality: QualitySize
+) -> bool:
+    """
+    Fetches one clip's manifests and appends its segments to the stitched
+    timeline
+    """
+
+    stream_id = stream.get("id")
+    urls = stream.get("urls") or []
+    primary = next((u["url"] for u in urls if u.get("isPrimary")), None)
+    if primary is None and urls:
+        primary = urls[0].get("url")
+    if stream_id is None or primary is None:
+        _LOGGER.warning("XTRA clip is missing an id or stream urls")
+        return False
+
+    res = await session.get(primary)
+    if res.is_error:
+        _LOGGER.warning(
+            "Received status code %s on XTRA clip master for clip %s",
+            res.status_code,
+            stream_id,
+        )
+        _LOGGER.warning("Clip master response body: %s", res.text[:500])
+        return False
+
+    # pick the variant matching the configured quality
+    variant_token = QUALITY_VARIANTS[quality]
+    master_lines = res.text.split("\n")
+    variant_uri = None
+    fallback_uri = None
+    for i, line in enumerate(master_lines):
+        if line.startswith("#EXT-X-STREAM-INF") and i + 1 < len(master_lines):
+            uri = master_lines[i + 1].strip()
+            if fallback_uri is None:
+                fallback_uri = uri
+            if f"_{variant_token}_" in uri:
+                variant_uri = uri
+                break
+    variant_uri = variant_uri or fallback_uri
+    if variant_uri is None:
+        _LOGGER.warning(
+            "No variants in XTRA clip master playlist for clip %s", stream_id
+        )
+        _LOGGER.warning("Clip master response body: %s", res.text[:500])
+        return False
+
+    # record where the clip's segments live for `segment_url`
+    base = primary.rsplit("/", 1)[0]
+    state.bases[stream_id] = f"{base}/{variant_uri}".rsplit("/", 1)[0]
+
+    res = await session.get(f"{base}/{variant_uri}")
+    if res.is_error:
+        _LOGGER.warning(
+            "Received status code %s on XTRA clip playlist for clip %s",
+            res.status_code,
+            stream_id,
+        )
+        _LOGGER.warning("Clip playlist response body: %s", res.text[:500])
+        return False
+
+    # every segment of a clip is encrypted with the same key; the
+    # original playlists omit the IV attribute, which per the HLS spec
+    # means the segment's media sequence number (its index in the
+    # variant playlist) is the IV
+    key_match = KEY_RE.search(res.text)
+    key_id = key_match.group(1) if key_match else stream_id
+
+    lines = res.text.split("\n")
+    added = False
+    clip_index = 0
+    for i, line in enumerate(lines):
+        if not line.startswith("#EXTINF:") or i + 1 >= len(lines):
+            continue
+        name = lines[i + 1].strip()
+        if not name or name.startswith("#") or not name.endswith(".aac"):
+            continue
+
+        try:
+            duration = float(line.split(":", 1)[1].split(",")[0])
+        except ValueError:
+            continue
+
+        state.add_segment(duration, f"xtra/{stream_id}/{name}", key_id, clip_index)
+        clip_index += 1
+        added = True
+
+    return added
+
+
+async def _ensure_buffer(
+    session: SXMSession,
+    state: XtraPlaybackState,
+    channel: XMChannel,
+    quality: QualitySize,
+    update_handler: UpdateHandler,
+) -> bool:
+    """
+    Extends the stitched timeline out to the buffering horizon, pulling
+    queued clips forward and peeking more when the queue empties
+    """
+
+    if state.epoch is None:
+        needed = BUFFER_SECONDS
+    else:
+        needed = (time.monotonic() - state.epoch) + BUFFER_SECONDS
+
+    appended = 0
+    while state.total_duration < needed:
+        if not state.pending:
+            got = 0
+            if state.sequence_token is not None:
+                got = await _peek(session, state, channel, update_handler)
+            if got == 0:
+                # stale sequence token or dead session; retuning restarts
+                # the queue (repeat tunes replay the same clips, which
+                # the state dedupes)
+                got = await _tune(session, state, channel, update_handler)
+            if got == 0:
+                _LOGGER.warning(
+                    "Unable to buffer more clips for %s", channel.pretty_name
+                )
+                break
+
+        stream = state.pending.popleft()
+        if await _append_stream(session, state, stream, quality):
+            appended += 1
+
+        if appended >= MAX_STREAMS_PER_PLAYLIST:
+            break
+
+    return bool(state.segments)

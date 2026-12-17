@@ -18,7 +18,7 @@ except ImportError:
 
 from aiohttp import web
 
-from sxm.client import SegmentRetrievalException, SXMClient, SXMClientAsync
+from sxm.client import SXMClient, SXMClientAsync
 from sxm.models import XMLiveChannel, XMSong
 
 __all__ = ["make_http_handler", "run_http_server"]
@@ -78,17 +78,6 @@ def make_http_handler(
                 cache_playlist(channel_id, initial_playlist.split("\n"))
             )
 
-    async def get_segment(path: str):
-        try:
-            data = await sxm.get_segment(path)
-        except SegmentRetrievalException:
-            await sxm.close_session()
-            sxm.reset_session()
-            await sxm.authenticate()
-            data = await sxm.get_segment(path)
-
-        return data
-
     async def cache_playlist_chunks(end: float, playlist: List[str]):
         for item in playlist:
             if monotonic() >= end:
@@ -100,7 +89,7 @@ def make_http_handler(
             if not item.startswith(("live/", "xtra/")):
                 continue
 
-            data = await get_segment(item)
+            data = await sxm.get_segment(item)
             if data is not None:
                 aac_cache[item] = data
             await sleep(1)
@@ -130,7 +119,7 @@ def make_http_handler(
             data = aac_cache[segment_path]
             del aac_cache[segment_path]
         else:
-            data = await get_segment(segment_path)
+            data = await sxm.get_segment(segment_path)
 
         return data
 
@@ -163,12 +152,12 @@ def make_http_handler(
                 return web.Response(status=HTTPStatus.NOT_FOUND)
 
             data = await sxm.get_now_playing(channel)
+            if data is None:
+                # SXM has no live data for the channel, or cannot be reached
+                return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
             try:
-                if data is None or data["messages"][0]["code"] != 100:
-                    # SXM declines the lookup (auth lapse, bad channel, etc.)
-                    return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
-                live = XMLiveChannel.from_dict(data["moduleList"]["modules"][0])
-            except (KeyError, IndexError):
+                live = XMLiveChannel.from_dict(data)
+            except (KeyError, ValueError):
                 # a malformed payload is an SXM-side problem, not a bad request
                 return web.Response(status=HTTPStatus.INTERNAL_SERVER_ERROR)
 

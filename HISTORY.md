@@ -5,12 +5,18 @@
 * Moves every SXM request onto the edge-gateway API the SXM web player uses; the legacy `player.siriusxm.com` API is no longer contacted
 * Live channels tune the way the web player does, which brings back channels the legacy API could no longer tune (SiriusXM Turbo, for example)
 * Live playlists are a sliding window over the newest 30 segments, with segments listed under `live/<channel guid>/<stream>/` and keys named `/key/<key-id>`
-* `get_now_playing` and `update_handler` keep their data shape, now built from the web player's live timeline; `update_handler` gets fresh data on every playlist reload, about every 10 seconds
+* `get_now_playing` and `update_handler` hand out SXM's live timeline as the web player gets it (`episodes` and `items`), which `XMLiveChannel.from_dict` takes as is; `update_handler` gets fresh data on every playlist reload, about every 10 seconds
+* `get_channels` and the other lineup methods return the new API's catalog entries (`entity` and `decorations`), which `XMChannel.from_dict` takes as is
+* The models follow the new payloads: `XMImage` (`name`, `url`, `width`, `height`) replaces `XMArt`, shows and episodes carry a single `title`, `XMChannel` gains `genre`, and `XMLiveChannel` carries the channel's `guid` instead of its `id`
+* `favorite_channels` and `XMChannel.is_favorite` are the channels saved to the account's library
 * `authenticate()` no longer raises: it returns `False` when SXM rejects the login or cannot be reached, and session tokens renew on their own afterwards
-* `region` and `--region` are still accepted but no longer do anything
+* Removes `region`, `RegionChoice`, `--region` and `SXM_REGION`: the new API takes no region
+* `SXMClientAsync.username` and `password` are read-only, as they are on `SXMClient`
 * Back-to-back sync client calls no longer reuse a connection from the previous call's event loop, which made their first attempt fail
 * Closing a client whose event loop has already closed (right after the sync `iter_channels()`, for example) no longer raises `Event loop is closed`
-* Removes `HLS_AES_KEY`, `AuthenticationError`, `ConfigurationError`, `get_configuration()`, `configuration`, `urls`, `sxmak_token`, `gup_id`, `get_hls_root()`, `get_primary_hls_root()`, `get_secondary_hls_root()` and the proxy's `/key/1` route
+* Removes `HLS_AES_KEY`, `AuthenticationError`, `ConfigurationError`, `get_configuration()`, `configuration`, `urls`, `sxmak_token`, `gup_id`, `get_hls_root()`, `get_primary_hls_root()`, `get_secondary_hls_root()`, `is_session_authenticated` and the proxy's `/key/1` route
+* Removes the models and fields only the legacy API filled in: `XMArt`, `XMCategory`, `XMHLSInfo`, `XMPosition`, `XMChannel.streaming_name`, `sort_order`, `url` and `categories`, `XMCut.cut_type`, `XMSong.itunes_id`, the `medium_title`, `long_title` and description fields of shows and episodes, and `XMLiveChannel.id`, `hls_infos`, `custom_hls_infos`, `tune_time`, `primary_hls`, `secondary_hls`, `set_stream_quality()` and `set_hls_roots()`
+* Drops the `ua-parser` dependency
 
 ## 0.2.8 (2021-07-24)
 
