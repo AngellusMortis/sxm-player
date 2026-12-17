@@ -3,6 +3,7 @@ import os
 import pathlib
 import tempfile
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -10,7 +11,7 @@ import pytest
 import sxm_player.workers.base as worker_base
 from sxm_player import TerminateInterrupt
 from sxm_player.queue import EventMessage, EventTypes, Queue
-from sxm_player.utils import MP3_BITRATE, ffmpeg_audio_options
+from sxm_player.utils import MP3_BITRATE, create_fs_datetime, ffmpeg_audio_options
 from sxm_player.workers import (
     ArchiveWorker,
     BaseWorker,
@@ -997,6 +998,63 @@ def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, export_mp3):
     return outputs
 
 
+def _chunk_name(base: datetime, index: int, ext: str = "m4a") -> str:
+    # chunk i starts one ARCHIVE_BUFFER (5s) into the stream and spans
+    # ARCHIVE_CHUNK (10 min) of radio time
+    start = base + timedelta(seconds=5 + 600 * index)
+    end = base + timedelta(seconds=5 + 600 * (index + 1))
+    return f"octane.{create_fs_datetime(start)}.{create_fs_datetime(end)}.{ext}"
+
+
+def _run_archiver_capture(
+    runtime,
+    queues,
+    tmp_path,
+    monkeypatch,
+    *,
+    mtime_age=35 * 60,
+    anchor=None,
+    precreate=(),
+):
+    # drives one archiver pass, recording the (filename, start, end) of
+    # every splice it requests; optional anchor and pre-created chunks
+    # exercise the restarted-recorder and already-archived paths
+    calls = []
+
+    def fake_splice(input_file, output_file, start, end):
+        pathlib.Path(output_file).write_bytes(b"x")
+        calls.append((output_file, start, end))
+        return output_file
+
+    monkeypatch.setattr("sxm_player.workers.archiver.splice_file", fake_splice)
+
+    stream_file = tmp_path / "octane.aac"
+    stream_file.write_bytes(b"x" * 4096)
+    mtime = time.time() - mtime_age
+    os.utime(stream_file, (mtime, mtime))
+
+    worker = runtime.build(
+        ArchiveWorker,
+        str(tmp_path),
+        str(tmp_path / "archives"),
+        stream_data=("octane", None),
+        channels=[],
+        hls_stream_queue=queues(),
+    )
+    if anchor is not None:
+        worker._state.set_stream_anchor(("octane", *anchor))
+
+    if precreate:
+        archive_dir = tmp_path / "archives" / "octane"
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        base = datetime.fromtimestamp(mtime, tz=timezone.utc)
+        for index in precreate:
+            (archive_dir / _chunk_name(base, index)).write_bytes(b"old")
+
+    worker.loop()
+    return calls, mtime
+
+
 def test_archiver_splices_m4a_chunks_by_default(runtime, queues, tmp_path, monkeypatch):
     # the default chunk keeps the source AAC in an m4a container
     outputs = _run_archiver_once(
@@ -1018,3 +1076,58 @@ def test_archiver_splices_mp3_chunks_when_exporting(
 
     assert len(outputs) == 1
     assert outputs[0].endswith(".mp3")
+
+
+def test_archiver_catches_up_one_chunk_per_window(
+    runtime, queues, tmp_path, monkeypatch
+):
+    # a stream file that has been recording for 35 minutes yields three
+    # consecutive 10-minute chunks, each named for its own radio window
+    # rather than one file spanning the whole run
+    calls, mtime = _run_archiver_capture(
+        runtime, queues, tmp_path, monkeypatch, mtime_age=35 * 60
+    )
+
+    assert len(calls) == 3
+    base = datetime.fromtimestamp(mtime, tz=timezone.utc)
+    assert [pathlib.Path(path).name for path, _, _ in calls] == [
+        _chunk_name(base, index) for index in range(3)
+    ]
+    assert [(start, end) for _, start, end in calls] == [
+        (5, 605),
+        (605, 1205),
+        (1205, 1805),
+    ]
+    archive_dir = tmp_path / "archives" / "octane"
+    assert all(pathlib.Path(path).parent == archive_dir for path, _, _ in calls)
+
+
+def test_archiver_skips_existing_chunks(runtime, queues, tmp_path, monkeypatch):
+    # re-running a pass over the same stream file only splices the chunks
+    # that are not already archived
+    calls, _ = _run_archiver_capture(
+        runtime, queues, tmp_path, monkeypatch, precreate=(0,)
+    )
+
+    assert [(start, end) for _, start, end in calls] == [(605, 1205), (1205, 1805)]
+
+
+def test_archiver_anchor_names_chunks_from_radio_time(
+    runtime, queues, tmp_path, monkeypatch
+):
+    # a recorder that restarted 1250s ago has two chunks in its fresh
+    # stream file; their names follow the radio clock from position 0 of
+    # that recording, not the channel's first live update or the file mtime
+    phi = datetime(2026, 12, 17, 16, 0, tzinfo=timezone.utc).timestamp()
+    spawn = time.monotonic() - 1250
+    calls, _ = _run_archiver_capture(
+        runtime, queues, tmp_path, monkeypatch, anchor=(phi, spawn)
+    )
+
+    assert len(calls) == 2
+    base = datetime.fromtimestamp(phi, tz=timezone.utc)
+    assert [pathlib.Path(path).name for path, _, _ in calls] == [
+        _chunk_name(base, 0),
+        _chunk_name(base, 1),
+    ]
+    assert [(start, end) for _, start, end in calls] == [(5, 605), (605, 1205)]

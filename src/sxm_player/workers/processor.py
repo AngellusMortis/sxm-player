@@ -2,7 +2,7 @@ import os
 import pathlib
 from datetime import timedelta
 from time import monotonic
-from typing import Dict, List, Optional, Union
+from typing import ClassVar, Dict, List, Optional, Union
 
 from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
 
@@ -11,6 +11,7 @@ from sxm_player.utils import (
     from_fs_datetime,
     get_art_thumb_url,
     get_files,
+    probe_duration,
     splice_file,
 )
 from sxm_player.workers.archiver import ARCHIVE_CHUNK
@@ -32,6 +33,10 @@ class ProcessorWorker(HLSLoopedWorker):
     NAME = "processor"
 
     channel_id: Optional[str] = None
+
+    # probed durations of archive chunks, keyed by path: a chunk file is
+    # immutable once written, so one probe serves the worker's lifetime
+    _archive_durations: ClassVar[Dict[str, Optional[float]]] = {}
 
     _delay: float = ARCHIVE_CHUNK.total_seconds()
 
@@ -125,6 +130,13 @@ class ProcessorWorker(HLSLoopedWorker):
             .strip()
         )
 
+    def _archive_duration(self, archive_file: str) -> Optional[float]:
+        """A chunk's real play time, or None when it cannot be measured."""
+
+        if archive_file not in self._archive_durations:
+            self._archive_durations[archive_file] = probe_duration(archive_file)
+        return self._archive_durations[archive_file]
+
     def _resolve_splice(
         self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
     ) -> Optional[tuple]:
@@ -181,6 +193,38 @@ class ProcessorWorker(HLSLoopedWorker):
             if archive_start < start and archive_end > end:
                 splice_start = start - archive_start
                 splice_end = splice_start + padded_duration
+
+                # a chunk's name can promise more media than it holds (a
+                # recorder restart rewrote its source stream), so the
+                # splice window is checked against the measured media:
+                # past the real end there is nothing to take, and a window
+                # that overruns it is trimmed to what exists
+                duration = self._archive_duration(archive_file)
+                if duration is None:
+                    self._log.debug(f"skipping unreadable archive chunk {archive_file}")
+                    continue
+                if splice_start.total_seconds() >= duration:
+                    self._log.debug(
+                        f"{self._channel}: cut is past the real end of "
+                        f"{archive_file}, skipping"
+                    )
+                    continue
+                if (
+                    duration - splice_start.total_seconds()
+                    < cut.duration.total_seconds()
+                ):
+                    self._log.debug(
+                        f"{self._channel}: cut does not fit before the real "
+                        f"end of {archive_file}, skipping"
+                    )
+                    continue
+                if splice_end.total_seconds() > duration:
+                    self._log.debug(
+                        f"{self._channel}: trimming splice window to the "
+                        f"real end of {archive_file}"
+                    )
+                    splice_end = timedelta(seconds=duration)
+
                 # the output keeps the archive chunk's container: a legacy
                 # mp3 chunk splices to mp3, an m4a chunk to m4a
                 out_ext = "mp3" if archive_file.endswith(".mp3") else "m4a"

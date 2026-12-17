@@ -39,6 +39,12 @@ def _build_worker(
         return output_file
 
     monkeypatch.setattr("sxm_player.workers.processor.splice_file", fake_splice)
+    # the fixture archives are synthetic bytes, so the duration probe is
+    # replaced too: a generous default says every named window is covered,
+    # and tests for the short-media behavior override it
+    monkeypatch.setattr(
+        "sxm_player.workers.processor.probe_duration", lambda _: 10_000.0
+    )
 
     worker = ProcessorWorker(
         processed_folder=str(tmp_path / "processed"),
@@ -633,3 +639,127 @@ def test_resolve_splice_falls_back_to_the_archive_for_predates_cuts(
     # measure from the archive's start (cut + 20s padding in, archive
     # starts 60s before the cut)
     assert result == (str(archive), 80, 280, "mp3")
+
+
+def _predates_archives(tmp_path, cut):
+    """Archive set holding `cut`, with the stream anchor pointing past
+    the cut so splices resolve against the archive."""
+
+    archive = _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+    archives = {}
+    archive_key = ".".join(archive.name.split(".")[1:3])
+    archives[archive_key] = str(archive)
+    return archive, archives
+
+
+def _build_archive_fallback_worker(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
+):
+    _write_stream_file(tmp_path)
+    worker, splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        stream_folder=str(tmp_path / "streams"),
+    )
+    # position 0 of the stream file sits 50 radio seconds AFTER the cut,
+    # so the cut's window starts before the file does
+    phi = cut.time.timestamp() + 50
+    spawn = monotonic() - 3600
+    worker._state.set_stream_anchor(("octane", phi, spawn))
+    return worker, splice_calls
+
+
+def test_resolve_splice_skips_cuts_beyond_a_chunks_real_end(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # a chunk's name can promise more media than it holds (its source
+    # stream was rewritten mid-window by a recorder restart): the cut
+    # lands past the measured end of the media, so there is nothing to
+    # take and the splice is skipped instead of failing as too small
+    cut = _stream_cut()
+    worker, _splice_calls = _build_archive_fallback_worker(
+        tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
+    )
+    _archive, archives = _predates_archives(tmp_path, cut)
+    # the cut starts 80s into the chunk, but the chunk only holds 70s
+    monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 70.0)
+
+    assert worker._resolve_splice(archives, cut) is None
+
+
+def test_resolve_splice_skips_cuts_that_do_not_fit_before_the_real_end(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # a cut that would run past the chunk's real end is skipped whole:
+    # half a song is useless to the catalog
+    cut = _stream_cut()
+    worker, _splice_calls = _build_archive_fallback_worker(
+        tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
+    )
+    _archive, archives = _predates_archives(tmp_path, cut)
+    # the cut starts 80s into the chunk and runs 180s, but the chunk
+    # only holds 90s
+    monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 90.0)
+
+    assert worker._resolve_splice(archives, cut) is None
+
+
+def test_resolve_splice_trims_padding_to_a_chunks_real_end(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # when the cut itself fits before the chunk's real end but its
+    # padding would overrun, the window is trimmed to the media that
+    # exists so the song is still captured
+    cut = _stream_cut()
+    worker, _splice_calls = _build_archive_fallback_worker(
+        tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
+    )
+    archive, archives = _predates_archives(tmp_path, cut)
+    # the cut runs [80, 260) and its padded window would end at 280, so
+    # a 270s chunk loses only tail padding
+    monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 270.0)
+
+    assert worker._resolve_splice(archives, cut) == (str(archive), 80, 270, "mp3")
+
+
+def test_resolve_splice_skips_cuts_when_a_chunk_is_unreadable(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # a chunk ffprobe cannot read cannot be spliced either: skip it
+    # rather than produce garbage
+    cut = _stream_cut()
+    worker, _splice_calls = _build_archive_fallback_worker(
+        tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
+    )
+    _archive, archives = _predates_archives(tmp_path, cut)
+    monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: None)
+
+    assert worker._resolve_splice(archives, cut) is None
+
+
+def test_loop_skips_cuts_past_a_chunks_real_end(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # the live-failure shape: a mega-chunk named for a window far longer
+    # than the media it holds. No splice runs, so no too-small file is
+    # written, deleted, and retried every pass
+    worker, splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    cut = live.song_cuts[0]
+
+    _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+    monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 70.0)
+    worker.loop()
+    worker.loop()
+
+    assert splice_calls == []
+    session = _db_session(tmp_path)
+    assert session.query(DBSong).filter_by(guid=cut.guid).first() is None

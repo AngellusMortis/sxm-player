@@ -2,7 +2,7 @@ import os
 import pathlib
 from datetime import datetime, timedelta, timezone
 from time import monotonic
-from typing import ClassVar, Dict, Optional, Tuple, Union
+from typing import ClassVar, Dict, Optional, Tuple
 
 from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.utils import create_fs_datetime, get_files, splice_file
@@ -87,10 +87,12 @@ class ArchiveWorker(HLSLoopedWorker):
                 archived, removed = self._process_file(abs_path)
                 deleted += removed
 
-        self._log.info(f"archived: deleted files: {deleted}, archived file: {archived}")
+        self._log.info(
+            f"archived: deleted files: {deleted}, archived files: {archived}"
+        )
 
-    def _process_file(self, abs_path) -> Tuple[Optional[str], int]:
-        archived = None
+    def _process_file(self, abs_path) -> Tuple[int, int]:
+        archived = 0
         deleted = 0
 
         if not self._validate_name(abs_path):
@@ -158,51 +160,75 @@ class ArchiveWorker(HLSLoopedWorker):
                 removed += 1
         return removed
 
-    def _process_stream_file(self, abs_path: str) -> Tuple[Union[str, None], int]:
+    def _process_stream_file(self, abs_path) -> Tuple[int, int]:
         """
         Processes stream file by creating an archive from
         it if necessary"""
 
         channel_id = self._channel
         if channel_id is None or self.archive_folder is None:
-            return (None, 0)
+            return (0, 0)
         channel_archive = os.path.join(self.archive_folder, channel_id)
 
-        now = self._state.radio_time or datetime.now(timezone.utc)
-        # mtime, not atime: splice_file reads the stream file every cycle,
-        # which keeps bumping atime forward and would make start_time drift
-        start_time = self._state.start_time or datetime.fromtimestamp(
-            pathlib.Path(abs_path).stat().st_mtime, tz=timezone.utc
-        )
+        # one full ARCHIVE_CHUNK of audio must exist beyond the initial
+        # ARCHIVE_BUFFER offset before any chunk is eligible
+        buffer_seconds = ARCHIVE_BUFFER.total_seconds()
+        chunk_seconds = ARCHIVE_CHUNK.total_seconds()
 
-        max_archive_cutoff = now - ARCHIVE_BUFFER
-        creation_time = start_time + ARCHIVE_BUFFER
+        anchor = self._state.get_stream_anchor(channel_id)
+        if anchor is not None:
+            # the anchor maps the stream file's position 0 to radio time:
+            # a recorder restart rewrites the file from position 0 while
+            # the run's original start time no longer describes it. p
+            # seconds of audio exist since the recorder spawned, so the
+            # chunk names stay truthful even across restarts
+            phi, spawn = anchor
+            creation_time = datetime.fromtimestamp(
+                phi + buffer_seconds, tz=timezone.utc
+            )
+            span = (monotonic() - spawn) - 2 * buffer_seconds
+        else:
+            # no anchor recorded yet: fall back to the legacy mapping of
+            # position 0 to the channel's first live update
+            now = self._state.radio_time or datetime.now(timezone.utc)
+            # mtime, not atime: splice_file reads the stream file every cycle,
+            # which keeps bumping atime forward and would make start_time drift
+            start_time = self._state.start_time or datetime.fromtimestamp(
+                pathlib.Path(abs_path).stat().st_mtime, tz=timezone.utc
+            )
 
-        time_elapsed = max_archive_cutoff - creation_time
-        archive_chunks = int(time_elapsed / ARCHIVE_CHUNK)
-        if archive_chunks > 0:
-            pathlib.Path(channel_archive).mkdir(exist_ok=True, parents=True)
-            time_elapsed = archive_chunks * ARCHIVE_CHUNK
-            archive_cutoff = creation_time + time_elapsed
+            creation_time = start_time + ARCHIVE_BUFFER
+            span = ((now - ARCHIVE_BUFFER) - creation_time).total_seconds()
 
-            archive_base = f"{channel_id}.{create_fs_datetime(creation_time)}"
+        chunks = int(span / chunk_seconds)
+
+        archived = 0
+        removed = 0
+        for i in range(chunks):
+            chunk_start = creation_time + timedelta(seconds=chunk_seconds * i)
+            chunk_end = creation_time + timedelta(seconds=chunk_seconds * (i + 1))
+
+            archive_base = f"{channel_id}.{create_fs_datetime(chunk_start)}"
             archive_filename = (
-                f"{archive_base}.{create_fs_datetime(archive_cutoff)}.{self.chunk_ext}"
+                f"{archive_base}.{create_fs_datetime(chunk_end)}.{self.chunk_ext}"
             )
             archive_output = os.path.join(channel_archive, archive_filename)
             if pathlib.Path(archive_output).exists():
-                return (None, 0)
+                continue
 
-            removed = self._delete_old_archives(
+            pathlib.Path(channel_archive).mkdir(exist_ok=True, parents=True)
+            removed += self._delete_old_archives(
                 channel_archive, archive_base, archive_filename
             )
-            return (
+            if (
                 splice_file(
                     abs_path,
                     archive_output,
-                    int(ARCHIVE_BUFFER.total_seconds()),
-                    int((ARCHIVE_BUFFER + time_elapsed).total_seconds()),
-                ),
-                removed,
-            )
-        return (None, 0)
+                    int(buffer_seconds + chunk_seconds * i),
+                    int(buffer_seconds + chunk_seconds * (i + 1)),
+                )
+                is not None
+            ):
+                archived += 1
+
+        return (archived, removed)

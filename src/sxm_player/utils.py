@@ -329,6 +329,33 @@ def ffmpeg_audio_options(filename: str) -> str:
     return ""
 
 
+def probe_duration(media_file: str) -> Union[float, None]:
+    """
+    Real play time of a media file in seconds, or None if unreadable.
+
+    A file's name can promise more media than it holds (a recorder restart
+    truncates its output), so anything mapping a time window onto media on
+    disk should measure the media instead of trusting the name.
+    """
+
+    args = shlex.split(
+        f"ffprobe -nostdin -v error -show_entries format=duration "
+        f'-of csv=p=0 "{media_file}"'
+    )
+
+    try:
+        result = subprocess.run(  # nosec
+            args, capture_output=True, check=True
+        ).stdout.strip()
+        return float(result)
+    except (ValueError, subprocess.CalledProcessError, OSError):
+        # ValueError: ffprobe printed something other than a number.
+        # CalledProcessError: ffprobe rejected the file. OSError: ffprobe
+        # is not installed or could not be launched
+        logger.warning(f"could not probe duration of {media_file}")
+        return None
+
+
 def splice_file(
     input_file: str, output_file: str, start_time: int, end_time: int
 ) -> Union[str, None]:
