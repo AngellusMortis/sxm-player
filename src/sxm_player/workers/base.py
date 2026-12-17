@@ -222,6 +222,8 @@ class HLSLoopedWorker(EventedWorker, HLSStatusSubscriber):
             self._state.set_raw_live(event.msg)
         elif event.msg_type == EventTypes.UPDATE_CHANNELS:
             self._state.update_channels(event.msg)
+        elif event.msg_type == EventTypes.UPDATE_STREAM_ANCHOR:
+            self._state.set_stream_anchor(event.msg)
         elif event.msg_type == EventTypes.KILL_HLS_STREAM:
             self.local_shutdown_event.set()
         else:

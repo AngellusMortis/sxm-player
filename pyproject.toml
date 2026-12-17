@@ -63,6 +63,7 @@ test = [
     "pytest-cov",
     "pytest-rich",
     "pytest-socket",
+    "pytest-timeout>=2.4.0",
 ]
 dev = ["ruff>=0.8; python_version >= '3.9'", "ty>=1.0; python_version >= '3.9'"]
 # the dev tools themselves only run on the 3.9 dev toolchain; the package
@@ -207,6 +208,9 @@ testpaths = ["tests"]
 # pytest runs therefore render without rich
 addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm_player --cov-append"
 markers = ["live: hits the real SXM API (skipped without credentials)"]
+# a hung event loop or a stalled SXM mock must fail the build, not stall it;
+# tests that legitimately need longer opt out with @pytest.mark.timeout(0)
+timeout = 10
 
 [tool.coverage_rich]
 # targeted runs append partial data, so coverage is informational only —

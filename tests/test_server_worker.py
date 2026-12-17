@@ -2,6 +2,7 @@ import asyncio
 import logging
 from multiprocessing import Event
 from time import monotonic
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
@@ -351,6 +352,53 @@ def test_server_worker_playlist_polls_use_the_poll_window(runtime, monkeypatch, 
     assert "stopped streaming" in caplog.text
 
 
+def test_server_worker_segment_touches_never_shorten_a_poll_deadline(
+    runtime, monkeypatch, caplog
+):
+    # ffmpeg fetches a playlist then its first segment moments later; the
+    # poll renews the stream on the longer poll window and the segment
+    # touch that follows must not shrink that deadline back to the segment
+    # window, or a normal fetch gap (~12s once upstream latency jitters)
+    # would fire a bogus disconnect
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+
+    async def handler(request):
+        pass
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+    stream_key = ("127.0.0.1", FFMPEG_USER_AGENT, "octane")
+
+    async def scenario():
+        await tracked(
+            FakeRequest(
+                "/live/octane/HLS_octane_256k_v3/octane_256k_1.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
+            )
+        )
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        poll_timer = worker._active_streams[stream_key]
+        poll_deadline = worker._stream_deadlines[stream_key]
+
+        # the segment touch lands ~40ms after the poll; its window is
+        # shorter, so the poll deadline stands
+        await tracked(
+            FakeRequest(
+                "/live/octane/HLS_octane_256k_v3/octane_256k_2.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
+            )
+        )
+        assert worker._active_streams[stream_key] is poll_timer
+        assert worker._stream_deadlines[stream_key] == poll_deadline
+
+    asyncio.run(scenario())
+
+    assert caplog.text.count("started streaming") == 1
+    assert "stopped streaming" not in caplog.text
+
+
 def test_server_worker_logs_disconnect_after_a_missed_window(
     runtime, monkeypatch, caplog
 ):
@@ -658,6 +706,100 @@ def test_server_worker_attributes_xtra_segments_from_playlist_contents(
     }
 
 
+def test_server_worker_ships_anchors_for_live_segment_paths(runtime, monkeypatch):
+    # a live segment path names its channel, so its air time anchors that
+    # channel's stream file without any per-client bookkeeping
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    monkeypatch.setattr("sxm_player.workers.server.monotonic", lambda: 100.0)
+
+    worker._on_segment_air("live/octane/primary/seg1.aac", 1000.0)
+
+    event = runtime.event_queue.safe_get(timeout=5)
+    assert event is not None
+    assert event.msg_type == EventTypes.UPDATE_STREAM_ANCHOR
+    assert event.msg == ("octane", 1000.0, 100.0)
+
+
+def test_server_worker_ships_anchors_for_xtra_segments_from_playlist_contents(
+    runtime, monkeypatch
+):
+    # xtra segment paths carry no channel of their own, so the anchor rides
+    # on the playlist-content attribution the same way segment fetches do
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    monkeypatch.setattr("sxm_player.workers.server.monotonic", lambda: 100.0)
+    worker._note_playlist_segments("octane", SimpleNamespace(body=OCTANE_XTRA_PLAYLIST))
+
+    worker._on_segment_air("xtra/octane-stream/octane_clip1.aac", 1000.0)
+
+    event = runtime.event_queue.safe_get(timeout=5)
+    assert event is not None
+    assert event.msg_type == EventTypes.UPDATE_STREAM_ANCHOR
+    assert event.msg == ("octane", 1000.0, 100.0)
+
+
+def test_server_worker_folds_guid_anchor_channels_onto_catalog_ids(
+    runtime, monkeypatch
+):
+    # live segment paths name their channel by guid; the anchor identifies
+    # the same stream file the scoped pipeline uses, so it must carry the
+    # catalog id
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    monkeypatch.setattr("sxm_player.workers.server.monotonic", lambda: 100.0)
+    worker._channel_name_map = {"0fed9647-cc82-24d7-526d-98762e8a52cd": "octane"}
+
+    worker._on_segment_air(
+        "live/0fed9647-cc82-24d7-526d-98762e8a52cd/primary/seg1.aac", 1000.0
+    )
+
+    event = runtime.event_queue.safe_get(timeout=5)
+    assert event is not None
+    assert event.msg_type == EventTypes.UPDATE_STREAM_ANCHOR
+    assert event.msg == ("octane", 1000.0, 100.0)
+
+
+def test_server_worker_skips_anchor_broadcasts_within_a_second_of_drift(
+    runtime, monkeypatch
+):
+    # a segment's air time plus the local clock implies the stream file's
+    # radio-time position 0; that relationship is stable while a stream
+    # plays straight through, so only a real discontinuity re-anchors it
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    clock = iter([100.0, 110.0, 120.0, 130.0])
+    monkeypatch.setattr("sxm_player.workers.server.monotonic", lambda: next(clock))
+
+    # radio 1009 @ mono 110 sits at the same file position as radio 1000 @
+    # mono 100, so the second segment is skipped; radio 1012 @ mono 120 and
+    # radio 1032 @ mono 130 both imply a moved file position and re-anchor
+    worker._on_segment_air("live/octane/primary/seg1.aac", 1000.0)
+    worker._on_segment_air("live/octane/primary/seg2.aac", 1009.0)
+    worker._on_segment_air("live/octane/primary/seg3.aac", 1012.0)
+    worker._on_segment_air("live/octane/primary/seg4.aac", 1032.0)
+
+    events = [
+        runtime.event_queue.safe_get(timeout=5),
+        runtime.event_queue.safe_get(timeout=5),
+        runtime.event_queue.safe_get(timeout=5),
+    ]
+    assert [event.msg for event in events if event is not None] == [
+        ("octane", 1000.0, 100.0),
+        ("octane", 1012.0, 120.0),
+        ("octane", 1032.0, 130.0),
+    ]
+    assert runtime.event_queue.safe_get() is None
+
+
+def test_server_worker_ignores_unattributable_segment_anchors(runtime, monkeypatch):
+    # a segment no playlist carried and no live path names cannot anchor
+    # any stream, so it broadcasts nothing instead of guessing
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    monkeypatch.setattr("sxm_player.workers.server.monotonic", lambda: 100.0)
+
+    worker._on_segment_air("xtra/unknown-stream/clip.aac", 1000.0)
+    worker._on_segment_air("live/seg1.aac", 1000.0)
+
+    assert runtime.event_queue.safe_get() is None
+
+
 def test_server_worker_forgets_stale_segment_mappings(runtime, monkeypatch):
     # an xtra segment name no playlist has carried recently is gone from the
     # map, so a client replaying it attributes nothing
@@ -773,8 +915,8 @@ def test_server_worker_run_serves_the_proxy_until_terminated(
     loops = []
     caplog.set_level(logging.INFO)
 
-    def fake_make_http_handler(client, precache=None):
-        handlers.append((client, precache))
+    def fake_make_http_handler(client, precache=None, on_segment=None):
+        handlers.append((client, precache, on_segment))
 
         async def handler(request):
             return None
@@ -817,7 +959,7 @@ def test_server_worker_run_serves_the_proxy_until_terminated(
     assert sxm.async_client.auth_loop is loops[0]
     assert sxm.async_client.channel_calls == [True]
     assert sxm.async_client.closed is True
-    assert handlers == [(sxm.async_client, False)]
+    assert handlers == [(sxm.async_client, False, worker._on_segment_air)]
 
     app, kwargs = apps[0]
     assert isinstance(app, web.Application)

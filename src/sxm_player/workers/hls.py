@@ -22,8 +22,8 @@ FFMPEG_PROTOCOLS = [
     "udp",
     "unix",
 ]
-# the proxy serializes segment delivery across concurrent recorders, so
-# the first segment can lag ffmpeg's launch by several seconds; the
+# fetching the first segment from upstream (login, HLS ladder, segment
+# fetch latency) can lag ffmpeg's launch by several seconds; the
 # missing-stream-file check only fires once this window has passed
 STREAM_FILE_GRACE = 30.0
 

@@ -20,6 +20,10 @@ __all__ = ["ProcessorWorker"]
 
 MAX_DUPLICATE_COUNT = 3
 CUT_PADDING = timedelta(seconds=20)
+# a stream-file splice pads each side of the cut: the anchor maps the file's
+# position 0 to radio time only approximately (ffmpeg startup latency is
+# absorbed in phi), so over-capture a few seconds rather than clip a song
+STREAM_SPLICE_GUARD = timedelta(seconds=10)
 
 
 class ProcessorWorker(HLSLoopedWorker):
@@ -37,6 +41,8 @@ class ProcessorWorker(HLSLoopedWorker):
         archive_folder: str,
         *args,
         channel_id: Optional[str] = None,
+        stream_folder: Optional[str] = None,
+        export_mp3: bool = False,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -46,6 +52,8 @@ class ProcessorWorker(HLSLoopedWorker):
         # a channel-scoped processor splices one channel's archive; None
         # keeps the shared behavior of following whatever the state says
         self.channel_id = channel_id
+        self.stream_folder = stream_folder
+        self.export_mp3 = export_mp3
 
         # first loop runs in 90 seconds, then every ARCHIVE_CHUNK — ~30
         # seconds after each Archiver pass, once its chunks are complete
@@ -65,6 +73,14 @@ class ProcessorWorker(HLSLoopedWorker):
         """Channel this processor splices: its own scope, or the shared one."""
 
         return self.channel_id or self._state.stream_channel
+
+    def _stream_file(self) -> Optional[str]:
+        """The channel's continuous stream file, if there is one."""
+
+        if self.stream_folder is None:
+            return None
+        ext = "mp3" if self.export_mp3 else "aac"
+        return os.path.join(self.stream_folder, f"{self._channel}.{ext}")
 
     def loop(self) -> None:
         self._delay = ARCHIVE_CHUNK.total_seconds()
@@ -109,6 +125,177 @@ class ProcessorWorker(HLSLoopedWorker):
             .strip()
         )
 
+    def _resolve_splice(
+        self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
+    ) -> Optional[tuple]:
+        """
+        Picks the media source and splice window for a cut.
+
+        Returns `(source, start_seconds, end_seconds, out_ext)` or `None`
+        when the cut cannot be spliced yet (media not on disk) or no
+        archive chunk covers it.
+        """
+
+        # prefer splicing from the continuous stream file when its timing is
+        # known: the archive chunks are fixed windows with their own encode
+        # seams, while the stream file is one unbroken timeline whose
+        # position 0 is anchored in radio time
+        channel = self._channel
+        if channel is None:
+            return None
+        anchor = self._state.get_stream_anchor(channel)
+        stream_file = self._stream_file()
+        if (
+            anchor is not None
+            and stream_file is not None
+            and os.path.exists(stream_file)
+        ):
+            phi, spawn = anchor
+            cut_epoch = cut.time.timestamp()
+            guard = STREAM_SPLICE_GUARD.total_seconds()
+            p_start = cut_epoch - phi - guard
+            p_end = p_start + cut.duration.total_seconds() + 2 * guard
+            if p_start < -1.0:
+                # the cut aired before the stream file started; the archive
+                # chunks may still hold it
+                self._log.debug(
+                    f"{self._channel}: cut predates the stream file, "
+                    "falling back to the archive"
+                )
+            elif p_end > monotonic() - spawn:
+                # the cut's media is not on disk yet; try again next pass
+                return None
+            else:
+                out_ext = "mp3" if self.export_mp3 else "m4a"
+                return (stream_file, int(p_start), int(p_end), out_ext)
+
+        start = cut.time + CUT_PADDING
+        padded_duration = cut.duration + CUT_PADDING
+        end = start + padded_duration
+
+        for archive_key, archive_file in archives.items():
+            archive_start, archive_end = [
+                from_fs_datetime(i) for i in archive_key.split(".")
+            ]
+
+            if archive_start < start and archive_end > end:
+                splice_start = start - archive_start
+                splice_end = splice_start + padded_duration
+                # the output keeps the archive chunk's container: a legacy
+                # mp3 chunk splices to mp3, an m4a chunk to m4a
+                out_ext = "mp3" if archive_file.endswith(".mp3") else "m4a"
+                return (
+                    archive_file,
+                    int(splice_start.total_seconds()),
+                    int(splice_end.total_seconds()),
+                    out_ext,
+                )
+
+        return None
+
+    def _splice_cut(
+        self,
+        cut: Union[XMCutMarker, XMEpisodeMarker],
+        source: str,
+        splice_start_seconds: int,
+        splice_end_seconds: int,
+        out_ext: str,
+    ) -> Optional[tuple]:
+        """
+        Splices a cut out of `source` and builds its DB row.
+
+        Returns `(db_item, is_song)` or `None` when the cut type is unknown
+        or the produced file is unusable.
+        """
+
+        title = None
+        album_or_show = None
+        album_url = None
+        artist = None
+        channel = self._channel
+        if channel is None or self.processed_folder is None:
+            return None
+        folder = os.path.join(self.processed_folder, channel)
+
+        if isinstance(cut, XMEpisodeMarker):
+            title = self._path_filter(cut.episode.title)
+            album_or_show = self._path_filter(cut.episode.show.title)
+            album_url = get_art_thumb_url(cut.episode.show.arts)
+
+            filename = (
+                f"{title}.{cut.time.strftime('%Y-%m-%d-%H.%M')}.{cut.guid}.{out_ext}"
+            )
+            folder = os.path.join(folder, "shows")
+        elif isinstance(cut.cut, XMSong):
+            title = self._path_filter(cut.cut.title)
+            artist = self._path_filter(cut.cut.artists[0].name)
+
+            if cut.cut.album is not None and cut.cut.album.title is not None:
+                album_or_show = self._path_filter(cut.cut.album.title)
+                album_url = get_art_thumb_url(cut.cut.album.arts)
+
+            filename = f"{title}.{cut.guid}.{out_ext}"
+            folder = os.path.join(folder, "songs", artist)
+        else:
+            return None
+
+        if album_or_show is not None:
+            folder = os.path.join(folder, album_or_show)
+
+        pathlib.Path(folder).mkdir(exist_ok=True, parents=True)
+        path: Optional[str] = os.path.join(folder, filename)
+        self._log.debug(f"{cut.duration}: {path}")
+        if path is not None:
+            self._log.debug(
+                f"Splice song: (Song: {cut.time}, {cut.duration}), "
+                f"(Source: {source}, {splice_start_seconds}, "
+                f"{splice_end_seconds})"
+            )
+            path = splice_file(
+                source,
+                path,
+                splice_start_seconds,
+                splice_end_seconds,
+            )
+
+        if path is None or pathlib.Path(path).stat().st_size < 1000:
+            if path is not None:
+                self._log.error(f"spliced file too small, deleting {path}: {source}")
+                pathlib.Path(path).unlink()
+            return None
+
+        is_song = False
+        # rows store paths relative to the processed folder so the
+        # catalog keeps resolving wherever the output tree lives
+        db_path = os.path.relpath(path, self.processed_folder)
+        db_item: Union[DBSong, DBEpisode]
+        if isinstance(cut, XMEpisodeMarker):
+            db_item = DBEpisode(
+                guid=cut.guid,
+                title=title,
+                show=album_or_show,
+                air_time=cut.time,
+                channel=channel,
+                file_path=db_path,
+                image_url=album_url,
+            )
+        elif isinstance(cut.cut, XMSong):
+            is_song = True
+            db_item = DBSong(
+                guid=cut.guid,
+                title=title,
+                artist=artist,
+                album=album_or_show,
+                air_time=cut.time,
+                channel=channel,
+                file_path=db_path,
+                image_url=album_url,
+            )
+        else:
+            return None
+
+        return (db_item, is_song)
+
     def _process_cut(
         self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
     ) -> bool:
@@ -123,121 +310,24 @@ class ProcessorWorker(HLSLoopedWorker):
         ):
             return False
 
-        archive = None
-        start = cut.time + CUT_PADDING
-        splice_start = timedelta(seconds=0)
-        padded_duration = cut.duration + CUT_PADDING
-        end = start + padded_duration
-        splice_end = timedelta(seconds=0)
+        splice = self._resolve_splice(archives, cut)
+        if splice is None:
+            return False
 
-        for archive_key, archive_file in archives.items():
-            archive_start, archive_end = [
-                from_fs_datetime(i) for i in archive_key.split(".")
-            ]
+        source, splice_start_seconds, splice_end_seconds, out_ext = splice
+        self._log.debug(f"found source {source}")
 
-            if archive_start < start and archive_end > end:
-                archive = archive_file
-                splice_start = start - archive_start
-                splice_end = splice_start + padded_duration
-                break
+        built = self._splice_cut(
+            cut, source, splice_start_seconds, splice_end_seconds, out_ext
+        )
+        if built is None:
+            return False
 
-        if archive is not None:
-            self._log.debug(f"found archive {archive}")
-
-            # the output keeps the archive chunk's container: a legacy mp3
-            # chunk splices to mp3, an m4a chunk to m4a
-            out_ext = "mp3" if archive.endswith(".mp3") else "m4a"
-
-            title = None
-            album_or_show = None
-            album_url = None
-            artist = None
-            filename = None
-            folder = os.path.join(self.processed_folder, self._channel)
-
-            if isinstance(cut, XMEpisodeMarker):
-                title = self._path_filter(cut.episode.title)
-                album_or_show = self._path_filter(cut.episode.show.title)
-                album_url = get_art_thumb_url(cut.episode.show.arts)
-
-                filename = (
-                    f"{title}.{cut.time.strftime('%Y-%m-%d-%H.%M')}."
-                    f"{cut.guid}.{out_ext}"
-                )
-                folder = os.path.join(folder, "shows")
-            elif isinstance(cut.cut, XMSong):
-                title = self._path_filter(cut.cut.title)
-                artist = self._path_filter(cut.cut.artists[0].name)
-
-                if cut.cut.album is not None and cut.cut.album.title is not None:
-                    album_or_show = self._path_filter(cut.cut.album.title)
-                    album_url = get_art_thumb_url(cut.cut.album.arts)
-
-                filename = f"{title}.{cut.guid}.{out_ext}"
-                folder = os.path.join(folder, "songs", artist)
-            else:
-                return False
-
-            if album_or_show is not None:
-                folder = os.path.join(folder, album_or_show)
-
-            pathlib.Path(folder).mkdir(exist_ok=True, parents=True)
-            path: Optional[str] = os.path.join(folder, filename)
-            self._log.debug(f"{cut.duration}: {path}")
-            if path is not None:
-                self._log.debug(
-                    f"Splice song: (Song: {start}, {end}, {cut.duration}), "
-                    f"(Archive: {archive}, {splice_start}, {splice_end}"
-                )
-                path = splice_file(
-                    archive,
-                    path,
-                    int(splice_start.total_seconds()),
-                    int(splice_end.total_seconds()),
-                )
-
-            if path is not None:
-                if pathlib.Path(path).stat().st_size < 1000:
-                    self._log.error(
-                        f"spliced file too small, deleting {path}: {archive}"
-                    )
-                    pathlib.Path(path).unlink()
-                    return False
-
-                is_song = False
-                # rows store paths relative to the processed folder so the
-                # catalog keeps resolving wherever the output tree lives
-                db_path = os.path.relpath(path, self.processed_folder)
-                if isinstance(cut, XMEpisodeMarker):
-                    db_item: Union[DBSong, DBEpisode] = DBEpisode(
-                        guid=cut.guid,
-                        title=title,
-                        show=album_or_show,
-                        air_time=cut.time,
-                        channel=self._channel,
-                        file_path=db_path,
-                        image_url=album_url,
-                    )
-                elif isinstance(cut.cut, XMSong):
-                    is_song = True
-                    db_item = DBSong(
-                        guid=cut.guid,
-                        title=title,
-                        artist=artist,
-                        album=album_or_show,
-                        air_time=cut.time,
-                        channel=self._channel,
-                        file_path=db_path,
-                        image_url=album_url,
-                    )
-                else:
-                    return False
-
-                self._state.db.add(db_item)
-                self._state.db.commit()
-                self._log.debug(f"inserted cut {is_song}: {db_item.guid}")
-                return True
-        return False
+        db_item, is_song = built
+        self._state.db.add(db_item)
+        self._state.db.commit()
+        self._log.debug(f"inserted cut {is_song}: {db_item.guid}")
+        return True
 
     def _process_cuts(
         self,

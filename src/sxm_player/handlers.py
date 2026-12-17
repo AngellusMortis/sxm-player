@@ -1,4 +1,5 @@
 import os
+from time import monotonic
 from typing import Optional
 
 from sxm_player.models import PlayerState
@@ -107,12 +108,17 @@ def push_event(runner: Runner, worker: Worker, queue_name: str, event: EventMess
 
 def _extract_live_channel_data(data: dict) -> Optional[dict]:
     """
-    Returns a linear-channel live update payload as-is. XTRA channels
-    push raw tune/peek responses instead — a different shape with no
-    linear timeline — and yield `None`
+    Returns a live channel update payload, or `None` when it is not one.
+
+    Linear channels ship `channel-linear` payloads; XTRA channels push raw
+    tune/peek responses that share the `channel-xtra` type but have neither
+    `items` nor `episodes`. A live payload always carries at least one of
+    those lists, so the shape discriminates the raw responses out.
     """
 
-    if data.get("type") == "channel-linear":
+    if data.get("type") in {"channel-linear", "channel-xtra"} and (
+        isinstance(data.get("items"), list) or isinstance(data.get("episodes"), list)
+    ):
         return data
     return None
 
@@ -226,6 +232,7 @@ def handle_kill_hls_stream_event(
     if event.msg is not None:
         # a scoped kill tears down that channel's pipeline only; the shared
         # stream state belongs to whatever else is still running
+        state.clear_stream_timing(event.msg)
         for base in bases:
             worker_name = f"{base}_{event.msg}"
             worker = runner.workers.get(worker_name)
@@ -237,6 +244,8 @@ def handle_kill_hls_stream_event(
                 del runner.workers[worker_name]
         return
 
+    if state.stream_channel is not None:
+        state.clear_stream_timing(state.stream_channel)
     state.update_stream_data((None, None))
 
     hls_kill_event(runner, src=event.msg_src)
@@ -303,6 +312,8 @@ def _spawn_scoped_pipeline(
             channels=state.get_raw_channels(),
             raw_live_data=state.get_raw_live(),
             channel_id=channel_id,
+            stream_folder=stream_folder,
+            export_mp3=export_mp3,
         )
 
 
@@ -319,6 +330,7 @@ def handle_hls_stream_started_event(
     if channel_id is not None:
         # a scoped recorder manages its own channel; the shared stream
         # state stays with whatever the shared pipeline is doing
+        state.set_stream_spawn(channel_id, monotonic())
         if output_folder is not None:
             _spawn_scoped_pipeline(
                 runner,
@@ -339,6 +351,7 @@ def handle_hls_stream_started_event(
         processed_folder = os.path.join(output_folder, "processed")
 
     state.update_stream_data(event.msg)
+    state.set_stream_spawn(event.msg[0], monotonic())
     hls_start_event(runner, state.stream_data, src=event.msg_src)
 
     if output_folder is not None:
@@ -361,6 +374,8 @@ def handle_hls_stream_started_event(
             stream_data=state.stream_data,
             channels=state.get_raw_channels(),
             raw_live_data=state.get_raw_live(),
+            stream_folder=stream_folder,
+            export_mp3=bool(kwargs.get("export_mp3")),
         )
 
 
@@ -397,6 +412,36 @@ def handle_update_offset_event(
     # anchor and rides the raw-live tuple out to the HLS-side workers
     state.update_offset(event.msg)
     runner.log.info(f"Metronome clock offset: {event.msg} (radio vs wall clock)")
+
+
+def handle_update_stream_anchor_event(
+    event: EventMessage, runner: Runner, state: PlayerState, **kwargs
+):
+    """
+    event.msg == (channel, radio_epoch, measure_mono) from the server.
+
+    Turned into the radio time of the stream file's position 0 (phi) by
+    subtracting the local time since the recorder spawned; the anchor is
+    stored and broadcast to the channel's scoped pipeline so its processor
+    can splice songs straight from the continuous stream file.
+    """
+
+    channel, radio_epoch, measure_mono = event.msg
+    spawn = state.get_stream_spawn(channel)
+    if spawn is None:
+        runner.log.debug(
+            f"Ignoring stream anchor for {channel}: no recorder spawn recorded"
+        )
+        return
+
+    phi = radio_epoch - (measure_mono - spawn)
+    state.set_stream_anchor((channel, phi, spawn))
+    hls_event(
+        runner,
+        EventTypes.UPDATE_STREAM_ANCHOR,
+        (channel, phi, spawn),
+        channel_id=channel,
+    )
 
 
 def handle_hls_stderror_lines_event(

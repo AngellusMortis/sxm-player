@@ -4261,6 +4261,13 @@ sdist = { url = "https://files.pythonhosted.org/packages/ba/ce/4ef7b049852c95a87
 wheels = [{ url = "https://files.pythonhosted.org/packages/87/ef/ab507f117b3d19b54e3c9c632a99c28c3b284562ec6e02e274581d530d92/pytest_socket-0.8.1-py3-none-any.whl", upload-time = 2026-08-19T15:16:24Z, size = 8751, hashes = { sha256 = "f9846bed1dcd96eed459e5e14795bbaf96715cf4e827891fe70773817ecb8ed4" } }]
 
 [[packages]]
+name = "pytest-timeout"
+version = "2.4.0"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/ac/82/4c9ecabab13363e72d880f2fb504c5f750433b2b6f16e99f4ec21ada284c/pytest_timeout-2.4.0.tar.gz", upload-time = 2025-05-05T19:44:34Z, size = 17973, hashes = { sha256 = "7e68e90b01f9eff71332b25001f85c75495fc4e3a836701876183c4bcfd0540a" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/fa/b6/3127540ecdf1464a00e5a01ee60a1b09175f6913f0644ac748494d9c4b21/pytest_timeout-2.4.0-py3-none-any.whl", upload-time = 2025-05-05T19:44:33Z, size = 14382, hashes = { sha256 = "c42667e5cdadb151aeb5b26d114aff6bdf5a907f176a007a30b940d3d865b5c2" } }]
+
+[[packages]]
 name = "python-dotenv"
 version = "0.21.1"
 marker = "python_full_version < '3.8'"

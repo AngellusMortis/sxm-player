@@ -9,6 +9,8 @@
 #   ./.bin/test.sh --verbose                # verbose plain output (-v, no rich)
 #   ./.bin/test.sh --no-sxm-creds           # hide SXM credentials from live tests
 #   ./.bin/test.sh --no-rich                # plain pytest output (no rich reporter)
+#   ./.bin/test.sh --e2e                     # opt in to live E2E pipeline tests
+#                                           #   (needs SXM creds; skips without)
 #   ./.bin/test.sh ./tests/test_cli.py       # targeted pytest paths
 #   ./.bin/test.sh -- --no-cov ./tests/test_cli.py   # raw pytest args after `--`
 #
@@ -16,6 +18,10 @@
 # tests/test_metronome_baseline.py return None before it checks the
 # SXM_USERNAME/SXM_PASSWORD env vars or the repo .env file, so live
 # (credential-gated) tests skip instead of picking up local credentials.
+#
+# * --e2e exports SXM_E2E=1, which opts in to the live E2E pipeline tests
+#   in tests/test_e2e_pipeline.py (they take ~15s each and hit the real SXM
+#   API). Credentials are still required; without them the tests skip.
 #
 # Notes:
 # * pytest runs with `uv run --no-sync` so the editable ../sxm-client
@@ -52,6 +58,7 @@ usage() {
 
 CI_MODE=0
 STRIP_CREDS=0
+E2E=0
 RICH=1
 VERBOSE=0
 paths=()
@@ -73,6 +80,7 @@ while [ $# -gt 0 ]; do
             RICH=0
             ;;
         --no-sxm-creds) STRIP_CREDS=1 ;;
+        --e2e) E2E=1 ;;
         --no-rich) RICH=0 ;;
         -h | --help)
             usage
@@ -100,6 +108,10 @@ fi
 if [ "$STRIP_CREDS" -eq 1 ]; then
     unset SXM_USERNAME SXM_PASSWORD
     export SXM_NO_CREDS=1
+fi
+
+if [ "$E2E" -eq 1 ]; then
+    export SXM_E2E=1
 fi
 
 args=()

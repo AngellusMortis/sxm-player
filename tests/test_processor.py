@@ -1,11 +1,12 @@
 import copy
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from multiprocessing import Event
 from pathlib import Path
+from time import monotonic
 from typing import List, Optional, Tuple
 
-from sxm.models import XMEpisodeMarker, XMLiveChannel
+from sxm.models import XMArtist, XMCutMarker, XMEpisodeMarker, XMLiveChannel, XMSong
 
 from sxm_player.models import DBEpisode, DBSong
 from sxm_player.queue import Queue
@@ -504,3 +505,131 @@ def test_loop_keeps_the_archive_container_for_output(
     song = _db_session(tmp_path).query(DBSong).filter_by(guid=cut.guid).first()
     assert song is not None
     assert song.file_path.endswith(".m4a")
+
+
+def _stream_cut() -> XMCutMarker:
+    """A synthetic song cut with a stable air time and duration."""
+
+    when = datetime(2021, 7, 15, 1, tzinfo=timezone.utc)
+    return XMCutMarker(
+        guid="stream-cut-guid",
+        time=when,
+        time_seconds=int(when.timestamp()),
+        duration=timedelta(seconds=180),
+        cut=XMSong(title="Streamed Song", artists=[XMArtist(name="Stream Artist")]),
+    )
+
+
+def _write_stream_file(tmp_path: Path, export_mp3: bool = False) -> Path:
+    """The continuous stream file a recorder writes for octane."""
+
+    streams = tmp_path / "streams"
+    streams.mkdir(exist_ok=True)
+    ext = "mp3" if export_mp3 else "aac"
+    stream_file = streams / f"octane.{ext}"
+    stream_file.write_bytes(b"s" * 64)
+    return stream_file
+
+
+def test_resolve_splice_reads_the_anchored_stream_file(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # with a stream anchor the cut splices straight out of the continuous
+    # stream file: cut start minus the 10s guard, plus duration and both
+    # guards, exported in the stream's own container
+    stream_file = _write_stream_file(tmp_path)
+    worker, _splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        stream_folder=str(tmp_path / "streams"),
+    )
+    cut = _stream_cut()
+    # position 0 of the stream file sits 110 radio seconds before the cut,
+    # and the file has an hour of media on disk
+    phi = cut.time.timestamp() - 110
+    spawn = monotonic() - 3600
+    worker._state.set_stream_anchor(("octane", phi, spawn))
+
+    result = worker._resolve_splice({}, cut)
+
+    assert result == (str(stream_file), 100, 300, "m4a")
+
+
+def test_resolve_splice_exports_mp3_when_requested(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    stream_file = _write_stream_file(tmp_path, export_mp3=True)
+    worker, _splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        stream_folder=str(tmp_path / "streams"),
+        export_mp3=True,
+    )
+    cut = _stream_cut()
+    phi = cut.time.timestamp() - 110
+    spawn = monotonic() - 3600
+    worker._state.set_stream_anchor(("octane", phi, spawn))
+
+    result = worker._resolve_splice({}, cut)
+
+    assert result == (str(stream_file), 100, 300, "mp3")
+
+
+def test_resolve_splice_waits_for_media_not_yet_on_disk(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # the cut's window extends past what the young stream file holds; the
+    # splice retries on the next pass once the recorder catches up
+    _write_stream_file(tmp_path)
+    worker, _splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        stream_folder=str(tmp_path / "streams"),
+    )
+    cut = _stream_cut()
+    phi = cut.time.timestamp() - 110
+    spawn = monotonic() - 60
+    worker._state.set_stream_anchor(("octane", phi, spawn))
+
+    assert worker._resolve_splice({}, cut) is None
+
+
+def test_resolve_splice_falls_back_to_the_archive_for_predates_cuts(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # a cut that aired before the stream file started cannot come from it;
+    # the archive chunks still hold it, so the splice degrades to them
+    _write_stream_file(tmp_path)
+    worker, _splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        stream_folder=str(tmp_path / "streams"),
+    )
+    cut = _stream_cut()
+    # position 0 of the stream file sits 50 radio seconds AFTER the cut,
+    # so the cut's window starts before the file does
+    phi = cut.time.timestamp() + 50
+    spawn = monotonic() - 3600
+    worker._state.set_stream_anchor(("octane", phi, spawn))
+
+    archive = _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+    archives = {}
+    archive_key = ".".join(archive.name.split(".")[1:3])
+    archives[archive_key] = str(archive)
+
+    result = worker._resolve_splice(archives, cut)
+
+    # the source is the archive chunk, not the stream file: the offsets
+    # measure from the archive's start (cut + 20s padding in, archive
+    # starts 60s before the cut)
+    assert result == (str(archive), 80, 280, "mp3")

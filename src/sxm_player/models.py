@@ -162,6 +162,12 @@ class PlayerState(BaseModel):
     _server_offset: Optional[timedelta] = PrivateAttr(None)
 
     _channels_lookup_cache: Dict[str, XMChannel] = PrivateAttr({})
+    # monotonic time each channel's recorder started, keyed by channel id;
+    # monotonic() reads the same system clock in every worker process
+    _stream_spawns: Dict[str, float] = PrivateAttr({})
+    # per channel: (radio epoch of the stream file's position 0,
+    # monotonic spawn of the recorder that wrote it), keyed by channel id
+    _stream_anchors: Dict[str, Tuple[float, float]] = PrivateAttr({})
 
     @property
     def stream_data(self) -> Tuple[Optional[str], Optional[str]]:
@@ -368,18 +374,47 @@ class PlayerState(BaseModel):
         self._last_failure = time.monotonic()
         return self._cooldown
 
-    def get_channel(self, name: str) -> Optional[XMChannel]:
-        """Returns channel from list of `channels` with given name"""
+    def set_stream_spawn(self, channel: str, mono: float) -> None:
+        """Records when a channel's recorder (re)started."""
 
-        name = name.lower()
-        if name not in self._channels_lookup_cache:
+        self._stream_spawns[channel] = mono
+        # a restart recreates the stream file, so the old anchor is void
+        self._stream_anchors.pop(channel, None)
+
+    def get_stream_spawn(self, channel: str) -> Optional[float]:
+        """Monotonic spawn time of a channel's recorder, if it is known."""
+
+        return self._stream_spawns.get(channel)
+
+    def set_stream_anchor(self, msg: Tuple[str, float, float]) -> None:
+        """Stores a stream anchor: (channel, radio epoch at position 0, spawn)"""
+
+        self._stream_anchors[msg[0]] = (msg[1], msg[2])
+
+    def get_stream_anchor(self, channel: str) -> Optional[Tuple[float, float]]:
+        """A stream's (radio epoch at position 0, spawn), if it is known."""
+
+        return self._stream_anchors.get(channel)
+
+    def clear_stream_timing(self, channel: str) -> None:
+        """Drops a channel's spawn and anchor; its recorder is gone."""
+
+        self._stream_spawns.pop(channel, None)
+        self._stream_anchors.pop(channel, None)
+
+    def get_channel(self, name: str) -> Optional[XMChannel]:
+        """
+        Returns channel from list of `channels` with given name
+
+        Matches against each channel's normalized names so dash-names and
+        `siriusxm`-stripped spellings resolve too (`turbo` finds
+        `siriusxm-turbo`, `octane-deep-cuts` finds `Octane Deep Cuts`).
+        """
+
+        lowered = name.lower()
+        if lowered not in self._channels_lookup_cache:
             for channel in self.channels:
-                if (
-                    channel.name.lower() == name
-                    or channel.id.lower() == name
-                    or channel.guid.lower() == name
-                    or str(channel.channel_number) == name
-                ):
-                    self._channels_lookup_cache[name] = channel
+                if lowered in channel.normalized_names:
+                    self._channels_lookup_cache[lowered] = channel
                     break
-        return self._channels_lookup_cache.get(name)
+        return self._channels_lookup_cache.get(lowered)

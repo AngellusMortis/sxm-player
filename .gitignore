@@ -2,6 +2,7 @@
 output
 *.mp3
 .env.yml
+*.log
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

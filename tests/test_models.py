@@ -79,6 +79,14 @@ def test_get_channel_lookups(state):
     assert state.get_channel("no-such-channel") is None
 
 
+def test_get_channel_lookups_normalized_names(state):
+    # CLI channel ids come from the user, not the catalog: dash-names of
+    # spaced titles and `siriusxm`-stripped spellings must resolve to the
+    # catalog channel instead of leaving workers scoped to an unknown key
+    assert state.get_channel("turbo").name == "SiriusXM Turbo"
+    assert state.get_channel("octane-top-hits").name == "Octane Top Hits"
+
+
 def test_stream_data_roundtrip():
     player_state = PlayerState()
 
@@ -87,6 +95,45 @@ def test_stream_data_roundtrip():
     assert player_state.stream_data == ("octane", "http://localhost/stream")
     assert player_state.stream_channel == "octane"
     assert player_state.stream_url == "http://localhost/stream"
+
+
+def test_stream_spawn_and_anchor_storage():
+    player_state = PlayerState()
+
+    assert player_state.get_stream_spawn("octane") is None
+    assert player_state.get_stream_anchor("octane") is None
+
+    player_state.set_stream_spawn("octane", 100.0)
+    assert player_state.get_stream_spawn("octane") == 100.0
+
+    player_state.set_stream_anchor(("octane", 500.0, 100.0))
+    assert player_state.get_stream_anchor("octane") == (500.0, 100.0)
+
+
+def test_stream_respawn_voids_the_previous_anchor():
+    # a respawn recreates the stream file, so the old file's radio-time
+    # position 0 no longer holds and the anchor must not survive it
+    player_state = PlayerState()
+    player_state.set_stream_spawn("octane", 100.0)
+    player_state.set_stream_anchor(("octane", 500.0, 100.0))
+
+    player_state.set_stream_spawn("octane", 200.0)
+
+    assert player_state.get_stream_spawn("octane") == 200.0
+    assert player_state.get_stream_anchor("octane") is None
+
+
+def test_clear_stream_timing_drops_spawn_and_anchor_per_channel():
+    player_state = PlayerState()
+    player_state.set_stream_spawn("octane", 100.0)
+    player_state.set_stream_anchor(("octane", 500.0, 100.0))
+    player_state.set_stream_spawn("nitro", 150.0)
+
+    player_state.clear_stream_timing("octane")
+
+    assert player_state.get_stream_spawn("octane") is None
+    assert player_state.get_stream_anchor("octane") is None
+    assert player_state.get_stream_spawn("nitro") == 150.0
 
 
 def test_update_live(state, xm_live_channel):

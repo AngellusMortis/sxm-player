@@ -1,16 +1,18 @@
 """
 Live end-to-end pipeline checks (opt-in; hits the real SXM API).
 
-Drives the real `sxm_player` CLI as a subprocess with real credentials
-and asserts the observable behavior of the recording pipeline: the HLS
-recorders grow their rolling stream buffers, the proxy tracks external
-clients, archiver/processor workers fan out per channel, and a SIGTERM
-brings the whole process tree down without orphaning ffmpeg.
+Opt in with `./.bin/test.sh --e2e` (or `SXM_E2E=1`); each check spawns a
+real `sxm-player` subprocess with real credentials (~15s per test), so the
+suite stays fast and offline by default. The checks assert the observable
+behavior of the recording pipeline: the HLS recorders grow their rolling
+stream buffers, the proxy tracks external clients, archiver/processor
+workers fan out per channel, and a SIGTERM brings the whole process tree
+down without orphaning ffmpeg.
 
-The full-pipeline check (`SXM_E2E_FULL_PIPELINE=1`) additionally waits for
-the first ten-minute archive chunk, verifies it with ffprobe, and drives
-the real processor against the real recording to splice and catalog a
-song deterministically.
+The full-pipeline check (`SXM_E2E_FULL_PIPELINE=1`, on top of the opt-in)
+additionally waits for the first ten-minute archive chunk, verifies it with
+ffprobe, and drives the real processor against the real recording to splice
+and catalog a song deterministically.
 
 Skipped unless SXM credentials are available (environment or the repo's
 `.env`; the values themselves never enter pytest's fixture display).
@@ -56,6 +58,11 @@ SYNTHETIC_CUT_MS = 120_000
 
 pytestmark = [
     pytest.mark.live,
+    pytest.mark.timeout(0),
+    pytest.mark.skipif(
+        os.environ.get("SXM_E2E") != "1",
+        reason="opt-in: run with ./.bin/test.sh --e2e (hits the real SXM API)",
+    ),
     pytest.mark.skipif(
         not HAS_SXM_CREDENTIALS, reason="live check needs SXM credentials (env or .env)"
     ),

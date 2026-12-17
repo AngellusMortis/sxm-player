@@ -124,16 +124,28 @@ class ServerWorker(InterruptableWorker):
     # straight from the path instead
     _segment_channels: Dict[str, Tuple[str, float]]
     # (IP, user agent, channel) -> pending disconnect timer for that stream.
-    # Each segment fetch or playlist poll cancels the timer and schedules a
-    # fresh one, so the timer only fires once the client stops fetching
+    # Each segment fetch or playlist poll extends the stream's disconnect
+    # deadline, so the timer only fires once the client stops fetching
     # entirely
     _active_streams: Dict[Tuple[str, str, str], "asyncio.Task[None]"]
+    # (IP, user agent, channel) -> monotonic time the stream's disconnect
+    # timer fires. Deadlines only ever extend: a playlist poll renews at a
+    # longer window than the segment touch that follows it by ~40ms, and
+    # rescheduling on the shorter window would let a normal fetch-gap
+    # (~12s with upstream latency jitter) fire a bogus disconnect
+    _stream_deadlines: Dict[Tuple[str, str, str], float]
     # lowercased channel key (guid, id, name, number) -> catalog channel
     # id. Live segment paths name their channel by guid while playlists and
     # continuous-stream files use the id, so every channel key is folded
     # onto the catalog id before use: one physical stream gets one key and
     # the logs show the catalog id
     _channel_name_map: Dict[str, str]
+    # channel -> (radio epoch, monotonic time) of the last anchor broadcast.
+    # A segment's air time is only shipped when its implied drift from the
+    # last broadcast exceeds a second, so a steady stream does not spam
+    # anchors while a genuine discontinuity (re-tune, upstream re-sync)
+    # re-anchors the stream file
+    _last_anchors: Dict[str, Tuple[float, float]]
 
     def __init__(
         self,
@@ -155,7 +167,9 @@ class ServerWorker(InterruptableWorker):
         self._playlist_channels = {}
         self._segment_channels = {}
         self._active_streams = {}
+        self._stream_deadlines = {}
         self._channel_name_map = {}
+        self._last_anchors = {}
 
         self.sxm = SXMClient(
             username=username,
@@ -285,18 +299,70 @@ class ServerWorker(InterruptableWorker):
     def _touch_stream(
         self, stream: Tuple[str, str, str], disconnect_after: float
     ) -> None:
-        """Reschedules a stream's disconnect timer."""
+        """
+        Extends a stream's disconnect deadline, never shortens it.
+
+        Fetch activity lands in bursts (a playlist poll and its segment
+        touch ~40ms apart, several segments in one rotation), each with its
+        own window. A touch that re-arms an earlier deadline would let one
+        burst's short window override a preceding long one, so only a
+        deadline further in the future than the current one reschedules
+        the timer.
+        """
+
+        now = monotonic()
+        deadline = self._stream_deadlines.get(stream, 0.0)
+        new_deadline = now + disconnect_after
+        if stream in self._active_streams and new_deadline <= deadline:
+            return
 
         timer = self._active_streams.get(stream)
         if timer is not None:
             timer.cancel()
+        self._stream_deadlines[stream] = new_deadline
         self._active_streams[stream] = asyncio.ensure_future(
             self._stream_disconnect_timer(stream, disconnect_after)
+        )
+
+    def _on_segment_air(self, segment_path: str, radio_epoch: float) -> None:
+        """
+        Ships a stream-file anchor for a served segment when it moved.
+
+        The segment's wall-clock air time plus the local monotonic read
+        imply where the stream file's position 0 sits in radio time. That
+        relationship is stable while a stream plays straight through, so
+        only an anchor whose implied drift exceeds a second is broadcast;
+        that catches a re-tune or upstream resync without flooding the
+        state on every served segment.
+        """
+
+        raw = _channel_from_segment_path(segment_path) or self._segment_channel(
+            segment_path
+        )
+        if raw is None:
+            return
+
+        channel = self._canonical_channel(raw)
+        now = monotonic()
+        last = self._last_anchors.get(channel)
+        if last is not None:
+            implied_change = (radio_epoch - last[0]) - (now - last[1])
+            if abs(implied_change) <= 1.0:
+                return
+
+        self._last_anchors[channel] = (radio_epoch, now)
+        self.push_event(
+            EventMessage(
+                self.name,
+                EventTypes.UPDATE_STREAM_ANCHOR,
+                (channel, radio_epoch, now),
+            )
         )
 
     def _disconnect_stream(self, stream: Tuple[str, str, str]) -> None:
         # a late timer firing after a shutdown teardown must not re-add or
         # re-log the stream
+        self._stream_deadlines.pop(stream, None)
         if self._active_streams.pop(stream, None) is None:
             return
 
@@ -357,6 +423,7 @@ class ServerWorker(InterruptableWorker):
             # streams still live at shutdown never fire their disconnect log
             timers = list(self._active_streams.values())
             self._active_streams.clear()
+            self._stream_deadlines.clear()
             for timer in timers:
                 timer.cancel()
                 with contextlib.suppress(CancelledError):
@@ -402,9 +469,9 @@ class ServerWorker(InterruptableWorker):
         attribute to the channel embedded in the segment path, the playlist
         body that carried the segment, or the client's tuned channel, in
         that order. A stream is keyed by the client's IP, user agent and
-        channel; each segment fetch and playlist poll reschedules that
-        stream's disconnect timer. A running stream stays quiet in the logs
-        and clients behind one IP stay distinct.
+        channel; each segment fetch and playlist poll extends that
+        stream's disconnect deadline. A running stream stays quiet in the
+        logs and clients behind one IP stay distinct.
 
         A top-level .aac request is instead a continuous stream: one request
         spans the whole listen, so its own lifetime brackets the start/stop
@@ -470,7 +537,11 @@ class ServerWorker(InterruptableWorker):
         app.router.add_get(
             "/{_:.*}",
             self._wrap_with_stream_tracking(
-                make_http_handler(self.sxm.async_client, precache=self._precache)
+                make_http_handler(
+                    self.sxm.async_client,
+                    precache=self._precache,
+                    on_segment=self._on_segment_air,
+                )
             ),
         )
         try:

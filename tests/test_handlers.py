@@ -9,6 +9,7 @@ from sxm_player.handlers import (
     handle_trigger_hls_stream_event,
     handle_update_metadata_event,
     handle_update_offset_event,
+    handle_update_stream_anchor_event,
 )
 from sxm_player.models import PlayerState
 from sxm_player.queue import EventMessage, EventTypes, Queue
@@ -439,3 +440,203 @@ def test_metadata_routes_to_matching_scoped_workers(monkeypatch, xm_live_channel
     finally:
         for queue in queues:
             queue.safe_close()
+
+
+def test_scoped_stream_started_records_the_recorders_spawn_time(monkeypatch):
+    # the stream file is recreated when its recorder spawns, so the spawn
+    # time is recorded before any anchor can arrive for it
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    monkeypatch.setattr("sxm_player.handlers.monotonic", lambda: 500.0)
+
+    handle_hls_stream_started_event(
+        _stream_started("hls_octane"),
+        runner,
+        state,
+        output_folder="/tmp/sxm-player-test",
+        reset_songs=False,
+    )
+
+    assert state.get_stream_spawn("octane") == 500.0
+
+
+def test_legacy_stream_started_records_the_shared_streams_spawn_time(monkeypatch):
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    monkeypatch.setattr("sxm_player.handlers.monotonic", lambda: 500.0)
+
+    handle_hls_stream_started_event(
+        _stream_started(HLSWorker.NAME),
+        runner,
+        state,
+        output_folder="/tmp/sxm-player-test",
+        reset_songs=True,
+    )
+
+    assert state.get_stream_spawn("octane") == 500.0
+
+
+def test_update_stream_anchor_computes_phi_and_routes_to_the_channel(monkeypatch):
+    # the anchor's radio time minus the local time since spawn places the
+    # stream file's position 0 in radio time (phi); the anchor stores under
+    # the channel and rides to that channel's scoped pipeline only
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    monkeypatch.setattr("sxm_player.handlers.monotonic", lambda: 500.0)
+
+    target = FakeWorker("hls_octane")
+    target.channel_id = "octane"
+    target.hls_stream_queue = Queue()
+    other = FakeWorker("hls_nitro")
+    other.channel_id = "nitro"
+    other.hls_stream_queue = Queue()
+    runner.workers[target.name] = target
+    runner.workers[other.name] = other
+
+    handle_hls_stream_started_event(
+        _stream_started("hls_octane"),
+        runner,
+        state,
+        output_folder="/tmp/sxm-player-test",
+        reset_songs=False,
+    )
+
+    try:
+        # the recorder spawned at mono 500; a segment served at mono 520
+        # aired at radio time 1000, so position 0 is radio time 980
+        handle_update_stream_anchor_event(
+            EventMessage(
+                "sxm", EventTypes.UPDATE_STREAM_ANCHOR, ("octane", 1000.0, 520.0)
+            ),
+            runner,
+            state,
+        )
+
+        assert state.get_stream_anchor("octane") == (980.0, 500.0)
+
+        event = target.hls_stream_queue.safe_get(timeout=5)
+        assert event is not None
+        assert event.msg_type == EventTypes.UPDATE_STREAM_ANCHOR
+        assert event.msg == ("octane", 980.0, 500.0)
+        # the scoped broadcast never reaches another channel's pipeline
+        assert other.hls_stream_queue.safe_get() is None
+    finally:
+        target.hls_stream_queue.safe_close()
+        other.hls_stream_queue.safe_close()
+
+
+def test_update_stream_anchor_without_spawn_is_ignored(monkeypatch):
+    # an anchor whose recorder never announced itself has no spawn time to
+    # subtract, so it is dropped instead of anchoring garbage
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    worker = FakeWorker("hls_octane")
+    worker.channel_id = "octane"
+    worker.hls_stream_queue = Queue()
+    runner.workers[worker.name] = worker
+
+    try:
+        handle_update_stream_anchor_event(
+            EventMessage(
+                "sxm", EventTypes.UPDATE_STREAM_ANCHOR, ("octane", 1000.0, 520.0)
+            ),
+            runner,
+            state,
+        )
+
+        assert state.get_stream_anchor("octane") is None
+        assert worker.hls_stream_queue.safe_get() is None
+    finally:
+        worker.hls_stream_queue.safe_close()
+
+
+def test_scoped_kill_clears_that_channels_stream_timing(monkeypatch):
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    state.set_stream_spawn("octane", 100.0)
+    state.set_stream_anchor(("octane", 500.0, 100.0))
+    state.set_stream_spawn("nitro", 150.0)
+
+    handle_kill_hls_stream_event(
+        EventMessage("hls_octane", EventTypes.KILL_HLS_STREAM, "octane"),
+        runner,
+        state,
+    )
+
+    assert state.get_stream_spawn("octane") is None
+    assert state.get_stream_anchor("octane") is None
+    # other channels' pipelines are untouched by a scoped kill
+    assert state.get_stream_spawn("nitro") == 150.0
+
+
+def test_shared_kill_clears_the_shared_streams_timing(monkeypatch):
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    _seed_active_stream(state)
+    state.set_stream_spawn("octane", 100.0)
+    state.set_stream_anchor(("octane", 500.0, 100.0))
+
+    _kill(runner, state)
+
+    assert state.get_stream_spawn("octane") is None
+    assert state.get_stream_anchor("octane") is None
+
+
+RAW_XTRA_TUNE_PAYLOAD = {
+    # a raw tune/peek response shares the channel-xtra type but describes
+    # stream sources, not a timeline of cuts
+    "type": "channel-xtra",
+    "id": "guid-1",
+    "streams": [{"GUID": "stream-guid", "Tier": "premium"}],
+}
+
+TIMELINED_XTRA_PAYLOAD = {
+    # the synthesized payload an XTRA channel's update handler emits once it
+    # has clips: a normal cut timeline, type and all
+    "type": "channel-xtra",
+    "id": "guid-1",
+    "episodes": [],
+    "items": [
+        {
+            "id": "cut-1",
+            "timestamp": "2021-07-15T00:00:00.000Z",
+            "duration": 40000,
+            "cutFlags": ["SONG"],
+            "name": "Sample Song",
+            "artistName": "Sample Artist",
+        }
+    ],
+}
+
+
+def test_metadata_gate_ignores_raw_xtra_tune_payloads(monkeypatch):
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+
+    handle_update_metadata_event(
+        EventMessage("sxm", EventTypes.UPDATE_METADATA, RAW_XTRA_TUNE_PAYLOAD),
+        runner,
+        state,
+    )
+
+    assert state.live is None
+    assert state.stream_channel is None
+
+
+def test_metadata_gate_accepts_xtra_payloads_with_a_timeline(monkeypatch):
+    state = PlayerState()
+    monkeypatch.setattr(
+        PlayerState, "get_channel", lambda self, name: SimpleNamespace(id="octane")
+    )
+    runner, _ = _make_runner(monkeypatch)
+
+    handle_update_metadata_event(
+        EventMessage("sxm", EventTypes.UPDATE_METADATA, TIMELINED_XTRA_PAYLOAD),
+        runner,
+        state,
+    )
+
+    assert state.live is not None
+    assert state.stream_channel == "octane"
+    # the XTRA timeline is readable like a linear one
+    assert state.live.song_cuts[0].cut.title == "Sample Song"

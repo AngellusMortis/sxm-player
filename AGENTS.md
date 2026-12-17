@@ -17,10 +17,11 @@ personal use only (see README.md).
   so re-run `just install` after pulling dependency changes.
 - ALL test runs — local, agent, and CI — go through `./.bin/test.sh` (the
   `just test` recipe just forwards to it). Global switches (`--ci`,
-  `--no-sxm-creds`), path args, and raw pytest args after `--` are accepted;
-  run `./.bin/test.sh --help` for the usage. If you need new test-harness
-  behavior, add it to the script rather than writing a bespoke pytest
-  invocation, and call out the script change in your reply.
+  `--no-sxm-creds`, `--e2e` (opts in live E2E pipeline tests)), path args,
+  and raw pytest args after `--` are accepted; run `./.bin/test.sh --help`
+  for the usage. If you need new test-harness behavior, add it to the script
+  rather than writing a bespoke pytest invocation, and call out the script
+  change in your reply.
 - Before finishing a change, `ruff check .`, `ruff format --check .`,
   `ty check --error-on-warning` and the test suite (via `./.bin/test.sh`)
   must all pass.
