@@ -9,7 +9,11 @@ import psutil
 
 from sxm_player.queue import Queue
 from sxm_player.signals import default_signal_handler, init_signals
-from sxm_player.utils import LogHandlerChoice, configure_root_logger
+from sxm_player.utils import (
+    LogFileHandlerChoice,
+    LogHandlerChoice,
+    configure_root_logger,
+)
 from sxm_player.workers import BaseWorker, HLSStatusSubscriber, SXMStatusSubscriber
 
 STOP_WAIT_SECS = 3.0
@@ -37,8 +41,10 @@ def _sleep_secs(max_sleep, end_time=999_999_999_999_999.9):
 def worker_wrapper(
     worker_class: Type[BaseWorker],
     log_level: str,
+    file_log_level: str,
     log_file: Optional[Path],
-    log_handler: LogHandlerChoice,
+    log_handler: Optional[LogHandlerChoice],
+    log_file_handler: LogFileHandlerChoice,
     startup_event: synchronize.Event,
     shutdown_event: synchronize.Event,
     local_shutdown_event: synchronize.Event,
@@ -62,7 +68,9 @@ def worker_wrapper(
     if issubclass(worker_class, HLSStatusSubscriber):
         kwargs["hls_stream_queue"] = hls_stream_queue
 
-    configure_root_logger(log_level, log_file, log_handler)
+    configure_root_logger(
+        log_level, log_file, log_handler, log_file_handler, file_log_level
+    )
 
     worker = worker_class(*args, **kwargs)
     return worker.start()
@@ -86,8 +94,10 @@ class Worker:
         self,
         logger: logging.Logger,
         log_level: str,
+        file_log_level: str,
         log_file: Optional[Path],
-        log_handler: LogHandlerChoice,
+        log_handler: Optional[LogHandlerChoice],
+        log_file_handler: LogFileHandlerChoice,
         worker_class: Type[BaseWorker],
         shutdown_event: synchronize.Event,
         event_queue: Queue,
@@ -115,8 +125,10 @@ class Worker:
             args=(
                 worker_class,
                 log_level,
+                file_log_level,
                 log_file,
                 log_handler,
+                log_file_handler,
                 self.startup_event,
                 self.shutdown_event,
                 self.local_shutdown_event,
@@ -222,14 +234,18 @@ class Runner:
     event_queue: Queue
     log: logging.Logger
     log_level: str
+    file_log_level: str
     log_file: Optional[Path]
-    log_handler: LogHandlerChoice
+    log_handler: Optional[LogHandlerChoice]
+    log_file_handler: LogFileHandlerChoice
 
     def __init__(
         self,
         log_file: Optional[Path],
         debug: bool,
-        log_handler: LogHandlerChoice = LogHandlerChoice.AUTO,
+        log_handler: Optional[LogHandlerChoice] = LogHandlerChoice.AUTO,
+        log_file_handler: LogFileHandlerChoice = LogFileHandlerChoice.JSON,
+        log_file_debug: bool = False,
     ):
         self.workers = {}
         self.queues = []
@@ -242,15 +258,24 @@ class Runner:
         if debug:
             log_level = "DEBUG"
 
+        # the file destination follows the console's verbosity unless
+        # --log-file-verbose/--no-log-file-verbose opts it in or out
+        self.file_log_level = log_level
+        if log_file_debug:
+            self.file_log_level = "DEBUG"
+
         # label the parent process so its logs carry a name instead of the
         # generic MainProcess
         current_process().name = "runner"
 
-        configure_root_logger(log_level, log_file, log_handler)
+        configure_root_logger(
+            log_level, log_file, log_handler, log_file_handler, self.file_log_level
+        )
         self.log = logging.getLogger("sxm_player")
         self.log_level = log_level
         self.log_file = log_file
         self.log_handler = log_handler
+        self.log_file_handler = log_file_handler
 
     def __enter__(self) -> "Runner":  # noqa: PYI034
         # "Runner" as a string annotation (not Self): typing_extensions is
@@ -363,8 +388,10 @@ class Runner:
         worker = Worker(
             self.log,
             self.log_level,
+            self.file_log_level,
             self.log_file,
             self.log_handler,
+            self.log_file_handler,
             worker_class,
             self.shutdown_event,
             self.event_queue,

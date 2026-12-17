@@ -4,7 +4,7 @@ import os
 import sys
 from multiprocessing import set_start_method
 from pathlib import Path
-from typing import Optional, Type
+from typing import Optional, Tuple, Type
 
 import psutil
 import typer
@@ -18,6 +18,7 @@ from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.runner import Runner, WorkerSpec
 from sxm_player.utils import (
     ACTIVE_PROCESS_STATUSES,
+    LogFileHandlerChoice,
     LogHandlerChoice,
     find_free_port,
     is_port_in_use,
@@ -56,10 +57,16 @@ OPTION_HOST = typer.Option(
 OPTION_VERBOSE = typer.Option(
     False, "--verbose", "-v", help="Enable debug logging", envvar="SXM_DEBUG"
 )
+OPTION_QUIET = typer.Option(
+    False,
+    "--quiet",
+    "-q",
+    help="Suppress console logging; records still go to --log-file if set",
+    envvar="SXM_QUIET",
+)
 OPTION_QUALITY = typer.Option(
     QualitySize.LARGE_256k,
     "--quality",
-    "-q",
     help="Sets stream quality.",
     envvar="SXM_QUALITY",
 )
@@ -100,7 +107,10 @@ OPTION_LOG_FILE = typer.Option(
     resolve_path=True,
     dir_okay=False,
     readable=True,
-    help="Output log file",
+    help=(
+        "Additional log file written alongside the console log; format via "
+        "--log-file-handler (json by default)"
+    ),
 )
 OPTION_LOG_HANDLER = typer.Option(
     LogHandlerChoice.AUTO,
@@ -110,6 +120,26 @@ OPTION_LOG_HANDLER = typer.Option(
         "or one of rich, json, plain"
     ),
     envvar="SXM_LOG_HANDLER",
+)
+OPTION_LOG_FILE_HANDLER = typer.Option(
+    LogFileHandlerChoice.JSON,
+    "--log-file-handler",
+    help=(
+        "Format the --log-file destination writes: json or plain. Under "
+        "--quiet, a plain or json --log-handler is applied to the file unless "
+        "this option overrides it"
+    ),
+    envvar="SXM_LOG_FILE_HANDLER",
+)
+OPTION_LOG_FILE_VERBOSE = typer.Option(
+    None,
+    "--log-file-verbose/--no-log-file-verbose",
+    help=(
+        "Force the --log-file destination's level: debug with "
+        "--log-file-verbose, info with --no-log-file-verbose. Without it the "
+        "file follows --verbose"
+    ),
+    envvar="SXM_LOG_FILE_VERBOSE",
 )
 OPTION_OUTPUT_FOLDER = typer.Option(
     None,
@@ -146,12 +176,66 @@ ARG_PLAYER_CLASS = typer.Argument(
 )
 
 
+def _resolve_log_destinations(
+    log_file: Optional[Path],
+    quiet: bool,
+    log_handler: LogHandlerChoice,
+    log_file_handler: LogFileHandlerChoice,
+):
+    """
+    Maps the raw logging flags to the effective (console, file) formats.
+
+    The console is suppressed by --quiet, otherwise it uses --log-handler.
+    The file destination exists only with --log-file and uses
+    --log-file-handler. Under --quiet, --log-handler names the only
+    remaining readable destination, so plain/json carries over to the file
+    unless --log-file-handler overrides it; rich is console-only and is an
+    error there. Because json is --log-file-handler's own default, an
+    explicit `--log-file-handler json` under --quiet is indistinguishable
+    from leaving it unset; the override only wins for `plain`.
+    """
+
+    if not quiet:
+        return log_handler, log_file_handler
+
+    if log_file is None:
+        return None, log_file_handler
+
+    if log_file_handler is not LogFileHandlerChoice.JSON:
+        return None, log_file_handler
+
+    if log_handler is LogHandlerChoice.RICH:
+        raise typer.BadParameter(
+            "rich is a console-only format and --quiet suppresses the console; "
+            "pick the file's format with --log-file-handler",
+            param_hint="--log-handler",
+        )
+    if log_handler is LogHandlerChoice.PLAIN:
+        return None, LogFileHandlerChoice.PLAIN
+    return None, LogFileHandlerChoice.JSON
+
+
+def _resolve_log_levels(
+    verbose: bool, log_file_verbose: Optional[bool]
+) -> Tuple[bool, bool]:
+    """
+    Returns (console_verbose, file_verbose); the file follows --verbose
+    unless --log-file-verbose/--no-log-file-verbose overrides it.
+    """
+
+    file_verbose = verbose if log_file_verbose is None else log_file_verbose
+    return verbose, file_verbose
+
+
 def main(
     ctx: typer.Context,
     config_file: Optional[Path] = OPTION_CONFIG_FILE,
     log_file: Optional[Path] = OPTION_LOG_FILE,
     log_handler: LogHandlerChoice = OPTION_LOG_HANDLER,
+    log_file_handler: LogFileHandlerChoice = OPTION_LOG_FILE_HANDLER,
     verbose: bool = OPTION_VERBOSE,
+    log_file_verbose: Optional[bool] = OPTION_LOG_FILE_VERBOSE,
+    quiet: bool = OPTION_QUIET,
     username: str = OPTION_USERNAME,
     password: str = OPTION_PASSWORD,
     quality: QualitySize = OPTION_QUALITY,
@@ -184,7 +268,18 @@ def main(
 
     auto_ports = port == 0
 
-    with Runner(log_file, verbose, log_handler) as runner:
+    console_handler, file_handler_choice = _resolve_log_destinations(
+        log_file, quiet, log_handler, log_file_handler
+    )
+    console_verbose, file_verbose = _resolve_log_levels(verbose, log_file_verbose)
+
+    with Runner(
+        log_file,
+        console_verbose,
+        console_handler,
+        file_handler_choice,
+        file_verbose,
+    ) as runner:
         state = PlayerState()
 
         if rebase_paths is not None:

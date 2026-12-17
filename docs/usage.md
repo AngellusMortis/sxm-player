@@ -45,23 +45,33 @@ sxm-player
 
 The commonly-used options also read from environment variables:
 
-| Option                 | Flag       | Environment variable | Default      |
-| ---------------------- | ---------- | -------------------- | ------------ |
-| `--port` / `-p`        | port       | `SXM_PORT`           | 9999         |
-| `--host` / `-h`        | bind IP    | `SXM_HOST`           | `127.0.0.1`  |
-| `--region` / `-r`      | US or CA   | `SXM_REGION`         | `US`         |
-| `--quality` / `-q`     | see below  | `SXM_QUALITY`        | `LARGE_256k` |
-| `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`       | on           |
-| `--export-mp3`         | MP3 export | `SXM_EXPORT_MP3`     | off          |
-| `--log-handler`        | log format | `SXM_LOG_HANDLER`    | auto         |
-| `--verbose` / `-v`     | debug logs | `SXM_DEBUG`          | off          |
+| Option                 | Flag       | Environment variable   | Default             |
+| ---------------------- | ---------- | ---------------------- | ------------------- |
+| `--port` / `-p`        | port       | `SXM_PORT`             | 9999                |
+| `--host` / `-h`        | bind IP    | `SXM_HOST`             | `127.0.0.1`         |
+| `--region` / `-r`      | US or CA   | `SXM_REGION`           | `US`                |
+| `--quality`            | see below  | `SXM_QUALITY`          | `LARGE_256k`        |
+| `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`         | on                  |
+| `--export-mp3`         | MP3 export | `SXM_EXPORT_MP3`       | off                 |
+| `--log-handler`        | log format | `SXM_LOG_HANDLER`      | auto                |
+| `--log-file-handler`   | file fmt   | `SXM_LOG_FILE_HANDLER` | json                |
+| `--log-file-verbose`   | file level | `SXM_LOG_FILE_VERBOSE` | follows `--verbose` |
+| `--quiet` / `-q`       | mute       | `SXM_QUIET`            | off                 |
+| `--verbose` / `-v`     | debug logs | `SXM_DEBUG`            | off                 |
 
 Console logs render rich-formatted when attached to a terminal and JSON
 when piped; `--log-handler rich` / `json` / `plain` forces a format (plain
-keeps the classic log line, minus the color). The `--log-file` file always
-uses the plain format.
+keeps the classic log line, minus the color). `--quiet` silences the
+console entirely. `--log-file` writes an additional log file alongside the
+console output; `--log-file-handler` picks its format (`json`, the default,
+or `plain`). `--log-file-verbose` / `--no-log-file-verbose` force the file's
+level to debug / info instead of following `--verbose`; `--verbose
+--no-log-file-verbose` gives a debug console with an info file, and
+`--log-file-verbose` alone gives an info console with a debug file. Under
+`--quiet` the console is gone, so a `plain` or `json` `--log-handler`
+describes the file instead, and `rich` there is an error.
 
-Stream quality is selectable with `--quality` / `-q`:
+Stream quality is selectable with `--quality`:
 
 | Flag value    | Nominal bitrate |
 | ------------- | --------------- |

@@ -390,6 +390,13 @@ class LogHandlerChoice(str, Enum):
     PLAIN = "plain"
 
 
+class LogFileHandlerChoice(str, Enum):
+    """Format the --log-file destination writes; rich is console-only."""
+
+    PLAIN = "plain"
+    JSON = "json"
+
+
 # column width for the rich console's worker name, matched to the widest
 # built-in worker name so every line lines up; longer names push their own
 # line wider instead of being truncated
@@ -440,8 +447,10 @@ def _rich_console_handler(level: str) -> logging.Handler:
     return handler
 
 
-def _json_console_handler(level: str) -> logging.Handler:
-    formatter = structlog.stdlib.ProcessorFormatter(
+def _json_formatter() -> logging.Formatter:
+    """Renders stdlib log records as one JSON object per line."""
+
+    return structlog.stdlib.ProcessorFormatter(
         processor=structlog.processors.JSONRenderer(),
         foreign_pre_chain=[
             structlog.stdlib.add_log_level,
@@ -450,9 +459,12 @@ def _json_console_handler(level: str) -> logging.Handler:
             _add_process_metadata,
         ],
     )
+
+
+def _json_console_handler(level: str) -> logging.Handler:
     handler = logging.StreamHandler()
     handler.setLevel(level)
-    handler.setFormatter(formatter)
+    handler.setFormatter(_json_formatter())
     return handler
 
 
@@ -474,21 +486,44 @@ def _default_console_handler(level: str) -> logging.Handler:
 def configure_root_logger(
     level: str,
     log_file: Optional[Path] = None,
-    log_handler: LogHandlerChoice = LogHandlerChoice.AUTO,
+    log_handler: Optional[LogHandlerChoice] = LogHandlerChoice.AUTO,
+    log_file_handler: LogFileHandlerChoice = LogFileHandlerChoice.JSON,
+    file_level: Optional[str] = None,
 ):
     root_logger = logging.getLogger()
     if len(root_logger.handlers) == 0:
+        # the file handler's level defaults to the console's; --quiet or a
+        # --log-file-verbose/--no-log-file-verbose split decouples them
+        if file_level is None:
+            file_level = level
+
         # the handler levels only gate what a handler accepts; the root
         # logger's own level must drop below WARNING too or INFO records
-        # are dropped before reaching any handler
-        root_logger.setLevel(level)
+        # are dropped before reaching any handler. Only destinations that
+        # actually exist contribute: a suppressed console must not let
+        # INFO records through to a WARNING-only file (and vice versa)
+        destination_levels = []
+        if log_handler is not None:
+            destination_levels.append(getattr(logging, level))
+        if log_file is not None:
+            destination_levels.append(getattr(logging, file_level))
+        # a fully suppressed setup (--quiet with no --log-file) still sets a
+        # level: the logging machinery's last-resort handler keeps WARNING+
+        # reachable, and nothing below that is emitted anywhere
+        root_logger.setLevel(
+            min(destination_levels) if destination_levels else getattr(logging, level)
+        )
+
         if log_file is not None:
             fh = logging.FileHandler(log_file)
-            formatter = logging.Formatter(LOG_FORMAT)
-            fh.setLevel(level)
-            fh.setFormatter(formatter)
+            fh.setLevel(file_level)
+            if log_file_handler == LogFileHandlerChoice.JSON:
+                fh.setFormatter(_json_formatter())
+            else:
+                fh.setFormatter(logging.Formatter(LOG_FORMAT))
             root_logger.addHandler(fh)
 
+        # log_handler None means the console is suppressed (--quiet);
         # a str mixin keeps the enum member comparable with its plain
         # value, which is what click/click's choice validation checks the
         # option default against
@@ -498,9 +533,12 @@ def configure_root_logger(
             console = _rich_console_handler(level)
         elif log_handler == LogHandlerChoice.JSON:
             console = _json_console_handler(level)
-        else:
+        elif log_handler == LogHandlerChoice.PLAIN:
             console = _plain_console_handler(level)
-        root_logger.addHandler(console)
+        else:
+            console = None
+        if console is not None:
+            root_logger.addHandler(console)
 
     for name, cap in unrelated_loggers.items():
         logging.getLogger(name).setLevel(cap)

@@ -19,6 +19,7 @@ from sxm_player.utils import (
     MP3_BITRATE,
     RICH_WORKER_STYLE,
     RICH_WORKER_WIDTH,
+    LogFileHandlerChoice,
     LogHandlerChoice,
     configure_root_logger,
     ffmpeg_audio_options,
@@ -179,6 +180,41 @@ def test_json_console_handler_renders_machine_readable_lines():
         root.handlers[:] = saved
 
 
+def test_log_file_gets_json_lines_alongside_any_console_handler(tmp_path):
+    # --log-file writes an additional JSON-lines file next to whatever the
+    # console emits, so a long-lived run's records stay machine-parseable
+    # regardless of --log-handler
+    root, saved = _isolated_root()
+    log_file = tmp_path / "player.logs"
+
+    try:
+        configure_root_logger(
+            "INFO", log_file=log_file, log_handler=LogHandlerChoice.RICH
+        )
+
+        # the file handler rides alongside the console handler, not instead
+        # of it
+        assert len(root.handlers) == 2
+        file_handler, console = root.handlers
+        assert isinstance(file_handler, logging.FileHandler)
+        assert isinstance(console, RichHandler)
+
+        record = logging.LogRecord(
+            "sxm_player.sxm", logging.INFO, __file__, 1, "hello", None, None
+        )
+        line = json.loads(file_handler.format(record))
+
+        assert line["event"] == "hello"
+        assert line["level"] == "info"
+        assert line["worker"] == current_process().name
+        assert "timestamp" in line
+    finally:
+        for handler in root.handlers:
+            # the temporary log file must be released before teardown
+            handler.close()
+        root.handlers[:] = saved
+
+
 def test_plain_console_handler_keeps_the_log_format():
     # the plain handler keeps the classic log line, minus the color
     root, saved = _isolated_root()
@@ -228,6 +264,114 @@ def test_rich_console_handler_renders_worker_name_column():
         )
         assert worker_span.style == RICH_WORKER_STYLE
     finally:
+        root.handlers[:] = saved
+
+
+def test_plain_log_file_handler_keeps_the_log_format(tmp_path):
+    # --log-file-handler plain writes the classic log line to the file while
+    # the console renders whatever --log-handler picked
+    root, saved = _isolated_root()
+    log_file = tmp_path / "player.logs"
+
+    try:
+        configure_root_logger(
+            "INFO",
+            log_file=log_file,
+            log_handler=LogHandlerChoice.RICH,
+            log_file_handler=LogFileHandlerChoice.PLAIN,
+        )
+
+        file_handler = root.handlers[0]
+        assert isinstance(file_handler, logging.FileHandler)
+
+        record = logging.LogRecord(
+            "sxm_player.sxm", logging.INFO, __file__, 1, "hi", None, None
+        )
+        assert file_handler.format(record) == logging.Formatter(LOG_FORMAT).format(
+            record
+        )
+    finally:
+        for handler in root.handlers:
+            handler.close()
+        root.handlers[:] = saved
+
+
+def test_quiet_suppresses_the_console_handler(tmp_path):
+    # --quiet with no --log-file installs nothing: nothing is emitted anywhere
+    root, saved = _isolated_root()
+
+    try:
+        configure_root_logger("INFO", log_handler=None)
+
+        assert root.handlers == []
+    finally:
+        root.handlers[:] = saved
+
+
+def test_quiet_with_log_file_writes_only_the_file(tmp_path):
+    # --quiet --log-file leaves the file as the only destination; the root
+    # level follows it (not the suppressed console)
+    root, saved = _isolated_root()
+    log_file = tmp_path / "player.logs"
+
+    try:
+        configure_root_logger("INFO", log_file=log_file, log_handler=None)
+
+        assert len(root.handlers) == 1
+        assert isinstance(root.handlers[0], logging.FileHandler)
+        assert root.level == logging.INFO
+    finally:
+        for handler in root.handlers:
+            handler.close()
+        root.handlers[:] = saved
+
+
+def test_file_level_can_out_verbosity_the_console(tmp_path):
+    # --log-file-verbose gives the file DEBUG while the console stays at
+    # INFO; only the existing destinations contribute to the root level
+    root, saved = _isolated_root()
+    log_file = tmp_path / "player.logs"
+
+    try:
+        configure_root_logger(
+            "INFO",
+            log_file=log_file,
+            log_handler=LogHandlerChoice.PLAIN,
+            file_level="DEBUG",
+        )
+
+        file_handler, console = root.handlers
+        assert file_handler.level == logging.DEBUG
+        assert console.level == logging.INFO
+        # DEBUG records must survive the root logger to reach the file
+        assert root.level == logging.DEBUG
+    finally:
+        for handler in root.handlers:
+            handler.close()
+        root.handlers[:] = saved
+
+
+def test_no_log_file_verbosity_leaves_console_only_at_debug(tmp_path):
+    # --verbose --no-log-file-verbose gives an info file under a debug
+    # console; the console's debug records never reach the quieter file
+    root, saved = _isolated_root()
+    log_file = tmp_path / "player.logs"
+
+    try:
+        configure_root_logger(
+            "DEBUG",
+            log_file=log_file,
+            log_handler=LogHandlerChoice.PLAIN,
+            file_level="INFO",
+        )
+
+        file_handler, console = root.handlers
+        assert file_handler.level == logging.INFO
+        assert console.level == logging.DEBUG
+        assert root.level == logging.DEBUG
+    finally:
+        for handler in root.handlers:
+            handler.close()
         root.handlers[:] = saved
 
 

@@ -5,8 +5,10 @@
 #
 # Usage:
 #   ./.bin/test.sh                          # full suite (erases coverage first)
-#   ./.bin/test.sh --ci                     # CI mode: same suite, forces CI=true
+#   ./.bin/test.sh --ci                     # CI mode: verbose, no rich, forces CI=true
+#   ./.bin/test.sh --verbose                # verbose plain output (-v, no rich)
 #   ./.bin/test.sh --no-sxm-creds           # hide SXM credentials from live tests
+#   ./.bin/test.sh --no-rich                # plain pytest output (no rich reporter)
 #   ./.bin/test.sh ./tests/test_cli.py       # targeted pytest paths
 #   ./.bin/test.sh -- --no-cov ./tests/test_cli.py   # raw pytest args after `--`
 #
@@ -19,6 +21,12 @@
 # * pytest runs with `uv run --no-sync` so the editable ../sxm-client
 #   overlay installed by `just install` survives. Requires `just install`
 #   first.
+# * --rich lives here instead of pyproject addopts: pytest-rich's reporter
+#   and traceback renderer are on for local runs by default, and drop off
+#   for --no-rich, --verbose, and --ci (its traceback rendering has crashed
+#   on failures before, and verbose/plain output is easier to debug from).
+# * --ci runs the suite verbosely (-v) with plain output so the GitHub log
+#   lists every test as it runs; it does NOT add --rich.
 # * --ci does NOT strip credentials (CI may inject them as secrets later);
 #   pair it with --no-sxm-creds for a credential-free CI run.
 # * A full run (no path args, nothing after `--`) erases coverage data first
@@ -44,13 +52,28 @@ usage() {
 
 CI_MODE=0
 STRIP_CREDS=0
+RICH=1
+VERBOSE=0
 paths=()
 pytest_args=()
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --ci) CI_MODE=1 ;;
+        --ci)
+            CI_MODE=1
+            # CI wants maximal debuggability from the log: every test
+            # named, plain tracebacks, no rich rendering
+            VERBOSE=1
+            RICH=0
+            ;;
+        --verbose)
+            # verbose debugging output; rich's compact reporter hides
+            # per-test detail, so it comes off with it
+            VERBOSE=1
+            RICH=0
+            ;;
         --no-sxm-creds) STRIP_CREDS=1 ;;
+        --no-rich) RICH=0 ;;
         -h | --help)
             usage
             exit 0
@@ -80,6 +103,12 @@ if [ "$STRIP_CREDS" -eq 1 ]; then
 fi
 
 args=()
+if [ "$RICH" -eq 1 ]; then
+    args+=(--rich)
+fi
+if [ "$VERBOSE" -eq 1 ]; then
+    args+=(-v)
+fi
 if [ "${#paths[@]}" -gt 0 ]; then
     args+=("${paths[@]}")
 fi
@@ -89,7 +118,7 @@ fi
 
 # Full-suite runs start coverage from scratch so --cov-append does not mix
 # in data from earlier targeted runs.
-if [ "${#args[@]}" -eq 0 ]; then
+if [ "${#paths[@]}" -eq 0 ] && [ "${#pytest_args[@]}" -eq 0 ]; then
     uv run --no-sync coverage erase
 fi
 

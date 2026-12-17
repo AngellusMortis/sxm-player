@@ -3,16 +3,20 @@ import os
 import re
 import signal
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import psutil
 import pytest
+import typer
 from sxm import QualitySize
 from typer.testing import CliRunner
 
 from sxm_player import __main__ as sxm_player_main
 from sxm_player.cli import (
+    _resolve_log_destinations,
+    _resolve_log_levels,
     check_player,
     check_workers,
     event_loop,
@@ -22,7 +26,11 @@ from sxm_player.cli import (
 from sxm_player.models import DBSong, PlayerState
 from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.runner import Runner, Worker
-from sxm_player.utils import init_db
+from sxm_player.utils import (
+    LogFileHandlerChoice,
+    LogHandlerChoice,
+    init_db,
+)
 from sxm_player.workers import (
     ArchiveWorker,
     HLSWorker,
@@ -72,7 +80,119 @@ def test_help(app):
     assert "--port" in result.output
     assert "--quality" in result.output
     assert "--log-handler" in result.output
+    assert "--log-file-handler" in result.output
+    assert "--quiet" in result.output
     assert "PLAYER_CLASS" in result.output
+
+
+def test_log_file_handler_rejects_rich_and_auto(app, monkeypatch):
+    # --log-file-handler takes only plain/json; rich is console-only and
+    # auto has no meaning for the file destination
+    _set_credentials(monkeypatch)
+
+    for bogus in ("rich", "auto"):
+        monkeypatch.setenv("SXM_LOG_FILE_HANDLER", bogus)
+
+        result = runner.invoke(app)
+
+        assert result.exit_code == 2
+        assert "Invalid value for '--log-file-handler'" in _flat(result.output)
+
+
+@pytest.mark.parametrize(
+    ("log_file", "quiet", "log_handler", "log_file_handler", "expected"),
+    [
+        # no args: console = --log-handler, file = --log-file-handler default
+        (
+            None,
+            False,
+            LogHandlerChoice.AUTO,
+            LogFileHandlerChoice.JSON,
+            (LogHandlerChoice.AUTO, LogFileHandlerChoice.JSON),
+        ),
+        # --log-file + --log-handler: console forced, file keeps its default
+        (
+            Path("out.log"),
+            False,
+            LogHandlerChoice.PLAIN,
+            LogFileHandlerChoice.JSON,
+            (LogHandlerChoice.PLAIN, LogFileHandlerChoice.JSON),
+        ),
+        # --quiet --log-file: file becomes the only destination at its default
+        (
+            Path("out.log"),
+            True,
+            LogHandlerChoice.AUTO,
+            LogFileHandlerChoice.JSON,
+            (None, LogFileHandlerChoice.JSON),
+        ),
+        # --quiet --log-file --log-handler plain: the surviving format carries
+        # over to the file
+        (
+            Path("out.log"),
+            True,
+            LogHandlerChoice.PLAIN,
+            LogFileHandlerChoice.JSON,
+            (None, LogFileHandlerChoice.PLAIN),
+        ),
+        # --quiet --log-file --log-file-handler plain: the explicit choice wins
+        (
+            Path("out.log"),
+            True,
+            LogHandlerChoice.RICH,
+            LogFileHandlerChoice.PLAIN,
+            (None, LogFileHandlerChoice.PLAIN),
+        ),
+        # --log-file + --log-handler + --log-file-handler: each destination
+        # keeps its own format
+        (
+            Path("out.log"),
+            False,
+            LogHandlerChoice.JSON,
+            LogFileHandlerChoice.PLAIN,
+            (LogHandlerChoice.JSON, LogFileHandlerChoice.PLAIN),
+        ),
+        # --quiet without --log-file: the console disappears entirely
+        (
+            None,
+            True,
+            LogHandlerChoice.AUTO,
+            LogFileHandlerChoice.JSON,
+            (None, LogFileHandlerChoice.JSON),
+        ),
+    ],
+)
+def test_resolve_log_destinations_matrix(
+    log_file, quiet, log_handler, log_file_handler, expected
+):
+    assert (
+        _resolve_log_destinations(log_file, quiet, log_handler, log_file_handler)
+        == expected
+    )
+
+
+def test_resolve_log_destinations_rejects_quiet_rich():
+    # rich cannot describe a suppressed console's replacement destination
+    with pytest.raises(typer.BadParameter):
+        _resolve_log_destinations(
+            Path("out.log"), True, LogHandlerChoice.RICH, LogFileHandlerChoice.JSON
+        )
+
+
+@pytest.mark.parametrize(
+    ("verbose", "log_file_verbose", "expected"),
+    [
+        # without the tri-state, the file follows --verbose
+        (False, None, (False, False)),
+        (True, None, (True, True)),
+        # --log-file-verbose forces the file to debug, console untouched
+        (False, True, (False, True)),
+        # --no-log-file-verbose forces the file to info, console untouched
+        (True, False, (True, False)),
+    ],
+)
+def test_resolve_log_levels(verbose, log_file_verbose, expected):
+    assert _resolve_log_levels(verbose, log_file_verbose) == expected
 
 
 def test_log_handler_invalid_choice(app, monkeypatch):

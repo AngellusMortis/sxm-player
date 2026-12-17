@@ -32,6 +32,9 @@ def clean_sxm_env(monkeypatch):
         "SXM_PRECACHE",
         "SXM_OUTPUT_FOLDER",
         "SXM_LOG_HANDLER",
+        "SXM_QUIET",
+        "SXM_LOG_FILE_HANDLER",
+        "SXM_LOG_FILE_VERBOSE",
         "SXM_PLAYER_CLASS",
         "SXM_CLI_CHANNEL_ID",
         "SXM_CLI_FILENAME",
@@ -58,7 +61,14 @@ def xm_live_channel(xm_live_channel_response):
 
 
 @pytest.fixture
-def app():
+def app(monkeypatch):
+    # rich renders typer's help and error panels at the detected console
+    # width; under pytest capture that is 80 columns, which truncates long
+    # option names with an ellipsis (e.g. `--log-file-han…`) and wraps panel
+    # text mid-token, breaking the CLI tests' substring assertions. Pin a
+    # wide width so panels render without wrapping.
+    monkeypatch.setenv("COLUMNS", "200")
+
     # mirrors what `typer.run` builds inside `sxm_player.__main__.start`
     typer_app = typer.Typer()
     typer_app.command(
