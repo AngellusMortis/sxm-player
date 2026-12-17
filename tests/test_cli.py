@@ -5,7 +5,7 @@ from typing import Any, Dict, List
 
 import psutil
 import pytest
-from sxm import QualitySize, RegionChoice
+from sxm import QualitySize
 from typer.testing import CliRunner
 
 from sxm_player import __main__ as sxm_player_main
@@ -65,7 +65,7 @@ def test_help(app):
 
     assert result.exit_code == 0
     assert "--port" in result.output
-    assert "--region" in result.output
+    assert "--quality" in result.output
     assert "--log-handler" in result.output
     assert "PLAYER_CLASS" in result.output
 
@@ -157,23 +157,23 @@ def test_cli_player_requires_channel_id(app, monkeypatch):
 def test_credential_prompts(app, monkeypatch):
     # with no credentials around, the CLI prompts for username and password
     # before validating the other options
-    monkeypatch.setenv("SXM_REGION", "not-a-region")
+    monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
     result = runner.invoke(app, input="myuser\nmypassword\n")
 
     assert result.exit_code == 2
     assert "Username" in result.output
-    assert "--region" in result.output
+    assert "--quality" in result.output
 
 
 def test_credentials_from_env_skip_prompts(app, monkeypatch):
     _set_credentials(monkeypatch)
-    monkeypatch.setenv("SXM_REGION", "not-a-region")
+    monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
     result = runner.invoke(app)
 
     assert result.exit_code == 2
-    assert "--region" in result.output
+    assert "--quality" in result.output
     assert "Username" not in result.output
 
 
@@ -183,12 +183,12 @@ def test_config_file_feeds_options(app, monkeypatch, tmp_path):
     _set_credentials(monkeypatch)
 
     config_file = tmp_path / "sxm-player.toml"
-    config_file.write_text('region = "not-a-region"\n')
+    config_file.write_text('quality = "not-a-quality"\n')
 
     result = runner.invoke(app, ["-c", str(config_file)])
 
     assert result.exit_code == 2
-    assert "--region" in result.output
+    assert "--quality" in result.output
 
 
 def test_config_file_missing_is_usage_error(app, monkeypatch, tmp_path):
@@ -207,7 +207,7 @@ def test_config_file_bad_toml_is_usage_error(app, monkeypatch, tmp_path):
     _set_credentials(monkeypatch)
 
     config_file = tmp_path / "sxm-player.toml"
-    config_file.write_text("region = [unclosed\n")
+    config_file.write_text("quality = [unclosed\n")
 
     result = runner.invoke(app, ["-c", str(config_file)])
 
@@ -232,18 +232,18 @@ def test_player_class_from_envvar_accepts_player_options(app, monkeypatch):
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm_player.players.CLIPlayer")
     # a downstream validation error proves parsing got past --channel-id
-    monkeypatch.setenv("SXM_REGION", "not-a-region")
+    monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
     result = runner.invoke(app, ["--channel-id", "octane"])
 
     assert result.exit_code == 2
-    assert "--region" in _flat(result.output)
+    assert "--quality" in _flat(result.output)
     assert "No such option" not in _flat(result.output)
 
 
 def test_player_class_from_config_file_registers_params(app, monkeypatch, tmp_path):
     _set_credentials(monkeypatch)
-    monkeypatch.setenv("SXM_REGION", "not-a-region")
+    monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
     config_file = tmp_path / "sxm-player.toml"
     config_file.write_text('player_class = "sxm_player.players.CLIPlayer"\n')
@@ -251,7 +251,7 @@ def test_player_class_from_config_file_registers_params(app, monkeypatch, tmp_pa
     result = runner.invoke(app, ["-c", str(config_file), "--channel-id", "octane"])
 
     assert result.exit_code == 2
-    assert "--region" in _flat(result.output)
+    assert "--quality" in _flat(result.output)
     assert "No such option" not in _flat(result.output)
 
 
@@ -291,7 +291,6 @@ def _event_loop_kwargs():
         "port": 9999,
         "username": "u",
         "password": "p",
-        "region": RegionChoice.US,
         "quality": QualitySize.LARGE_256k,
         "precache": False,
         "verbose": False,
@@ -381,7 +380,6 @@ def test_spawn_sxm_worker_records_credentials(supervisor):
     assert kwargs["port"] == 9999
     assert kwargs["username"] == "u"
     assert kwargs["password"] == "p"
-    assert kwargs["region"] == RegionChoice.US
     assert kwargs["quality"] == QualitySize.LARGE_256k
     assert kwargs["precache"] is False
 

@@ -22,6 +22,10 @@ classifiers = [
     "Programming Language :: Python :: 3.9",
 ]
 dependencies = [
+    # the ../sxm-client overlay installs with --no-deps, so the edge client's
+    # AES-128 stream decryption dependency rides in this lock until the next
+    # sxm release carries it
+    "cryptography",
     "httpx",
     "ipython",
     "psutil",

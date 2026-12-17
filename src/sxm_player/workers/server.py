@@ -6,8 +6,8 @@ from time import monotonic
 from typing import Any, AsyncIterator, Callable, Coroutine, Dict, Optional, Tuple
 
 from aiohttp import web
-from sxm import QualitySize, RegionChoice, SXMClient, make_http_handler
-from sxm.client import METRONOME_INTERVAL
+from sxm import QualitySize, SXMClient, make_http_handler
+from sxm.session import METRONOME_INTERVAL
 from ua_parser import user_agent_parser
 
 from ..queue import EventMessage, EventTypes
@@ -84,12 +84,12 @@ def _channel_from_segment_path(segment_path: str) -> Optional[str]:
     Channel embedded in a live HLS segment path.
 
     Live segment paths carry their channel as the path element right after
-    AAC_Data (AAC_Data/<channel>/HLS_...), so attributing a live segment fetch
-    needs no per-client state and cannot be fooled by other clients on the
-    same IP and user agent.
+    the live prefix (live/<channel>/...), so attributing a live segment
+    fetch needs no per-client state and cannot be fooled by other clients on
+    the same IP and user agent.
     """
 
-    if not segment_path.startswith("AAC_Data/"):
+    if not segment_path.startswith("live/"):
         # xtra segment paths (xtra/<stream>/<name>) do not embed a channel
         return None
 
@@ -120,7 +120,7 @@ class ServerWorker(InterruptableWorker):
     # segment path -> (channel, monotonic of the playlist that carried it).
     # Most segment paths carry no channel of their own (stitched xtra paths,
     # token-style live paths), so serving a playlist records the channels
-    # its segments belong to; live paths that embed AAC_Data are parsed
+    # its segments belong to; live paths that embed their channel are parsed
     # straight from the path instead
     _segment_channels: Dict[str, Tuple[str, float]]
     # (IP, user agent, channel) -> pending disconnect timer for that stream.
@@ -135,7 +135,6 @@ class ServerWorker(InterruptableWorker):
         ip: str,
         username: str,
         password: str,
-        region: RegionChoice,
         quality: QualitySize,
         precache: bool,
         *args,
@@ -154,7 +153,6 @@ class ServerWorker(InterruptableWorker):
         self.sxm = SXMClient(
             username=username,
             password=password,
-            region=region,
             quality=quality,
             update_handler=self._make_update_handler(),
         )
@@ -193,9 +191,9 @@ class ServerWorker(InterruptableWorker):
 
     def _note_playlist_segments(self, channel_id: str, response: Any) -> None:
         # most segment paths carry no channel of their own (stitched xtra
-        # paths, token-style live paths), so record each segment name the
-        # playlist handed to the client; paths that do embed a channel are
-        # attributed from the path first
+        # paths), so record each segment name the playlist handed to the
+        # client; paths that do embed a channel are attributed from the
+        # path first
         body = getattr(response, "body", None)
         if not isinstance(body, bytes):
             # a non-playlist response (an error, a test stub) has no segments
@@ -305,8 +303,6 @@ class ServerWorker(InterruptableWorker):
         # lineup is out by the time any client connects
         try:
             await self.sxm.async_client.authenticate()
-            # force the configuration object to be fetched and cached
-            _ = await self.sxm.async_client.get_configuration()
         except Exception:
             self._log.exception("SXM authentication failed")
             raise
@@ -315,9 +311,9 @@ class ServerWorker(InterruptableWorker):
 
         self._log.info(f"{self.name} has started on http://{self._ip}:{self._port}")
 
-        # the client is ready: authenticated, configuration cached and the
-        # lineup shipped. This is the startup event the parent waits on,
-        # making readiness event driven instead of a fixed timer
+        # the client is ready: authenticated and the lineup shipped. This is
+        # the startup event the parent waits on, making readiness event
+        # driven instead of a fixed timer
         self.startup_event.set()
 
         tasks = [asyncio.ensure_future(self._metronome_loop())]
@@ -368,8 +364,8 @@ class ServerWorker(InterruptableWorker):
 
     def _wrap_with_stream_tracking(
         self,
-        handler: Callable[[web.Request], Coroutine[Any, Any, web.Response]],
-    ) -> Callable[[web.Request], Coroutine[Any, Any, web.Response]]:
+        handler: Callable[[web.Request], Coroutine[Any, Any, web.StreamResponse]],
+    ) -> Callable[[web.Request], Coroutine[Any, Any, web.StreamResponse]]:
         """
         Wraps the proxy handler with streaming-client lifecycle logging.
 
@@ -380,11 +376,33 @@ class ServerWorker(InterruptableWorker):
         channel; each segment fetch and playlist poll reschedules that
         stream's disconnect timer. A running stream stays quiet in the logs
         and clients behind one IP stay distinct.
+
+        A top-level .aac request is instead a continuous stream: one request
+        spans the whole listen, so its own lifetime brackets the start/stop
+        log pair and no inactivity timer applies.
         """
 
-        async def tracked_handler(request: web.Request) -> web.Response:
+        async def tracked_handler(request: web.Request) -> web.StreamResponse:
             remote = request.remote
             user_agent = request.headers.get("User-Agent", "")
+
+            if request.path.endswith(".aac") and "/" not in request.path[1:]:
+                # continuous streams never renew a timer: the single request
+                # is the whole listen, so log around it directly
+                channel = request.path[1:-4]
+                description = _describe_user_agent(user_agent)
+                self._log.info(
+                    f"client {remote} started streaming channel {channel} "
+                    f"({description})"
+                )
+                try:
+                    return await handler(request)
+                finally:
+                    self._log.info(
+                        f"client {remote} stopped streaming channel {channel} "
+                        f"({description})"
+                    )
+
             response = await handler(request)
             if remote is None:
                 return response

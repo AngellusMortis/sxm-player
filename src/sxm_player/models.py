@@ -248,14 +248,11 @@ class PlayerState(BaseModel):
         if self._raw_live is not None:
             self._live = XMLiveChannel.from_dict(self._raw_live)
 
-            if self._live.tune_time is not None:
-                self._time_offset = now - self._live.tune_time
-
+            # edge live updates carry no wall-clock render time, so the
+            # radio clock anchors on the first update's shifted wall
+            # clock and the metronome offset alone keeps it honest
             if self._start_time is None:
-                if self._live.tune_time is None:
-                    self._start_time = now
-                else:
-                    self._start_time = self._live.tune_time
+                self._start_time = now
         else:
             self._time_offset = None
             self._start_time = None
@@ -372,6 +369,7 @@ class PlayerState(BaseModel):
                 if (
                     channel.name.lower() == name
                     or channel.id.lower() == name
+                    or channel.guid.lower() == name
                     or str(channel.channel_number) == name
                 ):
                     self._channels_lookup_cache[name] = channel

@@ -17,7 +17,7 @@ from rich.text import Text
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm.session import Session
-from sxm.models import XMArt, XMImage
+from sxm.models import XMImage
 
 from sxm_player.models import DBEpisode, DBSong
 
@@ -85,33 +85,24 @@ def init_db(
     return db_session
 
 
-def get_art_url_by_size(arts: List[XMArt], size: str) -> Optional[str]:
+def get_art_thumb_url(arts: List[XMImage]) -> Optional[str]:
+    """
+    Returns the square `tile_aspect_1x1` artwork url, falling back to
+    any other 1x1 aspect tile if the plain tile is missing
+    """
+
+    fallback: Optional[str] = None
+
     for art in arts:
-        if isinstance(art, XMImage) and art.size is not None and art.size == size:
+        if not isinstance(art, XMImage):
+            continue
+
+        if art.name == "tile_aspect_1x1":
             return art.url
-    return None
+        if fallback is None and art.name.endswith("aspect_1x1"):
+            fallback = art.url
 
-
-def get_art_thumb_url(arts: List[XMArt]) -> Optional[str]:
-    thumb: Optional[str] = None
-
-    for art in arts:
-        if (
-            isinstance(art, XMImage)
-            and art.height is not None
-            and art.height > 100
-            and art.height < 200
-            and art.height == art.width
-        ):
-            # logo on dark is what we really want
-            if art.name == "show logo on dark":
-                thumb = art.url
-                break
-            # but it is not always there, so fallback image
-            if art.name == "image":
-                thumb = art.url
-
-    return thumb
+    return fallback
 
 
 def get_files(folder: str) -> List[str]:

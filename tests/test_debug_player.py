@@ -224,8 +224,15 @@ def test_debug_hls_started_spawns_archive_and_processor(
     )
 
 
-def test_debug_metadata_updates_state_and_relays(debug_harness, xm_live_channel):
+def test_debug_metadata_updates_state_and_relays(
+    debug_harness, xm_channels_response, xm_live_channel
+):
     _, hls_queue, _ = _register_observer(debug_harness.runner, "observer")
+
+    # the edge payload names the channel by guid, so the catalog must be
+    # loaded before the metadata arrives for guid -> channel id resolution
+    debug_harness.debug.update_channels(xm_channels_response)
+    debug_harness.pump()
 
     debug_harness.debug.update_metadata(xm_live_channel)
     debug_harness.pump()
@@ -238,9 +245,9 @@ def test_debug_metadata_updates_state_and_relays(debug_harness, xm_live_channel)
 
 
 def test_debug_metadata_without_live_data_is_ignored(debug_harness):
-    # XTRA channels push raw tune/peek payloads (no liveChannelData);
-    # the handler must drop them instead of crashing on the shape
-    debug_harness.debug.update_metadata({"moduleResponse": {}})
+    # XTRA channels push raw tune/peek payloads (no channel-linear type);
+    # the handler drops them instead of crashing on the shape
+    debug_harness.debug.update_metadata({"streams": []})
     debug_harness.pump()
 
     assert debug_harness.state.live is None
@@ -348,12 +355,17 @@ def test_debug_kill_tears_down_stream(debug_harness, xm_channels_response):
     assert all(worker.stopped for worker in workers.values())
 
 
-def test_debug_full_connect_and_stream_cycle(debug_harness, xm_live_channel):
+def test_debug_full_connect_and_stream_cycle(
+    debug_harness, xm_channels_response, xm_live_channel
+):
     # the whole journey through the event queue: channels arrive, the
     # HLS stream is triggered and announced, metadata flows, and the
     # teardown removes the stream workers
     observer, hls_queue, _ = _register_observer(debug_harness.runner, "observer")
     state = debug_harness.state
+
+    debug_harness.debug.update_channels(xm_channels_response)
+    debug_harness.pump()
 
     debug_harness.debug.update_metadata(xm_live_channel)
     debug_harness.pump()

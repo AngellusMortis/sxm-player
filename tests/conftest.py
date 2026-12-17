@@ -28,7 +28,6 @@ def clean_sxm_env(monkeypatch):
         "SXM_PORT",
         "SXM_HOST",
         "SXM_DEBUG",
-        "SXM_REGION",
         "SXM_QUALITY",
         "SXM_PRECACHE",
         "SXM_OUTPUT_FOLDER",
@@ -43,11 +42,7 @@ def clean_sxm_env(monkeypatch):
 @pytest.fixture
 def xm_channels_response():
     with open(SAMPLE_DIR / "xm_channels.json") as json_file:
-        xm_channels_response = json.load(json_file)
-
-    return xm_channels_response["moduleList"]["modules"][0]["moduleResponse"][
-        "contentData"
-    ]["channelListing"]["channels"]
+        return json.load(json_file)
 
 
 @pytest.fixture
@@ -58,8 +53,8 @@ def xm_live_channel_response():
 
 @pytest.fixture
 def xm_live_channel(xm_live_channel_response):
-    # update_live/set_raw_live take the module dict, not the full API response
-    return xm_live_channel_response["moduleList"]["modules"][0]
+    # the edge live update is a flat timeline, fed to update_live whole
+    return xm_live_channel_response
 
 
 @pytest.fixture

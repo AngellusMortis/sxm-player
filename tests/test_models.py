@@ -70,11 +70,12 @@ def test_update_channels_clears_stream(xm_channels_response):
 
 def test_get_channel_lookups(state):
     # get_channel accepts the channel id, the name (case-insensitive),
-    # and the channel number
+    # the channel number, and the guid the edge API identifies payloads by
     assert state.get_channel("octane").name == "Octane"
     assert state.get_channel("OCTANE").name == "Octane"
     assert state.get_channel("Octane").name == "Octane"
     assert state.get_channel("37").name == "Octane"
+    assert state.get_channel("0fed9647-cc82-24d7-526d-98762e8a52cd").name == "Octane"
     assert state.get_channel("no-such-channel") is None
 
 
@@ -92,10 +93,12 @@ def test_update_live(state, xm_live_channel):
     state.update_live(xm_live_channel)
 
     assert state.live is not None
-    assert state.live.id == "octane"
-    assert state.start_time == state.live.tune_time
-    # the radio clock is anchored to the tune time of the live module
-    assert abs((state.radio_time - state.live.tune_time).total_seconds()) < 60
+    assert state.live.guid == "0fed9647-cc82-24d7-526d-98762e8a52cd"
+    # edge live updates carry no wall-clock render time, so the radio
+    # clock anchors on the first update's shifted wall clock
+    now = datetime.now(timezone.utc)
+    assert abs((state.start_time - now).total_seconds()) < 5
+    assert abs((state.radio_time - now).total_seconds()) < 5
 
 
 def test_update_live_preserves_start_time(state, xm_live_channel):
@@ -121,7 +124,7 @@ def test_raw_live_roundtrip(state, xm_live_channel):
     original_live = state.live
     assert restored_live is not None
     assert original_live is not None
-    assert restored_live.id == original_live.id
+    assert restored_live.guid == original_live.guid
     assert restored.start_time == state.start_time
 
 
@@ -250,22 +253,21 @@ def test_set_raw_live_none_clears_live_state(state, xm_live_channel):
     assert state.radio_time is None
 
 
-def test_update_offset_corrects_anchor_not_radio_time(state, xm_live_channel):
-    # the offset converts wall-clock reads into the radio's time base; it
-    # must shift the update_live anchor, and because radio_time's own read
-    # is corrected the same way, radio_time stays anchored to the tune
-    # time instead of sliding by the full offset
+def test_update_offset_shifts_both_clock_reads_equally(state, xm_live_channel):
+    # the offset converts wall-clock reads into the radio's time base;
+    # both the update_live anchor and radio_time's read shift, so the
+    # elapsed-time relationship between them cancels the offset out
     offset = timedelta(seconds=30)
     state.update_offset(offset)
     state.update_live(xm_live_channel)
 
     now = datetime.now(timezone.utc)
-    expected = (now + offset) - state.live.tune_time
-    time_offset = state.get_raw_live()[1]
-    assert time_offset is not None
-    assert abs((time_offset - expected).total_seconds()) < 5
-
-    assert abs((state.radio_time - state.live.tune_time).total_seconds()) < 60
+    # the anchor lands on the shifted wall clock
+    assert abs((state.start_time - (now + offset)).total_seconds()) < 5
+    # radio_time's read shifts identically, so it tracks the anchor
+    assert abs((state.radio_time - state.start_time).total_seconds()) < 5
+    # edge payloads carry no wall-clock render time, so no time offset
+    assert state.get_raw_live()[1] is None
 
 
 def test_raw_live_roundtrip_ships_server_offset(state, xm_live_channel):
@@ -292,12 +294,16 @@ def test_update_offset_is_read_into_radio_time(state, xm_live_channel):
     # an offset arriving after the anchor (the 15-minute metronome cadence
     # can postdate a stream) applies to radio_time's clock read too
     state.update_live(xm_live_channel)
-    state.update_offset(timedelta(seconds=5))
-
     before = state.radio_time
     assert before is not None
-    # both reads shifted: radio_time keeps tracking the tune-time anchor
-    assert abs((state.radio_time - state.live.tune_time).total_seconds()) < 60
+
+    state.update_offset(timedelta(seconds=5))
+
+    after = state.radio_time
+    assert after is not None
+    # radio_time slid by the full offset: its read is corrected, the
+    # already-set anchor is not
+    assert abs((after - before - timedelta(seconds=5)).total_seconds()) < 5
     assert state.get_raw_live()[3] == timedelta(seconds=5)
 
 

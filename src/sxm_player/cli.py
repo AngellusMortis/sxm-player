@@ -7,7 +7,7 @@ from typing import Optional, Type
 
 import psutil
 import typer
-from sxm import QualitySize, RegionChoice
+from sxm import QualitySize
 
 from sxm_player import handlers
 from sxm_player.command import validate_player
@@ -40,13 +40,6 @@ OPTION_HOST = typer.Option(
 )
 OPTION_VERBOSE = typer.Option(
     False, "--verbose", "-v", help="Enable debug logging", envvar="SXM_DEBUG"
-)
-OPTION_REGION = typer.Option(
-    RegionChoice.US,
-    "--region",
-    "-r",
-    help="Sets the SXM client's region",
-    envvar="SXM_REGION",
 )
 OPTION_QUALITY = typer.Option(
     QualitySize.LARGE_256k,
@@ -127,7 +120,6 @@ def main(
     verbose: bool = OPTION_VERBOSE,
     username: str = OPTION_USERNAME,
     password: str = OPTION_PASSWORD,
-    region: RegionChoice = OPTION_REGION,
     quality: QualitySize = OPTION_QUALITY,
     port: int = OPTION_PORT,
     host: str = OPTION_HOST,
@@ -157,8 +149,7 @@ def main(
         state = PlayerState()
 
         runner.log.info(
-            f"SXM client setup: region {region.name}, quality {quality.name}, "
-            f"precache {precache}"
+            f"SXM client setup: quality {quality.name}, precache {precache}"
         )
         if output_folder is not None:
             runner.log.info(f"output folder: {output_folder}")
@@ -194,7 +185,6 @@ def spawn_sxm_worker(
     port: int,
     username: str,
     password: str,
-    region: RegionChoice,
     quality: QualitySize,
     precache: bool,
     **kwargs,
@@ -206,7 +196,6 @@ def spawn_sxm_worker(
         ip=host,
         username=username,
         password=password,
-        region=region,
         quality=quality,
         precache=precache,
     )

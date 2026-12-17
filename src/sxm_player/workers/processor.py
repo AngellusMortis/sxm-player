@@ -10,7 +10,6 @@ from sxm_player.models import DBEpisode, DBSong
 from sxm_player.utils import (
     from_fs_datetime,
     get_art_thumb_url,
-    get_art_url_by_size,
     get_files,
     splice_file,
 )
@@ -145,15 +144,9 @@ class ProcessorWorker(HLSLoopedWorker):
             folder = os.path.join(self.processed_folder, self._state.stream_channel)
 
             if isinstance(cut, XMEpisodeMarker):
-                title = self._path_filter(
-                    cut.episode.long_title or cut.episode.medium_title
-                )
-
-                if cut.episode.show is not None:
-                    album_or_show = self._path_filter(
-                        cut.episode.show.long_title or cut.episode.show.medium_title
-                    )
-                    album_url = get_art_thumb_url(cut.episode.show.arts)
+                title = self._path_filter(cut.episode.title)
+                album_or_show = self._path_filter(cut.episode.show.title)
+                album_url = get_art_thumb_url(cut.episode.show.arts)
 
                 filename = (
                     f"{title}.{cut.time.strftime('%Y-%m-%d-%H.%M')}.{cut.guid}.mp3"
@@ -165,7 +158,7 @@ class ProcessorWorker(HLSLoopedWorker):
 
                 if cut.cut.album is not None and cut.cut.album.title is not None:
                     album_or_show = self._path_filter(cut.cut.album.title)
-                    album_url = get_art_url_by_size(cut.cut.album.arts, "MEDIUM")
+                    album_url = get_art_thumb_url(cut.cut.album.arts)
 
                 filename = f"{title}.{cut.guid}.mp3"
                 folder = os.path.join(folder, "songs", artist)
@@ -271,7 +264,7 @@ class ProcessorWorker(HLSLoopedWorker):
 
             title: Optional[str] = None
             if isinstance(cut, XMEpisodeMarker):
-                title = cut.episode.long_title or cut.episode.medium_title
+                title = cut.episode.title
             elif isinstance(cut.cut, XMSong):
                 title = cut.cut.title
 

@@ -319,7 +319,7 @@ def test_hls_looped_worker_reacts_to_stream_events(
         def live_id(self):
             if self._state.live is None:
                 return None
-            return self._state.live.id
+            return self._state.live.guid
 
         @property
         def num_channels(self):
@@ -351,7 +351,7 @@ def test_hls_looped_worker_reacts_to_stream_events(
 
     assert worker.hls_stream_queue is stream_queue
     assert worker.state_stream_data == ("octane", "http://localhost/s")
-    assert worker.live_id == "octane"
+    assert worker.live_id == "0fed9647-cc82-24d7-526d-98762e8a52cd"
     assert worker.num_channels == len(xm_channels_response)
     assert "Unknown event received" in caplog.text
     # the KILL event shut the worker's loop down

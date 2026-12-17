@@ -1,11 +1,11 @@
 """
 Live metronome-baseline check (opt-in; hits the real SXM API).
 
-Closes the residual from the 2026-12-16 roadmap: that the metronome
-server-clock offset and the live metadata's `tune_time`
-(`wallClockRenderTime`) share a time base, so shifting wall-clock reads by
-the metronome offset lands in the base `PlayerState.update_live` anchors
-against.
+Verifies the two clocks the player relies on agree: the edge-gateway
+metronome offset (`SXMClientAsync.get_offset`) and the live channel
+timeline (`get_now_playing`), whose cut timestamps live in the radio's
+time base. Asserts the measured offset is sane and that a fresh
+`PlayerState` fed both values lands its radio clock in the same base.
 
 Skipped unless SXM credentials are available (environment or the repo's
 `.env`; the values themselves are never read into pytest's fixture
@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 import pytest
-from sxm import RegionChoice, SXMClientAsync, XMChannel, XMLiveChannel
+from sxm import SXMClientAsync, XMChannel, XMLiveChannel
 
 from sxm_player.models import PlayerState
 
@@ -28,15 +28,18 @@ from sxm_player.models import PlayerState
 # shows up well inside these bounds, a different base is off by orders of
 # magnitude more
 MAX_METRONOME_DRIFT = timedelta(seconds=60)
-# how far `tune_time` may sit in the future of the metronome clock: render
-# and transit jitter only
-MAX_TUNE_LEAD = timedelta(seconds=30)
-# how far `tune_time` may sit in the past of the metronome clock: the
+# how far the cut on air may sit in the future of the metronome clock:
+# timestamp and transit jitter only
+MAX_CUT_LEAD = timedelta(seconds=30)
+# how far the cut on air may sit in the past of the metronome clock: the
 # current cut may have started a while ago (talk segments run long), but
 # hours means the bases disagree
-MAX_TUNE_LAG = timedelta(hours=2)
-# most linear channels answer the tune endpoint with an entitlement 309
-# (verified 2026-12-16: ~2/3 of the catalog); probe until one answers
+MAX_CUT_LAG = timedelta(hours=2)
+# `radio_time` rides the metronome clock, so after the probe it sits only
+# the probe's own duration away from the metronome reading taken mid-run
+MAX_RADIO_DRIFT = timedelta(seconds=30)
+# many channels are unentitled and answer without a live timeline; probe
+# until one does
 MAX_CHANNEL_PROBES = 100
 
 # fixture values are echoed by pytest on failure, so the credentials are
@@ -80,14 +83,14 @@ def _find_credentials() -> Optional[Tuple[str, str]]:
 HAS_SXM_CREDENTIALS = _find_credentials() is not None
 
 
-async def _probe_live_pair(username: str, password: str, region: RegionChoice):
+async def _probe_live_pair(username: str, password: str):
     """
     Measures the metronome offset and fetches live metadata in one burst,
     bracketing the fetch with wall-clock reads so the comparison window is
     known.
     """
 
-    client = SXMClientAsync(username=username, password=password, region=region)
+    client = SXMClientAsync(username=username, password=password)
     try:
         await client.authenticate()
 
@@ -99,18 +102,17 @@ async def _probe_live_pair(username: str, password: str, region: RegionChoice):
         async for raw_channel in client.iter_channels():
             if probes >= MAX_CHANNEL_PROBES or data is not None:
                 break
-            if not raw_channel.get("isAvailable"):
+            channel = XMChannel.from_dict(raw_channel)
+            if not channel.is_available:
                 continue
 
             probes += 1
-            candidate = await client.get_now_playing(XMChannel.from_dict(raw_channel))
-            if not isinstance(candidate, dict):
-                continue
-            if candidate.get("messages", [{}])[0].get("code") != 100:
+            candidate = await client.get_now_playing(channel)
+            if not candidate:
                 continue
 
             utc_before = datetime.now(timezone.utc)
-            data = await client.get_now_playing(XMChannel.from_dict(raw_channel))
+            data = await client.get_now_playing(channel)
             utc_after = datetime.now(timezone.utc)
 
         if data is None:
@@ -123,23 +125,17 @@ async def _probe_live_pair(username: str, password: str, region: RegionChoice):
         await client.close()
 
 
-@pytest.fixture
-def sxm_region() -> RegionChoice:
-    region = (os.environ.get("SXM_REGION") or "US").upper()
-    return RegionChoice(region)
-
-
 @pytest.mark.live
 @pytest.mark.skipif(
     not HAS_SXM_CREDENTIALS, reason="live check needs SXM credentials (env or .env)"
 )
-def test_metronome_clock_shares_base_with_live_metadata(socket_enabled, sxm_region):
+def test_metronome_clock_shares_base_with_live_metadata(socket_enabled):
     creds = _find_credentials()
     assert creds is not None
     username, password = creds
 
     offset, data, utc_before, utc_after = asyncio.run(
-        _probe_live_pair(username=username, password=password, region=sxm_region)
+        _probe_live_pair(username=username, password=password)
     )
 
     assert offset is not None, "metronome endpoint did not produce an offset"
@@ -147,41 +143,44 @@ def test_metronome_clock_shares_base_with_live_metadata(socket_enabled, sxm_regi
         f"metronome clock drifted {offset.total_seconds():.3f}s from the Date header"
     )
 
-    # the modules[0] element is what `handle_update_metadata_event` feeds
-    # into `PlayerState.update_live`
-    module = data["moduleList"]["modules"][0]
-    tune_time = XMLiveChannel.from_dict(module).tune_time
-    assert tune_time is not None
+    # the payload is what `handle_update_metadata_event` feeds into
+    # `PlayerState.update_live`; the cut on air is the newest cut marker
+    live = XMLiveChannel.from_dict(data)
+    assert live.cut_markers, "live timeline carried no cut markers"
+    latest_cut = live.cut_markers[-1]
 
     # the metronome clock at the middle of the now-playing fetch
     metronome_mid = utc_before + (utc_after - utc_before) / 2 + offset
-    skew = tune_time - metronome_mid
+    skew = latest_cut.time - metronome_mid
 
     print(f"metronome offset (metronome - Date header): {offset.total_seconds():.3f}s")
-    print(f"tune_time vs metronome clock skew: {skew.total_seconds():.3f}s")
+    print(f"latest cut vs metronome clock skew: {skew.total_seconds():.3f}s")
 
-    assert skew <= MAX_TUNE_LEAD, (
-        f"tune_time is {skew.total_seconds():.3f}s in the future of the metronome"
+    assert skew <= MAX_CUT_LEAD, (
+        f"latest cut is {skew.total_seconds():.3f}s in the future of the metronome"
     )
-    assert skew >= -MAX_TUNE_LAG, (
-        f"tune_time is {-skew.total_seconds():.3f}s in the past of the metronome"
+    assert skew >= -MAX_CUT_LAG, (
+        f"latest cut is {-skew.total_seconds():.3f}s in the past of the metronome"
     )
 
     # end-to-end through the production state machinery: the offset rides
-    # the raw-live tuple out and cancels at radio_time, which should ride
-    # along from tune_time instead of the shifted wall clock
+    # the raw-live tuple out and shifts every wall-clock read into the
+    # radio's time base, so `radio_time` lands on the metronome clock
     state = PlayerState()
     state.update_offset(offset)
-    state.update_live(module)
+    state.update_live(data)
 
-    _, time_offset, _, server_offset = state.get_raw_live()
+    start_time, time_offset, _, server_offset = state.get_raw_live()
     assert server_offset == offset
-    assert time_offset is not None
+    # edge payloads carry no wall-clock render time, so the state's time
+    # offset slot stays empty and the radio clock rides the metronome alone
+    assert time_offset is None
+    assert start_time is not None
 
     radio_time = state.radio_time
     assert radio_time is not None
-    radio_delta = radio_time - tune_time
-    print(f"radio_time vs tune_time delta: {radio_delta.total_seconds():.3f}s")
-    assert timedelta(seconds=-5) <= radio_delta <= MAX_TUNE_LEAD, (
-        f"radio_time drifted {radio_delta.total_seconds():.3f}s from tune_time"
+    radio_delta = radio_time - metronome_mid
+    print(f"radio_time vs metronome clock delta: {radio_delta.total_seconds():.3f}s")
+    assert abs(radio_delta) <= MAX_RADIO_DRIFT, (
+        f"radio_time drifted {radio_delta.total_seconds():.3f}s from the metronome"
     )

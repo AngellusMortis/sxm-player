@@ -81,16 +81,13 @@ def push_event(runner: Runner, worker: Worker, queue_name: str, event: EventMess
 
 def _extract_live_channel_data(data: dict) -> Optional[dict]:
     """
-    Pulls `liveChannelData` out of a raw update-handler payload. XTRA
-    channels deliver raw tune/peek responses instead — a different shape
-    with no live channel data — and yield `None`
+    Returns a linear-channel live update payload as-is. XTRA channels
+    push raw tune/peek responses instead — a different shape with no
+    linear timeline — and yield `None`
     """
 
-    module_response = data.get("moduleResponse")
-    if isinstance(module_response, dict):
-        live_channel_data = module_response.get("liveChannelData")
-        if isinstance(live_channel_data, dict):
-            return live_channel_data
+    if data.get("type") == "channel-linear":
+        return data
     return None
 
 
@@ -260,11 +257,18 @@ def handle_update_metadata_event(
     live_channel_data = _extract_live_channel_data(event.msg)
     if live_channel_data is None:
         # XTRA channels push raw tune/peek payloads (a different shape with
-        # no liveChannelData); they have no now-playing metadata to track
+        # no linear timeline); they have no now-playing metadata to track
         runner.log.debug("Ignoring metadata update without live channel data")
         return
 
-    state.stream_channel = live_channel_data["channelId"]
+    # the edge payload identifies the channel by guid, but stream files
+    # are named with the channel id; resolve into the id space so the
+    # archiver does not unlink every spliced segment as a mismatch
+    channel = state.get_channel(live_channel_data["id"])
+    state.stream_channel = (
+        channel.id if channel is not None else live_channel_data["id"]
+    )
+
     state.update_live(event.msg)
     hls_metadata_event(runner, state.get_raw_live(), src=event.msg_src)
 

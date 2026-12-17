@@ -63,29 +63,24 @@ def _write_archive(tmp_path: Path, start, end) -> Path:
     return path
 
 
-def _cut_marker_dicts(module: dict) -> List[dict]:
-    for marker_list in module["moduleResponse"]["liveChannelData"]["markerLists"]:
-        if marker_list["layer"] == "cut":
-            return marker_list["markers"]
-    return []
+def _cut_marker_dicts(live: dict) -> List[dict]:
+    return [item for item in live.get("items", []) if item.get("timestamp")]
 
 
-def _with_song_markers(module: dict, markers: List[dict]) -> dict:
-    """Module copy with the cut layer reduced to `markers`, so a test can
+def _with_song_markers(live: dict, markers: List[dict]) -> dict:
+    """Live copy with the cut items reduced to `markers`, so a test can
     splice a synthetic marker into otherwise-real fixture data."""
 
-    data = copy.deepcopy(module)
-    for marker_list in data["moduleResponse"]["liveChannelData"]["markerLists"]:
-        if marker_list["layer"] == "cut":
-            marker_list["markers"] = markers
+    data = copy.deepcopy(live)
+    data["items"] = markers
     return data
 
 
-def _song_marker(module: dict) -> dict:
+def _song_marker(live: dict) -> dict:
     return next(
         marker
-        for marker in _cut_marker_dicts(module)
-        if marker.get("cut", {}).get("cutContentType") == "Song"
+        for marker in _cut_marker_dicts(live)
+        if "SONG" in (marker.get("cutFlags") or [])
     )
 
 
@@ -93,38 +88,32 @@ def _episode_by_show(live: XMLiveChannel, show_title: str) -> XMEpisodeMarker:
     return next(
         marker
         for marker in live.episode_markers
-        if marker.episode.show.long_title == show_title
+        if marker.episode.show.title == show_title
     )
 
 
-def _with_episode_arts(module: dict, show_title: str, arts: List[dict]) -> dict:
-    """Module copy with the named show's episode art replaced, so a test
+def _with_episode_arts(live: dict, show_title: str, show_images: dict) -> dict:
+    """Live copy with the named show's episode art replaced, so a test
     controls the art lineup the episode thumbnail picker walks."""
 
-    data = copy.deepcopy(module)
-    for marker_list in data["moduleResponse"]["liveChannelData"]["markerLists"]:
-        if marker_list["layer"] != "episode":
-            continue
-        for marker in marker_list["markers"]:
-            if marker["episode"]["show"]["longTitle"] == show_title:
-                marker["episode"]["show"]["creativeArts"] = arts
-                return data
+    data = copy.deepcopy(live)
+    for episode in data.get("episodes", []):
+        if episode.get("showName") == show_title:
+            episode["showImages"] = show_images
+            return data
     raise AssertionError(f"no episode for show {show_title}")
 
 
-def _art(name: str, height: Optional[int], width: Optional[int]) -> dict:
-    """Creative-art dict shaped like the SXM API returns it, with the
-    dimensions left out when unknown."""
+def _variant(name: str) -> dict:
+    """SXM image-set variant addressed by its url fragment"""
 
-    art: dict = {
-        "name": name,
-        "type": "IMAGE",
-        "url": f"https://example.invalid/{name.replace(' ', '-')}",
+    return {
+        "defaultImage": {
+            "url": f"https://example.invalid/{name}",
+            "width": 450,
+            "height": 450,
+        }
     }
-    if height is not None and width is not None:
-        art["height"] = height
-        art["width"] = width
-    return art
 
 
 def _db_session(tmp_path: Path):
@@ -151,27 +140,26 @@ def test_loop_splices_song_into_processed_tree(
         / "processed"
         / "octane"
         / "songs"
-        / "Avoid"
-        / "Burner"
-        / f"HostAge At A BeAch House PArty.{cut.guid}.mp3"
+        / "Never Obey Again"
+        / f"Coming Undone.{cut.guid}.mp3"
     )
     assert expected.is_file()
 
     session = _db_session(tmp_path)
     song = session.query(DBSong).filter_by(guid=cut.guid).first()
     assert song is not None
-    assert song.title == "HostAge At A BeAch House PArty"
-    assert song.artist == "Avoid"
-    assert song.album == "Burner"
+    assert song.title == "Coming Undone"
+    assert song.artist == "Never Obey Again"
+    assert song.album is None
     assert song.channel == "octane"
     assert song.file_path == str(expected)
 
     # splice offsets: cut start + pad measured from the archive's start;
-    # the archive filename truncates to whole seconds, hence the .945 of
+    # the archive filename truncates to whole seconds, hence the .284 of
     # the cut's timestamp surviving into the offsets
     assert splice_calls[0][:2] == (str(archive), str(expected))
     assert splice_calls[0][2] == 80
-    assert splice_calls[0][3] == 337
+    assert splice_calls[0][3] == 313
 
     # a second pass over the same archive finds the DB row and skips it
     worker.loop()
@@ -183,9 +171,9 @@ def test_loop_filters_unfriendly_characters_out_of_song_paths(
     tmp_path, monkeypatch, xm_channels_response, xm_live_channel
 ):
     marker = copy.deepcopy(_song_marker(xm_live_channel))
-    marker["cut"]["title"] = "Bad (Song) @Home"
-    marker["cut"]["artists"][0]["name"] = "P.O.D."
-    marker["cut"].pop("album", None)
+    marker["name"] = "Bad (Song) @Home"
+    marker["artistName"] = "P.O.D."
+    marker.pop("albumName", None)
     module = _with_song_markers(xm_live_channel, [marker])
 
     worker, _splice_calls = _build_worker(
@@ -275,8 +263,8 @@ def test_loop_caps_duplicate_songs(
         session.add(
             DBSong(
                 guid=f"seed-{i}",
-                title="HostAge At A BeAch House PArty",
-                artist="Avoid",
+                title="Coming Undone",
+                artist="Never Obey Again",
                 air_time=cut.time,
                 channel="octane",
                 file_path=str(archive),
@@ -289,10 +277,7 @@ def test_loop_caps_duplicate_songs(
     assert splice_calls == []
     assert _db_session(tmp_path).query(DBSong).filter_by(guid=cut.guid).first() is None
     assert (
-        _db_session(tmp_path)
-        .query(DBSong)
-        .filter_by(title="HostAge At A BeAch House PArty")
-        .count()
+        _db_session(tmp_path).query(DBSong).filter_by(title="Coming Undone").count()
         == 3
     )
 
@@ -308,7 +293,7 @@ def test_loop_splices_episode_into_processed_tree(
     _write_archive(
         tmp_path,
         episode.time - WINDOW_PAD,
-        episode.time + timedelta(seconds=21600) + WINDOW_PAD,
+        episode.time + episode.duration + WINDOW_PAD,
     )
     worker.loop()
 
@@ -317,9 +302,10 @@ def test_loop_splices_episode_into_processed_tree(
         / "processed"
         / "octane"
         / "shows"
-        / "Octane with Caity Babs"
+        / "Big Uns Countdown with Caity Babs"
         / (
-            f"Octane with Caity Babs.{episode.time.strftime('%Y-%m-%d-%H.%M')}"
+            f"Ninth Key, Imminence & More!."
+            f"{episode.time.strftime('%Y-%m-%d-%H.%M')}"
             f".{episode.guid}.mp3"
         )
     )
@@ -327,24 +313,36 @@ def test_loop_splices_episode_into_processed_tree(
 
     row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
     assert row is not None
-    assert row.title == "Octane with Caity Babs"
-    assert row.show == "Octane with Caity Babs"
+    assert row.title == "Ninth Key, Imminence & More!"
+    assert row.show == "Big Uns Countdown with Caity Babs"
     # sqlite drops the timezone when storing the air time
     assert row.air_time == episode.time.replace(tzinfo=None)
     assert row.channel == "octane"
     assert row.file_path == str(expected)
-    # the show ships no creative art, so there is no thumbnail to store
-    assert row.image_url is None
+    # the show ships both a hero banner and a plain square tile; the plain
+    # tile's square aspect is the stored thumbnail
+    expected_url = next(
+        art.url for art in episode.episode.show.arts if art.name == "tile_aspect_1x1"
+    )
+    assert row.image_url == expected_url
 
 
-def test_loop_writes_show_logo_on_dark_as_episode_thumbnail(
+def test_loop_prefers_plain_tile_over_banner_variants(
     tmp_path, monkeypatch, xm_channels_response, xm_live_channel
 ):
+    module = _with_episode_arts(
+        xm_live_channel,
+        "Big Uns Countdown with Caity Babs",
+        {
+            "hero_tile": {"aspect_1x1": _variant("hero")},
+            "tile": {"aspect_1x1": _variant("tile")},
+        },
+    )
     worker, _splice_calls = _build_worker(
-        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+        tmp_path, monkeypatch, module, xm_channels_response
     )
     episode = _episode_by_show(
-        XMLiveChannel.from_dict(xm_live_channel), "Big Uns Countdown"
+        XMLiveChannel.from_dict(module), "Big Uns Countdown with Caity Babs"
     )
 
     _write_archive(
@@ -356,26 +354,25 @@ def test_loop_writes_show_logo_on_dark_as_episode_thumbnail(
 
     row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
     assert row is not None
-    # the show ships several square 150px logos (on dark, on light,
-    # white); the on-dark one is the stored thumbnail
-    assert row.image_url == (
-        "http://pri.art.prod.streaming.siriusxm.com/images/chan/ff/"
-        "370868-47a2-f1f3-2048-77741d089dd3.png"
-    )
+    # both art kinds ship a square 1x1 aspect; the plain tile is the
+    # artwork proper, so it wins over the stylized banner
+    assert row.image_url == "https://example.invalid/tile"
 
 
-def test_loop_prefers_show_logo_on_dark_over_plain_image(
+def test_loop_falls_back_to_any_square_banner_art(
     tmp_path, monkeypatch, xm_channels_response, xm_live_channel
 ):
     module = _with_episode_arts(
         xm_live_channel,
-        "Big Uns Countdown",
-        [_art("image", 160, 160), _art("show logo on dark", 160, 160)],
+        "Big Uns Countdown with Caity Babs",
+        {"hero_tile": {"aspect_1x1": _variant("hero")}},
     )
     worker, _splice_calls = _build_worker(
         tmp_path, monkeypatch, module, xm_channels_response
     )
-    episode = _episode_by_show(XMLiveChannel.from_dict(module), "Big Uns Countdown")
+    episode = _episode_by_show(
+        XMLiveChannel.from_dict(module), "Big Uns Countdown with Caity Babs"
+    )
 
     _write_archive(
         tmp_path,
@@ -386,53 +383,28 @@ def test_loop_prefers_show_logo_on_dark_over_plain_image(
 
     row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
     assert row is not None
-    # between two qualifying square thumbnails, the show logo on dark
-    # wins over the plain image regardless of order
-    assert row.image_url == "https://example.invalid/show-logo-on-dark"
+    # with no plain tile in the lineup, the square banner art is the
+    # thumbnail
+    assert row.image_url == "https://example.invalid/hero"
 
 
-def test_loop_falls_back_to_plain_image_thumbnail(
-    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
-):
-    module = _with_episode_arts(
-        xm_live_channel, "Big Uns Countdown", [_art("image", 120, 120)]
-    )
-    worker, _splice_calls = _build_worker(
-        tmp_path, monkeypatch, module, xm_channels_response
-    )
-    episode = _episode_by_show(XMLiveChannel.from_dict(module), "Big Uns Countdown")
-
-    _write_archive(
-        tmp_path,
-        episode.time - WINDOW_PAD,
-        episode.time + episode.duration + WINDOW_PAD,
-    )
-    worker.loop()
-
-    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
-    assert row is not None
-    # with no logo on dark in the lineup, the plain image is the thumbnail
-    assert row.image_url == "https://example.invalid/image"
-
-
-def test_loop_stores_no_episode_thumbnail_without_qualifying_art(
+def test_loop_stores_no_episode_thumbnail_without_square_art(
     tmp_path, monkeypatch, xm_channels_response, xm_live_channel
 ):
     module = _with_episode_arts(
         xm_live_channel,
-        "Big Uns Countdown",
-        [
-            _art("show logo on dark", 100, 100),
-            _art("image", 200, 200),
-            _art("image", 120, 160),
-            _art("image", None, None),
-            {"name": "image", "type": "LOGO", "url": "https://example.invalid/logo"},
-        ],
+        "Big Uns Countdown with Caity Babs",
+        {
+            "tile": {"aspect_16x9": _variant("wide")},
+            "hero_tile": {"aspect_16x9": _variant("hero-wide")},
+        },
     )
     worker, _splice_calls = _build_worker(
         tmp_path, monkeypatch, module, xm_channels_response
     )
-    episode = _episode_by_show(XMLiveChannel.from_dict(module), "Big Uns Countdown")
+    episode = _episode_by_show(
+        XMLiveChannel.from_dict(module), "Big Uns Countdown with Caity Babs"
+    )
 
     _write_archive(
         tmp_path,
@@ -443,8 +415,8 @@ def test_loop_stores_no_episode_thumbnail_without_qualifying_art(
 
     row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
     assert row is not None
-    # thumbnails must be image art, square, and strictly inside 100-200
-    # px; the non-image art is dropped before the picker even runs
+    # nothing in the lineup carries a square 1x1 aspect, so there is no
+    # thumbnail to store
     assert row.image_url is None
 
 

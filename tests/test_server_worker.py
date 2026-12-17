@@ -5,8 +5,8 @@ from time import monotonic
 
 import pytest
 from aiohttp import web
-from sxm import QualitySize, RegionChoice
-from sxm.client import METRONOME_INTERVAL
+from sxm import QualitySize
+from sxm.session import METRONOME_INTERVAL
 
 from sxm_player import TerminateInterrupt
 from sxm_player.queue import EventTypes, Queue
@@ -32,7 +32,6 @@ class FakeAsyncClient:
         self.auth_loop = None
         self.channel_calls = []
         self.channels = []
-        self.configuration = {}
         self.offsets = []
         self.closed = False
 
@@ -41,9 +40,6 @@ class FakeAsyncClient:
         if self.authentication_error is not None:
             raise self.authentication_error
         self.authenticated = True
-
-    async def get_configuration(self):
-        return self.configuration
 
     async def get_channels(self, xtra_channels):
         self.channel_calls.append(xtra_channels)
@@ -115,7 +111,6 @@ def _build_server_worker(runtime, monkeypatch):
         "127.0.0.1",
         "user",
         "password",
-        RegionChoice.US,
         QualitySize.LARGE_256k,
         False,
     )
@@ -213,8 +208,8 @@ def test_server_worker_tracks_client_stream_lifecycle(runtime, monkeypatch, capl
 
     async def fetches():
         await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/AAC_Data/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/live/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
         # channel catalog and now-playing probes do not count as streaming
         await tracked(FakeRequest("/channels/", "127.0.0.1", CHROME_USER_AGENT))
         await tracked(
@@ -249,9 +244,9 @@ def test_server_worker_segment_fetches_reset_the_disconnect_timer(
 
     async def fetches():
         await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
         first_timer = worker._active_streams[stream_key]
-        await tracked(FakeRequest("/AAC_Data/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/live/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
         second_timer = worker._active_streams[stream_key]
         # let the cancelled timer settle
         await asyncio.sleep(0)
@@ -288,7 +283,7 @@ def test_server_worker_playlist_polls_renew_active_streams(
         await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
         assert worker._active_streams == {}
 
-        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
         segment_timer = worker._active_streams[stream_key]
 
         # a poll after the segment burst renews the stream on the poll window
@@ -335,7 +330,7 @@ def test_server_worker_playlist_polls_use_the_poll_window(runtime, monkeypatch, 
         holder["release"] = asyncio.Event()
         # the client tunes its channel, starts streaming, then keeps polling
         await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
         # let the segment timer start and park
         await real_sleep(0)
         await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
@@ -382,10 +377,10 @@ def test_server_worker_logs_disconnect_after_a_missed_window(
 
     async def scenario():
         await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
         await asyncio.wait_for(worker._active_streams[stream_key], timeout=1)
         # a fetch after the disconnect starts a fresh session
-        await tracked(FakeRequest("/AAC_Data/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/live/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
 
     asyncio.run(scenario())
 
@@ -418,8 +413,8 @@ def test_server_worker_keeps_clients_sharing_an_ip_distinct(
     async def fetches():
         await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
         await tracked(FakeRequest("/nitro.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
-        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", FFMPEG_USER_AGENT))
 
     asyncio.run(fetches())
 
@@ -458,14 +453,14 @@ def test_server_worker_attributes_live_segments_from_their_path(
         await tracked(FakeRequest("/nitro.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
         await tracked(
             FakeRequest(
-                "/AAC_Data/octane/HLS_octane_256k_v3/octane_256k_1.aac",
+                "/live/octane/HLS_octane_256k_v3/octane_256k_1.aac",
                 "127.0.0.1",
                 FFMPEG_USER_AGENT,
             )
         )
         await tracked(
             FakeRequest(
-                "/AAC_Data/nitro/HLS_nitro_256k_v3/nitro_256k_1.aac",
+                "/live/nitro/HLS_nitro_256k_v3/nitro_256k_1.aac",
                 "127.0.0.1",
                 FFMPEG_USER_AGENT,
             )
@@ -639,7 +634,6 @@ def test_server_worker_hands_credentials_to_sxm_client(runtime, monkeypatch):
 
     assert sxm.constructor_kwargs["username"] == "user"
     assert sxm.constructor_kwargs["password"] == "password"
-    assert sxm.constructor_kwargs["region"] == RegionChoice.US
     assert sxm.constructor_kwargs["quality"] == QualitySize.LARGE_256k
     assert callable(sxm.constructor_kwargs["update_handler"])
 
@@ -661,7 +655,7 @@ def test_server_worker_publishes_channel_list(runtime, monkeypatch):
     # send_channel_list ships the startup lineup with the extra channels
     # included, matching what the proxy serves at /channels/
     worker, sxm = _build_server_worker(runtime, monkeypatch)
-    sxm.async_client.channels = [{"channelId": "octane", "name": "Octane"}]
+    sxm.async_client.channels = [{"id": "octane", "name": "Octane"}]
 
     asyncio.run(worker.send_channel_list())
 
@@ -669,7 +663,7 @@ def test_server_worker_publishes_channel_list(runtime, monkeypatch):
     event = runtime.event_queue.safe_get(timeout=5)
     assert event is not None
     assert event.msg_type == EventTypes.UPDATE_CHANNELS
-    assert event.msg == [{"channelId": "octane", "name": "Octane"}]
+    assert event.msg == [{"id": "octane", "name": "Octane"}]
 
 
 def test_server_worker_run_serves_the_proxy_until_terminated(
@@ -866,7 +860,7 @@ def test_server_worker_cleanup_context_cancels_stream_timers(
         await ctx.__anext__()
         tracked = worker._wrap_with_stream_tracking(handler)
         await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/AAC_Data/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
         timer = next(iter(worker._active_streams.values()))
         await ctx.aclose()
         return timer
