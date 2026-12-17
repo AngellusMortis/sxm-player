@@ -217,7 +217,7 @@ def test_auto_console_follows_the_terminal(monkeypatch):
         root.handlers[:] = saved
 
 
-def test_init_db_reset_drops_existing_database(tmp_path, caplog):
+def test_init_db_reset_drops_existing_database(tmp_path, caplog, monkeypatch):
     # reset=True discards an existing songs.db before rebuilding it, so the
     # processed-songs history starts from a clean slate; WAL mode leaves
     # companion -wal/-shm files that must come off with it
@@ -229,21 +229,25 @@ def test_init_db_reset_drops_existing_database(tmp_path, caplog):
     first.commit()
     # committing in WAL mode leaves the write-ahead log and shared-memory
     # companions next to songs.db
-    wal = tmp_path / "db" / "songs.db-wal"
-    shm = tmp_path / "db" / "songs.db-shm"
-    wal.touch()
-    shm.touch()
-    stale_wal_inode = wal.stat().st_ino
+    (tmp_path / "db" / "songs.db-wal").touch()
+    (tmp_path / "db" / "songs.db-shm").touch()
     first.close()
 
+    # watching the unlinks directly: freshly freed inodes are often reused
+    # on the same filestem, so an inode turnover cannot prove removal
+    unlinked: list = []
+    real_unlink = Path.unlink
+
+    def _unlinked(self, missing_ok=False):
+        unlinked.append(self.name)
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _unlinked)
     second = init_db(str(tmp_path / "db"), reset=True, cleanup=False)
 
     assert second.query(DBSong).all() == []
     assert "Reseting database" in caplog.text
-    # the fresh WAL connection recreates its own sidecars, so removal is
-    # proven by the inode turning over rather than the path vanishing
-    assert wal.exists()
-    assert wal.stat().st_ino != stale_wal_inode
+    assert set(unlinked) >= {"songs.db", "songs.db-wal", "songs.db-shm"}
     second.close()
 
 
