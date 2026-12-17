@@ -54,6 +54,11 @@ class ProcessorWorker(HLSLoopedWorker):
         pathlib.Path(self.processed_folder).mkdir(exist_ok=True, parents=True)
         pathlib.Path(self.archive_folder).mkdir(exist_ok=True, parents=True)
 
+        self._log.info(
+            f"processing {self.archive_folder} into {self.processed_folder} "
+            f"(reset song database: {reset_songs})"
+        )
+
     def loop(self) -> None:
         self._delay = ARCHIVE_CHUNK.total_seconds()
 

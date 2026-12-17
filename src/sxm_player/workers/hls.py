@@ -50,7 +50,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             stream_protocol, ip, port, channel_id
         )
 
-        log_message = f"playing {self.stream_url}"
+        log_message = f"playing {self.stream_url} via {self.playback_url}"
         if stream_folder is not None:
             self.stream_file = os.path.join(stream_folder, f"{channel_id}.mp3")
 

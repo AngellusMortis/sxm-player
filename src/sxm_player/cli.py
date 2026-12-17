@@ -146,6 +146,13 @@ def main(
     with Runner(log_file, verbose) as runner:
         state = PlayerState()
 
+        runner.log.info(
+            f"SXM client setup: region {region.name}, quality {quality.name}, "
+            f"precache {precache}"
+        )
+        if output_folder is not None:
+            runner.log.info(f"output folder: {output_folder}")
+
         runner.create_worker(
             StatusWorker,
             StatusWorker.NAME,
@@ -159,6 +166,11 @@ def main(
             if worker_args is not None:
                 state.player_name = worker_args[1]
                 runner.create_worker(worker_args[0], worker_args[1], **(worker_args[2]))
+                runner.log.info(
+                    f"Player {klass.__name__} running as worker {worker_args[1]}"
+                )
+        else:
+            runner.log.info("No player class selected, only serving the HLS proxy")
 
         while not runner.shutdown_event.is_set():
             event_loop(**locals())

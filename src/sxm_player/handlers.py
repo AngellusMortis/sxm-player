@@ -166,6 +166,9 @@ def handle_trigger_hls_stream_event(
                 "already running and no request was not HLSPlayer"
             )
     elif state.get_channel(event.msg[0]) is not None:
+        runner.log.info(
+            f"Starting HLS stream for channel {event.msg[0]} (protocol: {event.msg[1]})"
+        )
         runner.create_worker(
             HLSWorker,
             HLSWorker.NAME,

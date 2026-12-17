@@ -37,6 +37,10 @@ class ArchiveWorker(HLSLoopedWorker):
         pathlib.Path(self.stream_folder).mkdir(exist_ok=True, parents=True)
         pathlib.Path(self.archive_folder).mkdir(exist_ok=True, parents=True)
 
+        self._log.info(
+            f"archiving streams from {self.stream_folder} into {self.archive_folder}"
+        )
+
     def loop(self) -> None:
         if self._state.stream_channel is None or self.stream_folder is None:
             self.local_shutdown_event.set()

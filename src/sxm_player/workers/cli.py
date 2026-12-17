@@ -24,6 +24,11 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
         if self.channel_id is None:
             raise RuntimeError("No channel_id or stream_url provided")
 
+        self._log.info(
+            f"playing channel {self.channel_id} into {self.filename} "
+            f"(protocol: {self.stream_protocol})"
+        )
+
     def loop(self):
         if self._state.sxm_running and self._state.stream_url is not None:
             self._valid_stream_loop()
@@ -39,7 +44,6 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
                 )
 
                 time.sleep(3)
-                self._log.info(f"CLI Player start: {self.name}")
                 self.start_ffmpeg()
         elif not self.check_process():
             self._log.info("ffmpeg process is not active, removing ffmpeg process")

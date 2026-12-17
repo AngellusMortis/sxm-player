@@ -174,7 +174,12 @@ class FFmpeg:
 
     _stderr_poll: Optional[select.poll] = None
 
+    # mixed into workers, which own the logger; declaring the attribute
+    # here lets the ffmpeg lifecycle log through the worker's logger
+    _log: logging.Logger
+
     def start_ffmpeg(self) -> None:
+        self._log.info(f"ffmpeg starting: {self.command}")
         ffmpeg_args = shlex.split(self.command)
 
         self.process = subprocess.Popen(ffmpeg_args, stderr=subprocess.PIPE)  # nosec
@@ -196,6 +201,8 @@ class FFmpeg:
     def stop_ffmpeg(self) -> None:
         if self.process is None:
             return
+
+        self._log.info(f"ffmpeg stopping (pid {self.process.pid})")
 
         if self._stderr_poll is not None and self.process.stderr is not None:
             # drop the watcher before kill/communicate close the pipe, so
@@ -225,6 +232,7 @@ class FFmpeg:
                 # EOF: ffmpeg died and closed the pipe. keep watching the
                 # fd and poll reports a permanent hangup event, spinning
                 # this loop forever — so stop watching it instead
+                self._log.info(f"ffmpeg exited (pid {self.process.pid})")
                 self._stderr_poll.unregister(stderr)
                 break
             lines.append(line)

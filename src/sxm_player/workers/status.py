@@ -26,6 +26,11 @@ class StatusWorker(SXMLoopedWorker):
         self._ip = ip
         self._port = port
 
+        self._log.info(
+            f"checking SXM proxy at http://{self._ip}:{self._port} "
+            f"every {CHECK_INTERVAL} seconds"
+        )
+
     def loop(self):
         self.check_sxm()
 
