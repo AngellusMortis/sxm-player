@@ -32,6 +32,7 @@ def clean_sxm_env(monkeypatch):
         "SXM_QUALITY",
         "SXM_PRECACHE",
         "SXM_OUTPUT_FOLDER",
+        "SXM_LOG_HANDLER",
         "SXM_PLAYER_CLASS",
         "SXM_CLI_CHANNEL_ID",
         "SXM_CLI_FILENAME",

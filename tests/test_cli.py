@@ -66,7 +66,20 @@ def test_help(app):
     assert result.exit_code == 0
     assert "--port" in result.output
     assert "--region" in result.output
+    assert "--log-handler" in result.output
     assert "PLAYER_CLASS" in result.output
+
+
+def test_log_handler_invalid_choice(app, monkeypatch):
+    # --log-handler accepts only the enum's values; anything else surfaces
+    # as the normal usage error
+    _set_credentials(monkeypatch)
+    monkeypatch.setenv("SXM_LOG_HANDLER", "bogus")
+
+    result = runner.invoke(app)
+
+    assert result.exit_code == 2
+    assert "Invalid value for '--log-handler'" in _flat(result.output)
 
 
 def test_main_entry_point(monkeypatch):

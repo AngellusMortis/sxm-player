@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
 
 from sxm_player.queue import Queue
 from sxm_player.signals import default_signal_handler, init_signals
-from sxm_player.utils import configure_root_logger
+from sxm_player.utils import LogHandlerChoice, configure_root_logger
 from sxm_player.workers import BaseWorker, HLSStatusSubscriber, SXMStatusSubscriber
 
 STOP_WAIT_SECS = 3.0
@@ -30,6 +30,7 @@ def worker_wrapper(
     worker_class: Type[BaseWorker],
     log_level: str,
     log_file: Optional[Path],
+    log_handler: LogHandlerChoice,
     startup_event: synchronize.Event,
     shutdown_event: synchronize.Event,
     local_shutdown_event: synchronize.Event,
@@ -53,7 +54,7 @@ def worker_wrapper(
     if issubclass(worker_class, HLSStatusSubscriber):
         kwargs["hls_stream_queue"] = hls_stream_queue
 
-    configure_root_logger(log_level, log_file)
+    configure_root_logger(log_level, log_file, log_handler)
 
     worker = worker_class(*args, **kwargs)
     return worker.start()
@@ -74,6 +75,7 @@ class Worker:
         logger: logging.Logger,
         log_level: str,
         log_file: Optional[Path],
+        log_handler: LogHandlerChoice,
         worker_class: Type[BaseWorker],
         shutdown_event: synchronize.Event,
         event_queue: Queue,
@@ -102,6 +104,7 @@ class Worker:
                 worker_class,
                 log_level,
                 log_file,
+                log_handler,
                 self.startup_event,
                 self.shutdown_event,
                 self.local_shutdown_event,
@@ -186,8 +189,14 @@ class Runner:
     log: logging.Logger
     log_level: str
     log_file: Optional[Path]
+    log_handler: LogHandlerChoice
 
-    def __init__(self, log_file: Optional[Path], debug: bool):
+    def __init__(
+        self,
+        log_file: Optional[Path],
+        debug: bool,
+        log_handler: LogHandlerChoice = LogHandlerChoice.AUTO,
+    ):
         self.workers = {}
         self.queues = []
         self.shutdown_event = Event()
@@ -203,10 +212,11 @@ class Runner:
         # generic MainProcess
         current_process().name = "runner"
 
-        configure_root_logger(log_level, log_file)
+        configure_root_logger(log_level, log_file, log_handler)
         self.log = logging.getLogger("sxm_player")
         self.log_level = log_level
         self.log_file = log_file
+        self.log_handler = log_handler
 
     def __enter__(self) -> "Runner":  # noqa: PYI034
         # "Runner" as a string annotation (not Self): typing_extensions is
@@ -320,6 +330,7 @@ class Runner:
             self.log,
             self.log_level,
             self.log_file,
+            self.log_handler,
             worker_class,
             self.shutdown_event,
             self.event_queue,

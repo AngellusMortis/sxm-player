@@ -52,7 +52,13 @@ The commonly-used options also read from environment variables:
 | `--region` / `-r`      | US or CA   | `SXM_REGION`         | `US`         |
 | `--quality` / `-q`     | see below  | `SXM_QUALITY`        | `LARGE_256k` |
 | `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`       | on           |
+| `--log-handler`        | log format | `SXM_LOG_HANDLER`    | auto         |
 | `--verbose` / `-v`     | debug logs | `SXM_DEBUG`          | off          |
+
+Console logs render rich-formatted when attached to a terminal and JSON
+when piped; `--log-handler rich` / `json` / `plain` forces a format (plain
+keeps the classic log line, minus the color). The `--log-file` file always
+uses the plain format.
 
 Stream quality is selectable with `--quality` / `-q`:
 

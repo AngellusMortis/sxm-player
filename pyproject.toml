@@ -22,12 +22,13 @@ classifiers = [
     "Programming Language :: Python :: 3.9",
 ]
 dependencies = [
-    "coloredlogs",
     "httpx",
     "ipython",
     "psutil",
     "pydantic<2",
+    "rich",
     "sqlalchemy",
+    "structlog",
     "sxm>=0.2.8",
     "tomli; python_version < '3.11'",
     "typer",

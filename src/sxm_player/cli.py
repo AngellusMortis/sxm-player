@@ -15,7 +15,7 @@ from sxm_player.models import PlayerState
 from sxm_player.players import BasePlayer
 from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.runner import Runner, WorkerSpec
-from sxm_player.utils import ACTIVE_PROCESS_STATUSES
+from sxm_player.utils import ACTIVE_PROCESS_STATUSES, LogHandlerChoice
 from sxm_player.workers import HLSWorker, ServerWorker, StatusWorker
 
 # same flags, prompts, and env vars as the `sxm` CLI, but defined locally:
@@ -84,6 +84,15 @@ OPTION_LOG_FILE = typer.Option(
     readable=True,
     help="Output log file",
 )
+OPTION_LOG_HANDLER = typer.Option(
+    LogHandlerChoice.AUTO,
+    "--log-handler",
+    help=(
+        "Console log format: rich when attached to a terminal, JSON otherwise, "
+        "or one of rich, json, plain"
+    ),
+    envvar="SXM_LOG_HANDLER",
+)
 OPTION_OUTPUT_FOLDER = typer.Option(
     None,
     "-o",
@@ -114,6 +123,7 @@ def main(
     ctx: typer.Context,
     config_file: Optional[Path] = OPTION_CONFIG_FILE,
     log_file: Optional[Path] = OPTION_LOG_FILE,
+    log_handler: LogHandlerChoice = OPTION_LOG_HANDLER,
     verbose: bool = OPTION_VERBOSE,
     username: str = OPTION_USERNAME,
     password: str = OPTION_PASSWORD,
@@ -143,7 +153,7 @@ def main(
         # typer validates the class string into a BasePlayer downstream
         klass = player_class  # type: ignore[ty:invalid-assignment]
 
-    with Runner(log_file, verbose) as runner:
+    with Runner(log_file, verbose, log_handler) as runner:
         state = PlayerState()
 
         runner.log.info(

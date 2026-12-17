@@ -1,11 +1,18 @@
+import json
 import logging
 from datetime import datetime
 from multiprocessing import current_process
 from pathlib import Path
 
+import structlog
+from rich.logging import RichHandler
+
 from sxm_player.models import DBEpisode, DBSong
 from sxm_player.utils import (
     LOG_FORMAT,
+    RICH_WORKER_STYLE,
+    RICH_WORKER_WIDTH,
+    LogHandlerChoice,
     configure_root_logger,
     init_db,
     unrelated_loggers,
@@ -84,6 +91,120 @@ def test_log_format_carries_the_process_name():
     assert current_process().name in line
     assert "sxm_player.sxm" in line
     assert line.endswith("INFO hi")
+
+
+class _FakeStream:
+    """Stand-in terminal/pipe for testing TTY detection."""
+
+    def __init__(self, tty: bool):
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+def _isolated_root():
+    """Detaches the root logger's handlers so configure_root_logger installs its own."""
+
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    root.handlers[:] = []
+    return root, saved
+
+
+def test_json_console_handler_renders_machine_readable_lines():
+    # piped output goes to JSON so log tools can consume the lines; each
+    # line carries the event, level, logger and which worker process spoke
+    root, saved = _isolated_root()
+
+    try:
+        configure_root_logger("INFO", log_handler=LogHandlerChoice.JSON)
+        console = root.handlers[-1]
+
+        record = logging.LogRecord(
+            "sxm_player.sxm", logging.INFO, __file__, 1, "hello", None, None
+        )
+        line = json.loads(console.format(record))
+
+        assert line["event"] == "hello"
+        assert line["level"] == "info"
+        assert line["logger"] == "sxm_player.sxm"
+        assert line["worker"] == current_process().name
+        assert isinstance(line["process"], int)
+        assert "timestamp" in line
+    finally:
+        root.handlers[:] = saved
+
+
+def test_plain_console_handler_keeps_the_log_format():
+    # the plain handler keeps the classic log line, minus the color
+    root, saved = _isolated_root()
+
+    try:
+        configure_root_logger("INFO", log_handler=LogHandlerChoice.PLAIN)
+        console = root.handlers[-1]
+
+        # the logger's own level must drop below WARNING too, or INFO records
+        # are dropped before reaching any handler (regression: a missing
+        # root setLevel made a healthy startup look blank)
+        assert root.level == logging.INFO
+
+        assert isinstance(console, logging.StreamHandler)
+        assert not isinstance(console, logging.FileHandler)
+
+        record = logging.LogRecord(
+            "sxm_player.sxm", logging.INFO, __file__, 1, "hi", None, None
+        )
+        assert console.format(record) == logging.Formatter(LOG_FORMAT).format(record)
+    finally:
+        root.handlers[:] = saved
+
+
+def test_rich_console_handler_renders_worker_name_column():
+    # rich's line shows the caller's file:line but not which worker
+    # process logged, so the handler renders the process name as a
+    # padded, styled column ahead of the message
+    root, saved = _isolated_root()
+
+    try:
+        configure_root_logger("INFO", log_handler=LogHandlerChoice.RICH)
+        console = root.handlers[-1]
+        assert isinstance(console, RichHandler)
+
+        record = logging.LogRecord(
+            "sxm_player.sxm", logging.INFO, __file__, 1, "hi", None, None
+        )
+        rendered = console.render_message(record, "hi")
+
+        assert rendered.plain == f"{current_process().name:<{RICH_WORKER_WIDTH}} hi"
+
+        worker_span = next(
+            span
+            for span in rendered.spans
+            if span.start == 0 and span.end == RICH_WORKER_WIDTH
+        )
+        assert worker_span.style == RICH_WORKER_STYLE
+    finally:
+        root.handlers[:] = saved
+
+
+def test_auto_console_follows_the_terminal(monkeypatch):
+    # auto renders rich on a terminal and falls back to JSON when piped
+    root, saved = _isolated_root()
+
+    try:
+        monkeypatch.setattr("sxm_player.utils.sys.stderr", _FakeStream(True))
+        configure_root_logger("INFO")
+        assert isinstance(root.handlers[-1], RichHandler)
+        root.handlers[:] = []
+
+        monkeypatch.setattr("sxm_player.utils.sys.stderr", _FakeStream(False))
+        configure_root_logger("INFO")
+        assert isinstance(
+            root.handlers[-1].formatter, structlog.stdlib.ProcessorFormatter
+        )
+    finally:
+        root.handlers[:] = saved
 
 
 def test_init_db_reset_drops_existing_database(tmp_path, caplog):
