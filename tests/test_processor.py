@@ -4,7 +4,7 @@ from multiprocessing import Event
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from sxm.models import XMLiveChannel
+from sxm.models import XMEpisodeMarker, XMLiveChannel
 
 from sxm_player.models import DBEpisode, DBSong
 from sxm_player.queue import Queue
@@ -87,6 +87,44 @@ def _song_marker(module: dict) -> dict:
         for marker in _cut_marker_dicts(module)
         if marker.get("cut", {}).get("cutContentType") == "Song"
     )
+
+
+def _episode_by_show(live: XMLiveChannel, show_title: str) -> XMEpisodeMarker:
+    return next(
+        marker
+        for marker in live.episode_markers
+        if marker.episode.show.long_title == show_title
+    )
+
+
+def _with_episode_arts(module: dict, show_title: str, arts: List[dict]) -> dict:
+    """Module copy with the named show's episode art replaced, so a test
+    controls the art lineup the episode thumbnail picker walks."""
+
+    data = copy.deepcopy(module)
+    for marker_list in data["moduleResponse"]["liveChannelData"]["markerLists"]:
+        if marker_list["layer"] != "episode":
+            continue
+        for marker in marker_list["markers"]:
+            if marker["episode"]["show"]["longTitle"] == show_title:
+                marker["episode"]["show"]["creativeArts"] = arts
+                return data
+    raise AssertionError(f"no episode for show {show_title}")
+
+
+def _art(name: str, height: Optional[int], width: Optional[int]) -> dict:
+    """Creative-art dict shaped like the SXM API returns it, with the
+    dimensions left out when unknown."""
+
+    art: dict = {
+        "name": name,
+        "type": "IMAGE",
+        "url": f"https://example.invalid/{name.replace(' ', '-')}",
+    }
+    if height is not None and width is not None:
+        art["height"] = height
+        art["width"] = width
+    return art
 
 
 def _db_session(tmp_path: Path):
@@ -295,6 +333,119 @@ def test_loop_splices_episode_into_processed_tree(
     assert row.air_time == episode.time.replace(tzinfo=None)
     assert row.channel == "octane"
     assert row.file_path == str(expected)
+    # the show ships no creative art, so there is no thumbnail to store
+    assert row.image_url is None
+
+
+def test_loop_writes_show_logo_on_dark_as_episode_thumbnail(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    episode = _episode_by_show(
+        XMLiveChannel.from_dict(xm_live_channel), "Big Uns Countdown"
+    )
+
+    _write_archive(
+        tmp_path,
+        episode.time - WINDOW_PAD,
+        episode.time + episode.duration + WINDOW_PAD,
+    )
+    worker.loop()
+
+    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
+    assert row is not None
+    # the show ships several square 150px logos (on dark, on light,
+    # white); the on-dark one is the stored thumbnail
+    assert row.image_url == (
+        "http://pri.art.prod.streaming.siriusxm.com/images/chan/ff/"
+        "370868-47a2-f1f3-2048-77741d089dd3.png"
+    )
+
+
+def test_loop_prefers_show_logo_on_dark_over_plain_image(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    module = _with_episode_arts(
+        xm_live_channel,
+        "Big Uns Countdown",
+        [_art("image", 160, 160), _art("show logo on dark", 160, 160)],
+    )
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, module, xm_channels_response
+    )
+    episode = _episode_by_show(XMLiveChannel.from_dict(module), "Big Uns Countdown")
+
+    _write_archive(
+        tmp_path,
+        episode.time - WINDOW_PAD,
+        episode.time + episode.duration + WINDOW_PAD,
+    )
+    worker.loop()
+
+    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
+    assert row is not None
+    # between two qualifying square thumbnails, the show logo on dark
+    # wins over the plain image regardless of order
+    assert row.image_url == "https://example.invalid/show-logo-on-dark"
+
+
+def test_loop_falls_back_to_plain_image_thumbnail(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    module = _with_episode_arts(
+        xm_live_channel, "Big Uns Countdown", [_art("image", 120, 120)]
+    )
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, module, xm_channels_response
+    )
+    episode = _episode_by_show(XMLiveChannel.from_dict(module), "Big Uns Countdown")
+
+    _write_archive(
+        tmp_path,
+        episode.time - WINDOW_PAD,
+        episode.time + episode.duration + WINDOW_PAD,
+    )
+    worker.loop()
+
+    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
+    assert row is not None
+    # with no logo on dark in the lineup, the plain image is the thumbnail
+    assert row.image_url == "https://example.invalid/image"
+
+
+def test_loop_stores_no_episode_thumbnail_without_qualifying_art(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    module = _with_episode_arts(
+        xm_live_channel,
+        "Big Uns Countdown",
+        [
+            _art("show logo on dark", 100, 100),
+            _art("image", 200, 200),
+            _art("image", 120, 160),
+            _art("image", None, None),
+            {"name": "image", "type": "LOGO", "url": "https://example.invalid/logo"},
+        ],
+    )
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, module, xm_channels_response
+    )
+    episode = _episode_by_show(XMLiveChannel.from_dict(module), "Big Uns Countdown")
+
+    _write_archive(
+        tmp_path,
+        episode.time - WINDOW_PAD,
+        episode.time + episode.duration + WINDOW_PAD,
+    )
+    worker.loop()
+
+    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
+    assert row is not None
+    # thumbnails must be image art, square, and strictly inside 100-200
+    # px; the non-image art is dropped before the picker even runs
+    assert row.image_url is None
 
 
 def test_loop_without_live_data_is_a_no_op(tmp_path, monkeypatch, xm_channels_response):
