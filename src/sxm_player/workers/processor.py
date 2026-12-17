@@ -1,6 +1,6 @@
 import os
 import pathlib
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import ClassVar, Dict, List, Optional, Union
 
@@ -8,12 +8,14 @@ from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
 
 from sxm_player.models import DBEpisode, DBSong
 from sxm_player.utils import (
+    CUT_PADDING,
     from_fs_datetime,
     get_art_thumb_url,
     get_files,
     path_uri,
     probe_duration,
     splice_file,
+    splice_files,
 )
 from sxm_player.workers.archiver import ARCHIVE_CHUNK
 from sxm_player.workers.base import HLSLoopedWorker
@@ -21,11 +23,14 @@ from sxm_player.workers.base import HLSLoopedWorker
 __all__ = ["ProcessorWorker"]
 
 MAX_DUPLICATE_COUNT = 3
-CUT_PADDING = timedelta(seconds=20)
 # a stream-file splice pads each side of the cut: the anchor maps the file's
 # position 0 to radio time only approximately (ffmpeg startup latency is
 # absorbed in phi), so over-capture a few seconds rather than clip a song
 STREAM_SPLICE_GUARD = timedelta(seconds=10)
+# consecutive archive chunks are expected to butt together exactly; anything
+# beyond this gap is a real hole in the recording (a recorder outage), and
+# splicing across it would silently eat part of the cut
+CONTINUITY_TOLERANCE = timedelta(seconds=1)
 
 
 class ProcessorWorker(HLSLoopedWorker):
@@ -145,11 +150,13 @@ class ProcessorWorker(HLSLoopedWorker):
         self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
     ) -> Optional[tuple]:
         """
-        Picks the media source and splice window for a cut.
+        Picks the media sources and splice windows for a cut.
 
-        Returns `(source, start_seconds, end_seconds, out_ext)` or `None`
-        when the cut cannot be spliced yet (media not on disk) or no
-        archive chunk covers it.
+        Returns `(windows, out_ext)` where `windows` is a list of
+        `(source, start_seconds, end_seconds)` tuples ordered along the cut —
+        one window per archive chunk it spans, or a single window when the
+        continuous stream file covers it. Returns `None` when the cut cannot
+        be spliced yet (media not on disk) or the archive cannot cover it.
         """
 
         # prefer splicing from the continuous stream file when its timing is
@@ -183,76 +190,144 @@ class ProcessorWorker(HLSLoopedWorker):
                 return None
             else:
                 out_ext = "mp3" if self.export_mp3 else "m4a"
-                return (stream_file, int(p_start), int(p_end), out_ext)
+                return ([(stream_file, int(p_start), int(p_end))], out_ext)
 
-        start = cut.time + CUT_PADDING
-        padded_duration = cut.duration + CUT_PADDING
-        end = start + padded_duration
+        return self._resolve_archive_splice(archives, cut)
 
+    def _resolve_archive_splice(
+        self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
+    ) -> Optional[tuple]:
+        """
+        Builds the per-chunk windows covering a cut's padded span.
+
+        A cut longer than one archive chunk (a show) or one straddling a
+        chunk boundary arrives as several windows, each on its own chunk's
+        timeline. Chunks must cover the padded span continuously — a real
+        gap in the recording means the cut is skipped whole rather than
+        spliced with a hole in the middle.
+        """
+
+        chunks = []
         for archive_key, archive_file in archives.items():
-            archive_start, archive_end = [
+            named_start, named_end = [
                 from_fs_datetime(i) for i in archive_key.split(".")
             ]
+            chunks.append((named_start, named_end, archive_file))
 
-            if archive_start < start and archive_end > end:
-                splice_start = start - archive_start
-                splice_end = splice_start + padded_duration
+        chunks.sort(key=lambda chunk: chunk[0])
 
-                # a chunk's name can promise more media than it holds (a
-                # recorder restart rewrote its source stream), so the
-                # splice window is checked against the measured media:
-                # past the real end there is nothing to take, and a window
-                # that overruns it is trimmed to what exists
-                duration = self._archive_duration(archive_file)
-                if duration is None:
-                    self._log.debug(
-                        f"skipping unreadable archive chunk {path_uri(archive_file)}"
-                    )
-                    continue
-                if splice_start.total_seconds() >= duration:
-                    self._log.debug(
-                        f"{self._channel}: cut is past the real end of "
-                        f"{path_uri(archive_file)}, skipping"
-                    )
-                    continue
-                if (
-                    duration - splice_start.total_seconds()
-                    < cut.duration.total_seconds()
-                ):
-                    self._log.debug(
-                        f"{self._channel}: cut does not fit before the real "
-                        f"end of {path_uri(archive_file)}, skipping"
-                    )
-                    continue
-                if splice_end.total_seconds() > duration:
-                    self._log.debug(
-                        f"{self._channel}: trimming splice window to the "
-                        f"real end of {path_uri(archive_file)}"
-                    )
-                    splice_end = timedelta(seconds=duration)
+        start = cut.time + CUT_PADDING
+        end = start + cut.duration + CUT_PADDING
 
-                # the output keeps the archive chunk's container: a legacy
-                # mp3 chunk splices to mp3, an m4a chunk to m4a
-                out_ext = "mp3" if archive_file.endswith(".mp3") else "m4a"
-                return (
-                    archive_file,
-                    int(splice_start.total_seconds()),
-                    int(splice_end.total_seconds()),
-                    out_ext,
+        selected = [chunk for chunk in chunks if chunk[1] > start and chunk[0] < end]
+        if not selected:
+            return None
+
+        if selected[0][0] > start:
+            # the archive begins inside the padded span: the cut's head is
+            # not on disk (yet)
+            self._log.warning(
+                f"{self._channel}: archive begins after the start of "
+                f"{cut.guid}, cannot splice"
+            )
+            return None
+
+        return self._archive_windows(selected, start, end, cut)
+
+    def _archive_windows(
+        self,
+        selected: List[tuple],
+        start: datetime,
+        end: datetime,
+        cut: Union[XMCutMarker, XMEpisodeMarker],
+    ) -> Optional[tuple]:
+        """Maps the selected chunks onto their slices of a padded span."""
+
+        windows: List[tuple] = []
+        out_ext: Optional[str] = None
+        prev_effective_end: Optional[datetime] = None
+
+        for named_start, named_end, archive_file in selected:
+            duration = self._archive_duration(archive_file)
+            if duration is None:
+                self._log.debug(
+                    f"skipping unreadable archive chunk {path_uri(archive_file)}"
                 )
+                return None
+            real_end = named_start + timedelta(seconds=duration)
+            # a chunk never holds media past its named window; a short probe
+            # (a recorder restart cut the media) is what shrinks it below that
+            effective_end = min(named_end, real_end)
 
-        return None
+            if (
+                prev_effective_end is not None
+                and named_start - prev_effective_end > CONTINUITY_TOLERANCE
+            ):
+                # a real gap: stitching would eat part of the cut, so skip it
+                # whole. The processor retries every pass, so a transient
+                # ordering hiccup heals itself
+                self._log.warning(
+                    f"{self._channel}: found a gap in the archive before "
+                    f"{path_uri(archive_file)}, cannot splice {cut.guid}"
+                )
+                return None
+            prev_effective_end = effective_end
+
+            ext = "mp3" if archive_file.endswith(".mp3") else "m4a"
+            if out_ext is None:
+                out_ext = ext
+            elif out_ext != ext:
+                # pieces with mixed containers cannot be joined losslessly
+                self._log.warning(
+                    f"{self._channel}: archive mixes {ext} and {out_ext} "
+                    f"chunks, cannot splice {cut.guid}"
+                )
+                return None
+
+            # this chunk's share of the padded span, on the chunk's own
+            # timeline. `real_end` clamps the tail of a chunk a recorder
+            # restart cut short
+            chunk_start = max(start, named_start)
+            chunk_end = min(end, named_end, real_end)
+            if chunk_end <= chunk_start:
+                continue
+
+            local_start = (chunk_start - named_start).total_seconds()
+            local_end = local_start + (chunk_end - chunk_start).total_seconds()
+            windows.append((archive_file, int(local_start), int(local_end)))
+
+        if not windows or out_ext is None:
+            return None
+
+        # the windows cover `start` through `prev_effective_end` continuously
+        # (holes bail out above). The cut itself must be fully covered; a
+        # short last chunk may clip the padding, but never the cut
+        cut_end = cut.time + cut.duration
+        if prev_effective_end is None or prev_effective_end < cut_end:
+            now = datetime.now(timezone.utc)
+            if cut_end > now:
+                # the show is still airing: its tail chunks have not been
+                # written yet, so this is a retry-next-pass, not an error
+                self._log.debug(
+                    f"{self._channel}: tail of {cut.guid} is not in the archive yet"
+                )
+            else:
+                self._log.warning(
+                    f"{self._channel}: archive ends before {cut.guid} "
+                    "does, cannot splice"
+                )
+            return None
+
+        return (windows, out_ext)
 
     def _splice_cut(
         self,
         cut: Union[XMCutMarker, XMEpisodeMarker],
-        source: str,
-        splice_start_seconds: int,
-        splice_end_seconds: int,
+        windows: List[tuple],
         out_ext: str,
     ) -> Optional[tuple]:
         """
-        Splices a cut out of `source` and builds its DB row.
+        Splices a cut out of its media windows and builds its DB row.
 
         Returns `(db_item, is_song)` or `None` when the cut type is unknown
         or the produced file is unusable.
@@ -296,23 +371,23 @@ class ProcessorWorker(HLSLoopedWorker):
         path: Optional[str] = os.path.join(folder, filename)
         self._log.debug(f"{cut.duration}: {path_uri(path)}")
         if path is not None:
-            self._log.debug(
-                f"Splice song: (Song: {cut.time}, {cut.duration}), "
-                f"(Source: {path_uri(source)}, {splice_start_seconds}, "
-                f"{splice_end_seconds})"
-            )
-            path = splice_file(
-                source,
-                path,
-                splice_start_seconds,
-                splice_end_seconds,
+            for source, splice_start_seconds, splice_end_seconds in windows:
+                self._log.debug(
+                    f"Splice song: (Song: {cut.time}, {cut.duration}), "
+                    f"(Source: {path_uri(source)}, {splice_start_seconds}, "
+                    f"{splice_end_seconds})"
+                )
+            path = (
+                splice_file(windows[0][0], path, windows[0][1], windows[0][2])
+                if len(windows) == 1
+                else splice_files(windows, path)
             )
 
         if path is None or pathlib.Path(path).stat().st_size < 1000:
             if path is not None:
                 self._log.error(
                     f"spliced file too small, deleting {path_uri(path)}: "
-                    f"{path_uri(source)}"
+                    f"{path_uri(windows[0][0])}"
                 )
                 pathlib.Path(path).unlink()
             return None
@@ -367,12 +442,12 @@ class ProcessorWorker(HLSLoopedWorker):
         if splice is None:
             return False
 
-        source, splice_start_seconds, splice_end_seconds, out_ext = splice
-        self._log.debug(f"found source {path_uri(source)}")
-
-        built = self._splice_cut(
-            cut, source, splice_start_seconds, splice_end_seconds, out_ext
+        windows, out_ext = splice
+        self._log.debug(
+            f"found {len(windows)} source(s) starting at {path_uri(windows[0][0])}"
         )
+
+        built = self._splice_cut(cut, windows, out_ext)
         if built is None:
             return False
 

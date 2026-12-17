@@ -191,6 +191,13 @@ splices are not a perfect fit for when the song/show starts. As a result, do
 not use the generated files in any other type of music player; help improving
 the fit would be appreciated!
 
+Songs and shows are spliced with a few seconds of padding on either side
+to make sure nothing is cut off. A cut longer than a single archive
+chunk — a show, or a song straddling a chunk boundary — is assembled
+from every chunk it spans. Archive chunks are kept for 24 hours, but a
+chunk a show still needs is never deleted by this cleanup, so a slow
+processor cannot cause a show to be recorded over before it is spliced.
+
 ### Config File
 
 `sxm-player` can load any setting from a TOML config file. The key for

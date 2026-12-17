@@ -3,6 +3,7 @@ import logging
 import os
 import socket
 import sqlite3
+import subprocess
 from datetime import datetime
 from multiprocessing import current_process
 from pathlib import Path
@@ -30,6 +31,7 @@ from sxm_player.utils import (
     prepare_db,
     rebase_db_paths,
     splice_file,
+    splice_files,
     unrelated_loggers,
 )
 
@@ -709,3 +711,60 @@ def test_splice_file_options_follow_the_input_container(monkeypatch, tmp_path):
     assert "-nostdin" in calls[1]
     assert "-c:a copy" in m4a_args
     assert "-bsf:a aac_adtstoasc" not in m4a_args
+
+
+def test_splice_files_joins_pieces_with_the_concat_demuxer(monkeypatch, tmp_path):
+    # one cut spanning several chunks: each window is spliced off its own
+    # chunk, then the pieces are joined by a straight copy. The join carries
+    # no aac_adtstoasc repack — the pieces are already in the output
+    # container — and the scratch pieces land in a temp dir that is
+    # cleaned up afterwards
+    calls = []
+    joins = []
+
+    def fake_run(args, check):
+        calls.append(args)
+        if "concat" in args:
+            list_file = args[args.index("-i") + 1]
+            with open(list_file) as handle:
+                joins.append(handle.read().splitlines())
+
+    monkeypatch.setattr("sxm_player.utils.subprocess.run", fake_run)
+    chunk_one = tmp_path / "one.m4a"
+    chunk_two = tmp_path / "two.m4a"
+    chunk_one.write_bytes(b"x")
+    chunk_two.write_bytes(b"x")
+    output = str(tmp_path / "out.m4a")
+
+    result = splice_files([(str(chunk_one), 0, 90), (str(chunk_two), 0, 90)], output)
+
+    assert result == output
+    # two piece splices plus one join
+    assert len(calls) == 3
+    join_args = " ".join(calls[2])
+    assert "-f concat -safe 0" in join_args
+    assert "-c:a copy" in join_args
+    assert "aac_adtstoasc" not in join_args
+    # the concat list names the two pieces, in order
+    assert len(joins) == 1
+    pieces = [line.split("'")[1] for line in joins[0]]
+    assert [os.path.basename(piece) for piece in pieces] == [
+        "piece-0.m4a",
+        "piece-1.m4a",
+    ]
+    # the scratch dir is gone once the join returns
+    assert not os.path.exists(os.path.dirname(pieces[0]))
+
+
+def test_splice_files_returns_none_when_a_piece_fails(monkeypatch, tmp_path):
+    # a failed piece or join surfaces as None, not an exception, and the
+    # temp dir still gets cleaned up
+    def failing_run(args, check):
+        raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr("sxm_player.utils.subprocess.run", failing_run)
+    chunk = tmp_path / "one.m4a"
+    chunk.write_bytes(b"x")
+    output = str(tmp_path / "out.m4a")
+
+    assert splice_files([(str(chunk), 0, 90), (str(chunk), 0, 90)], output) is None

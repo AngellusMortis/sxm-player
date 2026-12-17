@@ -2,11 +2,14 @@ import os
 import pathlib
 from datetime import datetime, timedelta, timezone
 from time import monotonic
-from typing import ClassVar, Dict, Optional, Tuple
+from typing import ClassVar, Dict, List, Optional, Set, Tuple, cast
 
+from sxm_player.models import DBEpisode
 from sxm_player.queue import EventMessage, EventTypes
 from sxm_player.utils import (
+    CUT_PADDING,
     create_fs_datetime,
+    from_fs_datetime,
     get_files,
     path_uri,
     splice_file,
@@ -37,6 +40,7 @@ class ArchiveWorker(HLSLoopedWorker):
         *args,
         channel_id: Optional[str] = None,
         export_mp3: bool = False,
+        processed_folder: Optional[str] = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -47,6 +51,10 @@ class ArchiveWorker(HLSLoopedWorker):
 
         self.stream_folder = stream_folder
         self.archive_folder = archive_folder
+        # the processed folder lets retention consult the song database:
+        # chunks an unspliced show still needs are spared from cleanup
+        self.processed_folder = processed_folder
+        self._state.processed_folder = processed_folder
         # the HLS recorder's rolling buffers end in .aac (or .mp3 when
         # exporting), and the archive chunks they splice into end in .m4a
         # (or .mp3); legacy .mp3 stream files are culled as strays
@@ -140,12 +148,61 @@ class ArchiveWorker(HLSLoopedWorker):
         self.last_size[abs_path] = current
         return True
 
+    def _chunk_window(self, archive_file: str) -> Optional[Tuple[datetime, datetime]]:
+        """A chunk name's time span: `channel.<start>.<end>.<ext>`."""
+
+        file_parts = archive_file.split(".")
+        if len(file_parts) < 3:
+            return None
+        try:
+            start = from_fs_datetime(file_parts[-3])
+            end = from_fs_datetime(file_parts[-2])
+        except ValueError:
+            return None
+        return (start, end)
+
+    def _pending_show_windows(self) -> List[Tuple[datetime, datetime]]:
+        """
+        Time spans of shows the processor cannot splice yet.
+
+        A show airing now, or aired but not yet spliced, still needs its
+        archive chunks; deleting them would make it forever unprocessable.
+        Spans are padded well past the processor's splice window so the
+        boundary chunks survive cleanup too.
+        """
+
+        live = self._state.live
+        if live is None:
+            return []
+
+        done_guids: Set[str] = set()
+        if self._state.db is not None:
+            done_guids = {
+                cast(str, episode.guid)
+                for episode in self._state.db.query(DBEpisode).all()
+            }
+
+        windows: List[Tuple[datetime, datetime]] = []
+        for marker in live.episode_markers:
+            if marker.guid in done_guids:
+                continue
+            if marker.duration == timedelta(seconds=0):
+                continue
+            windows.append(
+                (
+                    marker.time - CUT_PADDING,
+                    marker.time + marker.duration + 2 * CUT_PADDING,
+                )
+            )
+        return windows
+
     def _delete_old_archives(
         self, archive_folder: str, archive_base: str, current_file: str
     ) -> int:
         """Deletes any old versions of archive that is about to be made"""
 
         archive_files = get_files(archive_folder)
+        pending_shows = self._pending_show_windows()
 
         now = datetime.now(timezone.utc)
         removed: int = 0
@@ -158,6 +215,18 @@ class ArchiveWorker(HLSLoopedWorker):
             )
 
             age = now - modified_time
+            if age > ARCHIVE_DROPOFF:
+                # a show that has aired but not been spliced still needs its
+                # chunks; they are kept until the processor catches up
+                chunk_window = self._chunk_window(archive_file)
+                if chunk_window is not None and any(
+                    chunk_window[1] > window[0] and chunk_window[0] < window[1]
+                    for window in pending_shows
+                ):
+                    self._log.debug(
+                        f"kept old archive for a pending show: {path_uri(abs_path)}"
+                    )
+                    continue
             if (
                 archive_file.startswith(archive_base) and archive_file != current_file
             ) or age > ARCHIVE_DROPOFF:

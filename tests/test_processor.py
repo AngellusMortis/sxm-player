@@ -560,7 +560,7 @@ def test_resolve_splice_reads_the_anchored_stream_file(
 
     result = worker._resolve_splice({}, cut)
 
-    assert result == (str(stream_file), 100, 300, "m4a")
+    assert result == ([(str(stream_file), 100, 300)], "m4a")
 
 
 def test_resolve_splice_exports_mp3_when_requested(
@@ -582,7 +582,7 @@ def test_resolve_splice_exports_mp3_when_requested(
 
     result = worker._resolve_splice({}, cut)
 
-    assert result == (str(stream_file), 100, 300, "mp3")
+    assert result == ([(str(stream_file), 100, 300)], "mp3")
 
 
 def test_resolve_splice_waits_for_media_not_yet_on_disk(
@@ -638,7 +638,7 @@ def test_resolve_splice_falls_back_to_the_archive_for_predates_cuts(
     # the source is the archive chunk, not the stream file: the offsets
     # measure from the archive's start (cut + 20s padding in, archive
     # starts 60s before the cut)
-    assert result == (str(archive), 80, 280, "mp3")
+    assert result == ([(str(archive), 80, 280)], "mp3")
 
 
 def _predates_archives(tmp_path, cut):
@@ -723,7 +723,10 @@ def test_resolve_splice_trims_padding_to_a_chunks_real_end(
     # a 270s chunk loses only tail padding
     monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 270.0)
 
-    assert worker._resolve_splice(archives, cut) == (str(archive), 80, 270, "mp3")
+    assert worker._resolve_splice(archives, cut) == (
+        [(str(archive), 80, 270)],
+        "mp3",
+    )
 
 
 def test_resolve_splice_skips_cuts_when_a_chunk_is_unreadable(
@@ -739,6 +742,179 @@ def test_resolve_splice_skips_cuts_when_a_chunk_is_unreadable(
     monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: None)
 
     assert worker._resolve_splice(archives, cut) is None
+
+
+def _archives_for(*paths: Path) -> dict:
+    """Resolver input built from written archive chunks."""
+
+    archives = {}
+    for path in paths:
+        archive_key = ".".join(path.name.split(".")[1:3])
+        archives[archive_key] = str(path)
+    return archives
+
+
+def _show_cut(xm_live_channel: dict) -> XMEpisodeMarker:
+    """A synthetic show cut with a stable air time and duration."""
+
+    when = datetime(2021, 7, 15, 1, tzinfo=timezone.utc)
+    marker = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    return marker.copy(
+        update={"time": when, "duration": timedelta(minutes=30), "guid": "show-guid"}
+    )
+
+
+def test_resolve_splice_spans_a_show_across_multiple_chunks(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # a show longer than any single chunk arrives as one window per chunk,
+    # each measured on that chunk's own timeline
+    cut = _show_cut(xm_live_channel)
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+
+    t = cut.time
+    chunk_a = _write_archive(
+        tmp_path, t - timedelta(minutes=5), t + timedelta(minutes=10)
+    )
+    chunk_b = _write_archive(
+        tmp_path, t + timedelta(minutes=10), t + timedelta(minutes=25)
+    )
+    chunk_c = _write_archive(
+        tmp_path, t + timedelta(minutes=25), t + timedelta(minutes=40)
+    )
+
+    result = worker._resolve_splice(_archives_for(chunk_a, chunk_b, chunk_c), cut)
+
+    # padded window [t+20s, t+30m40s]: the first chunk gives up its tail,
+    # the middle chunk its whole self, the last chunk its head
+    assert result == (
+        [
+            (str(chunk_a), 320, 900),
+            (str(chunk_b), 0, 900),
+            (str(chunk_c), 0, 340),
+        ],
+        "mp3",
+    )
+
+
+def test_resolve_splice_joins_a_song_straddling_a_chunk_boundary(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # a cut crossing a chunk boundary is joined from both chunks instead
+    # of being skipped for fitting in neither
+    cut = _stream_cut()
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+
+    t = cut.time
+    # the boundary lands 90s into the 180s song
+    chunk_a = _write_archive(
+        tmp_path, t - timedelta(minutes=10), t + timedelta(seconds=90)
+    )
+    chunk_b = _write_archive(
+        tmp_path, t + timedelta(seconds=90), t + timedelta(minutes=20)
+    )
+
+    result = worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut)
+
+    assert result == (
+        [
+            (str(chunk_a), 620, 690),
+            (str(chunk_b), 0, 130),
+        ],
+        "mp3",
+    )
+
+
+def test_resolve_splice_refuses_to_join_across_a_recording_gap(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # chunks with a hole between them mean part of the cut was never
+    # recorded: splicing would silently eat that part, so the cut is
+    # skipped whole
+    cut = _stream_cut()
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+
+    t = cut.time
+    # 30s of recording missing between the two chunks
+    chunk_a = _write_archive(
+        tmp_path, t - timedelta(minutes=10), t + timedelta(seconds=90)
+    )
+    chunk_b = _write_archive(
+        tmp_path, t + timedelta(seconds=120), t + timedelta(minutes=20)
+    )
+
+    assert worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut) is None
+
+
+def test_resolve_splice_refuses_to_join_mixed_containers(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # mp3 and m4a chunks cannot be joined losslessly, so a cut spanning
+    # both is skipped whole
+    cut = _stream_cut()
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+
+    t = cut.time
+    chunk_a = _write_archive(
+        tmp_path, t - timedelta(minutes=10), t + timedelta(seconds=90)
+    )
+    chunk_b = _write_archive(
+        tmp_path,
+        t + timedelta(seconds=90),
+        t + timedelta(minutes=20),
+        ext="m4a",
+    )
+
+    assert worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut) is None
+
+
+def test_loop_splices_a_show_across_multiple_chunks(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # the full pipeline: a show longer than one chunk is spliced from
+    # several windows by the multi-chunk joiner and lands in the DB
+    join_calls: List[tuple] = []
+
+    def fake_join(windows, output_file: str) -> str:
+        Path(output_file).write_bytes(b"\0" * 2048)
+        join_calls.append((windows, output_file))
+        return output_file
+
+    monkeypatch.setattr("sxm_player.workers.processor.splice_files", fake_join)
+
+    worker, splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    episode = live.episode_markers[0]
+
+    midpoint = episode.time + episode.duration / 2
+    chunk_a = _write_archive(tmp_path, episode.time - WINDOW_PAD, midpoint)
+    chunk_b = _write_archive(
+        tmp_path, midpoint, episode.time + episode.duration + WINDOW_PAD
+    )
+
+    worker.loop()
+
+    # one multi-window join, no single-window splices
+    assert len(join_calls) == 1
+    assert splice_calls == []
+    windows, _output = join_calls[0]
+    assert [window[0] for window in windows] == [str(chunk_a), str(chunk_b)]
+    assert windows[1][1] == 0
+
+    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
+    assert row is not None
+    assert row.channel == "octane"
+    assert row.file_path.endswith(".mp3")
 
 
 def test_loop_skips_cuts_past_a_chunks_real_end(

@@ -7,11 +7,18 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+from sxm.models import XMLiveChannel
 
 import sxm_player.workers.base as worker_base
 from sxm_player import TerminateInterrupt
+from sxm_player.models import DBEpisode
 from sxm_player.queue import EventMessage, EventTypes, Queue
-from sxm_player.utils import MP3_BITRATE, create_fs_datetime, ffmpeg_audio_options
+from sxm_player.utils import (
+    MP3_BITRATE,
+    create_fs_datetime,
+    ffmpeg_audio_options,
+    init_db,
+)
 from sxm_player.workers import (
     ArchiveWorker,
     BaseWorker,
@@ -689,6 +696,115 @@ def test_archiver_dropoff_ages_by_modification_time(
 
     assert not aged.exists()
     assert fresh.exists()
+
+
+def _retention_archiver(runtime, queues, tmp_path, live):
+    """An archiver whose channel has an airing-but-unspliced show, with a
+    20-minute-old stream file so a chunk gets made and pruning runs."""
+
+    stream_folder = tmp_path / "streams"
+    stream_folder.mkdir()
+    now = time.time()
+    stream_file = stream_folder / "octane.aac"
+    stream_file.write_bytes(b"junk")
+    os.utime(stream_file, (now - 20 * 60, now - 20 * 60))
+
+    return runtime.build(
+        ArchiveWorker,
+        str(stream_folder),
+        str(tmp_path / "archives"),
+        stream_data=("octane", None),
+        channels=[],
+        raw_live_data=(None, None, live, None),
+        processed_folder=str(tmp_path / "processed"),
+        hls_stream_queue=queues(),
+    )
+
+
+def _aged_chunk(channel_folder, name: str, hours_old: float = 26):
+    """A chunk past the 24h drop-off, aged by modification time."""
+
+    chunk = channel_folder / name
+    chunk.write_bytes(b"aged")
+    now = time.time()
+    os.utime(chunk, (now, now - hours_old * 3600))
+    return chunk
+
+
+def _show_chunk_name(marker) -> str:
+    """A chunk name whose window covers the show's entire padded span."""
+
+    return (
+        f"octane.{create_fs_datetime(marker.time - timedelta(hours=1))}"
+        f".{create_fs_datetime(marker.time + marker.duration + timedelta(hours=1))}"
+        ".m4a"
+    )
+
+
+def test_archiver_keeps_old_chunks_a_pending_show_needs(
+    runtime, queues, tmp_path, xm_live_channel
+):
+    # a chunk past the 24h drop-off is normally deleted, but a show that
+    # aired and was never spliced still needs its chunks: they survive
+    # cleanup until the processor catches up
+    marker = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    worker = _retention_archiver(runtime, queues, tmp_path, xm_live_channel)
+    channel_folder = tmp_path / "archives" / "octane"
+    channel_folder.mkdir(parents=True)
+    aged = _aged_chunk(channel_folder, _show_chunk_name(marker))
+
+    worker.loop()
+
+    assert aged.exists()
+
+
+def test_archiver_deletes_old_chunks_once_a_show_is_processed(
+    runtime, queues, tmp_path, xm_live_channel
+):
+    # once every show the chunk covers is in the database it is no
+    # longer needed, and the 24h prune takes it as usual. the other
+    # fixture marker must be registered too: its pending window overlaps
+    # this chunk and would legitimately shield it
+    markers = XMLiveChannel.from_dict(xm_live_channel).episode_markers
+    marker = markers[0]
+    worker = _retention_archiver(runtime, queues, tmp_path, xm_live_channel)
+
+    session = init_db(str(tmp_path / "processed"), cleanup=False)
+    for show_marker in markers:
+        session.add(
+            DBEpisode(
+                guid=show_marker.guid,
+                title=show_marker.episode.title,
+                air_time=show_marker.time,
+                channel="octane",
+                file_path=_show_chunk_name(show_marker),
+            )
+        )
+    session.commit()
+    session.close()
+
+    channel_folder = tmp_path / "archives" / "octane"
+    channel_folder.mkdir(parents=True)
+    aged = _aged_chunk(channel_folder, _show_chunk_name(marker))
+
+    worker.loop()
+
+    assert not aged.exists()
+
+
+def test_archiver_prunes_unparseable_old_files_even_with_pending_shows(
+    runtime, queues, tmp_path, xm_live_channel
+):
+    # retention only shields files whose names carry a chunk window; a
+    # stray file the parser cannot read is still pruned by age
+    worker = _retention_archiver(runtime, queues, tmp_path, xm_live_channel)
+    channel_folder = tmp_path / "archives" / "octane"
+    channel_folder.mkdir(parents=True)
+    aged = _aged_chunk(channel_folder, "aged.m4a")
+
+    worker.loop()
+
+    assert not aged.exists()
 
 
 class FakeResponse:

@@ -3,13 +3,15 @@ import logging
 import os
 import select
 import shlex
+import shutil
 import socket
 import subprocess  # nosec
 import sys
-from datetime import datetime
+import tempfile
+from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import List, Optional, Union, cast
+from typing import List, Optional, Tuple, Union, cast
 
 import psutil
 import structlog
@@ -33,6 +35,9 @@ FS_DATETIME_FORMAT = "%Y%m%d-%H%M%S%z"
 # bitrate for MP3 transcodes (`--export-mp3`); 320k is the highest
 # constant bitrate commonly decoded by music players
 MP3_BITRATE = "320k"
+# padding added to each side of a cut's splice window: over-capture a
+# few seconds rather than clip the start or end of a song/show
+CUT_PADDING = timedelta(seconds=20)
 
 
 def find_free_port(ip: str, *, udp: bool = False) -> int:
@@ -389,6 +394,55 @@ def splice_file(
     else:
         logger.info(f"spliced file: {path_uri(output_file)}")
         return output_file
+
+
+def splice_files(
+    windows: List[Tuple[str, int, int]], output_file: str
+) -> Union[str, None]:
+    """
+    Splices one continuous cut out of ordered media chunk windows.
+
+    A cut longer than a single archive chunk arrives as one window per
+    chunk, each on that chunk's own timeline. Each window is spliced off
+    with a stream copy, then the pieces are stitched by the concat
+    demuxer — a straight copy again, keeping the source audio bit-exact.
+    """
+
+    temp_dir = tempfile.mkdtemp(prefix="sxm_splice_")
+    try:
+        pieces: List[str] = []
+        for i, (input_file, start_time, end_time) in enumerate(windows):
+            ext = os.path.splitext(input_file)[1]
+            piece = os.path.join(temp_dir, f"piece-{i}{ext}")
+            if splice_file(input_file, piece, start_time, end_time) is None:
+                return None
+            pieces.append(piece)
+
+        list_file = os.path.join(temp_dir, "concat.txt")
+        with open(list_file, "w") as handle:
+            for piece in pieces:
+                handle.write(f"file '{piece}'\n")
+
+        # pieces share a codec and container, so a plain copy joins them;
+        # the aac_adtstoasc repack splice_file applies per piece, not here
+        ffmpeg_command = (
+            "ffmpeg -nostdin -y -loglevel fatal -f concat -safe 0 "
+            '-i "{}" -c:a copy "{}"'
+        )
+        args = shlex.split(ffmpeg_command.format(list_file, output_file))
+
+        Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
+        subprocess.run(args, check=True)  # nosec
+    except (subprocess.CalledProcessError, OSError):
+        # CalledProcessError: ffmpeg rejected a piece or the join. OSError:
+        # ffmpeg is not installed or could not be launched
+        logger.exception("failed to join spliced files")
+        return None
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+    logger.info(f"spliced files: {path_uri(output_file)} ({len(windows)} chunks)")
+    return output_file
 
 
 def path_uri(path: Union[str, Path]) -> str:
