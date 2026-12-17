@@ -117,7 +117,9 @@ default_handler = "python"
 # read the package sources straight from disk: griffe does static analysis,
 # so no installed wheel is involved and edits are always picked up
 [project.markdown_extensions."zensical.extensions.mkdocstrings".handlers.python]
-paths = ["."]
+# the package sources live under src/; griffe does static analysis, so no
+# installed wheel is involved and edits are always picked up
+paths = ["src"]
 
 [project.markdown_extensions."zensical.extensions.mkdocstrings".handlers.python.options]
 docstring_style = "numpy"
