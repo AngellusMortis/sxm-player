@@ -83,6 +83,11 @@ at `<channel>.m3u8`. They play curated clips instead of a live broadcast,
 so they carry no now-playing metadata: archiving still works, but there
 are no cut markers for the processor to splice songs from.
 
+Besides the segmented HLS playlist, each channel also serves a continuous
+ADTS AAC stream at `<channel>.aac` — an endless, icecast-style byte stream
+of the decrypted audio, suitable for players that handle aac natively
+instead of HLS.
+
 Verify the proxy is working with `ffmpeg`:
 
 ```bash
@@ -92,7 +97,8 @@ ffmpeg -y -i http://127.0.0.1:9999/octane.m3u8 -f mp2 output.mp3
 
 `output.mp3` should be a valid audio file with output from the stream. The same
 check with any channel id, name, number, or GUID is available as a just recipe:
-`just ffmpeg nitro` (extra arguments pass through to ffmpeg).
+`just ffmpeg nitro` records the HLS playlist and `just ffmpeg nitro aac`
+records the continuous AAC stream (extra arguments pass through to ffmpeg).
 
 Canadian subscribers need to change the region to `CA`:
 
