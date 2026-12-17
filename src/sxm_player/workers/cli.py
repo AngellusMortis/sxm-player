@@ -5,43 +5,68 @@ from ..queue import EventMessage, EventTypes
 from ..utils import FFmpeg
 from .base import ComboLoopedWorker
 
-FFMPEG_COMMAND = "ffmpeg -y -loglevel fatal -f mpegts -i {} {}"
+FFMPEG_MPEGTS_COMMAND = "ffmpeg -y -loglevel fatal -f mpegts -i {} {}"
+FFMPEG_HLS_COMMAND = "ffmpeg -y -loglevel fatal -i {} {}"
 
 
 class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
     channel_id: Optional[str]
     stream_protocol: str
+    direct_url: Optional[str]
 
     _event_cooldown: float = 0
 
-    def __init__(self, filename: str, *args, stream_protocol: str = "udp", **kwargs):
+    def __init__(
+        self,
+        filename: str,
+        *args,
+        channel_id: Optional[str] = None,
+        stream_url: Optional[str] = None,
+        stream_protocol: str = "udp",
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
 
-        self.channel_id = self._state.stream_channel
+        # shared-HLS mode falls back to the stream data the parent state
+        # shipped (the debug player spawns this way); a direct `stream_url`
+        # reads the SXM proxy's HLS playlist and never needs the shared
+        # single-channel HLS worker
+        if channel_id is None:
+            channel_id = self._state.stream_channel
+        if channel_id is None:
+            raise RuntimeError("No channel_id or stream_url provided")
+
+        self.channel_id = channel_id
+        self.direct_url = stream_url
         self.stream_protocol = stream_protocol
         self.filename = filename
 
-        if self.channel_id is None:
-            raise RuntimeError("No channel_id or stream_url provided")
-
+        mode = "direct" if stream_url is not None else "shared HLS"
         self._log.info(
-            f"playing channel {self.channel_id} into {self.filename} "
-            f"(protocol: {self.stream_protocol})"
+            f"playing channel {self.channel_id} into {self.filename} ({mode})"
         )
 
+    @property
+    def _playback_url(self) -> Optional[str]:
+        if self.direct_url is not None:
+            return self.direct_url
+        return self._state.stream_url
+
     def loop(self):
-        if self._state.sxm_running and self._state.stream_url is not None:
+        if self._state.sxm_running and self._playback_url is not None:
             self._valid_stream_loop()
         else:
             self._invalid_stream_loop()
 
     def _valid_stream_loop(self):
         if self.process is None:
-            if self._state.stream_url is not None:
-                self._log.info(f"Starting new HLS player: {self._state.stream_url}")
-                self.command = FFMPEG_COMMAND.format(
-                    self._state.stream_url, self.filename
-                )
+            url = self._playback_url
+            if url is not None:
+                self._log.info(f"Starting new HLS player: {url}")
+                if url.endswith(".m3u8"):
+                    self.command = FFMPEG_HLS_COMMAND.format(url, self.filename)
+                else:
+                    self.command = FFMPEG_MPEGTS_COMMAND.format(url, self.filename)
 
                 time.sleep(3)
                 self.start_ffmpeg()
@@ -54,7 +79,13 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
 
     def _invalid_stream_loop(self):
         if self.process is None:
-            if self._state.sxm_running and self._state.stream_url is None:
+            # direct mode records straight from the SXM proxy and never
+            # builds the shared single-channel HLS stream
+            if (
+                self.direct_url is None
+                and self._state.sxm_running
+                and self._playback_url is None
+            ):
                 now = time.monotonic()
                 if now > self._event_cooldown:
                     self._event_cooldown = now + 10
@@ -84,8 +115,13 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
         elif event.msg_type == EventTypes.UPDATE_CHANNELS:
             self._state.update_channels(event.msg)
         elif event.msg_type == EventTypes.KILL_HLS_STREAM:
-            self._log.info("stream is stopping, killing ffmpeg")
-            self.cleanup()
+            if self.direct_url is None:
+                self._log.info("stream is stopping, killing ffmpeg")
+                self.cleanup()
+            else:
+                # a direct recorder reads its own proxy playlist, so the
+                # shared stream stopping does not touch it
+                self._log.debug("shared HLS stream stopped; direct recorder unaffected")
         else:
             self._log.warning(
                 f"Unknown event received: {event.msg_src}, {event.msg_type}"

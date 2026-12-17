@@ -3,7 +3,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple, Union
 
-from pydantic import BaseModel, PrivateAttr  # pylint: disable=no-name-in-module
+from pydantic import BaseModel, Field, PrivateAttr  # pylint: disable=no-name-in-module
 from sqlalchemy import Column, DateTime, String
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm.session import Session
@@ -143,7 +143,7 @@ class PlayerState(BaseModel):
     processed_folder: Optional[str] = None
     db_reset: bool = False
     sxm_running: bool = False
-    player_name: Optional[str] = None
+    player_names: List[str] = Field(default_factory=list)
 
     _db: Optional[Session] = PrivateAttr(None)
     _raw_channels: Optional[List[dict]] = PrivateAttr(None)

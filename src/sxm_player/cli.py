@@ -163,13 +163,11 @@ def main(
         )
 
         if klass is not None:
-            worker_args = klass.get_worker_args(**locals())
-            if worker_args is not None:
-                state.player_name = worker_args[1]
-                runner.create_worker(worker_args[0], worker_args[1], **(worker_args[2]))
-                runner.log.info(
-                    f"Player {klass.__name__} running as worker {worker_args[1]}"
-                )
+            worker_specs = klass.get_worker_args(**locals())
+            for worker_class, name, params in worker_specs or []:
+                state.player_names.append(name)
+                runner.create_worker(worker_class, name, **params)
+                runner.log.info(f"Player {klass.__name__} running as worker {name}")
         else:
             runner.log.info("No player class selected, only serving the HLS proxy")
 
@@ -298,7 +296,7 @@ def _supervise_dead_worker(
                 state=state,
                 **kwargs,
             )
-        elif name == state.player_name:
+        elif name in state.player_names:
             # check_player observes the pruned entry and shuts down
             pass
         elif spec is not None:
@@ -308,17 +306,19 @@ def _supervise_dead_worker(
 
 
 def check_player(runner: Runner, state: PlayerState):
-    if state.player_name is not None:
-        player = runner.workers.get(state.player_name)
-        running = True
+    """Shuts the runner down once every spawned player worker has stopped."""
 
+    if not state.player_names:
+        return
+
+    for name in state.player_names:
+        player = runner.workers.get(name)
         if player is None:
-            running = False
-        else:
-            process = psutil.Process(player.process.pid)
-            if process.status() not in ACTIVE_PROCESS_STATUSES:
-                running = False
+            continue
 
-        if not running:
-            runner.log.info("Player has stopped, shutting down")
-            runner.shutdown_event.set()
+        process = psutil.Process(player.process.pid)
+        if process.status() in ACTIVE_PROCESS_STATUSES:
+            return
+
+    runner.log.info("All players have stopped, shutting down")
+    runner.shutdown_event.set()

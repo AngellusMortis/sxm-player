@@ -16,7 +16,13 @@ class BasePlayer:
     @staticmethod
     def get_worker_args(
         runner: Runner, state: PlayerState, **kwargs
-    ) -> Optional[Tuple[Type[BaseWorker], str, dict]]:
+    ) -> Optional[List[Tuple[Type[BaseWorker], str, dict]]]:
+        """
+        Returns one (worker class, worker name, worker kwargs) spec per
+        worker the player wants spawned, or `None` when the player spawns
+        its workers itself (the debug player does so via events).
+        """
+
         return None
 
 

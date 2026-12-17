@@ -34,8 +34,8 @@ automatically.
 
 Beyond the proxy, player classes plug into the CLI as an argument
 (`sxm-player MyPlayer`) to add their own command-line options and worker.
-Out of the box `sxm-player` ships `CLIPlayer`, which records a channel to an
-MP3 file; [sxm-discord](https://github.com/AngellusMortis/sxm-discord) is a
+Out of the box `sxm-player` ships `CLIPlayer`, which records one or more
+channels to MP3 files; [sxm-discord](https://github.com/AngellusMortis/sxm-discord) is a
 larger example of a player class.
 
 Continue to [Installation](installation.md) or [Usage](usage.md).

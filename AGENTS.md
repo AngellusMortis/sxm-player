@@ -8,7 +8,7 @@ personal use only (see README.md).
 - `just install` / `just lint` (ruff fix + format, then ty + Dockerfile build
   checks) / `just lint-check` / `just test` (pytest suite; extra args pass
   through: `just test -k foo`) / `just build` (sdist + wheel) /
-  `just serve` (run the player server) / `just ffmpeg` (record a
+  `just player` (run the player server) / `just ffmpeg` (record a
   channel via the running server) / `just docs` (serve docs with live reload) /
   `just docs-build` (build docs site) / `just lock` (recreate `uv.lock` +
   `pylock.toml`).

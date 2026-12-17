@@ -483,6 +483,82 @@ def test_server_worker_attributes_live_segments_from_their_path(
     }
 
 
+def test_server_worker_resolves_guid_segment_paths_to_catalog_ids(
+    runtime, monkeypatch, caplog, xm_channels_response
+):
+    # live segment paths name their channel by guid while playlist files use
+    # the channel id; the catalog folds every channel key onto the id so one
+    # physical stream keeps one key and the logs name the id
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    worker._index_channels(xm_channels_response)
+    caplog.set_level(logging.INFO)
+
+    async def handler(request):
+        return web.Response(body=b"")
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+
+    async def fetches():
+        await tracked(
+            FakeRequest(
+                "/live/0fed9647-cc82-24d7-526d-98762e8a52cd/"
+                "HLS_octane_256k_v3/octane_256k_1.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
+            )
+        )
+
+    asyncio.run(fetches())
+
+    assert caplog.text.count("started streaming") == 1
+    assert (
+        "client 127.0.0.1 started streaming channel octane (ffmpeg 58.76.100)"
+        in caplog.text
+    )
+    assert set(worker._active_streams) == {("127.0.0.1", FFMPEG_USER_AGENT, "octane")}
+
+
+def test_server_worker_playlist_polls_renew_guid_attributed_segment_stream(
+    runtime, monkeypatch, caplog, xm_channels_response
+):
+    # a stream whose segments are attributed by guid and whose playlist is
+    # requested by id is still one stream: the polls renew the segment
+    # stream's timer instead of letting it fire between segment bursts
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    worker._index_channels(xm_channels_response)
+    caplog.set_level(logging.INFO)
+
+    async def handler(request):
+        return web.Response(body=b"")
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+    stream_key = ("127.0.0.1", FFMPEG_USER_AGENT, "octane")
+
+    async def fetches():
+        await tracked(
+            FakeRequest(
+                "/live/0fed9647-cc82-24d7-526d-98762e8a52cd/"
+                "HLS_octane_256k_v3/octane_256k_1.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
+            )
+        )
+        segment_timer = worker._active_streams[stream_key]
+
+        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        poll_timer = worker._active_streams[stream_key]
+        await asyncio.sleep(0)
+
+        assert poll_timer is not segment_timer
+        assert segment_timer.cancelled()
+        assert not poll_timer.done()
+
+    asyncio.run(fetches())
+
+    assert caplog.text.count("started streaming") == 1
+    assert "stopped streaming" not in caplog.text
+
+
 def test_server_worker_attributes_live_segments_from_playlist_contents(
     runtime, monkeypatch, caplog
 ):
@@ -655,7 +731,21 @@ def test_server_worker_publishes_channel_list(runtime, monkeypatch):
     # send_channel_list ships the startup lineup with the extra channels
     # included, matching what the proxy serves at /channels/
     worker, sxm = _build_server_worker(runtime, monkeypatch)
-    sxm.async_client.channels = [{"id": "octane", "name": "Octane"}]
+    channels = [
+        {
+            "entity": {
+                "id": "0fed9647-cc82-24d7-526d-98762e8a52cd",
+                "texts": {
+                    "title": {"default": "Octane"},
+                    "slug": {"default": "octane"},
+                    "description": {},
+                },
+                "images": {},
+            },
+            "decorations": {},
+        }
+    ]
+    sxm.async_client.channels = channels
 
     asyncio.run(worker.send_channel_list())
 
@@ -663,7 +753,10 @@ def test_server_worker_publishes_channel_list(runtime, monkeypatch):
     event = runtime.event_queue.safe_get(timeout=5)
     assert event is not None
     assert event.msg_type == EventTypes.UPDATE_CHANNELS
-    assert event.msg == [{"id": "octane", "name": "Octane"}]
+    assert event.msg == channels
+    # the catalog lineup also primes the channel-key lookup used by the
+    # stream tracking
+    assert worker._canonical_channel("0fed9647-cc82-24d7-526d-98762e8a52cd") == "octane"
 
 
 def test_server_worker_run_serves_the_proxy_until_terminated(

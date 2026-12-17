@@ -18,6 +18,7 @@ from sxm_player.workers import (
     LoopedWorker,
     SXMLoopedWorker,
 )
+from sxm_player.workers.cli import FFMPEG_HLS_COMMAND, FFMPEG_MPEGTS_COMMAND
 from sxm_player.workers.status import StatusWorker
 
 # CLIPlayerWorker mixes in the ffmpeg process manager. These commands stand
@@ -452,6 +453,100 @@ def test_ffmpeg_stop_kills_child_and_is_safe_twice(runtime, queues):
     assert worker.process is None
     assert not worker.check_process()
     assert worker.read_errors() == []
+
+
+def _build_direct_cli_player_worker(runtime, queues):
+    # direct-proxy mode: seeded with the playlist URL instead of relying
+    # on the shared single-channel HLS stream
+    return runtime.build(
+        CLIPlayerWorker,
+        "out.mp3",
+        False,
+        ("octane", None),
+        (None, None, None, None),
+        channel_id="octane",
+        stream_url="http://127.0.0.1:9999/octane.m3u8",
+        sxm_status_queue=queues(),
+        hls_stream_queue=queues(),
+    )
+
+
+def test_cli_player_shared_mode_requests_hls_stream(runtime, queues):
+    # without a direct playlist URL, the worker asks the runner to start
+    # the shared HLS stream for its channel
+    worker = _build_cli_player_worker(runtime, queues)
+    worker._state.sxm_running = True
+
+    worker.loop()
+
+    event = runtime.event_queue.safe_get()
+    assert event is not None
+    assert event.msg_type == EventTypes.TRIGGER_HLS_STREAM
+    assert event.msg == ("octane", "udp")
+
+
+def test_cli_player_direct_mode_never_requests_hls_stream(runtime, queues):
+    # a direct-mode worker reads its own proxy playlist, so a missing
+    # shared stream is not a reason to trigger one
+    worker = _build_direct_cli_player_worker(runtime, queues)
+    worker._state.sxm_running = False
+
+    worker.loop()
+    worker.loop()
+
+    assert runtime.event_queue.safe_get() is None
+
+
+def test_cli_player_commands_follow_playback_url_format(runtime, queues, monkeypatch):
+    # mpegts input framing only fits the shared HLS playback URL; a direct
+    # proxy playlist (.m3u8) is fed to ffmpeg untyped
+    monkeypatch.setattr("sxm_player.workers.cli.time.sleep", lambda secs: None)
+
+    shared = _build_cli_player_worker(runtime, queues)
+    shared._handle_event(
+        EventMessage("test", EventTypes.HLS_STREAM_STARTED, ("octane", "udp://x"))
+    )
+    shared._state.sxm_running = True
+    shared_commands = []
+    monkeypatch.setattr(
+        shared, "start_ffmpeg", lambda: shared_commands.append(shared.command)
+    )
+    shared.loop()
+
+    direct = _build_direct_cli_player_worker(runtime, queues)
+    direct._state.sxm_running = True
+    direct_commands = []
+    monkeypatch.setattr(
+        direct, "start_ffmpeg", lambda: direct_commands.append(direct.command)
+    )
+    direct.loop()
+
+    assert shared_commands == [FFMPEG_MPEGTS_COMMAND.format("udp://x", "out.ts")]
+    assert direct_commands == [
+        FFMPEG_HLS_COMMAND.format("http://127.0.0.1:9999/octane.m3u8", "out.mp3")
+    ]
+
+
+def test_cli_player_direct_mode_ignores_shared_stream_kill(runtime, queues):
+    # tearing down the shared HLS stream must not stop a direct recorder;
+    # a shared-mode worker instead clears its stream data and stops ffmpeg
+    direct = _build_direct_cli_player_worker(runtime, queues)
+    direct._handle_event(
+        EventMessage("test", EventTypes.HLS_STREAM_STARTED, ("octane", "udp://x"))
+    )
+
+    direct._handle_event(EventMessage("test", EventTypes.KILL_HLS_STREAM, None))
+
+    assert direct._state.stream_data == ("octane", "udp://x")
+
+    shared = _build_cli_player_worker(runtime, queues)
+    shared._handle_event(
+        EventMessage("test", EventTypes.HLS_STREAM_STARTED, ("octane", "udp://x"))
+    )
+
+    shared._handle_event(EventMessage("test", EventTypes.KILL_HLS_STREAM, None))
+
+    assert shared._state.stream_data == (None, None)
 
 
 def test_archiver_removes_strays_only_from_streams_folder(

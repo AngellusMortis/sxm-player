@@ -342,7 +342,7 @@ def test_check_workers_leaves_dead_player_to_check_player(supervisor):
     # a dead player worker must not be restarted or torn down; pruning it
     # is enough for check_player to see a clean "Player has stopped"
     fake_runner, state, created, dead = supervisor
-    state.player_name = "my_player"
+    state.player_names = ["my_player"]
 
     dead["my_player"] = (None, (), {})
 
@@ -483,13 +483,13 @@ def test_check_player_shuts_down_when_player_missing(supervisor, caplog):
     # a pruned player entry means the player process is gone; the loop
     # observes a clean stop and shuts the runner down
     fake_runner, state, _, _ = supervisor
-    state.player_name = "player1"
+    state.player_names = ["player1"]
     caplog.set_level(logging.INFO)
 
     check_player(fake_runner, state)
 
     assert fake_runner.shutdown_event.is_set()
-    assert "Player has stopped" in caplog.text
+    assert "All players have stopped" in caplog.text
 
 
 def _player_with_status(supervisor, monkeypatch, status):
@@ -497,7 +497,7 @@ def _player_with_status(supervisor, monkeypatch, status):
     # status; psutil is patched at the cli import site so no real process
     # is looked up
     fake_runner, state, _, _ = supervisor
-    state.player_name = "player1"
+    state.player_names = ["player1"]
     player = FakeWorker("player1")
     # a bare pid stub: check_player only reads .pid and hands it to the
     # patched psutil.Process, never the real process object
@@ -536,4 +536,33 @@ def test_check_player_shuts_down_when_player_process_dead(
     check_player(fake_runner, state)
 
     assert fake_runner.shutdown_event.is_set()
-    assert "Player has stopped" in caplog.text
+    assert "All players have stopped" in caplog.text
+
+
+def test_check_player_runs_until_all_players_stop(supervisor, monkeypatch):
+    # with several players, one stopping must not shut the runner down;
+    # shutdown happens once the last player stops
+    fake_runner, state, _, _ = supervisor
+    state.player_names = ["player1", "player2"]
+
+    def status_by_pid(pid):
+        return psutil.STATUS_RUNNING if pid == 1234 else psutil.STATUS_ZOMBIE
+
+    for i, name in enumerate(["player1", "player2"]):
+        player = FakeWorker(name)
+        player.process = SimpleNamespace(pid=1234 + i)  # type: ignore[ty:invalid-assignment]
+        fake_runner.workers[name] = player
+
+    monkeypatch.setattr(
+        "sxm_player.cli.psutil.Process",
+        lambda pid: SimpleNamespace(status=lambda: status_by_pid(pid)),
+    )
+
+    check_player(fake_runner, state)
+    assert not fake_runner.shutdown_event.is_set()
+
+    # player1 (the still-running one) leaves the registry
+    del fake_runner.workers["player1"]
+
+    check_player(fake_runner, state)
+    assert fake_runner.shutdown_event.is_set()

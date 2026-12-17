@@ -72,11 +72,11 @@ build *ARGS:
 
 # Run the sxm-player proxy server; prompts for credentials unless
 # SXM_USERNAME/SXM_PASSWORD are set (extra args pass through:
-# `just serve --port 8888 --region ca`)
-serve *ARGS:
+# `just player --port 8888`)
+player *ARGS:
     uv run --no-sync sxm-player {{ ARGS }}
 
-# Record a channel through the running proxy (`just serve`) to
+# Record a channel through the running proxy (`just player`) to
 # streams/<channel>.mp3; CHANNEL is the channel's id, name, number, or GUID;
 # FORMAT is hls (segmented .m3u8 playlist) or aac (continuous ADTS stream);
 # extra args pass through to ffmpeg (`just ffmpeg nitro -t 30`,

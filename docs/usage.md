@@ -182,14 +182,27 @@ an issue to have it added.
 #### CLIPlayer
 
 Out of the box, `sxm-player` provides one player class: `CLIPlayer`. This
-player records a given SXM channel to an MP3 file on disk locally:
+player records SXM channels to MP3 files on disk locally, pulling each
+channel straight from the SXM proxy:
 
 ```bash
 sxm-player CLIPlayer --channel-id octane --filename octane.mp3
 ```
 
+Pass `--channel-id` more than once to record several channels at once. With
+a single channel `--filename` picks the output file; with several channels
+it is not allowed and each channel records into its own file derived from
+the default `player.mp3`:
+
+```bash
+sxm-player CLIPlayer --channel-id octane --channel-id nitro
+# records to player.octane.mp3 and player.nitro.mp3
+```
+
 Both of `CLIPlayer`'s options also read from environment variables:
-`SXM_CLI_CHANNEL_ID` and `SXM_CLI_FILENAME`.
+`SXM_CLI_CHANNEL_ID` (whitespace-separated for multiple channels) and
+`SXM_CLI_FILENAME`. In a [config file](#config-file), `channel_id` is a
+list: `channel_id = ["octane", "nitro"]`.
 
 ## Python API
 

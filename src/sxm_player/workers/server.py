@@ -6,7 +6,7 @@ from time import monotonic
 from typing import Any, AsyncIterator, Callable, Coroutine, Dict, Optional, Tuple
 
 from aiohttp import web
-from sxm import QualitySize, SXMClient, make_http_handler
+from sxm import QualitySize, SXMClient, XMChannel, make_http_handler
 from sxm.session import METRONOME_INTERVAL
 from ua_parser import user_agent_parser
 
@@ -128,6 +128,12 @@ class ServerWorker(InterruptableWorker):
     # fresh one, so the timer only fires once the client stops fetching
     # entirely
     _active_streams: Dict[Tuple[str, str, str], "asyncio.Task[None]"]
+    # lowercased channel key (guid, id, name, number) -> catalog channel
+    # id. Live segment paths name their channel by guid while playlists and
+    # continuous-stream files use the id, so every channel key is folded
+    # onto the catalog id before use: one physical stream gets one key and
+    # the logs show the catalog id
+    _channel_name_map: Dict[str, str]
 
     def __init__(
         self,
@@ -149,6 +155,7 @@ class ServerWorker(InterruptableWorker):
         self._playlist_channels = {}
         self._segment_channels = {}
         self._active_streams = {}
+        self._channel_name_map = {}
 
         self.sxm = SXMClient(
             username=username,
@@ -171,8 +178,30 @@ class ServerWorker(InterruptableWorker):
         # xtra_channels=True matches what the proxy serves at /channels/,
         # so the startup lineup and the status worker's refreshes agree
         channels = await self.sxm.async_client.get_channels(xtra_channels=True)
+        self._index_channels(channels)
 
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_CHANNELS, channels))
+
+    def _index_channels(self, channels: list) -> None:
+        """Builds the channel-key lookup from the raw SXM catalog."""
+
+        name_map: Dict[str, str] = {}
+        for raw_channel in channels or []:
+            channel = XMChannel.from_dict(raw_channel)
+            for name in channel.normalized_names:
+                name_map[name] = channel.id
+        self._channel_name_map = name_map
+
+    def _canonical_channel(self, channel: str) -> str:
+        """
+        Catalog id for a channel key, or the key unchanged.
+
+        Live segment paths name their channel by guid while playlist files
+        and continuous-stream files use the id, so keys are normalized
+        before they identify a stream or reach the logs.
+        """
+
+        return self._channel_name_map.get(channel.lower(), channel)
 
     def _note_playlist_request(
         self, remote: str, user_agent: str, channel_id: str
@@ -233,7 +262,7 @@ class ServerWorker(InterruptableWorker):
         # path; otherwise the channel comes from the playlist body that
         # carried the segment, and the tuned channel is only a fallback for
         # segments the proxy never saw in a playlist body
-        channel = (
+        channel = self._canonical_channel(
             _channel_from_segment_path(segment_path)
             or self._segment_channel(segment_path)
             or self._playlist_channels.get((remote, user_agent))
@@ -389,7 +418,7 @@ class ServerWorker(InterruptableWorker):
             if request.path.endswith(".aac") and "/" not in request.path[1:]:
                 # continuous streams never renew a timer: the single request
                 # is the whole listen, so log around it directly
-                channel = request.path[1:-4]
+                channel = self._canonical_channel(request.path[1:-4])
                 description = _describe_user_agent(user_agent)
                 self._log.info(
                     f"client {remote} started streaming channel {channel} "
@@ -408,7 +437,9 @@ class ServerWorker(InterruptableWorker):
                 return response
 
             if request.path.endswith(".m3u8"):
-                channel_id = request.path.rsplit("/", 1)[1][:-5]
+                channel_id = self._canonical_channel(
+                    request.path.rsplit("/", 1)[1][:-5]
+                )
                 self._note_playlist_request(remote, user_agent, channel_id)
                 self._note_playlist_segments(channel_id, response)
             elif request.path.endswith(".aac"):
