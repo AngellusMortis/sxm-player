@@ -53,8 +53,8 @@ test = [
     "pytest",
     "pytest-clarity",
     "pytest-cov",
+    "pytest-rich",
     "pytest-socket",
-    "pytest-sugar",
 ]
 dev = ["ruff>=0.8; python_version >= '3.9'", "ty>=1.0; python_version >= '3.9'"]
 # the dev tools themselves only run on the 3.9 dev toolchain; the package
@@ -194,5 +194,7 @@ import-not-found = "ignore"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm_player --cov-append"
+# --rich is opt-in for pytest-rich, so it rides in addopts to stay on for
+# `just test`, the IDE launcher, and CI alike (--no-rich turns it off)
+addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm_player --cov-append --rich"
 markers = ["live: hits the real SXM API (skipped without credentials)"]
