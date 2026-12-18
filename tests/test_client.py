@@ -619,7 +619,26 @@ class FakeSXM:
                             "channelNumber": 1049,
                             "sourceContextId": "sample-context-id",
                             "startOffset": 0,
-                            "items": [],
+                            "items": [
+                                {
+                                    "id": f"track-{sid}",
+                                    "type": "xtra-channel-track",
+                                    "name": f"Sample Song {sid}",
+                                    "artistName": "Sample Artist",
+                                    "duration": 40000,
+                                    "images": {
+                                        "tile": {
+                                            "aspect_1x1": {
+                                                "preferredImage": {
+                                                    "url": "https://example.com/art.png",
+                                                    "width": 240,
+                                                    "height": 240,
+                                                }
+                                            }
+                                        }
+                                    },
+                                }
+                            ],
                         }
                     },
                 }
@@ -1533,6 +1552,128 @@ def test_xtra_segment_retrieval(fake_sxm):
     name, segment = run(scenario())
 
     assert segment == b"clip-segment-" + name.rsplit("/", 1)[1].encode()
+
+
+def test_xtra_live_channel_data_reaches_update_handler(fake_sxm, clock):
+    update_handler = MagicMock()
+
+    async def scenario():
+        client = make_async_client(fake_sxm, update_handler=update_handler)
+        await client.authenticate()
+        await client.get_playlist("nitro")
+        await client.close_session()
+
+    run(scenario())
+
+    # the raw tune response, then the live-style data synthesized from the
+    # clips the tune queued
+    assert update_handler.call_count == 2
+    raw_tune = update_handler.call_args_list[0].args[0]
+    assert "streams" in raw_tune
+    payload = update_handler.call_args_list[1].args[0]
+    assert payload["type"] == "channel-xtra"
+    assert payload["id"] == NITRO_GUID
+
+    live = XMLiveChannel.from_dict(payload)
+    assert live.guid == NITRO_GUID
+    assert [cut.cut.title for cut in live.song_cuts] == [
+        "Sample Song clip-0000",
+        "Sample Song clip-0001",
+        "Sample Song clip-0002",
+    ]
+    assert [cut.duration for cut in live.song_cuts] == [timedelta(seconds=40)] * 3
+    epoch = clock.time()
+    assert [
+        abs(cut.time.timestamp() - (epoch + offset)) < 0.002
+        for cut, offset in zip(live.song_cuts, (0, 40, 80))
+    ]
+
+
+def test_xtra_segment_air_time_follows_the_clip_timeline(fake_sxm, clock):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        first = await client.get_playlist("nitro")
+        clock.elapsed += 45
+        second = await client.get_playlist("nitro")
+
+        first_path = segment_paths(first)[0]
+        first_air = client.segment_air_time(first_path)
+        later_path = next(
+            path for path in segment_paths(second) if "/clip-0001/" in path
+        )
+        later_air = client.segment_air_time(later_path)
+        unknown = client.segment_air_time("xtra/clip-9999/nope.aac")
+        await client.close_session()
+        return first_path, first_air, later_air, unknown
+
+    first_path, first_air, later_air, unknown = run(scenario())
+
+    # the stitched timeline starts at the playlist that created it; the
+    # later playlist picks up where that clock left the clips
+    epoch = clock.time() - 45
+    assert "/clip-0000/" in first_path
+    assert first_air == pytest.approx(epoch)
+    assert later_air == pytest.approx(epoch + 40)
+    assert unknown is None
+
+
+def test_linear_segment_air_time_follows_the_playlist_clock(fake_sxm):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        playlist = await client.get_playlist("octane")
+        paths = segment_paths(playlist)
+        airs = [client.segment_air_time(path) for path in paths]
+        unknown = client.segment_air_time("live/unknown/primary/nope.aac")
+        await client.close_session()
+        return paths, airs, unknown
+
+    paths, airs, unknown = run(scenario())
+
+    # the primary playlist dates only its first segment; the later ones
+    # inherit the clock, and the trimmed window still knows where it starts
+    assert len(paths) == 30
+    assert all("/primary/" in path for path in paths)
+    assert airs[0] == pytest.approx(LIVE_START + LIVE_SEGMENT_SECONDS * 10)
+    assert airs[-1] == pytest.approx(LIVE_START + LIVE_SEGMENT_SECONDS * 39)
+    assert all(air is not None for air in airs)
+    assert unknown is None
+
+
+def test_secondary_segment_air_time_follows_the_playlist_clock(fake_sxm):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        client.set_primary(False)
+        await client.authenticate()
+
+        playlist = await client.get_playlist("octane")
+        paths = segment_paths(playlist)
+        airs = [client.segment_air_time(path) for path in paths]
+        await client.close_session()
+        return paths, airs
+
+    paths, airs = run(scenario())
+
+    # the secondary playlist dates every segment itself, which lands on the
+    # same clock as the primary stream's
+    assert len(paths) == 30
+    assert all("/secondary/" in path for path in paths)
+    assert airs[0] == pytest.approx(LIVE_START + LIVE_SEGMENT_SECONDS * 10)
+    assert airs[-1] == pytest.approx(LIVE_START + LIVE_SEGMENT_SECONDS * 39)
+
+
+def test_sync_segment_air_time_needs_no_event_loop(fake_sxm):
+    client = make_sync_client(fake_sxm)
+    client.authenticate()
+    playlist = client.get_playlist("octane")
+    path = segment_paths(playlist)[0]
+    air = client.segment_air_time(path)
+    client.close_session()
+
+    assert air == pytest.approx(LIVE_START + LIVE_SEGMENT_SECONDS * 10)
 
 
 def test_xtra_playlist_reports_tune_failure(fake_sxm):

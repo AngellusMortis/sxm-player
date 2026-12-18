@@ -553,8 +553,26 @@ def test_now_playing_unknown_channel(handler, stub_sxm):
     stub_sxm.get_now_playing.assert_not_awaited()
 
 
+def test_now_playing_xtra_channel(handler, stub_sxm):
+    # XTRA channels stream curated clips on demand and never have live data
+    stub_sxm.get_channel.return_value = MagicMock(id="octane-just-music", is_xtra=True)
+
+    response = fetch(handler, "/now-playing", query={"channel": "octane-just-music"})
+
+    assert response.status == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.headers["Content-Type"] == "application/json; charset=utf-8"
+    payload = json.loads(response.body)
+    assert payload == {
+        "error": (
+            "'octane-just-music' is an XTRA channel (curated clips streamed "
+            "on demand), so it has no live now-playing data"
+        )
+    }
+    stub_sxm.get_now_playing.assert_not_awaited()
+
+
 def test_now_playing(handler, stub_sxm, live_update_response):
-    stub_sxm.get_channel.return_value = MagicMock(id="octane")
+    stub_sxm.get_channel.return_value = MagicMock(id="octane", is_xtra=False)
     stub_sxm.get_now_playing.return_value = live_update_response
 
     response = fetch(handler, "/now-playing", query={"channel": "octane"})
@@ -575,7 +593,7 @@ def test_now_playing(handler, stub_sxm, live_update_response):
 
 
 def test_now_playing_no_data(handler, stub_sxm):
-    stub_sxm.get_channel.return_value = MagicMock(id="octane")
+    stub_sxm.get_channel.return_value = MagicMock(id="octane", is_xtra=False)
     stub_sxm.get_now_playing.return_value = None
 
     response = fetch(handler, "/now-playing", query={"channel": "octane"})
@@ -585,7 +603,7 @@ def test_now_playing_no_data(handler, stub_sxm):
 
 def test_now_playing_malformed_payload(handler, stub_sxm):
     # live channel data always names the channel it is for
-    stub_sxm.get_channel.return_value = MagicMock(id="octane")
+    stub_sxm.get_channel.return_value = MagicMock(id="octane", is_xtra=False)
     stub_sxm.get_now_playing.return_value = {"items": []}
 
     response = fetch(handler, "/now-playing", query={"channel": "octane"})
@@ -595,7 +613,7 @@ def test_now_playing_malformed_payload(handler, stub_sxm):
 
 def test_now_playing_without_cuts(handler, stub_sxm, live_update_response):
     live_update_response["items"] = []
-    stub_sxm.get_channel.return_value = MagicMock(id="octane")
+    stub_sxm.get_channel.return_value = MagicMock(id="octane", is_xtra=False)
     stub_sxm.get_now_playing.return_value = live_update_response
 
     response = fetch(handler, "/now-playing", query={"channel": "octane"})

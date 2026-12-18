@@ -6,6 +6,7 @@
 - Adds the `cryptography` dependency
 - `list-channels` and `now-playing` print rich output on a terminal and JSON when piped; `--output`/`-o` (or `SXM_OUTPUT`) pins a format, and errors print as JSON objects with an `error` key
 - Adds the `rich` dependency
+- `now-playing` on an XTRA channel fails with a specific error — XTRA content is streamed on demand and has no live timeline — instead of the generic "could not get live channel data" one, and the proxy's `/now-playing` route answers `422` with a JSON error body
 - httpx request logs only appear with `--verbose`
 
 - Moves every SXM request onto the edge-gateway API the SXM web player uses; the legacy `player.siriusxm.com` API is no longer contacted

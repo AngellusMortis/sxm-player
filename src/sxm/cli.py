@@ -186,6 +186,12 @@ def now_playing(
     channel = sxm.get_channel(channel_id)
     if channel is None:
         _fail(f"No channel found for '{channel_id}'", output)
+    if channel.is_xtra:
+        _fail(
+            f"'{channel_id}' is an XTRA channel (curated clips streamed "
+            "on demand), so it has no live now-playing data",
+            output,
+        )
 
     data = sxm.get_now_playing(channel)
     if data is None:

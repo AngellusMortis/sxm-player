@@ -45,6 +45,10 @@ class LinearPlaybackState:
         self.last_tune: Optional[float] = None
         # last playlist served, kept so an outage can degrade to it
         self.playlist: Optional[str] = None
+        # wall-clock epoch each served segment airs at, keyed by the
+        # segment path the proxy hands out (the PDT timestamps of the
+        # last trim, carried on for segments SXM dated implicitly)
+        self.pdt: Dict[str, float] = {}
         # monotonic time live channel data was last refreshed
         self.last_update: Optional[float] = None
 
@@ -232,15 +236,20 @@ async def _fetch_stream(
         return None
 
     try:
-        playlist = _trim_playlist(res.text, f"live/{channel.guid}/{name}")
+        playlist, pdt = _trim_playlist(res.text, f"live/{channel.guid}/{name}")
     except ValueError:
-        playlist = None
+        playlist, pdt = None, {}
     if playlist is None:
         _LOGGER.warning(
             "Unusable playlist for channel %s from %s",
             channel.pretty_name,
             redact_url(url),
         )
+    else:
+        # consecutive fetches overlap almost entirely, so replacing the
+        # map each fetch keeps it current; a rare miss only delays air-time
+        # answers by one playlist fetch
+        state.pdt = pdt
 
     return playlist
 
@@ -296,13 +305,14 @@ async def _get_variant_url(
     return urllib.parse.urljoin(urllib.parse.urljoin(url, "./"), variant)
 
 
-def _trim_playlist(text: str, prefix: str) -> Optional[str]:
+def _trim_playlist(text: str, prefix: str) -> Tuple[Optional[str], Dict[str, float]]:
     """
     Cuts a linear playlist down to its live edge and points it at the proxy
 
     only the newest `WINDOW_SEGMENTS` are kept, with segment paths moved
-    under `prefix` and key uris rewritten to the `/key/<id>` route;
-    returns None when the text is not a playlist with segments
+    under `prefix` and key uris rewritten to the `/key/<id>` route; returns
+    the playlist (None when the text is not a playlist with segments) and
+    the wall-clock air time of each kept segment keyed by its proxied path
 
     Raises
     ------
@@ -355,7 +365,7 @@ def _trim_playlist(text: str, prefix: str) -> Optional[str]:
             header.append(line)
 
     if header[:1] != ["#EXTM3U"] or not segments:
-        return None
+        return None, {}
 
     dropped = segments[:-WINDOW_SEGMENTS]
     kept = segments[-WINDOW_SEGMENTS:]
@@ -376,14 +386,22 @@ def _trim_playlist(text: str, prefix: str) -> Optional[str]:
         )
 
     key = None
+    pdt: Dict[str, float] = {}
     for segment in kept:
         if segment["key"] != key:
             key = segment["key"]
             lines.append(key)
         lines.extend(segment["tags"])
         uri = segment["uri"]
-        lines.append(uri if "://" in uri else f"{prefix}/{uri}")
+        if "://" in uri:
+            # upstream passthrough urls (ads) are not the proxy's segments
+            lines.append(uri)
+        else:
+            path = f"{prefix}/{uri}"
+            lines.append(path)
+            if segment["clock"] is not None:
+                pdt[path] = segment["clock"]
     # anything after the last segment, such as an end-of-stream tag
     lines.extend(tags)
 
-    return "\n".join(lines)
+    return "\n".join(lines), pdt

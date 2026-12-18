@@ -363,6 +363,38 @@ class SXMClientAsync:
 
         return None
 
+    def segment_air_time(self, path: str) -> Optional[float]:
+        """
+        Gets the wall-clock epoch a playlist segment airs at
+
+        Linear segments resolve from the PDT timestamps their playlist
+        carried; stitched XTRA segments from the clip timeline the same
+        playlist was built from. Returns None for a segment no playlist
+        listed.
+
+        Parameters
+        ----------
+        path : str
+            Segment path as listed in a playlist from `get_playlist`
+
+        """
+
+        if path.startswith("xtra/"):
+            for state in self._xtra_states.values():
+                start = state.segment_starts.get(path)
+                if start is not None:
+                    if state.epoch_wall is None:
+                        return None
+                    return state.epoch_wall + start
+            return None
+
+        if path.startswith("live/"):
+            state, _ = linear.segment_url(self._linear_states, path)
+            if state is not None:
+                return state.pdt.get(path)
+
+        return None
+
     async def get_channels(
         self,
         max_attempts: int = 5,
@@ -791,6 +823,10 @@ class SXMClient:
 
     def get_segment(self, path: str) -> Union[bytes, None]:
         return make_sync(self.async_client.get_segment)(path=path)
+
+    def segment_air_time(self, path: str) -> Optional[float]:
+        # pure state lookup, no I/O: no event loop needed
+        return self.async_client.segment_air_time(path=path)
 
     def get_offset(self) -> Optional[datetime.timedelta]:
         """Sync counterpart of `SXMClientAsync.get_offset`; see there"""

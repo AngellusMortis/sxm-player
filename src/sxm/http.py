@@ -122,7 +122,9 @@ def _parse_stream_playlist(text: str) -> List[_StreamSegment]:
 
 
 def make_http_handler(
-    sxm: SXMClientAsync, precache: bool = True
+    sxm: SXMClientAsync,
+    precache: bool = True,
+    on_segment: Optional[Callable[[str, float], None]] = None,
 ) -> Callable[[web.Request], Coroutine[Any, Any, web.StreamResponse]]:
     """
     Creates and returns a configured `aiohttp` request handler ready to be used
@@ -139,6 +141,13 @@ def make_http_handler(
     ----------
     sxm : SXMClientAsync
         SXM client to use
+    precache : bool
+        Keep a background loop caching the segments of the active
+        channel's playlist. Defaults to `True`
+    on_segment : Optional[Callable[[str, float], None]]
+        Callback invoked with `(segment path, wall-clock air time)` each
+        time a playlist segment is served, when the client knows when it
+        airs. Defaults to `None`
 
     """
 
@@ -247,6 +256,19 @@ def make_http_handler(
             channel = await sxm.get_channel(channel_q)
             if channel is None:
                 return web.Response(status=HTTPStatus.NOT_FOUND)
+            if channel.is_xtra:
+                # XTRA content is streamed on demand; live now-playing data
+                # never exists for it, so say so instead of a generic 503
+                return web.json_response(
+                    {
+                        "error": (
+                            f"'{channel_q}' is an XTRA channel (curated clips "
+                            "streamed on demand), so it has no live "
+                            "now-playing data"
+                        )
+                    },
+                    status=HTTPStatus.UNPROCESSABLE_ENTITY,
+                )
 
             data = await sxm.get_now_playing(channel)
             if data is None:
@@ -398,6 +420,11 @@ def make_http_handler(
             data = await get_playlist_chunk(segment_path)
 
             if data:
+                if on_segment is not None:
+                    air = sxm.segment_air_time(segment_path)
+                    if air is not None:
+                        on_segment(segment_path, air)
+
                 response = web.Response(
                     status=HTTPStatus.OK,
                     body=data,

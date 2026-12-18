@@ -10,6 +10,7 @@ from typing import Callable, Dict, List, Optional
 from sxm.models import QualitySize, XMChannel
 from sxm.playback import tune_source
 from sxm.session import SXMSession
+from sxm.utils import format_time
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +59,15 @@ class XtraPlaybackState:
         self.tuned = False
         # monotonic time the stitched timeline starts at
         self.epoch: Optional[float] = None
+        # wall-clock epoch matching `epoch`, set with it
+        self.epoch_wall: Optional[float] = None
+        # per appended clip: id, track item (or None), start offset in the
+        # stitched timeline and duration in seconds
+        self.clips: List[dict] = []
+        # clips already handed to `update_handler` as live channel data
+        self.notified_clips: int = 0
+        # offset of each segment in the stitched timeline, keyed by path
+        self.segment_starts: Dict[str, float] = {}
 
     @property
     def total_duration(self) -> float:
@@ -92,6 +102,7 @@ class XtraPlaybackState:
         self.segments.append(
             {"duration": duration, "path": path, "key_id": key_id, "iv": iv}
         )
+        self.segment_starts[path] = start
         self.target_duration = max(
             self.target_duration, int(duration) + int(bool(duration % 1))
         )
@@ -112,6 +123,62 @@ def segment_url(states: Dict[str, XtraPlaybackState], path: str) -> Optional[str
     return None
 
 
+def _track_item(stream: dict) -> Optional[dict]:
+    """Returns a clip's first whole-track item, if it has one"""
+
+    xtra = stream.get("metadata") or {}
+    items = (xtra.get("xtra") or {}).get("items") or []
+    for item in items:
+        if (
+            isinstance(item, dict)
+            and item.get("type") == "xtra-channel-track"
+            and item.get("id")
+            and item.get("name")
+        ):
+            return item
+    return None
+
+
+def _live_payload(
+    channel: XMChannel, state: XtraPlaybackState, first: int
+) -> Optional[dict]:
+    """
+    Builds a live channel data payload for the clips appended since `first`
+
+    Clip offsets on the stitched timeline convert to wall-clock timestamps
+    through the epoch pair, giving the payload the same cut-marker shape
+    linear channels' live data has: timestamped, SONG-flagged cuts an update
+    handler can consume without knowing the channel is stitched from clips.
+    Clips without a whole-track item (interstitials) contribute nothing, and
+    a payload with no cuts is None.
+    """
+
+    if state.epoch_wall is None:
+        return None
+
+    items = []
+    for clip in state.clips[first:]:
+        item = clip["item"]
+        if item is None:
+            continue
+        items.append(
+            {
+                "id": item["id"],
+                "timestamp": format_time(state.epoch_wall + clip["start"]),
+                # durations are milliseconds, like SXM's own cut markers
+                "duration": int(clip["duration"] * 1000),
+                "cutFlags": ["SONG"],
+                "name": item["name"],
+                "artistName": item.get("artistName"),
+                "images": item.get("images"),
+            }
+        )
+
+    if not items:
+        return None
+    return {"id": channel.guid, "type": "channel-xtra", "episodes": [], "items": items}
+
+
 async def get_playlist(
     session: SXMSession,
     state: XtraPlaybackState,
@@ -123,7 +190,8 @@ async def get_playlist(
     """
     Builds a live-style sliding-window playlist for an XTRA channel
 
-    `update_handler` is handed every raw tune and peek response on the way
+    `update_handler` receives every raw tune and peek response, plus
+    synthesized live channel data as stitched clips become playable
     """
 
     if not state.tuned and await _tune(session, state, channel, update_handler) == 0:
@@ -142,6 +210,13 @@ async def get_playlist(
         # the stitched timeline starts now, and the playlist clock only
         # moves while somebody keeps asking for the playlist
         state.epoch = time.monotonic()
+        state.epoch_wall = time.time()
+
+    if update_handler is not None and len(state.clips) > state.notified_clips:
+        payload = _live_payload(channel, state, state.notified_clips)
+        state.notified_clips = len(state.clips)
+        if payload is not None:
+            update_handler(payload)
 
     if state.total_duration <= 0:
         return None
@@ -323,6 +398,7 @@ async def _append_stream(
     lines = res.text.split("\n")
     added = False
     clip_index = 0
+    started_at = state.total_duration
     for i, line in enumerate(lines):
         if not line.startswith("#EXTINF:") or i + 1 >= len(lines):
             continue
@@ -338,6 +414,16 @@ async def _append_stream(
         state.add_segment(duration, f"xtra/{stream_id}/{name}", key_id, clip_index)
         clip_index += 1
         added = True
+
+    if added:
+        state.clips.append(
+            {
+                "id": stream_id,
+                "item": _track_item(stream),
+                "start": started_at,
+                "duration": state.total_duration - started_at,
+            }
+        )
 
     return added
 

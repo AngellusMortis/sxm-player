@@ -213,6 +213,13 @@ curl "http://127.0.0.1:9999/now-playing?channel=octane"
 }
 ```
 
+XTRA channels (curated clip queues like `octane-just-music`) stream their
+content on demand, so live now-playing data never exists for them: the CLI
+fails with a specific error instead of a generic "could not get data" one, and
+the `/now-playing` route answers with `422 Unprocessable Entity` and a JSON
+error body. Use a playlist or the `.aac` stream to hear what an XTRA channel
+has queued.
+
 `played_at_ms` is the epoch time in milliseconds at which the cut started
 airing. A missing `channel` query parameter returns `400`, an unknown channel
 returns `404`, and a channel SXM has no live data for returns `503`.

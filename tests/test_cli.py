@@ -278,7 +278,7 @@ def test_run_server_precache_flag(app, monkeypatch):
 
 
 def test_now_playing(app, live_update_response, monkeypatch):
-    channel = MagicMock(id="octane")
+    channel = MagicMock(id="octane", is_xtra=False)
     client = MagicMock()
     client.get_channel.return_value = channel
     client.get_now_playing.return_value = live_update_response
@@ -299,7 +299,7 @@ def test_now_playing(app, live_update_response, monkeypatch):
 
 
 def test_now_playing_json(app, live_update_response, monkeypatch):
-    channel = MagicMock(id="octane")
+    channel = MagicMock(id="octane", is_xtra=False)
     client = MagicMock()
     client.get_channel.return_value = channel
     client.get_now_playing.return_value = live_update_response
@@ -349,7 +349,7 @@ def test_now_playing_errors_as_json(app, monkeypatch):
 
 
 def test_now_playing_no_data(app, monkeypatch):
-    channel = MagicMock(id="octane")
+    channel = MagicMock(id="octane", is_xtra=False)
     client = MagicMock()
     client.get_channel.return_value = channel
     client.get_now_playing.return_value = None
@@ -360,6 +360,67 @@ def test_now_playing_no_data(app, monkeypatch):
 
     assert result.exit_code == 1
     assert "Could not get live channel data for 'octane'" in result.output
+
+
+def test_now_playing_xtra_channel(app, monkeypatch):
+    # XTRA channels stream curated clips on demand and never have live data
+    channel = MagicMock(id="octane-just-music", is_xtra=True)
+    client = MagicMock()
+    client.get_channel.return_value = channel
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(
+        app,
+        [
+            "now-playing",
+            "octane-just-music",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "rich",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert (
+        "'octane-just-music' is an XTRA channel (curated clips streamed "
+        "on demand), so it has no live now-playing data" in result.output
+    )
+    client.get_now_playing.assert_not_called()
+
+
+def test_now_playing_xtra_channel_as_json(app, monkeypatch):
+    channel = MagicMock(id="octane-just-music", is_xtra=True)
+    client = MagicMock()
+    client.get_channel.return_value = channel
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(
+        app,
+        [
+            "now-playing",
+            "octane-just-music",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {
+        "error": (
+            "'octane-just-music' is an XTRA channel (curated clips streamed "
+            "on demand), so it has no live now-playing data"
+        )
+    }
+    client.get_now_playing.assert_not_called()
 
 
 def test_quality_env_var(app, monkeypatch):
