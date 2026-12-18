@@ -25,13 +25,6 @@ Working list of open issues. Items are removed once fixed; the fix history lives
 - **Evidence:** `630` `Received status code 403 on segment` = `126 × 5` retries (1 s apart, e.g. 19:48:06–19:48:10), followed by `126` `Error handling request from 127.0.0.1`. The upstream 403s are SXM-side; the app's retry/invalidation/response behavior is app code. The warning omits the segment path and channel.
 - **Fix:** on 401/403 for `xtra/`, reset the affected XTRA state (clear `bases` / set `tuned = False` so the next playlist re-tunes), do not retry 4xx, and log the segment path.
 
-### 4. [Medium] XTRA buffer starvation from unbounded `seen_streams`
-
-- **Where:** `src/sxm/api/xtra.py:57,77-98` (`ingest`), `260-284` (`_tune`), `432-464` (`_ensure_buffer`).
-- **Problem:** `seen_streams` is never pruned and `_tune` does not clear it. The SXM XTRA queue is a rotation that repeats clip ids (e.g. `826bc1fd…` plays 06:53, 08:33, 17:52, 18:21). Once peek/tune only return ids already in the set, `_ensure_buffer` warns `Unable to buffer more clips` and breaks; the playlist stays frozen on stale segments until the whole `sxm` worker restarts (fresh `XtraPlaybackState`).
-- **Evidence:** `78` warnings for `#1045 Octane Test Drive` from 19:43:00 to 19:57:26 (only that channel), with zero peek/tune/clip errors (upstream answered 200). Same segment re-fetched every 10 s while frozen. Recovery only when the SXM peek cursor advances past seen ids (e.g. new `45fda921` at 19:43:40, `277eb78a`/`058ae371` at 19:52:16–26).
-- **Fix:** bound the dedupe set (LRU/age-out), or allow re-appending repeated clips with a small guard; clear/rotate `seen_streams` on re-tune, and treat "0 new clips" as retryable rather than terminal.
-
 ## Verified Fixed (from the same log analysis)
 
 - Scoped worker kill cascading to full app shutdown — fixed by `48b516f` (`src/sxm/player/workers/base.py`); the 18:35:08 triple archiver reset under the new code did not cascade.

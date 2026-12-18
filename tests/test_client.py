@@ -39,6 +39,7 @@ from sxm.api.catalog import (
     BROWSE_ALL_CHANNELS_SET_ID,
 )
 from sxm.api.session import FALLBACK_UA
+from sxm.api.xtra import XtraPlaybackState
 from sxm.models import EDGE_IMAGE_BASE
 
 TEST_UA = (
@@ -168,6 +169,9 @@ class FakeSXM:
         sent with each catalog page request
       * `tune_requests` / `live_update_requests` -- bodies the client
         sent to those endpoints
+      * `peek_requests` -- XTRA peek request bodies the client sent
+      * `xtra_clips` -- clip id lists scripted for upcoming XTRA tune/peek
+        responses, in order (for a rotation repeating clip ids)
       * `live_update` -- live metadata served by the liveUpdate endpoint
         and along with every linear tune
       * `lookaround_channels` -- channels in the lookAround feed
@@ -209,6 +213,7 @@ class FakeSXM:
         self.sorts_seen = []
         self.tune_requests = []
         self.live_update_requests = []
+        self.peek_requests = []
         self.lookaround_channels = {}
         self.time = _time.time
         self.stream_lifetime = 24 * 60 * 60
@@ -221,6 +226,8 @@ class FakeSXM:
         self.live_sequence = LIVE_SEQUENCE
         self.segment_status = 200
         self.clip_counter = 0
+        self.xtra_clips = []
+        self.xtra_responses = 0
         self.clip_failures = 0
         self.requests = []
         self.urls = []
@@ -330,6 +337,7 @@ class FakeSXM:
 
         if path == EDGE_PEEK_PATH:
             # each peek hands back the next clip in the queue
+            self.peek_requests.append(json.loads(request.content))
             return self._raw_json(self._xtra_response(1))
 
         if path == EDGE_LIVE_UPDATE_PATH:
@@ -605,54 +613,64 @@ class FakeSXM:
         return ("\n".join(lines) + "\n").encode()
 
     def _xtra_response(self, count):
-        """Builds a tune/peek response queueing `count` new clips"""
+        """Builds a tune/peek response queueing `count` new clips
 
-        streams = []
-        for _ in range(count):
-            sid = f"clip-{self.clip_counter:04d}"
-            self.clip_counter += 1
-            streams.append(
-                {
-                    "id": sid,
-                    "urls": [
-                        {
-                            "name": "primary",
-                            "url": f"{CLIPS_HOST}/clips/{sid}/master.m3u8",
-                            "isPrimary": True,
-                        }
-                    ],
-                    "metadata": {
-                        "xtra": {
-                            "channelName": "Nitro",
-                            "channelNumber": 1049,
-                            "sourceContextId": "sample-context-id",
-                            "startOffset": 0,
-                            "items": [
-                                {
-                                    "id": f"track-{sid}",
-                                    "type": "xtra-channel-track",
-                                    "name": f"Sample Song {sid}",
-                                    "artistName": "Sample Artist",
-                                    "duration": 40000,
-                                    "images": {
-                                        "tile": {
-                                            "aspect_1x1": {
-                                                "preferredImage": {
-                                                    "url": "https://example.com/art.png",
-                                                    "width": 240,
-                                                    "height": 240,
-                                                }
+        `xtra_clips` scripts the clip ids of upcoming responses instead,
+        one list of ids per response (for a rotation repeating clip ids)
+        """
+
+        if self.xtra_clips:
+            ids = self.xtra_clips.pop(0)
+        else:
+            ids = []
+            for _ in range(count):
+                ids.append(f"clip-{self.clip_counter:04d}")
+                self.clip_counter += 1
+
+        streams = [
+            {
+                "id": sid,
+                "urls": [
+                    {
+                        "name": "primary",
+                        "url": f"{CLIPS_HOST}/clips/{sid}/master.m3u8",
+                        "isPrimary": True,
+                    }
+                ],
+                "metadata": {
+                    "xtra": {
+                        "channelName": "Nitro",
+                        "channelNumber": 1049,
+                        "sourceContextId": "sample-context-id",
+                        "startOffset": 0,
+                        "items": [
+                            {
+                                "id": f"track-{sid}",
+                                "type": "xtra-channel-track",
+                                "name": f"Sample Song {sid}",
+                                "artistName": "Sample Artist",
+                                "duration": 40000,
+                                "images": {
+                                    "tile": {
+                                        "aspect_1x1": {
+                                            "preferredImage": {
+                                                "url": "https://example.com/art.png",
+                                                "width": 240,
+                                                "height": 240,
                                             }
                                         }
-                                    },
-                                }
-                            ],
-                        }
-                    },
-                }
-            )
+                                    }
+                                },
+                            }
+                        ],
+                    }
+                },
+            }
+            for sid in ids
+        ]
+        self.xtra_responses += 1
         return {
-            "sequenceToken": f"sample-sequence-token-{self.clip_counter:04d}",
+            "sequenceToken": f"sample-sequence-token-{self.xtra_responses:04d}",
             "streams": streams,
         }
 
@@ -1764,6 +1782,111 @@ def test_xtra_playlist_slides_and_peeks(fake_sxm, clock):
     assert "xtra/clip-0003/" in third
     assert "#EXT-X-MEDIA-SEQUENCE:10" in third
     assert fake_sxm.count(EDGE_PEEK_PATH) == 3
+
+
+def test_xtra_repeats_a_played_out_clip(fake_sxm, clock):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        await client.get_playlist("nitro")
+        # the rotation hands back clip 0 once it has played out
+        fake_sxm.xtra_clips = [["clip-0000"]]
+        clock.elapsed += 45
+        second = await client.get_playlist("nitro")
+        tunes_after_second = fake_sxm.count(EDGE_TUNE_PATH)
+        clock.elapsed += 80
+        third = await client.get_playlist("nitro")
+        await client.close_session()
+        return second, third, tunes_after_second
+
+    second, third, tunes_after_second = run(scenario())
+
+    # clip 0 was queued again, extending the timeline past the rotation
+    assert second is not None
+    assert third is not None
+    assert tunes_after_second == 1
+    assert "xtra/clip-0000/" in third
+    assert "#EXT-X-MEDIA-SEQUENCE:9" in third
+    assert fake_sxm.count(EDGE_PEEK_PATH) == 3
+    assert fake_sxm.count(EDGE_TUNE_PATH) == 1
+
+
+def test_xtra_peek_of_queued_clip_keeps_the_sequence_token(fake_sxm, clock):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        await client.get_playlist("nitro")
+        # the rotation repeats a clip that has not played out yet
+        fake_sxm.xtra_clips = [["clip-0001"]]
+        clock.elapsed += 45
+        second = await client.get_playlist("nitro")
+        clock.elapsed += 45
+        third = await client.get_playlist("nitro")
+        await client.close_session()
+        return second, third
+
+    second, third = run(scenario())
+
+    # the repeat queued nothing; the next poll peeked with the rotated
+    # token instead of a retune throwing the cursor away
+    assert second is not None
+    assert third is not None
+    assert fake_sxm.count(EDGE_TUNE_PATH) == 1
+    assert [body["sequenceToken"] for body in fake_sxm.peek_requests] == [
+        "sample-sequence-token-0001",
+        "sample-sequence-token-0002",
+        "sample-sequence-token-0003",
+    ]
+    assert fake_sxm.count(EDGE_PEEK_PATH) == 3
+
+
+def test_xtra_failed_peek_retunes(fake_sxm, clock):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+
+        await client.get_playlist("nitro")
+        fake_sxm.error_paths.add(EDGE_PEEK_PATH)
+        clock.elapsed += 45
+        second = await client.get_playlist("nitro")
+        await client.close_session()
+        return second
+
+    second = run(scenario())
+
+    # the failed peek fell back to a retune, which queued fresh clips
+    assert second is not None
+    assert "#EXT-X-MEDIA-SEQUENCE:1" in second
+    assert fake_sxm.count(EDGE_PEEK_PATH) == 1
+    assert fake_sxm.count(EDGE_TUNE_PATH) == 2
+
+
+def test_xtra_ingest_dedupes_only_in_flight_clips(clock):
+    state = XtraPlaybackState()
+
+    def response(*ids):
+        return {"streams": [{"id": stream_id} for stream_id in ids]}
+
+    # a clip named twice in one response is only queued once
+    assert state.ingest(response("clip-a", "clip-a", "clip-b")) == 2
+    assert [stream["id"] for stream in state.pending] == ["clip-a", "clip-b"]
+
+    # while the timeline has not started, appended clips count as in flight
+    state.pending.clear()
+    state.clips = [
+        {"id": "clip-a", "item": None, "start": 0.0, "duration": 40.0},
+        {"id": "clip-b", "item": None, "start": 40.0, "duration": 40.0},
+    ]
+    assert state.ingest(response("clip-a", "clip-b")) == 0
+
+    # at pos 45 clip-a has played out and may be queued again while
+    # clip-b, still playing, is deduplicated
+    state.epoch = clock.monotonic()
+    clock.elapsed += 45
+    assert state.ingest(response("clip-a", "clip-b")) == 1
+    assert [stream["id"] for stream in state.pending] == ["clip-a"]
 
 
 def test_xtra_segment_retrieval(fake_sxm):

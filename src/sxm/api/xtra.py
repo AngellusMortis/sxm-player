@@ -54,7 +54,6 @@ class XtraPlaybackState:
         # keyed by clip stream id
         self.bases: Dict[str, str] = {}
         self.target_duration: int = 10
-        self.seen_streams: set = set()
         self.sequence_token: Optional[str] = None
         self.source_context_id: Optional[str] = None
         self.tuned = False
@@ -74,16 +73,39 @@ class XtraPlaybackState:
     def total_duration(self) -> float:
         return self.ends[-1] if self.ends else 0.0
 
+    def _active_stream_ids(self) -> set:
+        """
+        Ids of clips still queued or whose stitched segment has not played out
+
+        The SXM XTRA queue is a rotation that repeats clip ids, so an id is
+        only deduplicated while a copy of it is actually in flight; once its
+        clip has played out it may be queued again
+        """
+
+        active = {s.get("id") for s in self.pending if s.get("id") is not None}
+        # while the timeline has not started everything appended is in flight
+        pos = 0.0 if self.epoch is None else time.monotonic() - self.epoch
+        for clip in reversed(self.clips):
+            # clip ends are monotonically non-decreasing, so the first
+            # fully-played clip means every older one has played out too
+            if clip["start"] + clip["duration"] <= pos:
+                break
+            active.add(clip["id"])
+        return active
+
     def ingest(self, response: dict) -> int:
         """Adds a tune/peek response to the queue, returning new stream count"""
 
         streams = response.get("streams", [])
+        active = self._active_stream_ids()
         new_streams = 0
         for stream in streams:
             stream_id = stream.get("id")
-            if stream_id is None or stream_id in self.seen_streams:
+            if stream_id is None or stream_id in active:
                 continue
-            self.seen_streams.add(stream_id)
+            # track ids accepted in this response too, so a response
+            # naming the same clip twice only queues it once
+            active.add(stream_id)
             self.pending.append(stream)
             new_streams += 1
 
@@ -289,16 +311,17 @@ async def _peek(
     state: XtraPlaybackState,
     channel: XMChannel,
     update_handler: UpdateHandler,
-) -> int:
+) -> Optional[int]:
     """
     Requests the next clip in the queue, which rotates the sequence token
     that chains the peek after it
 
-    returns the number of new clips queued
+    returns the number of new clips queued, or None when there is no
+    sequence token yet or the request failed
     """
 
     if state.sequence_token is None:
-        return 0
+        return None
 
     response = await session.request(
         "POST",
@@ -316,7 +339,7 @@ async def _peek(
         _LOGGER.warning(
             "Unable to peek XTRA channel %s (%s%s)", channel.pretty_name, status, body
         )
-        return 0
+        return None
 
     data = response.json()
     new_streams = state.ingest(data)
@@ -449,15 +472,17 @@ async def _ensure_buffer(
     appended = 0
     while state.total_duration < needed:
         if not state.pending:
-            got = 0
-            if state.sequence_token is not None:
-                got = await _peek(session, state, channel, update_handler)
-            if got == 0:
-                # stale sequence token or dead session; retuning restarts
-                # the queue (repeat tunes replay the same clips, which
-                # the state dedupes)
+            got = await _peek(session, state, channel, update_handler)
+            if got is None:
+                # no sequence token yet or a failed peek; retuning restarts
+                # the queue. `ingest` only deduplicates clips still queued
+                # or playing, so a retune that repeats a played-out clip
+                # queues it again
                 got = await _tune(session, state, channel, update_handler)
             if got == 0:
+                # a peek that only returned clips already queued keeps the
+                # rotated sequence token, so the next poll moves the cursor
+                # further instead of starting over
                 _LOGGER.warning(
                     "Unable to buffer more clips for %s", channel.pretty_name
                 )
