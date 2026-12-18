@@ -8,7 +8,6 @@ from time import monotonic
 from typing import List, Optional, Tuple
 
 from sxm.models import XMArtist, XMCutMarker, XMEpisodeMarker, XMLiveChannel, XMSong
-
 from sxm_player.models import DBEpisode, DBSong
 from sxm_player.queue import Queue
 from sxm_player.utils import (

@@ -1,7 +1,7 @@
 [project]
 site_url = "https://angellusmortis.github.io/sxm-player/"
 site_name = "sxm-player"
-site_description = "A pluggable SXM music player written in Python"
+site_description = "A Python client for the SiriusXM internet radio service, with a pluggable player"
 site_author = "Christopher Bailey"
 copyright = "MIT — Christopher Bailey"
 repo_url = "https://github.com/AngellusMortis/sxm-player"
@@ -10,6 +10,8 @@ edit_uri = "edit/master/docs/"
 # docs files that are never published with the site
 exclude_docs = """
 macros.py
+player/macros.py
+_data/*
 """
 
 nav = [
@@ -20,9 +22,11 @@ nav = [
     { "Contributing" = "contributing.md" },
     { "History" = "history.md" },
     { "Credits" = "authors.md" },
-    { "SXM Projects" = [
-        { "sxm-client" = "https://angellusmortis.github.io/sxm-client/" },
-        { "sxm-player" = "https://angellusmortis.github.io/sxm-player/" },
+    { "Player" = [
+        { "Overview" = "player/index.md" },
+        { "Installation" = "player/installation.md" },
+        { "Usage" = "player/usage.md" },
+        { "API Reference" = "player/api.md" },
     ] },
 ]
 
@@ -88,7 +92,7 @@ pymdownx.mark = {}
 pymdownx.quotes.callouts = true
 pymdownx.smartsymbols = {}
 # snippet includes resolve from the project root: docs pages pull in the
-# root README/HISTORY markdown
+# root README/HISTORY markdown and the generated channel table
 pymdownx.snippets.base_path = ""
 pymdownx.superfences.custom_fences = [
     { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
@@ -104,9 +108,18 @@ pymdownx.tilde = {}
 # zoomable images
 [project.plugins.glightbox]
 
-# Jinja macros defined in docs/macros.py
+# renders the `{{ read_csv(...) }}` tag in usage.md; needs pandas + tabulate
+# in the build environment
+[project.plugins.table-reader]
+data_path = "docs/_data"
+
+# Jinja macros defined in docs/macros.py (root pages) and
+# docs/player/macros.py (player pages)
 [project.plugins.macros]
-module_name = "docs/macros"
+module_name = ["docs/macros", "docs/player/macros"]
+
+# injects docs/_data/*.json and *.yaml files as {{ variables }}
+[project.plugins.markdownextradata]
 
 # mkdocstrings renders the `::: identifier` blocks in the API reference;
 # docstrings follow the numpy format, so parse them as numpydoc
@@ -117,8 +130,6 @@ default_handler = "python"
 # read the package sources straight from disk: griffe does static analysis,
 # so no installed wheel is involved and edits are always picked up
 [project.markdown_extensions."zensical.extensions.mkdocstrings".handlers.python]
-# the package sources live under src/; griffe does static analysis, so no
-# installed wheel is involved and edits are always picked up
 paths = ["src"]
 
 [project.markdown_extensions."zensical.extensions.mkdocstrings".handlers.python.options]

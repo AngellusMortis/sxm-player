@@ -1,29 +1,18 @@
 # Zed activates one workspace project's venv for the whole multi-root
-# workspace, so VIRTUAL_ENV can point at ../sxm-client when running recipes
-# here. uv ignores a mismatched VIRTUAL_ENV anyway (with a warning); clearing
-# it keeps recipes on the project environment regardless of the ambient shell.
+# workspace, so VIRTUAL_ENV can point at a sibling project when running
+# recipes here. uv ignores a mismatched VIRTUAL_ENV anyway (with a warning);
+# clearing it keeps recipes on the project environment regardless of the
+# ambient shell.
 export VIRTUAL_ENV := ""
 
 # Install the project and all dependency groups into .venv (creates .venv if
-# needed). A sibling ../sxm-client checkout is layered on top as an editable
-# install, so local client changes are picked up without cutting a release.
-# The lint/test recipes run uv with --no-sync to keep that overlay in place,
-# so re-run this recipe after pulling new dependencies.
+# needed). The lint/test recipes run uv with --no-sync to keep the environment
+# exactly as this recipe synced it, so re-run this recipe after pulling new
+# dependencies.
 install:
     #!/usr/bin/env bash
     set -euo pipefail
     uv sync --all-groups
-    if [ -f ../sxm-client/pyproject.toml ]; then
-        # --no-deps keeps the environment on the locked versions: the
-        # client's runtime deps already ride along in this lock via the sxm
-        # release. --python targets the interpreter uv just synced, wherever
-        # UV_PROJECT_ENVIRONMENT put it (devcontainer: /app, host: .venv)
-        PYBIN="$(uv run --no-sync python -c 'import sys; print(sys.executable)')"
-        uv pip install --python "$PYBIN" --no-deps -e ../sxm-client
-        echo "installed ../sxm-client as an editable overlay"
-    else
-        echo "no ../sxm-client checkout; using the sxm release from the lockfile"
-    fi
 
 # Lint the devcontainer Dockerfile with Docker's build checks (no image is
 # built). Run manually ONLY after container-affecting changes (Dockerfile,
@@ -32,14 +21,14 @@ docker-lint:
     docker buildx build --check --file .devcontainer/Dockerfile .
 
 # Lint and autoformat the code, then type check (mutates files).
-# Run `just install` first: --no-sync preserves a local editable sxm overlay.
+# Run `just install` first: --no-sync keeps the synced environment intact.
 lint:
     uv run --no-sync ruff check --fix .
     uv run --no-sync ruff format .
     uv run --no-sync ty check --error-on-warning
 
 # Report problems without modifying anything (used by CI).
-# Run `just install` first: --no-sync preserves a local editable sxm overlay.
+# Run `just install` first: --no-sync keeps the synced environment intact.
 lint-check:
     uv run --no-sync ruff check .
     uv run --no-sync ruff format --check .
@@ -50,8 +39,8 @@ lint-check:
 # harness behavior belongs in the script, not in bespoke pytest calls.
 # Extra args pass through: `just test ./tests/test_cli.py`, raw pytest args
 # after a `--`: `just test -- --no-cov ./tests/test_cli.py`.
-# Requires `just install` first; --no-sync inside the script preserves a
-# local sxm overlay.
+# Requires `just install` first; --no-sync inside the script keeps the
+# synced environment intact.
 test *ARGS:
     ./.bin/test.sh {{ ARGS }}
 

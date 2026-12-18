@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
+
 from sxm import QualitySize
 from sxm.session import METRONOME_INTERVAL
-
 from sxm_player import TerminateInterrupt
 from sxm_player.queue import EventTypes, Queue
 from sxm_player.workers import ServerWorker

@@ -44,7 +44,7 @@ from sxm_player.utils import (
     init_db,
 )
 from sxm_player.workers.processor import ProcessorWorker
-from test_metronome_baseline import HAS_SXM_CREDENTIALS, _find_credentials
+from tests.player.test_metronome_baseline import HAS_SXM_CREDENTIALS, _find_credentials
 
 # budgets tuned from live runs: channel catalog fetch plus first HLS
 # segment delivery land well inside these windows

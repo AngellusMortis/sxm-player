@@ -1,8 +1,16 @@
 """Jinja macros for the docs pages, loaded by zensical.extensions.macros."""
 
+import csv
+from pathlib import Path
+
 
 def define_env(env):
     """Expose variables and macros to docs pages."""
+    with (Path(__file__).parent / "_data" / "channels.csv").open(newline="") as f:
+        channels = list(csv.DictReader(f))
+
+    # stream playlists rotate; the channel count reflects the CSV snapshot
+    env.variables["channel_count"] = len(channels)
 
     @env.macro
     def stream_url(channel, host="127.0.0.1", port=9999):

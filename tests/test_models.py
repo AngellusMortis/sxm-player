@@ -1,608 +1,514 @@
-import logging
+import base64
+import json
 from datetime import datetime, timedelta, timezone
-from typing import List
+from unittest.mock import patch
 
-import pytest
-from sqlalchemy.orm.session import Session
-
-from sxm_player import DBEpisode, DBSong, Episode, Song
-from sxm_player.models import (
-    COOLDOWN_SCHEDULE,
-    XTRA_ITEMS_CAP,
-    PlayerState,
+from sxm import (
+    XMChannel,
+    XMCut,
+    XMCutMarker,
+    XMEpisodeMarker,
+    XMImage,
+    XMLiveChannel,
+    XMSong,
 )
+from sxm.models import EDGE_IMAGE_BASE
 
-# the `Octane Top Hits` XTRA channel from the sample catalog
-XTRA_CHANNEL_GUID = "54bb62a4-c098-0866-12db-bb2f4e149a3d"
+OCTANE_GUID = "0fed9647-cc82-24d7-526d-98762e8a52cd"
+TURBO_GUID = "f936a498-89c7-bc15-f158-19a015db0683"
+# a moment while the newest cut in the live update sample is on air
+ON_AIR = datetime(2026, 12, 17, 0, 45, tzinfo=timezone.utc)
 
 
-def _xtra_item(guid: str, index: int) -> dict:
-    """A whole-track clip item shaped like sxm-client's XTRA payloads.
-
-    Each clip starts 180s after the last, so timestamps stay strictly
-    ordered and the parsed markers keep their merge order.
-    """
-
-    when = datetime(2021, 7, 15, 1, tzinfo=timezone.utc) + timedelta(
-        seconds=180 * index
+def test_channel(sxm_client):
+    channel = sxm_client.get_channel("octane")
+    assert channel.guid == OCTANE_GUID
+    assert channel.id == "octane"
+    assert channel.name == "Octane"
+    assert channel.short_description == "New hard rock (explicit)"
+    assert channel.medium_description == (
+        "High-powered new hard rock that's loud, uncensored and connected to "
+        "the people who love it! (explicit)"
     )
-    return {
-        "id": guid,
-        "timestamp": f"{when:%Y-%m-%dT%H:%M:%S}.{when.microsecond // 1000:03d}Z",
-        "duration": 180000,
-        "cutFlags": ["SONG"],
-        "name": f"Song {guid}",
-        "artistName": "Artist",
-    }
-
-
-def _xtra_payload(channel_guid: str, items: List[dict]) -> dict:
-    """A live payload carrying only the clips in `items`."""
-
-    return {
-        "id": channel_guid,
-        "type": "channel-xtra",
-        "episodes": [],
-        "items": list(items),
-    }
-
-
-class FakeClock:
-    # PlayerState drives its cooldown/backoff ladder off time.monotonic();
-    # a fake module lets the tests pin the clock instead of sleeping
-    def __init__(self):
-        self.now = 100.0
-
-    def monotonic(self):
-        return self.now
-
-
-@pytest.fixture
-def clock(monkeypatch):
-    fake = FakeClock()
-
-    import sxm_player.models
-
-    monkeypatch.setattr(sxm_player.models, "time", fake)
-    return fake
-
-
-@pytest.fixture
-def state(xm_channels_response):
-    player_state = PlayerState()
-    player_state.update_channels(xm_channels_response)
-    return player_state
-
-
-def test_initial_state():
-    player_state = PlayerState()
-
-    assert player_state.channels == []
-    assert player_state.stream_data == (None, None)
-    assert player_state.live is None
-    assert player_state.radio_time is None
-    assert player_state.start_time is None
-    assert not player_state.is_connected
-    assert player_state.can_connect
-
-
-def test_channels_from_update(xm_channels_response):
-    player_state = PlayerState()
-
-    player_state.update_channels(xm_channels_response)
-
-    assert len(player_state.channels) == len(xm_channels_response)
-    assert player_state.is_connected
-
-
-def test_update_channels_clears_stream(xm_channels_response):
-    player_state = PlayerState()
-    player_state.update_channels(xm_channels_response)
-    player_state.update_stream_data(("octane", "http://localhost/stream"))
-
-    player_state.update_channels(None)
-
-    assert player_state.channels == []
-    assert player_state.stream_data == (None, None)
-    assert not player_state.is_connected
-
-
-def test_get_channel_lookups(state):
-    # get_channel accepts the channel id, the name (case-insensitive),
-    # the channel number, and the guid the edge API identifies payloads by
-    assert state.get_channel("octane").name == "Octane"
-    assert state.get_channel("OCTANE").name == "Octane"
-    assert state.get_channel("Octane").name == "Octane"
-    assert state.get_channel("37").name == "Octane"
-    assert state.get_channel("0fed9647-cc82-24d7-526d-98762e8a52cd").name == "Octane"
-    assert state.get_channel("no-such-channel") is None
-
-
-def test_get_channel_lookups_normalized_names(state):
-    # CLI channel ids come from the user, not the catalog: dash-names of
-    # spaced titles and `siriusxm`-stripped spellings must resolve to the
-    # catalog channel instead of leaving workers scoped to an unknown key
-    assert state.get_channel("turbo").name == "SiriusXM Turbo"
-    assert state.get_channel("octane-top-hits").name == "Octane Top Hits"
-
-
-def test_stream_data_roundtrip():
-    player_state = PlayerState()
-
-    player_state.update_stream_data(("octane", "http://localhost/stream"))
-
-    assert player_state.stream_data == ("octane", "http://localhost/stream")
-    assert player_state.stream_channel == "octane"
-    assert player_state.stream_url == "http://localhost/stream"
-
-
-def test_stream_spawn_and_anchor_storage():
-    player_state = PlayerState()
-
-    assert player_state.get_stream_spawn("octane") is None
-    assert player_state.get_stream_anchor("octane") is None
-
-    player_state.set_stream_spawn("octane", 100.0)
-    assert player_state.get_stream_spawn("octane") == 100.0
-
-    player_state.set_stream_anchor(("octane", 500.0, 100.0))
-    assert player_state.get_stream_anchor("octane") == (500.0, 100.0)
-
-
-def test_stream_respawn_voids_the_previous_anchor():
-    # a respawn recreates the stream file, so the old file's radio-time
-    # position 0 no longer holds and the anchor must not survive it
-    player_state = PlayerState()
-    player_state.set_stream_spawn("octane", 100.0)
-    player_state.set_stream_anchor(("octane", 500.0, 100.0))
-
-    player_state.set_stream_spawn("octane", 200.0)
-
-    assert player_state.get_stream_spawn("octane") == 200.0
-    assert player_state.get_stream_anchor("octane") is None
-
-
-def test_clear_stream_timing_drops_spawn_and_anchor_per_channel():
-    player_state = PlayerState()
-    player_state.set_stream_spawn("octane", 100.0)
-    player_state.set_stream_anchor(("octane", 500.0, 100.0))
-    player_state.set_stream_spawn("nitro", 150.0)
-
-    player_state.clear_stream_timing("octane")
-
-    assert player_state.get_stream_spawn("octane") is None
-    assert player_state.get_stream_anchor("octane") is None
-    assert player_state.get_stream_spawn("nitro") == 150.0
-
-
-def test_update_live(state, xm_live_channel):
-    state.update_live(xm_live_channel)
-
-    assert state.live is not None
-    assert state.live.guid == "0fed9647-cc82-24d7-526d-98762e8a52cd"
-    # edge live updates carry no wall-clock render time, so the radio
-    # clock anchors on the first update's shifted wall clock
-    now = datetime.now(timezone.utc)
-    assert abs((state.start_time - now).total_seconds()) < 5
-    assert abs((state.radio_time - now).total_seconds()) < 5
-
-
-def test_update_live_preserves_start_time(state, xm_live_channel):
-    # once running, a fresh metadata payload must not reset the start time
-    sentinel = datetime(2021, 7, 15, tzinfo=timezone.utc)
-    state.set_raw_live((sentinel, timedelta(0), xm_live_channel, None))
-
-    state.update_live(xm_live_channel)
-
-    assert state.start_time == sentinel
-
-
-def test_raw_live_roundtrip(state, xm_live_channel):
-    state.update_live(xm_live_channel)
-    raw_live = state.get_raw_live()
-
-    restored = PlayerState()
-    restored.set_raw_live(raw_live)
-
-    assert restored.get_raw_live() == raw_live
-
-    restored_live = restored.live
-    original_live = state.live
-    assert restored_live is not None
-    assert original_live is not None
-    assert restored_live.guid == original_live.guid
-    assert restored.start_time == state.start_time
-
-
-def test_mark_attempt_backoff(clock):
-    # first failure allows an immediate retry, the cooldown then gates
-    # further attempts
-    logger = logging.getLogger("sxm_player.test")
-    player_state = PlayerState()
-
-    assert player_state.mark_attempt(logger) is True
-    assert player_state.mark_attempt(logger) is False
-
-    clock.now += 60
-
-    assert player_state.mark_attempt(logger) is True
-
-
-def test_mark_attempt_announces_cooldown_once(clock, caplog):
-    # attempts log the plain connect message; skipped attempts announce
-    # the retry wait once per cooldown window instead of on every spin
-    caplog.set_level(logging.INFO)
-    logger = logging.getLogger("sxm_player.test")
-    player_state = PlayerState()
-
-    assert player_state.mark_attempt(logger) is True
-    assert "Attempting to connect SXM Client" in caplog.text
-
-    assert player_state.mark_attempt(logger) is False
-    assert player_state.mark_attempt(logger) is False
-    assert caplog.text.count("retrying in 1 seconds") == 1
-
-    clock.now += 2
-    assert player_state.mark_attempt(logger) is True
-
-    # the fresh window announced its own wait
-    assert player_state.mark_attempt(logger) is False
-    assert caplog.text.count("retrying in 2 seconds") == 1
-
-
-def test_cooldown_ladder(clock):
-    # consecutive failures walk the retry schedule rung by rung, then
-    # clamp at the 600s tail
-    player_state = PlayerState()
-
-    for expected in COOLDOWN_SCHEDULE:
-        player_state.mark_failure()
-        assert player_state.increase_cooldown() == expected
-
-    # past the last rung every retry waits 10 minutes
-    player_state.mark_failure()
-    assert player_state.increase_cooldown() == 600
-
-    # the last cooldown was set at now=100, so it expires at 700
-    clock.now += 599
-    assert player_state.can_connect is False
-
-    clock.now += 2
-    assert player_state.can_connect is True
-
-
-def test_failures_reset_after_quiet_period(clock, xm_channels_response):
-    # after 5 minutes without a failure the failure counter drops to 0,
-    # so the next cooldown starts at the short tier again
-    player_state = PlayerState()
-    player_state.update_channels(xm_channels_response)
-
-    for _ in range(5):
-        player_state.mark_failure()
-    assert player_state.increase_cooldown() == COOLDOWN_SCHEDULE[4]
-
-    clock.now += 301
-    assert player_state.is_connected
-
-    player_state.mark_failure()
-    assert player_state.increase_cooldown() == COOLDOWN_SCHEDULE[0]
-
-
-def test_update_live_without_payload_resets_clock(state, xm_live_channel):
-    state.update_live(xm_live_channel)
-    assert state.start_time is not None
-
-    state.update_live(None)
-
-    assert state.live is None
-    assert state.start_time is None
-
-
-def test_radio_time_uses_wall_clock_without_offset(state, xm_live_channel):
-    # seeded without a time offset, the radio clock falls back to the wall clock
-    state.set_raw_live((None, None, xm_live_channel, None))
-
-    now = datetime.now(timezone.utc)
-    assert abs((state.radio_time - now).total_seconds()) < 5
-
-
-def test_update_live_reset_returns_clean_tuple(state, xm_live_channel):
-    # the reset branch must leave a tuple that survives the trip to a worker
-    # process: a None offset, never a zero of the wrong type. The server
-    # offset is a clock measurement, not live data, so it survives the reset
-    state.update_offset(timedelta(seconds=12))
-    state.update_live(xm_live_channel)
-
-    state.update_live(None)
-
-    assert state.get_raw_live() == (None, None, None, timedelta(seconds=12))
-
-
-def test_update_live_reset_returns_clean_tuple_without_offset(state, xm_live_channel):
-    state.update_live(xm_live_channel)
-
-    state.update_live(None)
-
-    assert state.get_raw_live() == (None, None, None, None)
-
-
-def test_set_raw_live_none_clears_live_state(state, xm_live_channel):
-    # a worker restoring `(None, None, None)` must not keep reporting the
-    # previous stream's live data
-    state.update_live(xm_live_channel)
-    assert state.live is not None
-
-    state.set_raw_live((None, None, None, None))
-
-    assert state.live is None
-    assert state.start_time is None
-    assert state.radio_time is None
-
-
-def test_set_raw_live_accumulates_xtra_incremental_items(state):
-    # XTRA payloads only carry clips appended since the previous
-    # notification, so a worker must merge them into its timeline or
-    # cuts turn over before the processor ever sees them
-    state.set_raw_live(
-        (None, None, _xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-1", 0)]), None)
-    )
-    state.set_raw_live(
-        (None, None, _xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-2", 3)]), None)
-    )
-
-    assert [cut.guid for cut in state.live.cut_markers] == ["cut-1", "cut-2"]
-
-
-def test_set_raw_live_accumulation_deduplicates_clips(state):
-    # a re-sent clip (same id) is a refresh of a clip already in the
-    # timeline, not a second copy
-    state.set_raw_live(
-        (None, None, _xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-1", 0)]), None)
-    )
-    state.set_raw_live(
-        (None, None, _xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-1", 0)]), None)
-    )
-
-    assert [cut.guid for cut in state.live.cut_markers] == ["cut-1"]
-
-
-def test_update_live_accumulates_xtra_incremental_items(state):
-    # the runner-side path accumulates too, so a restarted worker's
-    # spawn snapshot keeps the timeline the previous worker built
-    state.update_live(_xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-1", 0)]))
-    state.update_live(_xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-2", 3)]))
-
-    assert [cut.guid for cut in state.live.cut_markers] == ["cut-1", "cut-2"]
-
-
-def test_xtra_accumulation_caps_the_timeline(state):
-    # the accumulated timeline keeps only the newest clips, bounding the
-    # merge's memory however long the channel runs
-    first = [_xtra_item(f"cut-{i:03d}", i) for i in range(XTRA_ITEMS_CAP // 2)]
-    second = [
-        _xtra_item(f"cut-{i:03d}", i)
-        for i in range(XTRA_ITEMS_CAP // 2, XTRA_ITEMS_CAP + XTRA_ITEMS_CAP // 2)
+    assert channel.is_available is True
+    assert channel.is_favorite is False
+    assert channel.is_mature is True
+    assert channel.is_xtra is False
+    assert channel.channel_number == 37
+    assert channel.genre == "Rock"
+
+
+def test_channels(sxm_client):
+    channels = sxm_client.channels
+
+    assert len(channels) == 7
+
+    # the lineup is a dict keyed by channel guid, ordered by channel number
+    assert [channel.channel_number for channel in channels.values()] == [
+        2,
+        37,
+        41,
+        100,
+        173,
+        1044,
+        1049,
     ]
-    state.update_live(_xtra_payload(XTRA_CHANNEL_GUID, first))
-    state.update_live(_xtra_payload(XTRA_CHANNEL_GUID, second))
-
-    guids = [cut.guid for cut in state.live.cut_markers]
-    assert len(guids) == XTRA_ITEMS_CAP
-    # the newest clips survive the cap; the oldest half is dropped
-    assert guids[-1] == f"cut-{len(first) + len(second) - 1:03d}"
-    assert guids[0] == f"cut-{len(first):03d}"
-
-
-def test_xtra_accumulation_resets_when_the_channel_changes(state):
-    # a payload for a different channel starts a fresh timeline instead
-    # of mixing two channels' clips
-    state.set_raw_live(
-        (None, None, _xtra_payload(XTRA_CHANNEL_GUID, [_xtra_item("cut-1", 0)]), None)
+    channel = channels["194adbca-34d6-cb94-b153-3488ee563308"]
+    assert channel.id == "siriusxm-hits-1"
+    assert channel.name == "SiriusXM Hits 1"
+    assert channel.short_description == "Pop hits, now to next"
+    assert channel.medium_description == (
+        "Today's pop hits, now to next, with The Morning Mash Up, Mack & Jen "
+        "middays, Brady afternoons, and Mikey Piff evenings."
     )
-    state.set_raw_live(
-        (
-            None,
-            None,
-            _xtra_payload("another-channel", [_xtra_item("cut-2", 3)]),
-            None,
-        )
-    )
-
-    assert [cut.guid for cut in state.live.cut_markers] == ["cut-2"]
+    assert channel.is_available is True
+    assert channel.is_favorite is False
+    assert channel.is_mature is False
+    assert channel.channel_number == 2
+    assert channel.genre == "Pop"
 
 
-def test_linear_payloads_replace_the_timeline(state, xm_live_channel):
-    # linear payloads carry the full live window, so they replace the
-    # timeline whole; no accumulation means no duplicated cuts
-    state.update_live(xm_live_channel)
-    state.update_live(xm_live_channel)
+def test_normalized_names(sxm_client):
+    turbo = sxm_client.get_channel("siriusxm turbo")
 
-    payload_cuts = len(
-        [item for item in xm_live_channel["items"] if item.get("timestamp")]
-    )
-    assert len(state.live.cut_markers) == payload_cuts
+    names = turbo.normalized_names
 
+    assert "siriusxm turbo" in names
+    assert "siriusxm-turbo" in names
+    assert "turbo" in names
+    assert "41" in names
+    assert TURBO_GUID in names
 
-def test_update_offset_shifts_both_clock_reads_equally(state, xm_live_channel):
-    # the offset converts wall-clock reads into the radio's time base;
-    # both the update_live anchor and radio_time's read shift, so the
-    # elapsed-time relationship between them cancels the offset out
-    offset = timedelta(seconds=30)
-    state.update_offset(offset)
-    state.update_live(xm_live_channel)
-
-    now = datetime.now(timezone.utc)
-    # the anchor lands on the shifted wall clock
-    assert abs((state.start_time - (now + offset)).total_seconds()) < 5
-    # radio_time's read shifts identically, so it tracks the anchor
-    assert abs((state.radio_time - state.start_time).total_seconds()) < 5
-    # edge payloads carry no wall-clock render time, so no time offset
-    assert state.get_raw_live()[1] is None
+    # computed once and cached
+    assert turbo.normalized_names is names
 
 
-def test_raw_live_roundtrip_ships_server_offset(state, xm_live_channel):
-    state.update_offset(timedelta(seconds=12))
-    state.update_live(xm_live_channel)
-    raw_live = state.get_raw_live()
-
-    restored = PlayerState()
-    restored.set_raw_live(raw_live)
-
-    assert restored.get_raw_live() == raw_live
-
-
-def test_set_raw_live_accepts_legacy_three_slot_tuple(state, xm_live_channel):
-    # sxm-discord's default worker args still ship 3-tuples; a missing
-    # fourth slot means "no offset known", not a crash
-    state.set_raw_live((None, None, xm_live_channel))
-
-    assert state.live is not None
-    assert state.get_raw_live()[3] is None
+def test_get_channel_name_variants(sxm_client):
+    # every normalized lookup form resolves to the same channel
+    for lookup in (
+        "siriusxm turbo",
+        "SiriusXM Turbo",
+        "siriusxm-turbo",
+        "turbo",
+        "TURBO",
+        "41",
+        TURBO_GUID,
+    ):
+        channel = sxm_client.get_channel(lookup)
+        assert channel is not None, lookup
+        assert channel.guid == TURBO_GUID
 
 
-def test_update_offset_is_read_into_radio_time(state, xm_live_channel):
-    # an offset arriving after the anchor (the 15-minute metronome cadence
-    # can postdate a stream) applies to radio_time's clock read too
-    state.update_live(xm_live_channel)
-    before = state.radio_time
-    assert before is not None
+def test_live_channel(live_update_response):
+    channel = XMLiveChannel.from_dict(live_update_response)
 
-    state.update_offset(timedelta(seconds=5))
+    assert channel.guid == OCTANE_GUID
 
-    after = state.radio_time
-    assert after is not None
-    # radio_time slid by the full offset: its read is corrected, the
-    # already-set anchor is not
-    assert abs((after - before - timedelta(seconds=5)).total_seconds()) < 5
-    assert state.get_raw_live()[3] == timedelta(seconds=5)
+    with patch("sxm.models.datetime") as mock_time:
+        mock_time.now.return_value = ON_AIR
+        cut = channel.get_latest_cut()
 
+    # the sample's latest cut is a song, so narrow it for the song fields
+    assert cut is not None
+    assert cut.guid == "9c3fbb83-c911-cd35-fa85-6e76218986f5"
+    assert cut.time == datetime(2026, 12, 17, 0, 43, 58, 160000, tzinfo=timezone.utc)
+    assert cut.time_seconds == 1797468238
+    assert cut.duration == timedelta(seconds=268)
+    song = cut.cut
+    assert isinstance(song, XMSong)
 
-def test_state_db_lazily_created_under_processed_folder(tmp_path):
-    state = PlayerState()
-
-    # without a processed folder there is no database session
-    assert state.db is None
-
-    state.processed_folder = str(tmp_path)
-    db = state.db
-
-    assert isinstance(db, Session)
-    assert (tmp_path / "songs.db").exists()
-    # the session is created once and reused
-    assert state.db is db
-
-    db.close()
+    assert song.title == "Beautiful"
+    assert len(song.artists) == 1
+    assert song.artists[0].name == "Chad Gray"
+    assert song.album is not None
+    assert song.album.title == "Beautiful"
+    # album art comes as an absolute image server url
+    assert len(song.album.arts) == 1
+    art = song.album.arts[0]
+    assert art.url.startswith(EDGE_IMAGE_BASE)
+    assert (art.name, art.width, art.height) == ("tile_aspect_1x1", 450, 450)
 
 
-def _song_kwargs(**overrides):
-    kwargs = {
-        "guid": "song-guid",
-        "title": "Test Song",
-        "artist": "Test Artist",
-        "album": "Test Album",
-        "air_time": datetime(2021, 7, 15, tzinfo=timezone.utc),
-        "channel": "octane",
-        "file_path": "/tmp/test song.mp3",
-        "image_url": None,
-    }
-    kwargs.update(overrides)
-    return kwargs
+def test_live_channel_get_latest_song(live_update_response):
+    channel = XMLiveChannel.from_dict(live_update_response)
+
+    assert len(channel.song_cuts) == 6
+
+    with patch("sxm.models.datetime") as mock_time:
+        mock_time.now.return_value = ON_AIR
+        song = channel.get_latest_song()
+
+    # the sample's latest cut is a song, so the song selector agrees with it
+    assert song is not None
+    assert song.cut.title == "Beautiful"
+    assert song.cut.artists[0].name == "Chad Gray"
+
+    # while a link plays, the song before it is still the latest song
+    link = channel.cut_markers[-2]
+    assert not isinstance(link.cut, XMSong)
+    assert link.cut.title == "in the APP"
+    assert [artist.name for artist in link.cut.artists] == ["Dad Rock"]
+    during_link = channel.get_latest_song(now=link.time + timedelta(seconds=1))
+    assert during_link is not None
+    assert during_link.cut.title == "Too Bad"
+
+    # a `now` before the first song returns nothing
+    first = channel.song_cuts[0]
+    assert channel.get_latest_song(now=first.time - timedelta(seconds=1)) is None
 
 
-def _episode_kwargs(**overrides):
-    kwargs = {
-        "guid": "episode-guid",
-        "title": "Test Episode",
-        "show": "Test Show",
-        "air_time": datetime(2021, 7, 15, tzinfo=timezone.utc),
-        "channel": "octane",
-        "file_path": "/tmp/test episode.mp3",
-        "image_url": None,
-    }
-    kwargs.update(overrides)
-    return kwargs
+def test_live_channel_song_without_album_name(live_update_response):
+    # a song SXM has no album name for still carries its art
+    channel = XMLiveChannel.from_dict(live_update_response)
+
+    unnamed = channel.song_cuts[0].cut
+    assert isinstance(unnamed, XMSong)
+    assert unnamed.title == "Coming Undone"
+    assert unnamed.album is not None
+    assert unnamed.album.title is None
+    assert len(unnamed.album.arts) == 1
 
 
-def test_song_pretty_names():
-    song = Song(**_song_kwargs())
+def test_live_channel_markers(live_update_response):
+    channel = XMLiveChannel.from_dict(live_update_response)
 
-    assert song.pretty_name == '"Test Song" by Test Artist'
-    assert song.bold_name == '**"Test Song"** by **Test Artist**'
+    assert len(channel.episode_markers) == 2
+    assert len(channel.cut_markers) == 8
+    assert all(isinstance(marker.cut, XMSong) for marker in channel.song_cuts)
 
+    # markers are sorted oldest -> newest
+    times = [marker.time for marker in channel.episode_markers]
+    assert times == sorted(times)
 
-def test_song_get_pretty_name_handles_missing_parts():
-    assert Song.get_pretty_name(None, None) == '"" by '
-    assert Song.get_pretty_name("T", "A", bold=True) == '**"T"** by **A**'
-
-
-def test_song_air_time_smart_adds_utc():
-    song = Song(**_song_kwargs(air_time=datetime(2021, 7, 15)))
-
-    assert song.air_time.tzinfo is None
-    assert song.air_time_smart == datetime(2021, 7, 15, tzinfo=timezone.utc)
-
-
-def test_archive_table_schemas():
-    # DBSong/DBEpisode are the public schema of the archive database
-    assert DBSong.__tablename__ == "songs"
-    assert DBEpisode.__tablename__ == "episodes"
-
-    assert {column.key for column in DBSong.__table__.columns} == {
-        "guid",
-        "title",
-        "artist",
-        "album",
-        "air_time",
-        "channel",
-        "file_path",
-        "image_url",
-    }
-    assert {column.key for column in DBEpisode.__table__.columns} == {
-        "guid",
-        "title",
-        "show",
-        "air_time",
-        "channel",
-        "file_path",
-        "image_url",
-    }
-
-
-def test_song_from_db_row():
-    # archive rows convert to their pydantic view via from_orm
-    db_song = DBSong(**_song_kwargs())
-
-    song = Song.from_orm(db_song)
-
-    assert song.guid == "song-guid"
-    assert song.pretty_name == '"Test Song" by Test Artist'
-
-
-def test_episode_from_db_row():
-    db_episode = DBEpisode(**_episode_kwargs())
-
-    episode = Episode.from_orm(db_episode)
-
-    assert episode.guid == "episode-guid"
-    assert episode.show == "Test Show"
-
-
-def test_episode_pretty_names():
-    episode = Episode(**_episode_kwargs())
-
+    # latest marker is relative to the passed `now`
+    assert channel.get_latest_episode(now=times[0] - timedelta(seconds=1)) is None
     assert (
-        episode.pretty_name
-        == '"Test Episode" (Test Show) from 2021-07-15 00:00:00+00:00'
+        channel.get_latest_episode(now=times[1] - timedelta(seconds=1))
+        is channel.episode_markers[0]
     )
-    # the show title stays unbolded even in the bold variant
-    assert (
-        episode.bold_name
-        == '**"Test Episode"** (Test Show) from 2021-07-15 00:00:00+00:00'
-    )
+    assert channel.get_latest_episode(now=ON_AIR) is channel.episode_markers[1]
+
+    cut_times = [marker.time for marker in channel.cut_markers]
+    assert cut_times == sorted(cut_times)
+    assert channel.get_latest_cut(now=cut_times[-1]) is channel.cut_markers[-2]
 
 
-def test_episode_pretty_name_without_air_time():
-    # episodes whose air time is unknown drop the "from ..." suffix instead
-    # of rendering it as "from None"
-    assert Episode.get_pretty_name("T", "S", None) == '"T" (S)'
-    assert Episode.get_pretty_name("T", "S", None, bold=True) == '**"T"** (S)'
+def test_live_channel_episode(live_update_response):
+    channel = XMLiveChannel.from_dict(live_update_response)
+
+    episode = channel.get_latest_episode(now=ON_AIR)
+    assert episode is not None
+    assert episode.guid == "15060103-2363-8c7c-6f05-892f5038939c"
+    assert episode.time == datetime(2026, 12, 17, tzinfo=timezone.utc)
+    assert episode.duration == timedelta(hours=5)
+    assert episode.episode.guid == episode.guid
+    assert episode.episode.title == "Octane with Jose Mangin"
+    show = episode.episode.show
+    assert show.guid == "6d94e735-19c7-4523-8103-45083eaca96d"
+    assert show.title == "Octane with Jose Mangin"
+    assert [(art.name, art.width, art.height) for art in show.arts] == [
+        ("tile_aspect_16x9", 3840, 2160),
+        ("tile_aspect_1x1", 1920, 1920),
+    ]
+
+    # an episode is named apart from its show
+    earlier = channel.episode_markers[0].episode
+    assert earlier.title == "Ninth Key, Imminence & More!"
+    assert earlier.show.title == "Big Uns Countdown with Caity Babs"
+
+
+def test_live_channel_skips_unusable_entries():
+    # entries without an id or a readable time cannot be placed on the
+    # timeline, and art without a url or (for image server keys) a size
+    # cannot be fetched; both are left out instead of breaking the rest
+    channel = XMLiveChannel.from_dict(
+        {
+            "id": OCTANE_GUID,
+            "episodes": [
+                "not an episode",
+                {"name": "No id", "startTimestamp": "2026-12-17T00:00:00Z"},
+                {"id": "episode-1", "name": "No start"},
+                {
+                    "id": "episode-2",
+                    "name": "Kept",
+                    "startTimestamp": "2026-12-17T00:00:00Z",
+                    "duration": 3600000,
+                },
+            ],
+            "items": [
+                {"id": "cut-1", "name": "No time"},
+                {"id": "cut-2", "name": "Bad time", "timestamp": "yesterday"},
+                {"name": "No id", "timestamp": "2026-12-17T00:40:00Z"},
+                {
+                    "id": "cut-3",
+                    "name": "Kept",
+                    # no offset reads as UTC
+                    "timestamp": "2026-12-17T00:41:00",
+                    "cutFlags": ["NAVIGABLE", "SONG"],
+                    "images": {
+                        "tile": {
+                            "aspect_1x1": {
+                                "preferredImage": {"url": "live/aa/key.jpeg"}
+                            },
+                            "aspect_2x1": {
+                                "preferredImage": {"width": 10, "height": 5}
+                            },
+                            "aspect_4x3": {
+                                "preferredImage": None,
+                                "defaultImage": {
+                                    "width": 400,
+                                    "height": 300,
+                                    "url": "https://images.test/full.jpeg",
+                                },
+                            },
+                            "aspect_16x9": None,
+                        }
+                    },
+                },
+            ],
+        }
+    )
+
+    assert [marker.guid for marker in channel.episode_markers] == ["episode-2"]
+    assert channel.episode_markers[0].duration == timedelta(hours=1)
+    # an episode without a show name goes by its own
+    assert channel.episode_markers[0].episode.show.title == "Kept"
+    assert channel.episode_markers[0].episode.show.guid == ""
+    assert [marker.guid for marker in channel.cut_markers] == ["cut-3"]
+    cut = channel.cut_markers[0]
+    assert cut.time == datetime(2026, 12, 17, 0, 41, tzinfo=timezone.utc)
+    # a cut SXM gives no length for has none
+    assert cut.duration == timedelta(0)
+    assert cut.cut.artists == []
+    assert isinstance(cut.cut, XMSong)
+    assert cut.cut.album is not None
+    assert [art.url for art in cut.cut.album.arts] == ["https://images.test/full.jpeg"]
+
+
+def test_live_channel_without_timeline():
+    # live channel data can come with either list missing or malformed
+    channel = XMLiveChannel.from_dict({"id": OCTANE_GUID, "items": "nothing"})
+
+    assert channel.episode_markers == []
+    assert channel.cut_markers == []
+    assert channel.song_cuts == []
+    assert channel.get_latest_cut() is None
+    assert channel.get_latest_episode() is None
+
+
+def test_channel_ip_only(sxm_client):
+    # satellite channels say they are on both, internet-only ones do not
+    assert sxm_client.get_channel("octane").ip_only is False
+    assert sxm_client.get_channel("whsq new york").ip_only is True
+
+    # XTRA channels do not say either way and are never on satellite
+    nitro = sxm_client.get_channel("nitro")
+    assert nitro.is_xtra is True
+    assert nitro.ip_only is True
+
+
+def test_channel_details(sxm_client):
+    channel = sxm_client.get_channel("octane")
+
+    assert channel.pretty_name == "#37 Octane"
+    # one image per kind and shape, however many variants SXM lists
+    assert len(channel.images) == 17
+    assert len({image.name for image in channel.images}) == 17
+    logo = next(image for image in channel.images if image.name == "logo_aspect_1x1")
+    assert (logo.width, logo.height) == (720, 720)
+    assert logo.url.startswith(EDGE_IMAGE_BASE)
+
+    # some channels come without a genre
+    assert sxm_client.get_channel("howard 100").genre is None
+
+
+def test_channel_flags(channels_response):
+    raw = channels_response[0]
+    channel = XMChannel.from_dict(raw)
+    assert channel.is_available is True
+    assert channel.is_favorite is False
+
+    # SXM flags the channels an account cannot play
+    raw["decorations"]["unentitled"] = True
+    assert XMChannel.from_dict(raw).is_available is False
+
+    # the library view says when each of its channels was saved to it
+    raw["decorations"]["addedTimeToLibrary"] = "2026-12-01T00:00:00.000Z"
+    assert XMChannel.from_dict(raw).is_favorite is True
+
+
+def test_channel_missing_optional_fields():
+    channel = XMChannel.from_dict(
+        {
+            "entity": {
+                "id": "guid-1",
+                "type": "channel-linear",
+                "texts": {"title": {"default": "Bare Channel"}},
+            }
+        }
+    )
+
+    assert channel.guid == "guid-1"
+    # a channel without a slug goes by its name
+    assert channel.id == "Bare Channel"
+    assert channel.short_description == ""
+    assert channel.medium_description == ""
+    assert channel.is_available is True
+    assert channel.is_mature is False
+    assert channel.channel_number == 0
+    assert channel.images == []
+    assert channel.genre is None
+    assert channel.pretty_name == "#0 Bare Channel"
+
+
+def test_get_channel_miss(sxm_client):
+    assert sxm_client.get_channel("does-not-exist") is None
+
+
+def test_get_channel_by_id_case_insensitive(sxm_client):
+    assert sxm_client.get_channel("OCTANE").id == "octane"
+    assert sxm_client.get_channel("Octane").id == "octane"
+
+
+def test_get_channel_by_guid(sxm_client):
+    channel = sxm_client.get_channel(OCTANE_GUID)
+    assert channel is not None
+    assert channel.id == "octane"
+
+    upper = sxm_client.get_channel(OCTANE_GUID.upper())
+    assert upper is not None
+    assert upper.id == "octane"
+
+
+def test_get_channel_by_number(sxm_client):
+    # players tune channels by their number (37 = Octane)
+    channel = sxm_client.get_channel("37")
+    assert channel is not None
+    assert channel.id == "octane"
+    assert channel.channel_number == 37
+
+
+def test_episode_marker_from_dict():
+    marker = XMEpisodeMarker.from_dict(
+        {
+            "id": "ep-guid",
+            "name": "Episode",
+            "startTimestamp": "2021-07-14T16:00:00Z",
+            "duration": 3600000,
+            "showId": "show-guid",
+            "showName": "Show",
+            "showImages": {
+                "tile": {
+                    "aspect_1x1": {
+                        "preferredImage": {"url": "https://img.example/1"},
+                        "defaultImage": {"url": "https://img.example/2"},
+                    }
+                }
+            },
+        }
+    )
+
+    assert marker.guid == "ep-guid"
+    assert marker.time == datetime(2021, 7, 14, 16, tzinfo=timezone.utc)
+    assert marker.time_seconds == 1626278400
+    assert marker.duration == timedelta(hours=1)
+    assert marker.episode.guid == "ep-guid"
+    assert marker.episode.title == "Episode"
+    assert marker.episode.show.guid == "show-guid"
+    assert marker.episode.show.title == "Show"
+    # the preferred image is the one kept
+    assert [art.url for art in marker.episode.show.arts] == ["https://img.example/1"]
+
+
+def test_cut_marker_non_song_cut():
+    marker = XMCutMarker.from_dict(
+        {
+            "id": "guid-1",
+            "name": "Host Banter",
+            "artistName": "Octane",
+            "albumName": "Not an album",
+            "timestamp": "2021-07-14T16:00:00.500Z",
+            "duration": 60000,
+            "cutFlags": ["INTERSTITIAL"],
+        }
+    )
+
+    assert marker.guid == "guid-1"
+    assert marker.time == datetime(2021, 7, 14, 16, 0, 0, 500000, tzinfo=timezone.utc)
+    assert marker.time_seconds == 1626278400
+    assert marker.duration == timedelta(minutes=1)
+    assert isinstance(marker.cut, XMCut)
+    assert not isinstance(marker.cut, XMSong)
+    assert marker.cut.title == "Host Banter"
+    assert marker.cut.artists[0].name == "Octane"
+
+
+def test_song_cut_album():
+    raw = {
+        "id": "guid-1",
+        "name": "Song",
+        "artistName": "Artist",
+        "albumName": "Album",
+        "timestamp": "2021-07-14T16:00:00Z",
+        "duration": 60000,
+        "cutFlags": ["NAVIGABLE", "SONG"],
+    }
+
+    marker = XMCutMarker.from_dict(raw)
+    assert isinstance(marker.cut, XMSong)
+    assert marker.cut.album is not None
+    assert marker.cut.album.title == "Album"
+    assert marker.cut.album.arts == []
+
+    # a song with neither an album name nor art has no album
+    del raw["albumName"]
+    bare = XMCutMarker.from_dict(raw)
+    assert isinstance(bare.cut, XMSong)
+    assert bare.cut.album is None
+
+
+def test_images():
+    images = XMImage.from_images(
+        {
+            "logo": {
+                # the catalog's spelling of the variants, with a relative key
+                "aspect_1x1": {
+                    "default": {"url": "if/aa/default.jpeg", "width": 2, "height": 2},
+                    "preferred": {
+                        "url": "if/aa/preferred.jpeg",
+                        "width": 720,
+                        "height": 720,
+                    },
+                },
+                # live channel data's spelling, with only a default
+                "aspect_5x4": {
+                    "defaultImage": {
+                        "url": "https://images.test/logo.jpeg",
+                        "width": 900,
+                        "height": 720,
+                    },
+                    "extraImages": None,
+                },
+            },
+            "tile": None,
+        }
+    )
+
+    assert [(image.name, image.width, image.height) for image in images] == [
+        ("logo_aspect_1x1", 720, 720),
+        ("logo_aspect_5x4", 900, 720),
+    ]
+    # the image server wants a key wrapped up with the size to render it at
+    assert images[0].url.startswith(EDGE_IMAGE_BASE)
+    request = json.loads(base64.b64decode(images[0].url[len(EDGE_IMAGE_BASE) :]))
+    assert request == {
+        "key": "if/aa/preferred.jpeg",
+        "edits": [
+            {"resize": {"width": 720, "height": 720}},
+            {"format": {"type": "jpeg"}},
+        ],
+    }
+    # a full url is used as it comes
+    assert images[1].url == "https://images.test/logo.jpeg"
+
+    assert XMImage.from_images(None) == []

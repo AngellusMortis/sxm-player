@@ -4552,13 +4552,6 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/a9/18/489c97b834dfff9
 
 [[packages]]
 name = "sxm"
-version = "0.2.8"
-index = "https://pypi.org/simple"
-sdist = { url = "https://files.pythonhosted.org/packages/28/ac/5ba4feacb690b9899f1f7affcaeca9e3f0618b28c9d8dbaf63eceb16558c/sxm-0.2.8.tar.gz", upload-time = 2021-07-24T15:52:56Z, size = 660884, hashes = { sha256 = "eba73a55fbf78a5dc7700b52dc1f2673a8ef9321fd5d48a4f5ca30dfe7ca8cf6" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/2a/8f/74036cc966f582c8900671f15cc73c2cc801444abbbed3d69315ee636f74/sxm-0.2.8-py3-none-any.whl", upload-time = 2021-07-24T15:52:54Z, size = 17931, hashes = { sha256 = "5c36262623c1e50835fa710a85209456b364112964c1eccb1752deb65bdd8e16" } }]
-
-[[packages]]
-name = "sxm-player"
 directory = { path = ".", editable = true }
 
 [[packages]]

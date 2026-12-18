@@ -1,923 +1,437 @@
+import json
 import logging
-import os
-import re
-import signal
-from datetime import datetime
-from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, Dict, List
+from unittest.mock import MagicMock
 
-import psutil
 import pytest
-import typer
-from sxm import QualitySize
 from typer.testing import CliRunner
 
-from sxm_player import __main__ as sxm_player_main
-from sxm_player.cli import (
-    _parse_stream_reset_time,
-    _resolve_log_destinations,
-    _resolve_log_levels,
-    check_player,
-    check_workers,
-    event_loop,
-    spawn_sxm_worker,
-    start_archive_streams,
-)
-from sxm_player.models import DBSong, PlayerState
-from sxm_player.queue import EventMessage, EventTypes
-from sxm_player.runner import Runner, Worker
-from sxm_player.utils import (
-    LogFileHandlerChoice,
-    LogHandlerChoice,
-    init_db,
-)
-from sxm_player.workers import (
-    ArchiveWorker,
-    HLSWorker,
-    ProcessorWorker,
-    ServerWorker,
-    StatusWorker,
-)
+from sxm import __main__ as sxm_main
+from sxm.cli import app as cli_app
+from sxm.models import QualitySize, XMChannel
 
 runner = CliRunner()
 
 
-class FakeWorker(Worker):
-    """In-process Worker stand-in for the supervision flow: no process is
-    spawned, `full_stop` only flips a flag the tests can observe."""
-
-    def __init__(self, name: str):
-        self.name = name
-        self.stopped = False
-        self.sxm_status_queue = None
-        self.hls_stream_queue = None
-        self.spawn_kwargs = None
-
-    def full_stop(self, wait_time: float = 3.0) -> None:
-        self.stopped = True
-
-
-def _flat(output: str) -> str:
-    # rich (used by typer to render error panels) wraps the message at the
-    # terminal width and pads each line with box-drawing characters, so
-    # asserted phrases can be split across panel lines; strip the panel art
-    # and collapse the rest to single-spaced text before matching on it
-    return re.sub(r"[─│╭╮╰╯\s]+", " ", output)
+@pytest.fixture(autouse=True)
+def clean_sxm_env(monkeypatch):
+    # the CLI options read SXM_* env vars; never let the developer's shell
+    # leak credentials or config into the tests
+    for var in [
+        "SXM_USERNAME",
+        "SXM_PASSWORD",
+        "SXM_PORT",
+        "SXM_HOST",
+        "SXM_DEBUG",
+        "SXM_QUIET",
+        "SXM_QUALITY",
+        "SXM_PRECACHE",
+        "SXM_OUTPUT",
+    ]:
+        monkeypatch.delenv(var, raising=False)
 
 
-def _set_credentials(monkeypatch):
-    # prompts would otherwise fire before the validation errors the CLI
-    # tests assert on; a valid-looking env pair skips them without ever
-    # reaching `main`'s body
-    monkeypatch.setenv("SXM_USERNAME", "u")
-    monkeypatch.setenv("SXM_PASSWORD", "p")
+@pytest.fixture(autouse=True)
+def plain_cli_output(monkeypatch):
+    # typer force-styles help output when GITHUB_ACTIONS et al. are set and
+    # Rich wraps it to the captured 80-column terminal; pin plain unwrapped
+    # text so output assertions hold on dev machines and CI alike
+    for var in ["GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS"]:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("COLUMNS", "200")
+
+
+@pytest.fixture
+def app():
+    return cli_app
+
+
+def _mock_cli_client(monkeypatch):
+    # the CLI only prints from the client; any printable channel works, with
+    # real scalars so the json output path can serialize the mock
+    channel = MagicMock(id="octane", channel_number=37, guid="guid-octane")
+    # name is special in the mock constructor (it names the mock itself), so
+    # it has to be assigned as an attribute for the output paths to see it
+    channel.name = "Octane"
+    client = MagicMock(return_value=MagicMock(channels={channel.guid: channel}))
+    monkeypatch.setattr("sxm.cli.SXMClient", client)
+
+
+@pytest.fixture
+def xm_channels(channels_response):
+    return [XMChannel.from_dict(channel) for channel in channels_response]
 
 
 def test_help(app):
     result = runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
-    assert "--port" in result.output
-    assert "--quality" in result.output
-    assert "--log-handler" in result.output
-    assert "--log-file-handler" in result.output
-    assert "--quiet" in result.output
-    assert "PLAYER_CLASS" in result.output
+    assert "server" in result.output
+    assert "list-channels" in result.output
+    assert "now-playing" in result.output
 
 
-def test_log_file_handler_rejects_rich_and_auto(app, monkeypatch):
-    # --log-file-handler takes only plain/json; rich is console-only and
-    # auto has no meaning for the file destination
-    _set_credentials(monkeypatch)
+def test_verbose_flag(app, monkeypatch):
+    # --verbose is the debug switch: it moves the CLI's logging from the
+    # default INFO up to DEBUG
+    basic_config = MagicMock()
+    monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
+    _mock_cli_client(monkeypatch)
 
-    for bogus in ("rich", "auto"):
-        monkeypatch.setenv("SXM_LOG_FILE_HANDLER", bogus)
+    result = runner.invoke(app, ["list-channels", "--verbose", "-U", "u", "-P", "p"])
 
-        result = runner.invoke(app)
-
-        assert result.exit_code == 2
-        assert "Invalid value for '--log-file-handler'" in _flat(result.output)
-
-
-@pytest.mark.parametrize(
-    ("log_file", "quiet", "log_handler", "log_file_handler", "expected"),
-    [
-        # no args: console = --log-handler, file = --log-file-handler default
-        (
-            None,
-            False,
-            LogHandlerChoice.AUTO,
-            LogFileHandlerChoice.JSON,
-            (LogHandlerChoice.AUTO, LogFileHandlerChoice.JSON),
-        ),
-        # --log-file + --log-handler: console forced, file keeps its default
-        (
-            Path("out.log"),
-            False,
-            LogHandlerChoice.PLAIN,
-            LogFileHandlerChoice.JSON,
-            (LogHandlerChoice.PLAIN, LogFileHandlerChoice.JSON),
-        ),
-        # --quiet --log-file: file becomes the only destination at its default
-        (
-            Path("out.log"),
-            True,
-            LogHandlerChoice.AUTO,
-            LogFileHandlerChoice.JSON,
-            (None, LogFileHandlerChoice.JSON),
-        ),
-        # --quiet --log-file --log-handler plain: the surviving format carries
-        # over to the file
-        (
-            Path("out.log"),
-            True,
-            LogHandlerChoice.PLAIN,
-            LogFileHandlerChoice.JSON,
-            (None, LogFileHandlerChoice.PLAIN),
-        ),
-        # --quiet --log-file --log-file-handler plain: the explicit choice wins
-        (
-            Path("out.log"),
-            True,
-            LogHandlerChoice.RICH,
-            LogFileHandlerChoice.PLAIN,
-            (None, LogFileHandlerChoice.PLAIN),
-        ),
-        # --log-file + --log-handler + --log-file-handler: each destination
-        # keeps its own format
-        (
-            Path("out.log"),
-            False,
-            LogHandlerChoice.JSON,
-            LogFileHandlerChoice.PLAIN,
-            (LogHandlerChoice.JSON, LogFileHandlerChoice.PLAIN),
-        ),
-        # --quiet without --log-file: the console disappears entirely
-        (
-            None,
-            True,
-            LogHandlerChoice.AUTO,
-            LogFileHandlerChoice.JSON,
-            (None, LogFileHandlerChoice.JSON),
-        ),
-    ],
-)
-def test_resolve_log_destinations_matrix(
-    log_file, quiet, log_handler, log_file_handler, expected
-):
-    assert (
-        _resolve_log_destinations(log_file, quiet, log_handler, log_file_handler)
-        == expected
-    )
+    assert result.exit_code == 0
+    assert basic_config.call_args.kwargs["level"] == logging.DEBUG
 
 
-def test_resolve_log_destinations_rejects_quiet_rich():
-    # rich cannot describe a suppressed console's replacement destination
-    with pytest.raises(typer.BadParameter):
-        _resolve_log_destinations(
-            Path("out.log"), True, LogHandlerChoice.RICH, LogFileHandlerChoice.JSON
-        )
+def test_quiet_flag(app, monkeypatch):
+    # --quiet drops the CLI's logging to ERROR only
+    basic_config = MagicMock()
+    monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
+    _mock_cli_client(monkeypatch)
+
+    result = runner.invoke(app, ["list-channels", "--quiet", "-U", "u", "-P", "p"])
+
+    assert result.exit_code == 0
+    assert basic_config.call_args.kwargs["level"] == logging.ERROR
 
 
-@pytest.mark.parametrize(
-    ("verbose", "log_file_verbose", "expected"),
-    [
-        # without the tri-state, the file follows --verbose
-        (False, None, (False, False)),
-        (True, None, (True, True)),
-        # --log-file-verbose forces the file to debug, console untouched
-        (False, True, (False, True)),
-        # --no-log-file-verbose forces the file to info, console untouched
-        (True, False, (True, False)),
-    ],
-)
-def test_resolve_log_levels(verbose, log_file_verbose, expected):
-    assert _resolve_log_levels(verbose, log_file_verbose) == expected
+def test_quiet_env_var(app, monkeypatch):
+    basic_config = MagicMock()
+    monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
+    _mock_cli_client(monkeypatch)
+    monkeypatch.setenv("SXM_QUIET", "true")
+
+    result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
+
+    assert result.exit_code == 0
+    assert basic_config.call_args.kwargs["level"] == logging.ERROR
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("03:00", (3, 0)),
-        ("00:00", (0, 0)),
-        ("23:59", (23, 59)),
-    ],
-)
-def test_parse_stream_reset_time(value, expected):
-    assert _parse_stream_reset_time(value) == expected
+def test_default_logging_level(app, monkeypatch):
+    basic_config = MagicMock()
+    monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
+    _mock_cli_client(monkeypatch)
+
+    result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
+
+    assert result.exit_code == 0
+    assert basic_config.call_args.kwargs["level"] == logging.INFO
 
 
-@pytest.mark.parametrize("value", ["3pm", "25:00", "03:60", "", "03:00:00"])
-def test_parse_stream_reset_time_rejects_invalid(value):
-    with pytest.raises(typer.BadParameter):
-        _parse_stream_reset_time(value)
+def test_default_logging_quiets_httpx(app, monkeypatch):
+    # httpx logs one line per request at INFO, so the default level pins it
+    # to WARNING; --verbose leaves it inheriting the root DEBUG level
+    basic_config = MagicMock()
+    monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
+    _mock_cli_client(monkeypatch)
+    httpx_logger = logging.getLogger("httpx")
+    original_level = httpx_logger.level
 
+    try:
+        result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
 
-def test_log_handler_invalid_choice(app, monkeypatch):
-    # --log-handler accepts only the enum's values; anything else surfaces
-    # as the normal usage error
-    _set_credentials(monkeypatch)
-    monkeypatch.setenv("SXM_LOG_HANDLER", "bogus")
-
-    result = runner.invoke(app)
-
-    assert result.exit_code == 2
-    assert "Invalid value for '--log-handler'" in _flat(result.output)
+        assert result.exit_code == 0
+        assert httpx_logger.level == logging.WARNING
+    finally:
+        httpx_logger.setLevel(original_level)
 
 
 def test_main_entry_point(monkeypatch):
     # importing the module must register the console entry point without
-    # executing the server; the `sxm-player` command dispatches through this wiring
-    monkeypatch.setattr("sys.argv", ["sxm-player", "--help"])
+    # executing the server; the `sxm` command dispatches through this wiring
+    monkeypatch.setattr("sys.argv", ["sxm", "--help"])
 
     with pytest.raises(SystemExit) as excinfo:
-        sxm_player_main.start()
+        sxm_main.main()
 
     assert excinfo.value.code == 0
 
 
-def test_player_help(app, monkeypatch):
-    # a PLAYER_CLASS contributes its own CLI options; `sxm-player
-    # sxm_player.players.CLIPlayer --help` must show them
-    _set_credentials(monkeypatch)
-
-    result = runner.invoke(app, ["sxm_player.players.CLIPlayer", "--help"])
-
-    assert result.exit_code == 0
-    assert "--channel-id" in result.output
-    assert "--filename" in result.output
-
-
-def test_player_class_missing_module(app, monkeypatch):
-    _set_credentials(monkeypatch)
-
-    result = runner.invoke(app, ["sxm_player.no_such_module.Foo"])
-
-    assert result.exit_code == 2
-    assert "Invalid value for '[PLAYER_CLASS]'" in _flat(result.output)
-    assert "is not a Python module" in _flat(result.output)
-
-
-def test_player_class_unknown_name(app, monkeypatch):
-    _set_credentials(monkeypatch)
-
-    result = runner.invoke(app, ["Foo"])
-
-    assert result.exit_code == 2
-    assert "Foo does not exist in sxm_player.players" in _flat(result.output)
-
-
-def test_player_class_not_a_class(app, monkeypatch):
-    _set_credentials(monkeypatch)
-
-    result = runner.invoke(app, ["sxm_player.command.BASE_PLAYER"])
-
-    assert result.exit_code == 2
-    assert "BASE_PLAYER is not a class" in _flat(result.output)
-
-
-def test_player_class_not_a_player(app, monkeypatch):
-    _set_credentials(monkeypatch)
-
-    result = runner.invoke(app, ["sxm_player.command.ConfigCommandClass"])
-
-    assert result.exit_code == 2
-    assert "ConfigCommandClass does not inherit from" in _flat(result.output)
-    assert "sxm_player.players.BasePlayer" in _flat(result.output)
-
-
-def test_cli_player_requires_channel_id(app, monkeypatch):
-    # CLIPlayer's params are appended only when the player class is selected;
-    # a required option from that set must then abort startup with exit 2
-    _set_credentials(monkeypatch)
-
-    result = runner.invoke(app, ["sxm_player.players.CLIPlayer"])
-
-    assert result.exit_code == 2
-    assert "Missing option '--channel-id'" in result.output
-
-
-def test_credential_prompts(app, monkeypatch):
-    # with no credentials around, the CLI prompts for username and password
-    # before validating the other options
-    monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
-
-    result = runner.invoke(app, input="myuser\nmypassword\n")
-
-    assert result.exit_code == 2
-    assert "Username" in result.output
-    assert "--quality" in result.output
-
-
-def test_credentials_from_env_skip_prompts(app, monkeypatch):
-    _set_credentials(monkeypatch)
-    monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
-
-    result = runner.invoke(app)
-
-    assert result.exit_code == 2
-    assert "--quality" in result.output
-    assert "Username" not in result.output
-
-
-def test_config_file_feeds_options(app, monkeypatch, tmp_path):
-    # options set in the config file are applied like defaults for the CLI
-    # options; a bad value surfaces as the normal validation error
-    _set_credentials(monkeypatch)
-
-    config_file = tmp_path / "sxm-player.toml"
-    config_file.write_text('quality = "not-a-quality"\n')
-
-    result = runner.invoke(app, ["-c", str(config_file)])
-
-    assert result.exit_code == 2
-    assert "--quality" in result.output
-
-
-def test_config_file_missing_is_usage_error(app, monkeypatch, tmp_path):
-    # the config load happens before click validates `exists=True`, so a
-    # missing file must surface as a usage error, not a raw traceback
-    _set_credentials(monkeypatch)
-
-    result = runner.invoke(app, ["-c", str(tmp_path / "missing.toml")])
-
-    assert result.exit_code == 2
-    assert "Invalid value for '-c' / '--config-file'" in _flat(result.output)
-    assert "No such file or directory" in _flat(result.output)
-
-
-def test_config_file_bad_toml_is_usage_error(app, monkeypatch, tmp_path):
-    _set_credentials(monkeypatch)
-
-    config_file = tmp_path / "sxm-player.toml"
-    config_file.write_text("quality = [unclosed\n")
-
-    result = runner.invoke(app, ["-c", str(config_file)])
-
-    assert result.exit_code == 2
-    assert "Invalid value for '-c' / '--config-file'" in _flat(result.output)
-    assert "invalid TOML in config file" in _flat(result.output)
-
-
-def test_player_class_from_envvar_registers_params(app, monkeypatch):
-    # the player's own options must register when the class arrives via
-    # SXM_PLAYER_CLASS rather than the positional argument
-    _set_credentials(monkeypatch)
-    monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm_player.players.CLIPlayer")
-
-    result = runner.invoke(app, ["--help"])
-
-    assert result.exit_code == 0
-    assert "--channel-id" in result.output
-
-
-def test_player_class_from_envvar_accepts_player_options(app, monkeypatch):
-    _set_credentials(monkeypatch)
-    monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm_player.players.CLIPlayer")
-    # a downstream validation error proves parsing got past --channel-id
-    monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
-
-    result = runner.invoke(app, ["--channel-id", "octane"])
-
-    assert result.exit_code == 2
-    assert "--quality" in _flat(result.output)
-    assert "No such option" not in _flat(result.output)
-
-
-def test_player_class_from_config_file_registers_params(app, monkeypatch, tmp_path):
-    _set_credentials(monkeypatch)
-    monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
-
-    config_file = tmp_path / "sxm-player.toml"
-    config_file.write_text('player_class = "sxm_player.players.CLIPlayer"\n')
-
-    result = runner.invoke(app, ["-c", str(config_file), "--channel-id", "octane"])
-
-    assert result.exit_code == 2
-    assert "--quality" in _flat(result.output)
-    assert "No such option" not in _flat(result.output)
-
-
-@pytest.fixture
-def _restored_signals_and_root_logger():
-    # entering `main`'s body installs the runner's signal handlers and
-    # rewires the root logger; hand both back so later tests start clean
-    root = logging.getLogger()
-    saved_handlers = root.handlers[:]
-    saved_sigint = signal.getsignal(signal.SIGINT)
-    saved_sigterm = signal.getsignal(signal.SIGTERM)
-
-    try:
-        yield
-    finally:
-        root.handlers[:] = saved_handlers
-        signal.signal(signal.SIGINT, saved_sigint)
-        signal.signal(signal.SIGTERM, saved_sigterm)
-
-
-@pytest.mark.usefixtures("_restored_signals_and_root_logger")
-def test_rebase_paths_migrates_the_database_and_exits(app, monkeypatch, tmp_path):
-    # `--rebase-paths` turns the CLI into a one-shot migration: rows under
-    # the old root come out relative to the song database and the player
-    # never starts
-    _set_credentials(monkeypatch)
-
-    output = tmp_path / "output"
-    processed = output / "processed"
-    old_root = tmp_path / "old" / "processed"
-    moved = processed / "octane" / "song-1.mp3"
-    moved.parent.mkdir(parents=True)
-    moved.write_bytes(b"x")
-
-    session = init_db(str(processed), cleanup=False)
-    session.add(
-        DBSong(
-            guid="song-1",
-            title="song-1",
-            artist="song-1",
-            channel="octane",
-            air_time=datetime(2019, 5, 13, 13, 0, 0),
-            file_path=str(old_root / "octane" / "song-1.mp3"),
-        )
-    )
-    session.commit()
-    session.close()
+def test_list_channels(app, xm_channels, monkeypatch):
+    client = MagicMock()
+    client.channels = {
+        channel.guid: channel
+        for channel in sorted(xm_channels, key=lambda x: x.channel_number)
+    }
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
     result = runner.invoke(
-        app, ["--output-folder", str(output), "--rebase-paths", str(old_root)]
+        app,
+        ["list-channels", "--username", "u", "--password", "p", "--output", "rich"],
     )
 
     assert result.exit_code == 0
-    reopened = init_db(str(processed), cleanup=False)
-    song = reopened.query(DBSong).first()
-    assert song is not None
-    assert song.file_path == os.path.join("octane", "song-1.mp3")
-    reopened.close()
+    client_cls.assert_called_once_with("u", "p", quality=QualitySize.LARGE_256k)
+    assert "ID" in result.output
+    assert "octane" in result.output
+    assert "37" in result.output
 
 
-@pytest.mark.usefixtures("_restored_signals_and_root_logger")
-def test_rebase_paths_requires_output_folder(app, monkeypatch):
-    # the rebase migrates the database inside the output folder, so running
-    # it without one is a usage error
-    _set_credentials(monkeypatch)
+def test_list_channels_json(app, xm_channels, monkeypatch):
+    client = MagicMock()
+    client.channels = {
+        channel.guid: channel
+        for channel in sorted(xm_channels, key=lambda x: x.channel_number)
+    }
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-    result = runner.invoke(app, ["--rebase-paths", "/old/processed"])
-
-    assert result.exit_code == 2
-    assert "--rebase-paths requires --output-folder" in _flat(result.output)
-
-
-@pytest.fixture
-def supervisor(monkeypatch):
-    """
-    In-process stand-ins for the supervision flow: no processes are spawned,
-    `check_dead_workers` returns whatever the test seeded, and `create_worker`
-    records FakeWorker spawns instead of building real ones.
-    """
-
-    monkeypatch.setattr(
-        "sxm_player.runner.configure_root_logger", lambda *args, **kwargs: None
-    )
-    fake_runner = Runner(log_file=None, debug=False)
-    created: List[FakeWorker] = []
-    dead: Dict[str, Any] = {}
-
-    def fake_create_worker(worker_class, name, *args, **kwargs):
-        worker = FakeWorker(name)
-        worker.spawn_kwargs = kwargs
-        fake_runner.workers[name] = worker
-        created.append(worker)
-        return worker
-
-    monkeypatch.setattr(fake_runner, "create_worker", fake_create_worker)
-    monkeypatch.setattr(fake_runner, "check_dead_workers", lambda: dict(dead))
-
-    return fake_runner, PlayerState(), created, dead
-
-
-def test_start_archive_streams_fixed_ports_derive_from_proxy_port(supervisor, tmp_path):
-    # one fixed-port instance's recorders stay reachable at the historic
-    # derivation (--port + 1 + index): an implicit external contract for
-    # anything already listening on those ports
-    fake_runner, state, created, _ = supervisor
-    state.archive_channels = ["octane", "nitro"]
-
-    start_archive_streams(
-        fake_runner,
-        state,
-        "127.0.0.1",
-        9999,
-        tmp_path,
+    result = runner.invoke(
+        app, ["list-channels", "--username", "u", "--password", "p", "--output", "json"]
     )
 
-    assert [worker.spawn_kwargs["playback_port"] for worker in created] == [
-        10000,
-        10001,
-    ]
-    assert all(
-        worker.spawn_kwargs["socket_folder"] == str(tmp_path / "sockets")
-        for worker in created
+    assert result.exit_code == 0
+    lineup = json.loads(result.output)
+    assert {"id", "number", "name"} == set(lineup[0].keys())
+    assert any(channel["id"] == "octane" for channel in lineup)
+
+
+def test_list_channels_defaults_to_json_when_piped(app, xm_channels, monkeypatch):
+    # CliRunner is not a terminal, so the auto default falls back to json
+    client = MagicMock()
+    client.channels = {
+        channel.guid: channel
+        for channel in sorted(xm_channels, key=lambda x: x.channel_number)
+    }
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(app, ["list-channels", "--username", "u", "--password", "p"])
+
+    assert result.exit_code == 0
+    lineup = json.loads(result.output)
+    assert {"id", "number", "name"} == set(lineup[0].keys())
+
+
+def test_run_server(app, monkeypatch):
+    client_cls = MagicMock()
+    run_server = MagicMock()
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    monkeypatch.setattr("sxm.cli.run_http_server", run_server)
+
+    result = runner.invoke(
+        app,
+        [
+            "server",
+            "--username",
+            "u",
+            "--password",
+            "p",
+            "--port",
+            "1234",
+            "--host",
+            "10.0.0.1",
+        ],
+    )
+
+    assert result.exit_code == 0
+    run_server.assert_called_once_with(
+        client_cls.return_value, 1234, ip="10.0.0.1", precache=True
     )
 
 
-def test_start_archive_streams_auto_mode_lets_recorders_pick_ports(
-    supervisor, tmp_path
-):
-    # --port 0 coexistence: every recorder gets playback_port=0 and picks
-    # its own free UDP port in the worker process, so a second instance
-    # never collides with the first's fixed-derived ports
-    fake_runner, state, created, _ = supervisor
-    state.archive_channels = ["octane", "nitro"]
+def test_run_server_options(app, monkeypatch):
+    client_cls = MagicMock()
+    run_server = MagicMock()
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    monkeypatch.setattr("sxm.cli.run_http_server", run_server)
 
-    start_archive_streams(
-        fake_runner,
-        state,
-        "127.0.0.1",
-        0,
-        tmp_path,
-        auto_ports=True,
+    result = runner.invoke(
+        app,
+        [
+            "server",
+            "-U",
+            "user",
+            "-P",
+            "pass",
+            "-p",
+            "9998",
+            "-h",
+            "0.0.0.0",
+            "-q",
+            "SMALL",
+            "--no-precache",
+        ],
     )
 
-    assert [worker.spawn_kwargs["playback_port"] for worker in created] == [0, 0]
-    assert all(
-        worker.spawn_kwargs["socket_folder"] == str(tmp_path / "sockets")
-        for worker in created
+    assert result.exit_code == 0
+    client_cls.assert_called_once_with("user", "pass", quality=QualitySize.SMALL_64k)
+    run_server.assert_called_once_with(
+        client_cls.return_value, 9998, ip="0.0.0.0", precache=False
     )
 
 
-def test_start_archive_streams_defaults_stream_reset_time(supervisor, tmp_path):
-    # the daily 3 AM buffer reset is automatic: recorders get it even when
-    # no --stream-reset-time was passed
-    fake_runner, state, created, _ = supervisor
-    state.archive_channels = ["octane"]
+def test_run_server_precache_flag(app, monkeypatch):
+    # --precache is the explicit positive form of the default
+    client_cls = MagicMock()
+    run_server = MagicMock()
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    monkeypatch.setattr("sxm.cli.run_http_server", run_server)
 
-    start_archive_streams(
-        fake_runner,
-        state,
-        "127.0.0.1",
-        9999,
-        tmp_path,
+    result = runner.invoke(app, ["server", "-U", "u", "-P", "p", "--precache"])
+
+    assert result.exit_code == 0
+    run_server.assert_called_once_with(
+        client_cls.return_value, 9999, ip="127.0.0.1", precache=True
     )
 
-    assert [worker.spawn_kwargs["stream_reset_at"] for worker in created] == [(3, 0)]
 
+def test_now_playing(app, live_update_response, monkeypatch):
+    channel = MagicMock(id="octane", is_xtra=False)
+    client = MagicMock()
+    client.get_channel.return_value = channel
+    client.get_now_playing.return_value = live_update_response
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-def test_start_archive_streams_honors_stream_reset_time(supervisor, tmp_path):
-    fake_runner, state, created, _ = supervisor
-    state.archive_channels = ["octane"]
-
-    start_archive_streams(
-        fake_runner,
-        state,
-        "127.0.0.1",
-        9999,
-        tmp_path,
-        stream_reset_at=(4, 30),
+    result = runner.invoke(
+        app,
+        ["now-playing", "octane", "-U", "u", "-P", "p", "--output", "rich"],
     )
 
-    assert [worker.spawn_kwargs["stream_reset_at"] for worker in created] == [(4, 30)]
+    assert result.exit_code == 0
+    client.get_channel.assert_called_once_with("octane")
+    assert "Currently playing on octane" in result.output
+    assert "Title: Beautiful" in result.output
+    assert "Artist: Chad Gray" in result.output
+    assert "Album: Beautiful" in result.output
 
 
-def _event_loop_kwargs():
-    # the kwargs `main` forwards into event_loop from its locals: the SXM
-    # connect params plus the fields the handlers consume
-    return {
-        "host": "127.0.0.1",
-        "port": 9999,
-        "username": "u",
-        "password": "p",
-        "quality": QualitySize.LARGE_256k,
-        "precache": False,
-        "verbose": False,
-        "output_folder": None,
+def test_now_playing_json(app, live_update_response, monkeypatch):
+    channel = MagicMock(id="octane", is_xtra=False)
+    client = MagicMock()
+    client.get_channel.return_value = channel
+    client.get_now_playing.return_value = live_update_response
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(
+        app, ["now-playing", "octane", "-U", "u", "-P", "p", "--output", "json"]
+    )
+
+    assert result.exit_code == 0
+    playing = json.loads(result.output)
+    assert playing == {
+        "channel": "octane",
+        "title": "Beautiful",
+        "artist": "Chad Gray",
+        "album": "Beautiful",
     }
 
 
-def test_check_workers_resets_sxm_when_server_dies(supervisor):
-    # the server worker is never restarted from its spec; its death is
-    # turned into the standard reset so the event loop's own
-    # connect/cooldown machinery owns respawning it
-    fake_runner, state, _, dead = supervisor
-    state.stream_url = "http://localhost:9999/stream.m3u8"
-    state.stream_channel = "octane"
-    state.sxm_running = True
+def test_now_playing_unknown_channel(app, monkeypatch):
+    client = MagicMock()
+    client.get_channel.return_value = None
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-    dead[ServerWorker.NAME] = (ServerWorker, (), {})
+    result = runner.invoke(
+        app, ["now-playing", "bogus", "-U", "u", "-P", "p", "--output", "rich"]
+    )
 
-    check_workers(fake_runner, state, verbose=False)
-
-    assert state.stream_url is None
-    assert state.stream_channel is None
-    assert state.sxm_running is False
+    assert result.exit_code == 1
+    assert "No channel found for 'bogus'" in result.output
 
 
-def test_check_workers_tears_down_stream_when_hls_dies(supervisor):
-    # a dead HLS worker is turned into the stream-kill teardown so its
-    # archiver/processor siblings come down too; the next player trigger
-    # rebuilds the stream
-    fake_runner, state, _, dead = supervisor
-    state.stream_url = "http://localhost:9999/stream.m3u8"
-    state.stream_channel = "octane"
-    siblings = {
-        name: FakeWorker(name) for name in (ArchiveWorker.NAME, ProcessorWorker.NAME)
-    }
-    fake_runner.workers.update(siblings)
+def test_now_playing_errors_as_json(app, monkeypatch):
+    client = MagicMock()
+    client.get_channel.return_value = None
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-    dead[HLSWorker.NAME] = (HLSWorker, (), {})
+    result = runner.invoke(
+        app, ["now-playing", "bogus", "-U", "u", "-P", "p", "--output", "json"]
+    )
 
-    check_workers(fake_runner, state, verbose=False)
-
-    assert fake_runner.workers == {}
-    assert all(worker.stopped for worker in siblings.values())
-    assert state.stream_channel is None
-    assert state.stream_url is None
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "No channel found for 'bogus'"}
 
 
-def test_check_workers_tears_down_one_channel_when_scoped_hls_dies(supervisor):
-    # a scoped recorder dying while SXM is up tears down only its own
-    # archiver/processor; other channels keep running and the recorder
-    # respawns from its spec
-    fake_runner, state, created, dead = supervisor
-    state.sxm_running = True
-    siblings = {
-        name: FakeWorker(name)
-        for name in ("archiver_octane", "processor_octane", "archiver_nitro")
-    }
-    fake_runner.workers.update(siblings)
-    dead["hls_octane"] = (HLSWorker, (), {"channel_id": "octane"})
+def test_now_playing_no_data(app, monkeypatch):
+    channel = MagicMock(id="octane", is_xtra=False)
+    client = MagicMock()
+    client.get_channel.return_value = channel
+    client.get_now_playing.return_value = None
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-    check_workers(fake_runner, state, verbose=False)
+    result = runner.invoke(app, ["now-playing", "octane", "-U", "u", "-P", "p"])
 
-    for name in ("archiver_octane", "processor_octane"):
-        assert name not in fake_runner.workers
-        assert siblings[name].stopped
-    assert "archiver_nitro" in fake_runner.workers
-    assert not siblings["archiver_nitro"].stopped
-
-    assert [worker.name for worker in created] == ["hls_octane"]
-    assert created[0].spawn_kwargs == {"channel_id": "octane"}
+    assert result.exit_code == 1
+    assert "Could not get live channel data for 'octane'" in result.output
 
 
-def test_check_workers_leaves_scoped_pipeline_when_sxm_is_down(supervisor):
-    # while the SXM client itself is down the recorders stopped on purpose,
-    # so the supervisor leaves the channel's archiver/processor idling for
-    # the reconnect path instead of churning doomed spec-based restarts
-    # against a dead proxy
-    fake_runner, state, created, dead = supervisor
-    state.sxm_running = False
-    siblings = {
-        name: FakeWorker(name)
-        for name in ("archiver_octane", "processor_octane", "hls_octane")
-    }
-    fake_runner.workers.update(siblings)
-    dead["hls_octane"] = (HLSWorker, (), {"channel_id": "octane"})
+def test_now_playing_xtra_channel(app, monkeypatch):
+    # XTRA channels stream curated clips on demand and never have live data
+    channel = MagicMock(id="octane-just-music", is_xtra=True)
+    client = MagicMock()
+    client.get_channel.return_value = channel
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-    check_workers(fake_runner, state, verbose=False)
+    result = runner.invoke(
+        app,
+        [
+            "now-playing",
+            "octane-just-music",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "rich",
+        ],
+    )
 
-    for name in ("archiver_octane", "processor_octane"):
-        assert name in fake_runner.workers
-        assert not siblings[name].stopped
-    assert created == []
-
-
-def test_check_workers_restarts_scoped_archiver_from_spec(supervisor):
-    # scoped archiver/processor deaths take the generic path: respawn from
-    # the spawn spec, which keeps the channel binding
-    fake_runner, state, created, dead = supervisor
-    dead["archiver_octane"] = (ArchiveWorker, (), {"channel_id": "octane"})
-
-    check_workers(fake_runner, state, verbose=False)
-
-    assert [worker.name for worker in created] == ["archiver_octane"]
-    assert created[0].spawn_kwargs == {"channel_id": "octane"}
+    assert result.exit_code == 1
+    assert (
+        "'octane-just-music' is an XTRA channel (curated clips streamed "
+        "on demand), so it has no live now-playing data" in result.output
+    )
+    client.get_now_playing.assert_not_called()
 
 
-def test_check_workers_leaves_dead_player_to_check_player(supervisor):
-    # a dead player worker must not be restarted or torn down; pruning it
-    # is enough for check_player to see a clean "Player has stopped"
-    fake_runner, state, created, dead = supervisor
-    state.player_names = ["my_player"]
+def test_now_playing_xtra_channel_as_json(app, monkeypatch):
+    channel = MagicMock(id="octane-just-music", is_xtra=True)
+    client = MagicMock()
+    client.get_channel.return_value = channel
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
 
-    dead["my_player"] = (None, (), {})
+    result = runner.invoke(
+        app,
+        [
+            "now-playing",
+            "octane-just-music",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
 
-    check_workers(fake_runner, state, verbose=False)
-
-    assert created == []
-    assert fake_runner.workers == {}
-    assert not fake_runner.shutdown_event.is_set()
-
-
-def test_check_workers_restarts_other_workers_from_spec(supervisor):
-    # anything else (status, archiver, processor) is respawned from the
-    # stashed spawn spec, subject to the restart cooldown in the runner
-    fake_runner, state, created, dead = supervisor
-    spec = (StatusWorker, (), {"port": 8000, "ip": "127.0.0.1", "sxm_status": False})
-
-    dead[StatusWorker.NAME] = spec
-
-    check_workers(fake_runner, state, verbose=False)
-
-    assert [worker.name for worker in created] == [StatusWorker.NAME]
-    assert list(fake_runner.workers) == [StatusWorker.NAME]
-
-
-def test_spawn_sxm_worker_records_credentials(supervisor):
-    # the spawned server worker must carry the connection parameters the
-    # CLI collected; the recorded kwargs are also what a respawn replays
-    fake_runner, _, created, _ = supervisor
-
-    spawn_sxm_worker(fake_runner, **_event_loop_kwargs())
-
-    assert [worker.name for worker in created] == [ServerWorker.NAME]
-    kwargs = created[0].spawn_kwargs
-    assert kwargs["ip"] == "127.0.0.1"
-    assert kwargs["port"] == 9999
-    assert kwargs["username"] == "u"
-    assert kwargs["password"] == "p"
-    assert kwargs["quality"] == QualitySize.LARGE_256k
-    assert kwargs["precache"] is False
-
-
-def test_event_loop_spawns_sxm_worker_when_disconnected(supervisor, caplog):
-    # a fresh state connects on the first loop; the failed-attempt cooldown
-    # then paces retries, an immediate second loop must not respawn
-    fake_runner, state, created, _ = supervisor
-    caplog.set_level(logging.INFO)
-
-    event_loop(fake_runner, state, **_event_loop_kwargs())
-    event_loop(fake_runner, state, **_event_loop_kwargs())
-
-    assert [worker.name for worker in created] == [ServerWorker.NAME]
-    assert caplog.text.count("Attempting to connect SXM Client") == 1
-
-
-def test_event_loop_failed_spawn_enters_cooldown(supervisor, caplog, monkeypatch):
-    # a server worker that never finishes starting up is recorded as a
-    # failure so the cooldown ladder owns the retry cadence
-    fake_runner, state, created, _ = supervisor
-
-    def boom(*args, **kwargs):
-        raise RuntimeError("never started")
-
-    monkeypatch.setattr("sxm_player.cli.spawn_sxm_worker", boom)
-
-    event_loop(fake_runner, state, **_event_loop_kwargs())
-
-    assert created == []
-    assert state.can_connect is False
-    assert "Failed to start SXM worker" in caplog.text
-
-
-def test_event_loop_marks_client_started_on_channels(
-    supervisor, xm_channels_response, caplog
-):
-    # when the server worker delivers the channel list, the client is up:
-    # the started transition logs, flips sxm_running, and relays the status
-    # to subscribers while the spawn cooldown holds off a respawn
-    fake_runner, state, created, _ = supervisor
-    caplog.set_level(logging.INFO)
-
-    event_loop(fake_runner, state, **_event_loop_kwargs())
-
-    observer = FakeWorker("observer")
-    observer.sxm_status_queue = fake_runner.create_queue()
-    fake_runner.workers["observer"] = observer
-
-    try:
-        fake_runner.event_queue.safe_put(
-            EventMessage(
-                ServerWorker.NAME, EventTypes.UPDATE_CHANNELS, xm_channels_response
-            )
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {
+        "error": (
+            "'octane-just-music' is an XTRA channel (curated clips streamed "
+            "on demand), so it has no live now-playing data"
         )
-
-        event_loop(fake_runner, state, **_event_loop_kwargs())
-
-        status_event = observer.sxm_status_queue.safe_get(timeout=1)
-    finally:
-        observer.sxm_status_queue.safe_close()
-
-    assert [worker.name for worker in created] == [ServerWorker.NAME]
-    assert state.is_connected is True
-    assert state.sxm_running is True
-    assert "SXM Client started" in caplog.text
-    assert status_event is not None
-    assert status_event.msg_type == EventTypes.SXM_STATUS
-    assert status_event.msg is True
+    }
+    client.get_now_playing.assert_not_called()
 
 
-def test_event_loop_survives_failed_worker_spawn(
-    supervisor, xm_channels_response, caplog, monkeypatch
-):
-    # a worker spawn failing inside an event handler (e.g. missing ffmpeg)
-    # must not take down the main loop; the error is logged and the loop
-    # keeps serving events
-    fake_runner, state, _, _ = supervisor
-    original_create_worker = fake_runner.create_worker
+def test_quality_env_var(app, monkeypatch):
+    channel = MagicMock(id="octane", channel_number=37, guid="guid-octane")
+    channel.name = "Octane"
+    client = MagicMock(channels={channel.guid: channel})
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    monkeypatch.setenv("SXM_QUALITY", "SMALL")
 
-    def fail_hls_spawn(worker_class, name, *args, **kwargs):
-        if name == HLSWorker.NAME:
-            raise RuntimeError("no ffmpeg")
-        return original_create_worker(worker_class, name, *args, **kwargs)
+    result = runner.invoke(app, ["list-channels", "-U", "u", "-P", "p"])
 
-    monkeypatch.setattr(fake_runner, "create_worker", fail_hls_spawn)
-
-    state.update_channels(xm_channels_response)
-
-    fake_runner.event_queue.safe_put(
-        EventMessage("test", EventTypes.TRIGGER_HLS_STREAM, ("octane", "udp"))
-    )
-
-    event_loop(fake_runner, state, **_event_loop_kwargs())
-
-    assert HLSWorker.NAME not in fake_runner.workers
-    assert "Error while handling TRIGGER_HLS_STREAM event" in caplog.text
-
-
-def test_check_player_shuts_down_when_player_missing(supervisor, caplog):
-    # a pruned player entry means the player process is gone; the loop
-    # observes a clean stop and shuts the runner down
-    fake_runner, state, _, _ = supervisor
-    state.player_names = ["player1"]
-    caplog.set_level(logging.INFO)
-
-    check_player(fake_runner, state)
-
-    assert fake_runner.shutdown_event.is_set()
-    assert "All players have stopped" in caplog.text
-
-
-def _player_with_status(supervisor, monkeypatch, status):
-    # registers a player worker whose process reports the given psutil
-    # status; psutil is patched at the cli import site so no real process
-    # is looked up
-    fake_runner, state, _, _ = supervisor
-    state.player_names = ["player1"]
-    player = FakeWorker("player1")
-    # a bare pid stub: check_player only reads .pid and hands it to the
-    # patched psutil.Process, never the real process object
-    player.process = SimpleNamespace(pid=1234)  # type: ignore[ty:invalid-assignment]
-    fake_runner.workers["player1"] = player
-
-    monkeypatch.setattr(
-        "sxm_player.cli.psutil.Process",
-        lambda pid: SimpleNamespace(status=lambda: status),
-    )
-
-    return fake_runner, state
-
-
-def test_check_player_keeps_running_while_player_alive(supervisor, monkeypatch):
-    # a player process still in an active state leaves the runner alone
-    fake_runner, state = _player_with_status(
-        supervisor, monkeypatch, psutil.STATUS_RUNNING
-    )
-
-    check_player(fake_runner, state)
-
-    assert not fake_runner.shutdown_event.is_set()
-
-
-def test_check_player_shuts_down_when_player_process_dead(
-    supervisor, monkeypatch, caplog
-):
-    # a player process that left the active states (e.g. a zombie) is a
-    # stopped player and shuts the runner down
-    fake_runner, state = _player_with_status(
-        supervisor, monkeypatch, psutil.STATUS_ZOMBIE
-    )
-    caplog.set_level(logging.INFO)
-
-    check_player(fake_runner, state)
-
-    assert fake_runner.shutdown_event.is_set()
-    assert "All players have stopped" in caplog.text
-
-
-def test_check_player_runs_until_all_players_stop(supervisor, monkeypatch):
-    # with several players, one stopping must not shut the runner down;
-    # shutdown happens once the last player stops
-    fake_runner, state, _, _ = supervisor
-    state.player_names = ["player1", "player2"]
-
-    def status_by_pid(pid):
-        return psutil.STATUS_RUNNING if pid == 1234 else psutil.STATUS_ZOMBIE
-
-    for i, name in enumerate(["player1", "player2"]):
-        player = FakeWorker(name)
-        player.process = SimpleNamespace(pid=1234 + i)  # type: ignore[ty:invalid-assignment]
-        fake_runner.workers[name] = player
-
-    monkeypatch.setattr(
-        "sxm_player.cli.psutil.Process",
-        lambda pid: SimpleNamespace(status=lambda: status_by_pid(pid)),
-    )
-
-    check_player(fake_runner, state)
-    assert not fake_runner.shutdown_event.is_set()
-
-    # player1 (the still-running one) leaves the registry
-    del fake_runner.workers["player1"]
-
-    check_player(fake_runner, state)
-    assert fake_runner.shutdown_event.is_set()
+    assert result.exit_code == 0
+    client_cls.assert_called_once_with("u", "p", quality=QualitySize.SMALL_64k)

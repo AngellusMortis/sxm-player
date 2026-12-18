@@ -22,8 +22,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm.session import Session
 from sqlalchemy.pool import NullPool
-from sxm.models import XMImage
 
+from sxm.models import XMImage
 from sxm_player.models import DBEpisode, DBSong
 
 ACTIVE_PROCESS_STATUSES = [

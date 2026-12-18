@@ -6,7 +6,6 @@ from time import monotonic
 from typing import ClassVar, Dict, List, Optional, Tuple, Union
 
 from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
-
 from sxm_player.models import DBEpisode, DBSong
 from sxm_player.utils import (
     CUT_PADDING,

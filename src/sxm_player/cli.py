@@ -9,8 +9,8 @@ from typing import Optional, Tuple, Type
 
 import psutil
 import typer
-from sxm import QualitySize
 
+from sxm import QualitySize
 from sxm_player import handlers
 from sxm_player.command import validate_player
 from sxm_player.models import PlayerState

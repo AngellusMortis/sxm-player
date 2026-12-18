@@ -1,0 +1,1359 @@
+[
+    {
+        "entity": {
+            "texts": {
+                "title": {
+                    "default": "SiriusXM Hits 1",
+                    "short": "Hits 1"
+                },
+                "description": {
+                    "default": "Pop hits, now to next",
+                    "long": "Today's hits from pop, hip-hop, rock, rhythm, country and R&B - featuring The Morning Mash Up with Ryan & Nicole, Mack & Jen middays, Brady afternoons, Mikey Piff evenings, HITBOUND, and The Weekend Countdown.",
+                    "medium": "Today's pop hits, now to next, with The Morning Mash Up, Mack & Jen middays, Brady afternoons, and Mikey Piff evenings.",
+                    "short": "Pop hits, now to next"
+                },
+                "slug": {
+                    "default": "siriusxm-hits-1"
+                }
+            },
+            "images": {
+                "tile_background": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/58/58700de7eb343850a3217b983769f5cb_1754038165.jpg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/58/58700de7eb343850a3217b983769f5cb_1754038165.jpg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/33/336f62416a6e300a8efdc5ff51cc3fc1_1754038167.jpg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/33/336f62416a6e300a8efdc5ff51cc3fc1_1754038167.jpg"
+                        }
+                    }
+                },
+                "tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/1f/1f26f86056883485b758e773da14635c_1792900781.png"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/1f/1f26f86056883485b758e773da14635c_1792900781.png"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/bd/bd4af25fd0c230cdb785af764de9095f_1792900769.png"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/bd/bd4af25fd0c230cdb785af764de9095f_1792900769.png"
+                        }
+                    }
+                },
+                "dark_logo": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 320,
+                            "height": 320,
+                            "url": "if/38/3838692598a73ca1bb0025ebe12c6bee_1752761202.png"
+                        },
+                        "preferred": {
+                            "width": 320,
+                            "height": 320,
+                            "url": "if/38/3838692598a73ca1bb0025ebe12c6bee_1752761202.png"
+                        }
+                    },
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/0b/0b27ea7ba56b3ba5be01221b8ec33b8f_1752761202.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/0b/0b27ea7ba56b3ba5be01221b8ec33b8f_1752761202.png"
+                        }
+                    }
+                },
+                "logo": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 720,
+                            "height": 720,
+                            "url": "if/03/0341831c1c3236f49ce10fe93b72725c_1752761203.png"
+                        },
+                        "preferred": {
+                            "width": 720,
+                            "height": 720,
+                            "url": "if/03/0341831c1c3236f49ce10fe93b72725c_1752761203.png"
+                        }
+                    },
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/de/de9893434d40300f9737552bd28f01fa_1752761201.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/de/de9893434d40300f9737552bd28f01fa_1752761201.png"
+                        }
+                    }
+                },
+                "hero_tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/7b/7bf3a461c9c7491fca7a7bef35ddcf52_1718308867.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/7b/7bf3a461c9c7491fca7a7bef35ddcf52_1718308867.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/c2/c23b8842e1943affa5c1a232cd1f7f2c_1792900761.png"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/c2/c23b8842e1943affa5c1a232cd1f7f2c_1792900761.png"
+                        }
+                    }
+                },
+                "white_logo": {
+                    "aspect_5x3": {
+                        "default": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/2c/2c54c959a41e38fda89c28ae3dae2f63_1752761199.png"
+                        },
+                        "preferred": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/2c/2c54c959a41e38fda89c28ae3dae2f63_1752761199.png"
+                        }
+                    }
+                },
+                "background": {
+                    "aspect_4x3": {
+                        "default": {
+                            "width": 1024,
+                            "height": 768,
+                            "url": "if/2a/2ad0a14a6f81327f98dca9fa856143a2_1756126595.jpg"
+                        },
+                        "preferred": {
+                            "width": 1024,
+                            "height": 768,
+                            "url": "if/2a/2ad0a14a6f81327f98dca9fa856143a2_1756126595.jpg"
+                        }
+                    },
+                    "aspect_15x7": {
+                        "default": {
+                            "width": 1440,
+                            "height": 672,
+                            "url": "if/e7/e7dd69ef00293ab1b0ef662889fdd07d_1756126592.jpg"
+                        },
+                        "preferred": {
+                            "width": 1440,
+                            "height": 672,
+                            "url": "if/e7/e7dd69ef00293ab1b0ef662889fdd07d_1756126592.jpg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1080,
+                            "url": "if/de/dea059ce039d3be4a863e175015943b1_1756126597.jpg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1080,
+                            "url": "if/de/dea059ce039d3be4a863e175015943b1_1756126597.jpg"
+                        }
+                    },
+                    "aspect_9x16": {
+                        "default": {
+                            "width": 414,
+                            "height": 736,
+                            "url": "if/b7/b7c39ff97d3538e884929f3f926207d6_1756126590.jpg"
+                        },
+                        "preferred": {
+                            "width": 414,
+                            "height": 736,
+                            "url": "if/b7/b7c39ff97d3538e884929f3f926207d6_1756126590.jpg"
+                        }
+                    }
+                },
+                "radio_logo": {
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 160,
+                            "height": 86,
+                            "url": "if/4d/4da1a83fe2aa30218189d73653270f40_1752761200.png"
+                        },
+                        "preferred": {
+                            "width": 160,
+                            "height": 86,
+                            "url": "if/4d/4da1a83fe2aa30218189d73653270f40_1752761200.png"
+                        }
+                    }
+                },
+                "black_logo": {
+                    "aspect_5x3": {
+                        "default": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/01/0194bff5bbe534b187e2589a058b2c46_1752761200.png"
+                        },
+                        "preferred": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/01/0194bff5bbe534b187e2589a058b2c46_1752761200.png"
+                        }
+                    }
+                }
+            },
+            "type": "channel-linear",
+            "id": "194adbca-34d6-cb94-b153-3488ee563308"
+        },
+        "decorations": {
+            "channelNumber": 2,
+            "channelNumberCanonical": 2,
+            "connectivity": "ip-and-sat",
+            "contentTypeLabel": "CHANNEL",
+            "similarArtists": [],
+            "genre": "Pop",
+            "hexcode": {
+                "default": "#F0F8FF",
+                "light": "#F0F8FF",
+                "dark": "#F0F8FF"
+            },
+            "lookaroundChannelId": "194adbca-34d6-cb94-b153-3488ee563308",
+            "mature": false,
+            "unentitled": false,
+            "talentYoullHear": [
+                "Olivia Rodrigo",
+                "Taylor Swift",
+                "Tame Impala",
+                "Miley Cyrus",
+                "Ariana Grande",
+                "Harry Styles",
+                "Jonas Brothers",
+                "Alex Warren"
+            ]
+        }
+    },
+    {
+        "entity": {
+            "texts": {
+                "title": {
+                    "default": "Octane",
+                    "short": "Octane"
+                },
+                "description": {
+                    "default": "New hard rock (explicit)",
+                    "long": "Experience the loud and uncensored community of new hard rock, featuring the next generation of headbangers destined to be headliners! (explicit)",
+                    "medium": "High-powered new hard rock that's loud, uncensored and connected to the people who love it! (explicit)",
+                    "short": "New hard rock (explicit)"
+                },
+                "slug": {
+                    "default": "octane"
+                }
+            },
+            "images": {
+                "tile_background": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/c3/c3215a87543f3cbba362a8683536aad2_1782148593.jpg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/c3/c3215a87543f3cbba362a8683536aad2_1782148593.jpg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/9c/9cb4d460cba4350b9408ec06e3728b16_1782148591.jpg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/9c/9cb4d460cba4350b9408ec06e3728b16_1782148591.jpg"
+                        }
+                    }
+                },
+                "tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/28/28f073cbcdf4aef5a90c063b471e9048_1732039963.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/28/28f073cbcdf4aef5a90c063b471e9048_1732039963.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/cf/cf28906361bf1494abf48565f4678b7f_1732039948.jpeg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/cf/cf28906361bf1494abf48565f4678b7f_1732039948.jpeg"
+                        }
+                    }
+                },
+                "dark_logo": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 320,
+                            "height": 320,
+                            "url": "if/bd/bd9ca0d2c0263d94b8ad9adde33c63e1_1751908079.png"
+                        },
+                        "preferred": {
+                            "width": 320,
+                            "height": 320,
+                            "url": "if/bd/bd9ca0d2c0263d94b8ad9adde33c63e1_1751908079.png"
+                        }
+                    },
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/27/27e79135a91e3ef18e64a29d85b61550_1751908081.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/27/27e79135a91e3ef18e64a29d85b61550_1751908081.png"
+                        }
+                    }
+                },
+                "logo": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 720,
+                            "height": 720,
+                            "url": "if/f4/f4531c1141ce348696c424b925b89256_1751908076.png"
+                        },
+                        "preferred": {
+                            "width": 720,
+                            "height": 720,
+                            "url": "if/f4/f4531c1141ce348696c424b925b89256_1751908076.png"
+                        }
+                    },
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/de/de3751d3ec1938f5934b9e06fbeacc7b_1752586599.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/de/de3751d3ec1938f5934b9e06fbeacc7b_1752586599.png"
+                        }
+                    }
+                },
+                "hero_tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/48/488a45e46bc10f960af874f0de5d1673_1714138820.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/48/488a45e46bc10f960af874f0de5d1673_1714138820.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/fa/fad722cde0913da8d667ebca9babac50_1724097615.jpeg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/fa/fad722cde0913da8d667ebca9babac50_1724097615.jpeg"
+                        }
+                    }
+                },
+                "white_logo": {
+                    "aspect_5x3": {
+                        "default": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/26/26d1ddbce0e93e52967c3544c57b4ec1_1751908078.png"
+                        },
+                        "preferred": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/26/26d1ddbce0e93e52967c3544c57b4ec1_1751908078.png"
+                        }
+                    }
+                },
+                "background": {
+                    "aspect_4x3": {
+                        "default": {
+                            "width": 1024,
+                            "height": 768,
+                            "url": "if/f3/f3a5ce6e7cf53a28992e073b282adccf_1756126593.jpg"
+                        },
+                        "preferred": {
+                            "width": 1024,
+                            "height": 768,
+                            "url": "if/f3/f3a5ce6e7cf53a28992e073b282adccf_1756126593.jpg"
+                        }
+                    },
+                    "aspect_15x7": {
+                        "default": {
+                            "width": 1440,
+                            "height": 672,
+                            "url": "if/32/320f0a012a9d3765b049a5e5a79e6c86_1756126589.jpg"
+                        },
+                        "preferred": {
+                            "width": 1440,
+                            "height": 672,
+                            "url": "if/32/320f0a012a9d3765b049a5e5a79e6c86_1756126589.jpg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1080,
+                            "url": "if/65/659de43c25da3268a248a25b7b6160ea_1756126596.jpg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1080,
+                            "url": "if/65/659de43c25da3268a248a25b7b6160ea_1756126596.jpg"
+                        }
+                    },
+                    "aspect_9x16": {
+                        "default": {
+                            "width": 414,
+                            "height": 736,
+                            "url": "if/da/dad2a07f83f63e459195772e24dc9263_1756126588.jpg"
+                        },
+                        "preferred": {
+                            "width": 414,
+                            "height": 736,
+                            "url": "if/da/dad2a07f83f63e459195772e24dc9263_1756126588.jpg"
+                        }
+                    }
+                },
+                "radio_logo": {
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 160,
+                            "height": 86,
+                            "url": "if/4d/4d75458b080f3424b7a90ac30bc8a459_1751908079.png"
+                        },
+                        "preferred": {
+                            "width": 160,
+                            "height": 86,
+                            "url": "if/4d/4d75458b080f3424b7a90ac30bc8a459_1751908079.png"
+                        }
+                    }
+                },
+                "black_logo": {
+                    "aspect_5x3": {
+                        "default": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/ab/aba67a8457d4399080a63cd73c42f524_1751908077.png"
+                        },
+                        "preferred": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/ab/aba67a8457d4399080a63cd73c42f524_1751908077.png"
+                        }
+                    }
+                }
+            },
+            "type": "channel-linear",
+            "id": "0fed9647-cc82-24d7-526d-98762e8a52cd"
+        },
+        "decorations": {
+            "channelNumber": 37,
+            "channelNumberCanonical": 37,
+            "connectivity": "ip-and-sat",
+            "contentTypeLabel": "CHANNEL",
+            "similarArtists": [],
+            "genre": "Rock",
+            "hexcode": {
+                "default": "#F0F8FF",
+                "light": "#F0F8FF",
+                "dark": "#F0F8FF"
+            },
+            "lookaroundChannelId": "0fed9647-cc82-24d7-526d-98762e8a52cd",
+            "mature": true,
+            "unentitled": false,
+            "talentYoullHear": [
+                "Ice Nine Kills",
+                "From Ashes to New",
+                "Beartooth",
+                "Motionless In White"
+            ]
+        }
+    },
+    {
+        "entity": {
+            "texts": {
+                "title": {
+                    "default": "SiriusXM Turbo",
+                    "short": "Turbo"
+                },
+                "description": {
+                    "default": "90s/2000s hard rock (explicit)",
+                    "long": "90s and 2000s hard rock from Metallica, KoRn, Godsmack, Disturbed, Linkin Park and more! (explicit)",
+                    "medium": "90s and 2000s hard rock from Metallica, KoRn, Godsmack and more! (explicit)",
+                    "short": "90s/2000s hard rock (explicit)"
+                },
+                "slug": {
+                    "default": "siriusxm-turbo"
+                }
+            },
+            "images": {
+                "tile_background": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/d0/d00a77a3c158a8f4527f5d82d4fc0e6f_1729523059.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/d0/d00a77a3c158a8f4527f5d82d4fc0e6f_1729523059.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/61/61b8bf50bd59bc8fb58ec47549143faa_1729523001.jpeg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/61/61b8bf50bd59bc8fb58ec47549143faa_1729523001.jpeg"
+                        }
+                    }
+                },
+                "tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/c5/c561a46522272d6ac111f0912f09209e_1721136931.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/c5/c561a46522272d6ac111f0912f09209e_1721136931.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/06/06d863922c94723ec6488ee71cacd7ba_1721136933.jpeg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/06/06d863922c94723ec6488ee71cacd7ba_1721136933.jpeg"
+                        }
+                    }
+                },
+                "dark_logo": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 320,
+                            "height": 320,
+                            "url": "if/37/3766fe1700c6341aa7dd30552ced1e43_1751902522.png"
+                        },
+                        "preferred": {
+                            "width": 320,
+                            "height": 320,
+                            "url": "if/37/3766fe1700c6341aa7dd30552ced1e43_1751902522.png"
+                        }
+                    },
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/c3/c3f21ec76ab5397c9f32555361791211_1751902523.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/c3/c3f21ec76ab5397c9f32555361791211_1751902523.png"
+                        }
+                    }
+                },
+                "logo": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 720,
+                            "height": 720,
+                            "url": "if/5e/5e330c8fb9053ec685f979b3b16cdc39_1751902521.png"
+                        },
+                        "preferred": {
+                            "width": 720,
+                            "height": 720,
+                            "url": "if/5e/5e330c8fb9053ec685f979b3b16cdc39_1751902521.png"
+                        }
+                    },
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/ad/ade148eea6fd31d49f3455a0cff4423b_1751902521.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/ad/ade148eea6fd31d49f3455a0cff4423b_1751902521.png"
+                        }
+                    }
+                },
+                "hero_tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/b8/b854d8562bb814de9a894d637757dfb4_1721135731.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/b8/b854d8562bb814de9a894d637757dfb4_1721135731.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/96/9663441e8eafc4d9abd2a93d4ea4e880_1724097611.jpeg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/96/9663441e8eafc4d9abd2a93d4ea4e880_1724097611.jpeg"
+                        }
+                    }
+                },
+                "white_logo": {
+                    "aspect_5x3": {
+                        "default": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/05/05c01282114f31b2ab9ab129e73abbff_1751902523.png"
+                        },
+                        "preferred": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/05/05c01282114f31b2ab9ab129e73abbff_1751902523.png"
+                        }
+                    }
+                },
+                "background": {
+                    "aspect_4x3": {
+                        "default": {
+                            "width": 1024,
+                            "height": 768,
+                            "url": "if/f3/f3a5ce6e7cf53a28992e073b282adccf_1756126587.jpg"
+                        },
+                        "preferred": {
+                            "width": 1024,
+                            "height": 768,
+                            "url": "if/f3/f3a5ce6e7cf53a28992e073b282adccf_1756126587.jpg"
+                        }
+                    },
+                    "aspect_15x7": {
+                        "default": {
+                            "width": 1440,
+                            "height": 672,
+                            "url": "if/32/320f0a012a9d3765b049a5e5a79e6c86_1756126583.jpg"
+                        },
+                        "preferred": {
+                            "width": 1440,
+                            "height": 672,
+                            "url": "if/32/320f0a012a9d3765b049a5e5a79e6c86_1756126583.jpg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1080,
+                            "url": "if/65/659de43c25da3268a248a25b7b6160ea_1756126589.jpg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1080,
+                            "url": "if/65/659de43c25da3268a248a25b7b6160ea_1756126589.jpg"
+                        }
+                    },
+                    "aspect_9x16": {
+                        "default": {
+                            "width": 414,
+                            "height": 736,
+                            "url": "if/da/dad2a07f83f63e459195772e24dc9263_1756126581.jpg"
+                        },
+                        "preferred": {
+                            "width": 414,
+                            "height": 736,
+                            "url": "if/da/dad2a07f83f63e459195772e24dc9263_1756126581.jpg"
+                        }
+                    }
+                },
+                "radio_logo": {
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 160,
+                            "height": 86,
+                            "url": "if/51/5160ec6e6aeb39689cce2b0f0a39b64e_1751902522.png"
+                        },
+                        "preferred": {
+                            "width": 160,
+                            "height": 86,
+                            "url": "if/51/5160ec6e6aeb39689cce2b0f0a39b64e_1751902522.png"
+                        }
+                    }
+                },
+                "black_logo": {
+                    "aspect_5x3": {
+                        "default": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/67/672b691d47fb3a02944e71e8ffcf95b5_1751902524.png"
+                        },
+                        "preferred": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/67/672b691d47fb3a02944e71e8ffcf95b5_1751902524.png"
+                        }
+                    }
+                }
+            },
+            "type": "channel-linear",
+            "id": "f936a498-89c7-bc15-f158-19a015db0683"
+        },
+        "decorations": {
+            "channelNumber": 41,
+            "channelNumberCanonical": 41,
+            "connectivity": "ip-and-sat",
+            "contentTypeLabel": "CHANNEL",
+            "similarArtists": [],
+            "genre": "Rock",
+            "hexcode": {
+                "default": "#F0F8FF",
+                "light": "#F0F8FF",
+                "dark": "#F0F8FF"
+            },
+            "lookaroundChannelId": "f936a498-89c7-bc15-f158-19a015db0683",
+            "mature": true,
+            "unentitled": false,
+            "talentYoullHear": [
+                "Linkin Park",
+                "Godsmack",
+                "Metallica",
+                "Slipknot",
+                "Pantera"
+            ]
+        }
+    },
+    {
+        "entity": {
+            "texts": {
+                "title": {
+                    "default": "Howard 100",
+                    "short": "Howrd100"
+                },
+                "description": {
+                    "default": "Howard Stern Show (explicit)",
+                    "long": "The exclusive home of The Howard Stern Show. Hear Howard's in-depth interviews with the biggest celebrities, his unique takes on current events, behind-the-scenes antics with the staff, phony phone calls, and much more. (explicit)",
+                    "medium": "Home of the King of All Media, The Howard Stern Show brings celeb interviews, behind-the-scenes antics & more. (explicit)",
+                    "short": "Howard Stern Show (explicit)"
+                },
+                "slug": {
+                    "default": "howard-100"
+                }
+            },
+            "images": {
+                "tile_background": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/07/075d7f29da1351bc57df5bc3315bf0d1_1729522846.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/07/075d7f29da1351bc57df5bc3315bf0d1_1729522846.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/39/3996ba96436044b41901413adc65d632_1729522843.jpeg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/39/3996ba96436044b41901413adc65d632_1729522843.jpeg"
+                        }
+                    }
+                },
+                "tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/cf/cf90eaddc4ed074f999f2ba88d2db217_1701361297.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/cf/cf90eaddc4ed074f999f2ba88d2db217_1701361297.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/60/6016169f3307a56b9a11ce49683a56de_1701361294.jpeg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/60/6016169f3307a56b9a11ce49683a56de_1701361294.jpeg"
+                        }
+                    }
+                },
+                "dark_logo": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 320,
+                            "height": 320,
+                            "url": "if/71/71742ad05abd317d89797889d77b23c8_1751899640.png"
+                        },
+                        "preferred": {
+                            "width": 320,
+                            "height": 320,
+                            "url": "if/71/71742ad05abd317d89797889d77b23c8_1751899640.png"
+                        }
+                    },
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/2f/2ffa07cb4d2634ef94081df5103639ed_1751899652.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/2f/2ffa07cb4d2634ef94081df5103639ed_1751899652.png"
+                        }
+                    }
+                },
+                "logo": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 720,
+                            "height": 720,
+                            "url": "if/f3/f30799343ad83ba5ab33a83e52d1ca69_1751899640.png"
+                        },
+                        "preferred": {
+                            "width": 720,
+                            "height": 720,
+                            "url": "if/f3/f30799343ad83ba5ab33a83e52d1ca69_1751899640.png"
+                        }
+                    },
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/37/37b90ddd6b353308ae3492df034051bf_1751899642.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/37/37b90ddd6b353308ae3492df034051bf_1751899642.png"
+                        }
+                    }
+                },
+                "hero_tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/ab/ab02ef3ada3e716125a2522daa9dc5f2_1701361234.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/ab/ab02ef3ada3e716125a2522daa9dc5f2_1701361234.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/62/628d0139d5db607cb5932e273b5f4d1e_1731963377.jpeg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/62/628d0139d5db607cb5932e273b5f4d1e_1731963377.jpeg"
+                        }
+                    }
+                },
+                "white_logo": {
+                    "aspect_5x3": {
+                        "default": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/23/230fa8ab9a0b3d69b9b2db492f7001e9_1751899643.png"
+                        },
+                        "preferred": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/23/230fa8ab9a0b3d69b9b2db492f7001e9_1751899643.png"
+                        }
+                    }
+                },
+                "background": {
+                    "aspect_4x3": {
+                        "default": {
+                            "width": 1024,
+                            "height": 768,
+                            "url": "if/c4/c406c43a9d05390ab8ffe71149a431b1_1756126575.jpg"
+                        },
+                        "preferred": {
+                            "width": 1024,
+                            "height": 768,
+                            "url": "if/c4/c406c43a9d05390ab8ffe71149a431b1_1756126575.jpg"
+                        }
+                    },
+                    "aspect_15x7": {
+                        "default": {
+                            "width": 1440,
+                            "height": 672,
+                            "url": "if/ad/ad5517d3ce93384eb16caafd7b1fb88f_1756126571.jpg"
+                        },
+                        "preferred": {
+                            "width": 1440,
+                            "height": 672,
+                            "url": "if/ad/ad5517d3ce93384eb16caafd7b1fb88f_1756126571.jpg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1080,
+                            "url": "if/dc/dc3ca32235d235dab9941a79c60742e4_1756126578.jpg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1080,
+                            "url": "if/dc/dc3ca32235d235dab9941a79c60742e4_1756126578.jpg"
+                        }
+                    },
+                    "aspect_9x16": {
+                        "default": {
+                            "width": 414,
+                            "height": 736,
+                            "url": "if/5f/5f7ebf3163f03691bfc3260d8180fd53_1756126570.jpg"
+                        },
+                        "preferred": {
+                            "width": 414,
+                            "height": 736,
+                            "url": "if/5f/5f7ebf3163f03691bfc3260d8180fd53_1756126570.jpg"
+                        }
+                    }
+                },
+                "radio_logo": {
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 160,
+                            "height": 86,
+                            "url": "if/82/826383de58163c95b00ec5d03eae2527_1751899651.png"
+                        },
+                        "preferred": {
+                            "width": 160,
+                            "height": 86,
+                            "url": "if/82/826383de58163c95b00ec5d03eae2527_1751899651.png"
+                        }
+                    }
+                },
+                "black_logo": {
+                    "aspect_5x3": {
+                        "default": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/97/9751bc806bb13f2195c5c5c042fa5c60_1751899639.png"
+                        },
+                        "preferred": {
+                            "width": 424,
+                            "height": 248,
+                            "url": "if/97/9751bc806bb13f2195c5c5c042fa5c60_1751899639.png"
+                        }
+                    }
+                }
+            },
+            "type": "channel-linear",
+            "id": "123f7d39-c99f-2f01-7900-0d4b8b010cb7"
+        },
+        "decorations": {
+            "channelNumber": 100,
+            "channelNumberCanonical": 100,
+            "connectivity": "ip-and-sat",
+            "contentTypeLabel": "CHANNEL",
+            "similarArtists": [],
+            "hexcode": {
+                "default": "#F0F8FF",
+                "light": "#F0F8FF",
+                "dark": "#F0F8FF"
+            },
+            "lookaroundChannelId": "123f7d39-c99f-2f01-7900-0d4b8b010cb7",
+            "mature": true,
+            "unentitled": false,
+            "talentYoullHear": [
+                "Howard Stern",
+                "Robin Quivers"
+            ]
+        }
+    },
+    {
+        "entity": {
+            "texts": {
+                "title": {
+                    "default": "WHSQ New York",
+                    "short": "WHSQ"
+                },
+                "description": {
+                    "default": "ESPN New York 880",
+                    "long": "It all goes down in the greatest sports city in the world. Seated at the intersection of life and sports, ESPN New York is the home of the Knicks, Rangers, NBA Finals and the World Series.",
+                    "medium": "Your city, your teams, your new ESPN.",
+                    "short": "ESPN New York 880"
+                },
+                "slug": {
+                    "default": "whsq-new-york"
+                }
+            },
+            "images": {
+                "logo": {
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/9a/9a49e33e17fa3cef856bd4714b2575ed_1796221510.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "if/9a/9a49e33e17fa3cef856bd4714b2575ed_1796221510.png"
+                        }
+                    }
+                },
+                "tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/d4/d4b45fea34b03455a1de9444a7c67aca_1796221522.png"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/d4/d4b45fea34b03455a1de9444a7c67aca_1796221522.png"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/1b/1b52dc7f113637228577f4f5d1dc4d03_1796221523.png"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/1b/1b52dc7f113637228577f4f5d1dc4d03_1796221523.png"
+                        }
+                    }
+                },
+                "hero_tile": {
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/10/1098d606689f3a16999f6c8061c48253_1796221521.png"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/10/1098d606689f3a16999f6c8061c48253_1796221521.png"
+                        }
+                    }
+                },
+                "tile_background": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/30/3004e3473fad39c4b1a5587d9b272d23_1796220903.jpg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "if/30/3004e3473fad39c4b1a5587d9b272d23_1796220903.jpg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/4a/4a90d774745d37d8b4f906110630fe76_1796220904.jpg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "if/4a/4a90d774745d37d8b4f906110630fe76_1796220904.jpg"
+                        }
+                    }
+                }
+            },
+            "type": "channel-linear",
+            "id": "eecd2c1b-006a-66a5-4853-a44ec77192d1"
+        },
+        "decorations": {
+            "channelNumber": 173,
+            "channelNumberCanonical": 173,
+            "connectivity": "ip",
+            "contentTypeLabel": "CHANNEL",
+            "similarArtists": [],
+            "hexcode": {
+                "default": "#F0F8FF",
+                "light": "#F0F8FF",
+                "dark": "#F0F8FF"
+            },
+            "lookaroundChannelId": "eecd2c1b-006a-66a5-4853-a44ec77192d1",
+            "mature": false,
+            "unentitled": false
+        }
+    },
+    {
+        "entity": {
+            "texts": {
+                "title": {
+                    "default": "Octane Top Hits",
+                    "short": "OctnTop"
+                },
+                "description": {
+                    "default": "New hard rock hits (explicit)",
+                    "long": "New hard rock hits (explicit)",
+                    "medium": "New hard rock hits (explicit)",
+                    "short": "New hard rock hits (explicit)"
+                },
+                "slug": {
+                    "default": "octane-top-hits"
+                }
+            },
+            "images": {
+                "logo": {
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "aem/58/58cd1d679f96d71ad385f4965134e4ea_1752584862.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "aem/58/58cd1d679f96d71ad385f4965134e4ea_1752584862.png"
+                        }
+                    }
+                },
+                "tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/01/012871d8372ad5fe102c3482639411de_1699375277.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/01/012871d8372ad5fe102c3482639411de_1699375277.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/4f/4fb3fa6609d56d2fc003a07595abcb8f_1699376118.jpeg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/4f/4fb3fa6609d56d2fc003a07595abcb8f_1699376118.jpeg"
+                        }
+                    }
+                }
+            },
+            "type": "channel-xtra",
+            "id": "54bb62a4-c098-0866-12db-bb2f4e149a3d"
+        },
+        "decorations": {
+            "channelNumber": 1044,
+            "contentTypeLabel": "XTRA_CHANNEL",
+            "similarArtists": [],
+            "genre": "Rock",
+            "hexcode": {
+                "default": "#F0F8FF",
+                "light": "#F0F8FF",
+                "dark": "#F0F8FF"
+            },
+            "lookaroundChannelId": "54bb62a4-c098-0866-12db-bb2f4e149a3d",
+            "mature": true,
+            "unentitled": false,
+            "talentYoullHear": [
+                "Motionless In White",
+                "I Prevail",
+                "Beartooth",
+                "From Ashes to New",
+                "Falling In Reverse",
+                "Ice Nine Kills"
+            ]
+        }
+    },
+    {
+        "entity": {
+            "texts": {
+                "title": {
+                    "default": "Nitro",
+                    "short": "Nitro"
+                },
+                "description": {
+                    "default": "Hard rock mashup (explicit)",
+                    "long": "Hard rock mashup (explicit)",
+                    "medium": "Hard rock mashup (explicit)",
+                    "short": "Hard rock mashup (explicit)"
+                },
+                "slug": {
+                    "default": "nitro"
+                }
+            },
+            "images": {
+                "logo": {
+                    "aspect_5x4": {
+                        "default": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "aem/2e/2ef65fa99de5fb64f2609c371188411b_1752584862.png"
+                        },
+                        "preferred": {
+                            "width": 900,
+                            "height": 720,
+                            "url": "aem/2e/2ef65fa99de5fb64f2609c371188411b_1752584862.png"
+                        }
+                    }
+                },
+                "tile": {
+                    "aspect_1x1": {
+                        "default": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/97/974842c3ff8258b8017782a7ba9e6d9e_1699375637.jpeg"
+                        },
+                        "preferred": {
+                            "width": 1920,
+                            "height": 1920,
+                            "url": "aem/97/974842c3ff8258b8017782a7ba9e6d9e_1699375637.jpeg"
+                        }
+                    },
+                    "aspect_16x9": {
+                        "default": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/ea/eae13b6d8bf9c25e28f7034fd536e36f_1699375418.jpeg"
+                        },
+                        "preferred": {
+                            "width": 3840,
+                            "height": 2160,
+                            "url": "aem/ea/eae13b6d8bf9c25e28f7034fd536e36f_1699375418.jpeg"
+                        }
+                    }
+                }
+            },
+            "type": "channel-xtra",
+            "id": "0e96d823-844f-3ab7-fdd7-5d74de02e8a7"
+        },
+        "decorations": {
+            "channelNumber": 1049,
+            "contentTypeLabel": "XTRA_CHANNEL",
+            "similarArtists": [],
+            "genre": "Hard Rock & Metal",
+            "hexcode": {
+                "default": "#F0F8FF",
+                "light": "#F0F8FF",
+                "dark": "#F0F8FF"
+            },
+            "lookaroundChannelId": "0e96d823-844f-3ab7-fdd7-5d74de02e8a7",
+            "mature": true,
+            "unentitled": false,
+            "talentYoullHear": [
+                "Ozzy Osbourne",
+                "Metallica",
+                "AC/DC",
+                "Ice Nine Kills",
+                "Scorpions"
+            ]
+        }
+    }
+]

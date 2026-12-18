@@ -2,36 +2,37 @@
 
 !!! warning "Designed for personal use only"
 
-    `sxm-player` is a 100% unofficial project and you use it at your own risk. See
+    `sxm` is a 100% unofficial project and you use it at your own risk. See
     the [home page](index.md) for details.
-
-## Docker
-
-If you prefer to use `sxm-player` via a Docker container, check out
-[sxm-docker](https://github.com/AngellusMortis/sxm-docker).
 
 ## Command Line Interface
 
 Everything is outlined via the command line with the `--help` option:
 
 ```bash
-sxm-player --help
+sxm --help
 ```
 
-### Basic Options
+The CLI has three commands: `server` runs the HTTP proxy server,
+`list-channels` prints the channel lineup, and `now-playing` reports the song
+currently airing on a channel. The two printing commands render
+rich-formatted output on a terminal and JSON when piped; pass
+`--output rich` or `--output json` (or set `SXM_OUTPUT`) to pin a format.
+Errors follow the same format, with an `error` key in JSON mode and a
+non-zero exit code.
 
-Without declaring a player class argument, `sxm-player` runs as an HLS proxy,
-similar to the underlying [`sxm`](https://angellusmortis.github.io/sxm-client/usage/)
-proxy server — but supervised. It is a lot
-more resilient to network interruptions or SXM playback errors: when the
-stream misbehaves, the SXM client worker is torn down and respawned
-automatically.
+### HTTP Proxy Server
 
-Minimally, you must provide your SXM username and password. Credentials are
-optional arguments — if one is left off, `sxm-player` prompts for it:
+Create an HTTP proxy server to serve HLS streams for SXM channels:
 
 ```bash
-sxm-player --username myuser --password mypassword
+sxm server --username myuser --password mypassword
+```
+
+Credentials are optional arguments — if one is left off, `sxm` prompts for it:
+
+```bash
+sxm server --username myuser
 ```
 
 Credentials can also be passed via the `SXM_USERNAME` and `SXM_PASSWORD`
@@ -40,315 +41,443 @@ environment variables:
 ```bash
 export SXM_USERNAME=myuser
 export SXM_PASSWORD=mypassword
-sxm-player
+sxm server
 ```
 
 The commonly-used options also read from environment variables:
 
-| Option                 | Flag       | Environment variable    | Default             |
-| ---------------------- | ---------- | ----------------------- | ------------------- |
-| `--port` / `-p`        | port       | `SXM_PORT`              | 9999                |
-| `--host` / `-h`        | bind IP    | `SXM_HOST`              | `127.0.0.1`         |
-| `--region` / `-r`      | US or CA   | `SXM_REGION`            | `US`                |
-| `--quality`            | see below  | `SXM_QUALITY`           | `LARGE_256k`        |
-| `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`          | on                  |
-| `--export-mp3`         | MP3 export | `SXM_EXPORT_MP3`        | off                 |
-| `--stream-reset-time`  | HH:MM      | `SXM_STREAM_RESET_TIME` | 03:00               |
-| `--log-handler`        | log format | `SXM_LOG_HANDLER`       | auto                |
-| `--log-file-handler`   | file fmt   | `SXM_LOG_FILE_HANDLER`  | json                |
-| `--log-file-verbose`   | file level | `SXM_LOG_FILE_VERBOSE`  | follows `--verbose` |
-| `--quiet` / `-q`       | mute       | `SXM_QUIET`             | off                 |
-| `--verbose` / `-v`     | debug logs | `SXM_DEBUG`             | off                 |
+| Option                         | Flag       | Environment variable | Default             |
+| ------------------------------ | ---------- | -------------------- | ------------------- |
+| `--port` / `-p`                | port       | `SXM_PORT`           | `{{ cli.port }}`    |
+| `--host` / `-h`                | bind IP    | `SXM_HOST`           | `{{ cli.host }}`    |
+| `--quality` / `-q`             | see below  | `SXM_QUALITY`        | `{{ cli.quality }}` |
+| `--precache` / `--no-precache` | toggle     | `SXM_PRECACHE`       | on                  |
+| `--verbose` / `-v`             | debug logs | `SXM_DEBUG`          | off                 |
+| `--quiet` / `-Q`               | error logs | `SXM_QUIET`          | off                 |
 
-Console logs render rich-formatted when attached to a terminal and JSON
-when piped; `--log-handler rich` / `json` / `plain` forces a format (plain
-keeps the classic log line, minus the color). `--quiet` silences the
-console entirely. `--log-file` writes an additional log file alongside the
-console output; `--log-file-handler` picks its format (`json`, the default,
-or `plain`). `--log-file-verbose` / `--no-log-file-verbose` force the file's
-level to debug / info instead of following `--verbose`; `--verbose
---no-log-file-verbose` gives a debug console with an info file, and
-`--log-file-verbose` alone gives an info console with a debug file. Under
-`--quiet` the console is gone, so a `plain` or `json` `--log-handler`
-describes the file instead, and `rich` there is an error.
+There is no region option: the API `sxm` talks to serves US and Canadian
+accounts alike. Only a US account has been tested against it.
 
-Stream quality is selectable with `--quality`:
+By default the HTTP server serves on `http://127.0.0.1:9999`; change it with:
 
-| Flag value    | Nominal bitrate |
-| ------------- | --------------- |
-| `SMALL_64k`   | 64 kbps         |
-| `MEDIUM_128k` | 128 kbps        |
-| `LARGE_256k`  | 256 kbps        |
+```bash
+sxm server -p 8000 -h 0.0.0.0
+```
 
-`--export-mp3` trades the default source-quality M4A recordings for a
-lossy 320 kbps MP3 transcode. It applies to every recording the run makes:
-CLIPlayer output files, archive chunks, and processed songs/shows alike.
+Stream quality is selectable with `--quality` / `-q`:
+
+| Flag value | Python enum member        | Nominal bitrate |
+| ---------- | ------------------------- | --------------- |
+| `SMALL`    | `QualitySize.SMALL_64k`   | 64 kbps         |
+| `MEDIUM`   | `QualitySize.MEDIUM_128k` | 128 kbps        |
+| `LARGE`    | `QualitySize.LARGE_256k`  | 256 kbps        |
+
+```bash
+sxm server -q MEDIUM
+```
+
+AAC chunk precaching downloads upcoming segments ahead of playback; disable it
+with `--no-precache` if the extra upstream requests are a concern.
+
+!!! note "Need something more hands-off?"
+
+    The bare proxy stops when the SXM session or network hiccups. For a
+    supervised proxy that recovers automatically — plus stream archiving and
+    pluggable players — see [sxm-player](https://angellusmortis.github.io/sxm-player/),
+    which is built on top of `sxm`.
 
 ### Streams
 
-The proxy serves on `http://127.0.0.1:9999` by default. Any player that
-supports HLS streams (VLC, ffmpeg, QuickTime, etc.) can play a channel at
-`http://127.0.0.1:9999/<channel>.m3u8`, where `<channel>` is the channel's
-name, channel number, channel ID, or GUID — Octane, for example, is reachable
-at {{ stream_url('octane') }}, or equivalently `{{ stream_url('37') }}` or
-`{{ stream_url('Octane') }}`.
+Any player that supports HLS streams (VLC, ffmpeg, QuickTime, etc.) can play a
+channel at `http://127.0.0.1:9999/<channel>.m3u8`, where `<channel>` is the
+channel's name, channel number, channel ID, or GUID — Octane, for example, is
+reachable at {{ stream_url('octane') }}, or equivalently
+`{{ stream_url('37') }}`, `{{ stream_url('Octane') }}`, or
+`{{ stream_url('0fed9647-cc82-24d7-526d-98762e8a52cd') }}`.
 
-Two sxm-player instances cannot share one proxy port. Pass `--port 0` to the
-second instance and it auto-selects a free TCP port for the proxy (logged as
-`Auto-selected SXM server port: <port>` at startup) plus a free UDP playback
-port per recorder, so it coexists with an instance already running on the
-default port. The fixed-port playback derivation (`--port` + 1 per recorder)
-is unchanged; only `--port 0` instances allocate dynamically. Unix-socket
-playback keeps its sockets in the output folder's `sockets/` subfolder — or
-one shared temp dir (`sxm-player-sockets` under the system temp folder)
-when no output folder is set — with the instance's proxy port in the file
-name so concurrent runs stay out of each other's way.
+The proxy serves six kinds of requests:
 
-XTRA shuffle channels — channel numbers of 1000 and up, like Nitro or
-Octane Top Hits — are part of the lineup and tune like any other channel
-at `<channel>.m3u8`. They play curated clips instead of a live broadcast,
-so they carry no now-playing metadata: archiving still works, but there
-are no cut markers for the processor to splice songs from.
+| Route             | Serves                                                      | Content type            |
+| ----------------- | ----------------------------------------------------------- | ----------------------- |
+| `/<channel>.m3u8` | HLS playlist for the channel                                | `application/x-mpegURL` |
+| `/<channel>.aac`  | Continuous decrypted AAC stream for the channel             | `audio/aac`             |
+| `/<segment>.aac`  | Raw AAC audio segment (`live/` and `xtra/` paths)           | `audio/x-aac`           |
+| `/key/<key-id>`   | AES-128 decryption key a playlist's `#EXT-X-KEY` line names | `text/plain`            |
+| `/channels/`      | Raw channel lineup JSON, as returned by SXM (includes XTRA) | `application/json`      |
+| `/now-playing`    | JSON metadata for the cut currently airing                  | `application/json`      |
 
-Besides the segmented HLS playlist, each channel also serves a continuous
-ADTS AAC stream at `<channel>.aac` — an endless, icecast-style byte stream
-of the decrypted audio, suitable for players that handle aac natively
-instead of HLS.
+A top-level `/<channel>.aac` (no `/` after the first one) is a plain AAC
+stream, not a segment: the proxy decrypts the channel's segments and writes
+them out as one continuous ADTS stream, so any player that speaks ordinary
+audio URLs — MPD, moOde, `ffplay`, an icecast-style client — can listen
+without HLS or AES-128 support. A new listener joins a few segments behind
+the live edge and follows it from there.
+
+An unknown channel id returns `404`; failed playlist, segment, key, and
+channel-list lookups return `503`. While a channel is active, the proxy
+refreshes its playlist in the background and precaches the upcoming AAC
+segments so players see no gaps between playlist rotations. XTRA channels work
+exactly the same way from a player's perspective — tune to `nitro.m3u8` and
+the proxy stitches the clips together behind the scenes (see
+[XTRA Channels](#xtra-channels)).
+
+A live channel's playlist is a sliding window over the newest 30 segments
+(about five minutes) of the five-hour rewind buffer SXM publishes, so players
+start near the live edge. The segment and key paths inside a playlist only
+mean something to the proxy that served it.
+
+### Testing
 
 Verify the proxy is working with `ffmpeg`:
 
 ```bash
-sxm-player
-ffmpeg -nostdin -y -i http://127.0.0.1:9999/octane.m3u8 \
-    -c:a copy -bsf:a aac_adtstoasc output.m4a
+sxm server
+ffmpeg -y -i http://127.0.0.1:9999/octane.m3u8 -f mp2 output.mp3
 ```
 
-`output.m4a` should be a valid audio file with output from the stream, keeping
-the source AAC audio bit-for-bit. The same check with any channel id, name,
-number, or GUID is available as a just recipe: `just ffmpeg nitro` records the
-HLS playlist into an `.m4a` and `just ffmpeg nitro aac` copies the continuous
-AAC stream into an `.aac` (extra arguments pass through to ffmpeg).
-
-Canadian subscribers need to change the region to `CA`:
+The continuous stream works the same way: strip the `.m3u8` and the player
+follows the channel without touching a playlist.
 
 ```bash
-sxm-player -r CA
+ffmpeg -y -i http://127.0.0.1:9999/octane.aac -f mp2 output.mp3
 ```
 
-### Archiving and Processing
+`output.mp3` should be a valid audio file with output from the stream. The same
+check with any channel id, name, number, or GUID is available as a just recipe:
+`just ffmpeg nitro` records the HLS playlist and `just ffmpeg nitro aac`
+records the continuous AAC stream (extra arguments pass through to ffmpeg).
 
-`sxm-player` can automatically archive the HLS streams it plays and splice
-them into separate song and show files, keeping the source AAC audio. It also
-keeps them cataloged in a SQLite database so you can query what songs it has
-stored for playback. Pass `--output-folder` along with the channels
-`CLIPlayer` should record; each channel gets its own HLS recorder, archiver,
-and processor once the SXM client connects:
+### SXM Channels
+
+List the channels available to your account with the `list-channels`
+command:
 
 ```bash
-sxm-player CLIPlayer --channel-id octane --channel-id nitro --output-folder /path/to/output
+sxm list-channels
 ```
 
-This creates the following directory structure in the output folder:
+The channel lineup rotates throughout the year (sports channels in
+particular); `sxm list-channels` always prints the current list. The table
+below is a snapshot of the {{ channel_count }} channels available to a live
+account on 2026-12-15.
 
-```
-archive
-    <channel_id>
-        <channel_id>.<start_time>.<end_time>.m4a
-processed
-    <channel_id>
-        shows
-            ... organized m4a files for shows here
-        songs
-            ... organized m4a files for songs here
-    songs.db
-sockets
-    <channel_id>.<port>.sock
-streams
-    <channel_id>.aac
-```
+{{ read_csv('channels.csv') }}
 
-You should never touch any of these files while `sxm-player` is running,
-especially the growing stream files in the `streams` folder. The
-`sockets` folder only appears when a player uses unix-socket playback;
-its transient socket files are recreated on demand and safe to delete
-between runs.
+### Now Playing
 
-The song database stores every file path relative to the `processed`
-folder, so the output tree moves without orphaning cataloged files. A
-database whose rows point at a different location is adopted with a
-one-shot migration:
+Ask what is currently playing on a channel:
 
 ```bash
-sxm-player --output-folder /path/to/output \
-    --rebase-paths /old/path/to/processed
+sxm now-playing octane
 ```
 
-Every row under the old processed folder is rewritten relative to the
-database and any missing database columns are added automatically; the
-player then exits without starting.
-
-Song and show files are not currently tagged with any metadata because the
-splices are not a perfect fit for when the song/show starts. As a result, do
-not use the generated files in any other type of music player; help improving
-the fit would be appreciated!
-
-Songs and shows are spliced with a few seconds of padding on either side
-to make sure nothing is cut off. A cut longer than a single archive
-chunk — a show, or a song straddling a chunk boundary — is assembled
-from every chunk it spans. Archive chunks are kept for 24 hours, but a
-chunk a show still needs is never deleted by this cleanup, so a slow
-processor cannot cause a show to be recorded over before it is spliced.
-
-Stream buffers grow for as long as their recorder runs, so each one is
-restarted once a day: at the local time set by `--stream-reset-time`
-(default `03:00`, not UTC), any buffer longer than 12 hours is stopped,
-deleted, and started fresh. The reset defaults to a low-contention hour
-and disconnects that channel briefly; only the archive chunk live at the
-reset loses its tail, and nothing already spliced from the archive is
-affected.
-
-### Config File
-
-`sxm-player` can load any setting from a TOML config file. The key for
-any setting is the same as the long version of the option with `-` replaced
-with `_`:
-
-```toml
-username = "user@example.com"
-password = "not_a_real_password"
-port = 8000
-host = "0.0.0.0"
-region = "CA"
-output_folder = "/path/to/output"
-```
+The channel argument accepts a channel's name, channel number, channel ID,
+or GUID:
 
 ```bash
-sxm-player -c /path/to/config.toml
+sxm now-playing 37
+Currently playing on 37
+  Title: Ten Thousand Fists
+  Artist: Disturbed
+  Album: Ten Thousand Fists
 ```
 
-### Player Classes
-
-`sxm-player` offers a pluggable way to create players that run on top of it.
-To use a player class, add it to the end of the `sxm-player` command as an
-argument (or via the `SXM_PLAYER_CLASS` environment variable):
+Piped output — or `--output json` — prints a JSON object instead:
 
 ```bash
-sxm-player PlayerClass
+sxm now-playing octane --output json
 ```
 
-Known pluggable player classes you can use to extend `sxm-player`:
+```json
+{
+    "channel": "octane",
+    "title": "Ten Thousand Fists",
+    "artist": "Disturbed",
+    "album": "Ten Thousand Fists"
+}
+```
 
-- [sxm-discord](https://github.com/AngellusMortis/sxm-discord): A Discord bot
-  that lets you play SXM content
-
-If you have developed your own player class, make a PR to add it here! Or make
-an issue to have it added.
-
-#### CLIPlayer
-
-Out of the box, `sxm-player` provides one player class: `CLIPlayer`. This
-player records SXM channels to audio files on disk locally, pulling each
-channel straight from the SXM proxy and keeping the source AAC audio in an
-M4A container:
+The proxy server exposes the same data as JSON at `/now-playing?channel=<id>`:
 
 ```bash
-sxm-player CLIPlayer --channel-id octane --filename octane.m4a
+curl "http://127.0.0.1:9999/now-playing?channel=octane"
 ```
 
-Pass `--channel-id` more than once to record several channels at once. With
-a single channel `--filename` picks the output file; with several channels
-it is not allowed and each channel records into its own file derived from
-the default `player.m4a`:
-
-```bash
-sxm-player CLIPlayer --channel-id octane --channel-id nitro
-# records to player.octane.m4a and player.nitro.m4a
+```json
+{
+    "channel_id": "octane",
+    "title": "Ten Thousand Fists",
+    "artist": "Disturbed",
+    "album": "Ten Thousand Fists",
+    "played_at_ms": 1626294400000
+}
 ```
 
-Pass the global `--export-mp3` flag to transcode to MP3 instead, swapping the
-default filenames to `player.mp3` / `player.<channel>.mp3` and re-encoding the
-recordings at a lossy 320 kbps:
+XTRA channels (curated clip queues like `octane-just-music`) stream their
+content on demand, so live now-playing data never exists for them: the CLI
+fails with a specific error instead of a generic "could not get data" one, and
+the `/now-playing` route answers with `422 Unprocessable Entity` and a JSON
+error body. Use a playlist or the `.aac` stream to hear what an XTRA channel
+has queued.
 
-```bash
-sxm-player --export-mp3 CLIPlayer --channel-id octane --channel-id nitro
-# records to player.octane.mp3 and player.nitro.mp3
-```
+`played_at_ms` is the epoch time in milliseconds at which the cut started
+airing. A missing `channel` query parameter returns `400`, an unknown channel
+returns `404`, and a channel SXM has no live data for returns `503`.
 
-An explicit `--filename` whose extension disagrees with the requested codec
-gets a loud warning before recording continues: a `.mp3` filename without
-`--export-mp3` silently forces the lossy re-encode, while `--export-mp3` plus
-an `.m4a`/`.aac` filename keeps the source AAC despite the flag.
+XTRA channels have no live timeline, so there is nothing to report for them:
+the command exits with an error and the endpoint returns `503`. A few live
+channels (play-by-play sports, some talk) publish no cut timeline either; for
+those `sxm` falls back to SXM's public "look around" feed, which only knows
+the title and artist of the current cut.
 
-With `--output-folder`, the channels feed the
-[archiving pipeline](#archiving-and-processing) instead: no
-`player.<channel>.m4a` files are written, unless a single channel also
-passes `--filename` to record one alongside the archive.
+### XTRA Channels
 
-Both of `CLIPlayer`'s options also read from environment variables:
-`SXM_CLI_CHANNEL_ID` (whitespace-separated for multiple channels) and
-`SXM_CLI_FILENAME`. In a [config file](#config-file), `channel_id` is a
-list: `channel_id = ["octane", "nitro"]`.
+Beyond the numbered channels, the lineup includes SXM's XTRA channels —
+spotify-style shuffle channels (Nitro, Octane Top Hits, …) with channel
+numbers of 1000 and up that stream curated clips instead of a live
+broadcast. They need no extra configuration: the proxy serves them like any
+other channel at `http://127.0.0.1:9999/<channel>.m3u8`, and they appear in
+`/channels/` output alongside the linear lineup.
+
+Under the hood XTRA playback works differently from a live channel: on tune
+the client receives a queue of short VOD clips, and it keeps requesting the
+next clip ("peeking") to stay ahead of the player. The clips are stitched
+into a live-style sliding-window playlist, so a plain HLS player sees a
+continuous stream. Clip segments are AES-128 encrypted with per-clip keys
+(the proxy fetches and caches each key at its `/key/<key-id>` route);
+players decrypt them exactly like live segments.
+
+Through the Python API, `XMChannel.is_xtra` (and `ip_only`) flags these
+channels, `get_xtra_channels()` lists just them, and
+`get_channels(xtra_channels=True)` appends them after the linear lineup —
+which is also how `sxm.channels` loads them. For listeners that care about
+the difference: an `update_handler` registered on the client receives the
+raw tune/peek payloads for XTRA channels, which have a different shape from
+the live-channel data delivered for linear channels.
 
 ## Python API
 
-`sxm-player` is primarily a command line application, but its building blocks
-are importable for player-class authors and anyone embedding the supervised
-proxy in a larger application. They are re-exported from the root package,
-so `from sxm_player import BasePlayer, BaseWorker, Episode, PlayerState, Runner, Song`
-works without reaching into submodules (`sxm_player.players`,
-`sxm_player.workers`, and the event queue remain importable as well).
+Everything `sxm` can do via the command line is also available as a Python
+API. Both clients share one implementation: `SXMClient` wraps
+`SXMClientAsync` and runs each coroutine to completion synchronously, so the
+two expose identical methods. Use `SXMClient` for scripts and small apps;
+reach for `SXMClientAsync` when the proxy is embedded in an existing
+`asyncio` application.
 
-### Writing a player class
+### SXM Client
 
-A player class subclasses `BasePlayer` and registers itself on the CLI by
-being named as the trailing argument to `sxm-player`. It contributes two
-things: extra command-line options (click `Parameter` objects from
-`get_params()`), and the worker it wants spawned (from `get_worker_args()`),
-which receives the parsed player options through the click context's `meta`:
+Construct the client, then authenticate. Both clients accept the stream
+`quality`, an optional `user_agent` (a random real-browser user agent is
+generated when omitted), and an optional `update_handler` callback that
+receives a live channel's data (the dictionary `get_now_playing()` returns)
+when the channel is tuned and then again each time its playlist is fetched,
+which a player does about every 10 seconds (`update_interval`, 5 by default,
+is the shortest gap in seconds between two refreshes):
 
 ```python
-from typing import ClassVar, List, Optional, Tuple, Type
+from sxm import QualitySize, SXMClient
 
-import click
-
-from sxm_player.players import BasePlayer, Option
-from sxm_player.workers import BaseWorker
-
-
-class MyParamsPlayer(BasePlayer):
-    params: ClassVar[List[click.Parameter]] = [
-        Option("--my-option", type=str, help="An extra option"),
-    ]
-
-    @staticmethod
-    def get_params() -> List[click.Parameter]:
-        return MyParamsPlayer.params
-
-    @staticmethod
-    def get_worker_args(
-        runner, state, **kwargs
-    ) -> Optional[Tuple[Type[BaseWorker], str, dict]]:
-        context = click.get_current_context()
-        return (MyWorker, MyWorker.NAME, {"my_option": context.meta["my_option"]})
+sxm = SXMClient(
+    'username',
+    'password',
+    quality=QualitySize.LARGE_256k,
+)
+assert sxm.authenticate()
 ```
 
-Run it with `sxm-player MyParamsPlayer --my-option value`; typer resolves the
-class name against `sxm_player.players` (or a full dotted path) and validates
-that it inherits from `BasePlayer`.
+`authenticate()` logs in and returns `False` when SXM rejects the credentials
+or cannot be reached; it does not raise. Calling it up front is optional —
+any request logs in on demand — but it is how to find out early that the
+credentials are wrong. One login is enough: the session token renews itself
+shortly before it expires and whenever SXM stops accepting it. When the
+password is rejected the client falls back to an anonymous session, which can
+still browse the channel lineup but cannot play anything.
 
-### Supervised runtime
+The client is a context manager: `with SXMClient(...) as sxm:` closes the
+underlying HTTP session when the block exits.
 
-The runtime a player plugs into lives in `Runner`: it spawns multiprocessing
-workers, routes events between them over an event queue, and supervises
-restarts. `PlayerState` is the shared state object the main loop maintains —
-the parsed channel lineup, live metadata, stream data, and the reconnect
-cooldown bookkeeping. Handlers in `sxm_player.handlers` react to the event
-types defined in `sxm_player.queue`.
+Once authenticated, the channel lineup is available as `XMChannel` objects:
 
-See the [API Reference](api.md) for the player, state, queue, and runner
-interfaces.
+```python
+channels = sxm.channels          # Dict[str, XMChannel] keyed by channel
+                                  # GUID, ordered by channel number
+favorites = sxm.favorite_channels  # same mapping, favorites only
 
-The SXM session, channel models, and HLS proxy underneath are provided by
-[sxm-client](https://angellusmortis.github.io/sxm-client/); see its
-[API Reference](https://angellusmortis.github.io/sxm-client/api/) for those
+octane = sxm.get_channel('octane')
+```
+
+`get_channel()` accepts a channel's name, channel number, channel ID, or
+GUID. Name lookups also match the dashed form of the name (`siriusxm turbo`
+-> `siriusxm-turbo`) and the name with `siriusxm` stripped out
+(`siriusxm turbo` -> `turbo`); `XMChannel.normalized_names` lists every
+lookup key a channel answers to. The lineup includes internet-only channels
+that have no satellite feed; `XMChannel.ip_only` flags them. XTRA shuffle
+channels (channel numbers of 1000+) are part of the lineup too, flagged by
+`XMChannel.is_xtra`; see [XTRA Channels](#xtra-channels). Favorites are the
+channels saved to the account's library, flagged by `XMChannel.is_favorite`.
+
+Raw lineup data is also available: `get_channels()` returns the raw channel
+dictionaries SXM sends, and `iter_channels()` yields them lazily page by
+page. The lineup comes from the same unified catalog the SXM web player
+browses, paginated roughly 100 channels per page; the iterator walks the
+pages as it yields, so consumers processing the lineup never need the whole
+list in memory.
+
+```python
+from sxm import ChannelSort, ChannelType, MusicChannelType
+
+channels = sxm.get_channels()                    # linear channels only
+channels = sxm.get_channels(xtra_channels=True)  # XTRA appended at the end
+xtra = sxm.get_xtra_channels()                    # XTRA channels only
+
+# the catalog supports the web player's filter bar and sort orders
+music = sxm.get_channels(channel_type=ChannelType.MUSIC)
+rock = sxm.get_channels(channel_type=MusicChannelType.ROCK)
+alpha = sxm.get_channels(sort=ChannelSort.ALPHABETICAL)
+```
+
+`channel_type` accepts a top-level `ChannelType` (Music, Talk, Sports, In
+Library), a genre enum member (`MusicChannelType`, `TalkChannelType`,
+`SportsChannelType`), or a raw browse filter id string; passing an unknown
+filter id is a silent no-op, exactly like the web player. `sort` accepts a
+`ChannelSort` member. Like `iter_channels`, each catalog fetcher has an
+`iter_*` counterpart that yields lazily.
+
+Live metadata for a channel — the cut currently airing and what played
+recently — comes back through `get_now_playing()`:
+
+```python
+from sxm.models import XMLiveChannel
+
+data = sxm.get_now_playing(octane)
+now_playing = XMLiveChannel.from_dict(data)
+current_song = now_playing.get_latest_cut().cut
+```
+
+`XMLiveChannel` parses the raw response into episode and cut markers; its
+`get_latest_cut()`, `get_latest_episode()`, and `get_latest_song()` return
+the marker airing at a given time (defaulting to now), and `song_cuts`
+filters the cut history down to songs. `get_now_playing()` returns `None`
+when SXM has no live data for the channel, which is always the case for XTRA
+channels. The dictionary is the channel's live timeline as SXM sends it to its
+web player: `data['episodes']` lists the shows and `data['items']` the cuts.
+
+The stream pieces the proxy is built on are also public. `get_playlist()`
+returns the HLS playlist text for a channel ID, `get_segment()` fetches a
+single AAC segment by the path the playlist lists it under, and
+`get_playback_key()` fetches a decryption key:
+
+```python
+playlist = sxm.get_playlist('octane')
+paths = [line for line in playlist.splitlines() if line.endswith('.aac')]
+segment = sxm.get_segment(paths[-1])
+```
+
+Segment paths look like `live/<channel guid>/<stream>/...` for live channels
+and `xtra/<clip id>/...` for XTRA channels, and only resolve on the client
+that built the playlist. Segments are AES-128 encrypted: each `#EXT-X-KEY`
+line in a playlist names its key as `/key/<key-id>`, and
+`get_playback_key('<key-id>')` returns the 16 key bytes (the proxy serves
+them at that same path).
+
+The channel list is downloaded once and cached. A live channel is tuned once
+and its stream URLs are reused until shortly before they expire, about a day
+later; `get_playlist('octane', use_cache=False)` tunes the channel again
+right away. `is_logged_in` reports whether the client holds an unexpired
+authenticated session. A closed session is tolerated: `is_logged_in` reads
+`False`, and a request made afterwards lazily opens a fresh session and logs
+in again.
+
+Every live channel has a primary and a secondary stream. Playlists come from
+the primary one until `set_primary(False)` selects the secondary, or until a
+playlist fetch fails on the selected stream and the other one answers, in
+which case the client switches over and stays there. The two streams are
+packaged differently (segment names, sequence numbers, and keys all differ),
+so a player may need a moment to pick the stream back up after a switch.
+`set_primary()` drops the buffered playlists unless `reset_playlists=False`
+is passed. A refresh that fails on both streams degrades to the last playlist
+served instead of erroring out.
+
+`get_segment()` returns `None` for a segment SXM does not have, and retries a
+dropped connection for a few seconds before giving up. A segment SXM refuses
+with a `401` or `403` means the channel's stream URLs lapsed: the call raises
+a `tenacity.RetryError` wrapping `SegmentRetrievalException` once its retries
+run out, and the next `get_playlist()` call tunes the channel again.
+
+### Async Client
+
+`SXMClientAsync` is the same client for `asyncio` code. Every method that
+makes a network request is a coroutine, and the lineup properties
+(`channels`, `favorite_channels`) are awaited:
+
+```python
+import asyncio
+
+from sxm import SXMClientAsync
+from sxm.models import XMLiveChannel
+
+
+async def main() -> None:
+    sxm = SXMClientAsync('username', 'password')
+
+    if await sxm.authenticate():
+        octane = await sxm.get_channel('octane')
+        data = await sxm.get_now_playing(octane)
+        now_playing = XMLiveChannel.from_dict(data)
+        print(now_playing.get_latest_cut().cut.title)
+
+    await sxm.close()
+
+
+asyncio.run(main())
+```
+
+Call `close()` when done — it releases the HTTP session and is safe to call
+more than once. It mirrors `close_session()`; either works, but `close()` is
+the intended public teardown. Instances collected by garbage collection now
+clean up defensively, so a stray reference after the event loop closes no
+longer produces noisy teardown warnings. The async client is also a context
+manager — `async with SXMClientAsync(...) as sxm:` closes the session when
+the block exits.
+
+### HTTP Proxy Server
+
+The built-in HTTP server is started with `run_http_server`, which builds an
+[aiohttp](https://docs.aiohttp.org/) app around the client, authenticates,
+and blocks serving it:
+
+```python
+from sxm import SXMClient, run_http_server
+
+sxm = SXMClient('username', 'password')
+
+# authenticates, then serves the proxy on http://0.0.0.0:9000
+run_http_server(sxm, 9000)
+# loopback only
+run_http_server(sxm, 9000, ip='127.0.0.1')
+```
+
+For more control, `make_http_handler` returns a bare aiohttp request handler
+that can be mounted into your own application:
+
+```python
+import asyncio
+
+from aiohttp import web
+
+from sxm import SXMClientAsync, make_http_handler
+
+sxm = SXMClientAsync('username', 'password')
+
+if asyncio.run(sxm.authenticate()):
+    app = web.Application()
+    app.router.add_get('/{_:.*}', make_http_handler(sxm))
+    web.run_app(app, host='127.0.0.1', port=9000)
+```
+
+The handler exposes the same routes as the CLI server (see
+[Streams](#streams)). A second argument, `precache=False`, disables
+background segment prefetching.
+
+See the [API Reference](api.md) for the full client, model, and server
 interfaces.

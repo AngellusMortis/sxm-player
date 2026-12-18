@@ -7,9 +7,9 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
-from sxm.models import XMLiveChannel
 
 import sxm_player.workers.base as worker_base
+from sxm.models import XMLiveChannel
 from sxm_player import TerminateInterrupt
 from sxm_player.models import DBEpisode
 from sxm_player.queue import EventMessage, EventTypes, Queue

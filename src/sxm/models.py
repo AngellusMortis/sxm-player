@@ -1,0 +1,548 @@
+from __future__ import annotations
+
+import base64
+import json
+from datetime import datetime, timedelta, timezone
+from enum import Enum
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+from pydantic import BaseModel, PrivateAttr
+
+from sxm.utils import parse_time, parse_timestamp
+
+__all__ = [
+    "ChannelSort",
+    "ChannelType",
+    "MusicChannelType",
+    "QualitySize",
+    "SportsChannelType",
+    "TalkChannelType",
+    "XMAlbum",
+    "XMArtist",
+    "XMChannel",
+    "XMCut",
+    "XMCutMarker",
+    "XMEpisode",
+    "XMEpisodeMarker",
+    "XMImage",
+    "XMLiveChannel",
+    "XMMarker",
+    "XMShow",
+    "XMSong",
+]
+
+
+# server behind the image keys in SXM's payloads
+EDGE_IMAGE_BASE = "https://imgsrv-sxm-prod-device.streaming.siriusxm.com/"
+
+
+def _image_url(key: str, width: int, height: int) -> str:
+    """
+    Builds an absolute url for a relative image key
+
+    the image server rejects bare keys (400); it expects the key plus
+    resize edits base64-encoded into the path, exactly like the web player
+    sends them
+    """
+
+    payload = {
+        "key": key,
+        "edits": [
+            {"resize": {"width": width, "height": height}},
+            {"format": {"type": "jpeg"}},
+        ],
+    }
+    encoded = base64.b64encode(json.dumps(payload, separators=(",", ":")).encode())
+    return EDGE_IMAGE_BASE + encoded.decode()
+
+
+def _marker_fields(data: dict, time_key: str) -> Dict[str, Any]:
+    """Reads the fields every marker shares out of a timeline entry"""
+
+    time = parse_time(data[time_key])
+    return {
+        "guid": data["id"],
+        "time": time,
+        "time_seconds": int(time.timestamp()),
+        # SXM sends durations in milliseconds
+        "duration": timedelta(milliseconds=data.get("duration") or 0),
+    }
+
+
+def _timeline_entries(entries: Any, time_key: str) -> List[dict]:
+    """
+    Picks the timeline entries a marker can be made from
+
+    an entry without an id or a readable time cannot be placed on the
+    timeline, so it is left out instead of breaking the rest
+    """
+
+    if not isinstance(entries, list):
+        return []
+    return [
+        entry
+        for entry in entries
+        if isinstance(entry, dict)
+        and entry.get("id")
+        and parse_timestamp(entry.get(time_key)) is not None
+    ]
+
+
+class QualitySize(str, Enum):
+    SMALL_64k = "SMALL"
+    MEDIUM_128k = "MEDIUM"
+    LARGE_256k = "LARGE"
+
+
+class ChannelSort(str, Enum):
+    """Lineup sort orders accepted by the SXM browse API"""
+
+    ALPHABETICAL = "ALPHABETICAL_ASC"
+    CHANNEL_NUMBER = "CHANNEL_NUMBER_ASC"
+    RECENTLY_PLAYED = "RECENTLY_PLAYED"
+
+
+class ChannelType(str, Enum):
+    """Top-level lineup filters, mirroring the player's filter bar"""
+
+    ALL = "all"
+    MUSIC = "music"
+    TALK = "talk"
+    SPORTS = "sports"
+    IN_LIBRARY = "in-library"
+
+
+class MusicChannelType(str, Enum):
+    """Music genre filters; values are `music--<id>` browse filter ids"""
+
+    HOLIDAY = "music--holiday"
+    POP = "music--pop"
+    ROCK = "music--rock"
+    HIP_HOP = "music--hip-hop"
+    R_AND_B = "music--r-and-b"
+    DANCE_AND_ELECTRONIC = "music--dance-and-electronic"
+    COUNTRY = "music--country"
+    CHRISTIAN_AND_GOSPEL = "music--christian-and-gospel"
+    CLASSICAL = "music--classical"
+    JAZZ = "music--jazz"
+    STAGE_AND_SCREEN = "music--stage-and-screen"
+    STANDARDS = "music--standards"
+    LATIN = "music--latin"
+    REGGAE = "music--reggae"
+    FAMILY_AND_KIDS = "music--family-and-kids"
+    CANADA_AND_MORE = "music--canada-and-more"
+    JUST_MUSIC = "music--just-music"
+    YEARS_1950S = "music--1950s"
+    YEARS_1960S = "music--1960s"
+    YEARS_1970S = "music--1970s"
+    YEARS_1980S = "music--1980s"
+    YEARS_1990s = "music--1990s"
+    YEARS_2000S = "music--2000s"
+    YEARS_2010S = "music--2010s"
+    TODAYS_HITS = "music--todays-hits"
+    TOP_100 = "music--top-100"
+    NEW_MUSIC_DISCOVERY = "music--new-music-discovery"
+    DEEP_CUTS = "music--deep-cuts"
+    MUSIC_MASH = "music--music-mash"
+    WORKOUT = "music--workout"
+    RELAX = "music--relax"
+    SLEEP = "music--sleep"
+    FOCUS = "music--focus"
+    HAPPY = "music--happy"
+    INSTRUMENTALS = "music--instrumentals"
+    WAKE_UP = "music--wake-up"
+    PARTY = "music--party"
+    INTERNATIONAL = "music--international"
+    PLACES = "music--places"
+
+
+class TalkChannelType(str, Enum):
+    """Talk genre filters; values are `talk--<id>` browse filter ids"""
+
+    HOWARD_STERN = "talk--howard-stern"
+    NEWS_AND_POLITICS = "talk--news-and-politics"
+    TALK_AND_ENTERTAINMENT = "talk--talk-and-entertainment"
+    COMEDY = "talk--comedy"
+    BUSINESS = "talk--business"
+    RELIGION_AND_SPIRITUALITY = "talk--religion-and-spirituality"
+    CANADA_AND_MORE = "talk--canada-and-more"
+
+
+class SportsChannelType(str, Enum):
+    """Sports genre filters; values are `sports--<id>` browse filter ids"""
+
+    SPORTS_TALK = "sports--sports-talk"
+    NFL_GAMES = "sports--nfl-games"
+    MLB_GAMES = "sports--mlb-games"
+    NBA_GAMES = "sports--nba-games"
+    NHL_GAMES = "sports--nhl-games"
+    COLLEGE_GAMES = "sports--college-games"
+    LOCAL_SPORTS_TALK = "sports--local-sports-talk"
+    MOTOR_SPORTS = "sports--motor-sports"
+    SPORTS_EN_ESPANOL = "sports--sports-en-espanol"
+
+
+class XMImage(BaseModel):
+    # what the image is and its shape, such as `logo_aspect_1x1`
+    name: str
+    url: str
+    width: Optional[int] = None
+    height: Optional[int] = None
+
+    @staticmethod
+    def from_images(data: Optional[dict]) -> List[XMImage]:
+        """
+        Reads an SXM image set into one `XMImage` per kind and aspect
+
+        the catalog spells an aspect's variants `preferred`/`default` and
+        live channel data `preferredImage`/`defaultImage`; the preferred
+        one is used when there is one
+        """
+
+        images: List[XMImage] = []
+        for kind, aspects in (data or {}).items():
+            for aspect, variants in (aspects or {}).items():
+                if not variants:
+                    continue
+                image = (
+                    variants.get("preferred")
+                    or variants.get("preferredImage")
+                    or variants.get("default")
+                    or variants.get("defaultImage")
+                )
+                if not image or not image.get("url"):
+                    continue
+
+                url = image["url"]
+                if not url.startswith("http"):
+                    # the image server only serves a key along with a resize
+                    if not image.get("width") or not image.get("height"):
+                        continue
+                    url = _image_url(url, image["width"], image["height"])
+                images.append(
+                    XMImage(
+                        name=f"{kind}_{aspect}",
+                        url=url,
+                        width=image.get("width"),
+                        height=image.get("height"),
+                    )
+                )
+
+        return images
+
+
+class XMMarker(BaseModel):
+    guid: str
+    time: datetime
+    time_seconds: int
+    duration: timedelta
+
+
+class XMShow(BaseModel):
+    guid: str
+    title: str
+    arts: List[XMImage]
+    # ... plus many unused
+
+    @staticmethod
+    def from_dict(data: dict) -> XMShow:
+        """Reads the show out of a timeline episode, which carries it inline"""
+
+        return XMShow(
+            guid=data.get("showId") or "",
+            # an episode without a show name goes by its own
+            title=data.get("showName") or data.get("name") or "",
+            arts=XMImage.from_images(data.get("showImages")),
+        )
+
+
+class XMEpisode(BaseModel):
+    guid: str
+    title: str
+    show: XMShow
+    # ... plus many unused
+
+    @staticmethod
+    def from_dict(data: dict) -> XMEpisode:
+        return XMEpisode(
+            guid=data["id"],
+            title=data.get("name") or "",
+            show=XMShow.from_dict(data),
+        )
+
+
+class XMEpisodeMarker(XMMarker):
+    episode: XMEpisode
+
+    @staticmethod
+    def from_dict(data: dict) -> XMEpisodeMarker:
+        return XMEpisodeMarker(
+            episode=XMEpisode.from_dict(data),
+            **_marker_fields(data, "startTimestamp"),
+        )
+
+
+class XMArtist(BaseModel):
+    name: str
+
+
+class XMAlbum(BaseModel):
+    title: Optional[str] = None
+    arts: List[XMImage]
+
+    @staticmethod
+    def from_dict(data: dict) -> XMAlbum:
+        """Reads the album out of a timeline item, whose images are its art"""
+
+        return XMAlbum(
+            title=data.get("albumName"),
+            arts=XMImage.from_images(data.get("images")),
+        )
+
+
+class XMCut(BaseModel):
+    title: str
+    artists: List[XMArtist]
+
+    @staticmethod
+    def from_dict(data: dict) -> XMCut:
+        artists: List[XMArtist] = []
+        if data.get("artistName"):
+            artists.append(XMArtist(name=data["artistName"]))
+
+        return XMCut(title=data.get("name") or "", artists=artists)
+
+
+class XMSong(XMCut):
+    album: Optional[XMAlbum] = None
+
+    @staticmethod
+    def from_dict(data: dict) -> XMSong:
+        cut = XMCut.from_dict(data)
+        album = XMAlbum.from_dict(data)
+
+        return XMSong(
+            title=cut.title,
+            artists=cut.artists,
+            album=album if album.title or album.arts else None,
+        )
+
+
+class XMCutMarker(XMMarker):
+    cut: XMCut
+
+    @staticmethod
+    def from_dict(data: dict) -> XMCutMarker:
+        if "SONG" in (data.get("cutFlags") or []):
+            cut: XMCut = XMSong.from_dict(data)
+        else:
+            # links, ads and station ids
+            cut = XMCut.from_dict(data)
+
+        return XMCutMarker(cut=cut, **_marker_fields(data, "timestamp"))
+
+
+class XMChannel(BaseModel):
+    """See `tests/sample_data/channels.json` for samples"""
+
+    guid: str
+    # the name SXM uses for the channel in urls, such as `octane`
+    id: str
+    name: str
+    short_description: str
+    medium_description: str
+    is_available: bool
+    is_favorite: bool
+    is_mature: bool
+    # internet-only channel with no satellite broadcast
+    ip_only: bool
+    channel_number: int
+    images: List[XMImage]
+    genre: Optional[str] = None
+    # streaming-only shuffle channel (XTRA), plays curated clips
+    # instead of a live broadcast; playback uses the tune/peek flow
+    is_xtra: bool = False
+    # ... plus many unused
+
+    _normalized_names: Optional[Tuple[str, ...]] = PrivateAttr(None)
+
+    @staticmethod
+    def from_dict(data: dict):
+        entity = data["entity"]
+        decorations = data.get("decorations", {})
+        texts = entity.get("texts", {})
+
+        title = texts.get("title", {}).get("default", "")
+        description = texts.get("description", {}) or {}
+
+        return XMChannel(
+            guid=entity.get("id", ""),
+            id=texts.get("slug", {}).get("default") or title,
+            name=title,
+            short_description=(
+                description.get("short") or description.get("default") or ""
+            ),
+            medium_description=(
+                description.get("medium") or description.get("default") or ""
+            ),
+            is_available=not decorations.get("unentitled", False),
+            # only set on channels listed with the in-library filter
+            is_favorite="addedTimeToLibrary" in decorations,
+            is_mature=decorations.get("mature", False),
+            # XTRA channels do not say, and never have a satellite feed
+            ip_only=decorations.get("connectivity") != "ip-and-sat",
+            channel_number=decorations.get("channelNumber", 0),
+            images=XMImage.from_images(entity.get("images")),
+            genre=decorations.get("genre"),
+            is_xtra=entity.get("type") == "channel-xtra",
+        )
+
+    @property
+    def pretty_name(self) -> str:
+        """Returns a formated version of channel number + channel name"""
+        return f"#{self.channel_number} {self.name}"
+
+    @property
+    def normalized_names(self) -> Tuple[str, ...]:
+        """
+        Returns every lowercase lookup value `get_channel` can match
+        against for this channel: name, id, guid, channel number, the
+        name with spaces replaced by dashes, and the name with
+        `siriusxm` stripped out
+        """
+        if self._normalized_names is not None:
+            return self._normalized_names
+
+        lowered = self.name.lower()
+        values = [
+            lowered,
+            self.id.lower(),
+            self.guid.lower(),
+            str(self.channel_number),
+            lowered.replace(" ", "-"),
+        ]
+        stripped = lowered.replace("siriusxm", " ").strip()
+        if stripped and stripped not in values:
+            values.append(stripped)
+        self._normalized_names = tuple(values)
+        return self._normalized_names
+
+
+class XMLiveChannel(BaseModel):
+    """See `tests/sample_data/live_update.json` for sample"""
+
+    guid: str
+    episode_markers: List[XMEpisodeMarker]
+    cut_markers: List[XMCutMarker]
+    # ... plus many unused
+
+    _song_cuts: Optional[List[XMCutMarker]] = PrivateAttr(None)
+
+    @staticmethod
+    def from_dict(
+        data: dict,
+    ) -> XMLiveChannel:
+        return XMLiveChannel(
+            guid=data["id"],
+            episode_markers=XMLiveChannel._get_episodes(data.get("episodes")),
+            cut_markers=XMLiveChannel._get_cuts(data.get("items")),
+        )
+
+    @staticmethod
+    def _get_episodes(episodes) -> List[XMEpisodeMarker]:
+
+        episode_markers: List[XMEpisodeMarker] = [
+            XMEpisodeMarker.from_dict(episode)
+            for episode in _timeline_entries(episodes, "startTimestamp")
+        ]
+
+        return XMLiveChannel.sort_markers(episode_markers)  # type: ignore
+
+    @staticmethod
+    def _get_cuts(items) -> List[XMCutMarker]:
+
+        cut_markers: List[XMCutMarker] = [
+            XMCutMarker.from_dict(item)
+            for item in _timeline_entries(items, "timestamp")
+        ]
+
+        return XMLiveChannel.sort_markers(cut_markers)  # type: ignore
+
+    @property
+    def song_cuts(self) -> List[XMCutMarker]:
+        """Returns a list of all `XMCut` objects that are for songs"""
+
+        if self._song_cuts is not None:
+            return self._song_cuts
+
+        self._song_cuts = [
+            cut for cut in self.cut_markers if isinstance(cut.cut, XMSong)
+        ]
+        return self._song_cuts
+
+    @staticmethod
+    def sort_markers(markers: List[XMMarker]) -> List[XMMarker]:
+        """Sorts a list of `XMMarker` objects"""
+        return sorted(markers, key=lambda x: x.time)
+
+    def _latest_marker(
+        self, marker_attr: str, now: Optional[datetime] = None
+    ) -> Union[XMMarker, None]:
+        """Returns the latest `XMMarker` based on type relative to now"""
+
+        markers: Optional[List[XMMarker]] = getattr(self, marker_attr)
+        if markers is None:
+            return None
+
+        if now is None:
+            now = datetime.now(timezone.utc)
+
+        now_sec = int(now.timestamp())
+        latest = None
+        for marker in markers:
+            if now_sec <= marker.time_seconds:
+                break
+            latest = marker
+        return latest
+
+    def get_latest_episode(
+        self, now: Optional[datetime] = None
+    ) -> Union[XMEpisodeMarker, None]:
+        """
+        Returns the latest `XMEpisodeMarker` based
+        on type relative to now
+
+        Parameters
+        ----------
+        now : Optional[datetime]
+
+        """
+        return self._latest_marker("episode_markers", now)  # type: ignore
+
+    def get_latest_cut(
+        self, now: Optional[datetime] = None
+    ) -> Union[XMCutMarker, None]:
+        """
+        Returns the latest `XMCutMarker` based
+        on type relative to now
+
+        Parameters
+        ----------
+        now : Optional[datetime]
+
+        """
+        return self._latest_marker("cut_markers", now)  # type: ignore
+
+    def get_latest_song(
+        self, now: Optional[datetime] = None
+    ) -> Union[XMCutMarker, None]:
+        """
+        Returns the latest `XMCutMarker` that is a song based
+        on type relative to now
+
+        Parameters
+        ----------
+        now : Optional[datetime]
+
+        """
+        return self._latest_marker("song_cuts", now)  # type: ignore

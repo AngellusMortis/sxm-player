@@ -6,9 +6,10 @@ from time import monotonic
 from typing import Any, AsyncIterator, Callable, Coroutine, Dict, Optional, Tuple
 
 from aiohttp import web
+from ua_parser import user_agent_parser
+
 from sxm import QualitySize, SXMClient, XMChannel, make_http_handler
 from sxm.session import METRONOME_INTERVAL
-from ua_parser import user_agent_parser
 
 from ..queue import EventMessage, EventTypes
 from ..signals import TerminateInterrupt

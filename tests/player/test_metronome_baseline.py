@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 import pytest
-from sxm import SXMClientAsync, XMChannel, XMLiveChannel
 
+from sxm import SXMClientAsync, XMChannel, XMLiveChannel
 from sxm_player.models import PlayerState
 
 # the Date header behind `get_offset` has second resolution; a shared base

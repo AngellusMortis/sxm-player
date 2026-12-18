@@ -1,42 +1,46 @@
-# sxm-player
+# sxm-client
 
-A pluggable SXM music player written in Python, built on the
-[sxm-client](https://angellusmortis.github.io/sxm-client/) library (code on
-[GitHub](https://github.com/AngellusMortis/sxm-client)).
+A Python library designed to help write applications for the SiriusXM internet
+radio service.
 
 !!! warning "Designed for personal use only"
 
-    `sxm-player` is a 100% unofficial project and you use it at your own risk. It is
+    `sxm` is a 100% unofficial project and you use it at your own risk. It is
     designed to be used for personal use with a small number of users listening
     to it at once — similar to playing music over speakers from the radio
-    directly. Using `sxm-player` in any corporate setting, to attempt to pirate
+    directly. Using `sxm-client` in any corporate setting, to attempt to pirate
     music, or to try to make a profit off your subscription may result in you
     getting in legal trouble.
 
 ## Features
 
-- Runs an anonymous HLS proxy for any SXM channel, so any HLS-capable player
-  (VLC, ffmpeg, QuickTime, …) can listen in
-- Plays a channel to an audio file on disk from the CLI, keeping the
-  source AAC audio (stored as M4A)
-- Archives live streams and splices recorded songs/shows out of them,
-  cataloged in a SQLite database
-- Pluggable API to build your own players on top of it
+- A simple HTTP proxy server that can serve HLS streams for SXM channels
+- Sync and async Python clients for the SXM API
+- Pydantic models for interfacing with SXM channel data
 
 ## How it works
 
-`sxm-player` wraps the [sxm](https://angellusmortis.github.io/sxm-client/) client with a
-supervised, multiprocessing worker architecture: a server worker owns the SXM
-session and the HLS proxy, while archiver, processor, and player workers react
-to the events it publishes. That makes the proxy far more resilient to network
-interruptions and SXM playback errors than the bare client — if the stream
-hiccups, `sxm-player` tears the client down, cools off, and reconnects
-automatically.
+`sxm` authenticates against the SiriusXM web player API, then relays the
+HLS stream infrastructure behind it: it fetches channel playlists and their
+AAC segments with your session credentials and re-serves them without
+authentication, decrypting nothing itself (each stream's AES-128 key is
+fetched from SXM and served as-is). A `sxm` process holds exactly one
+authenticated session — one account, one active channel at a time — which is
+what makes it suitable for personal single-listener use, not serving a crowd.
 
-Beyond the proxy, player classes plug into the CLI as an argument
-(`sxm-player MyPlayer`) to add their own command-line options and worker.
-Out of the box `sxm-player` ships `CLIPlayer`, which records one or more
-channels to audio files; [sxm-discord](https://github.com/AngellusMortis/sxm-discord) is a
-larger example of a player class.
+Two clients sit at the center: `SXMClientAsync` implements the API calls as
+coroutines, and `SXMClient` wraps them with synchronous versions of the same
+methods for plain-script use. Raw API payloads are parsed into
+[pydantic](https://docs.pydantic.dev/) models — `XMChannel` for the lineup,
+`XMLiveChannel` for live now-playing data — so the data arrives typed and
+validated. The bundled `sxm` CLI wraps the proxy server for zero-config use.
+
+`sxm-client` is designed to be a bare-bones library to set up an anonymous HLS
+stream. For a more in-depth application — a supervised proxy, archiving,
+pluggable players — check out [sxm-player](https://github.com/AngellusMortis/sxm-player)
+and its [documentation](https://angellusmortis.github.io/sxm-player/).
+
+Huge props to [andrew0](https://github.com/andrew0) for reverse engineering the
+original SXM APIs used.
 
 Continue to [Installation](installation.md) or [Usage](usage.md).

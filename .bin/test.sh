@@ -15,18 +15,18 @@
 #   ./.bin/test.sh -- --no-cov ./tests/test_cli.py   # raw pytest args after `--`
 #
 # Contract: exporting SXM_NO_CREDS=1 makes _find_credentials() in
-# tests/test_metronome_baseline.py return None before it checks the
+# tests/player/test_metronome_baseline.py return None before it checks the
 # SXM_USERNAME/SXM_PASSWORD env vars or the repo .env file, so live
 # (credential-gated) tests skip instead of picking up local credentials.
 #
 # * --e2e exports SXM_E2E=1, which opts in to the live E2E pipeline tests
-#   in tests/test_e2e_pipeline.py (they take ~15s each and hit the real SXM
-#   API). Credentials are still required; without them the tests skip.
+#   in tests/player/test_e2e_pipeline.py (they take ~15s each and hit the
+#   real SXM API). Credentials are still required; without them the tests
+#   skip.
 #
 # Notes:
-# * pytest runs with `uv run --no-sync` so the editable ../sxm-client
-#   overlay installed by `just install` survives. Requires `just install`
-#   first.
+# * pytest runs with `uv run --no-sync`, so it requires `just install` first
+#   and keeps the synced environment intact.
 # * --rich lives here instead of pyproject addopts: pytest-rich's reporter
 #   and traceback renderer are on for local runs by default, and drop off
 #   for --no-rich, --verbose, and --ci (its traceback rendering has crashed

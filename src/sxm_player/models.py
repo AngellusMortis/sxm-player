@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, PrivateAttr  # pylint: disable=no-name-in
 from sqlalchemy import Column, DateTime, String
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm.session import Session
+
 from sxm.models import XMChannel, XMLiveChannel
 
 # successive failed connects pace their retries through this
