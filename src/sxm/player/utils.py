@@ -32,7 +32,29 @@ ACTIVE_PROCESS_STATUSES = [
     psutil.STATUS_DISK_SLEEP,
 ]
 FS_DATETIME_FORMAT = "%Y%m%d-%H%M%S%z"
-# bitrate for MP3 transcodes (`--export-mp3`); 320k is the highest
+
+
+class AudioFormat(str, Enum):
+    """Container player recordings and archives are written in."""
+
+    M4A = "m4a"
+    AAC = "aac"
+    MP3 = "mp3"
+
+    @property
+    def stream_ext(self) -> str:
+        """
+        Extension of the rolling stream buffer.
+
+        The buffer must stay readable while the recorder appends to it, so
+        the M4A format keeps a raw ADTS `.aac` buffer (an mp4 container only
+        writes its moov atom at shutdown); only MP3 keeps an MP3 buffer.
+        """
+
+        return "mp3" if self is AudioFormat.MP3 else "aac"
+
+
+# bitrate for MP3 transcodes (`--format mp3`); 320k is the highest
 # constant bitrate commonly decoded by music players
 MP3_BITRATE = "320k"
 # padding added before a cut's splice window: over-capture a few seconds
@@ -387,12 +409,14 @@ def splice_file(
 ) -> Union[str, None]:
     """Splices a chunk off of the input file and saves it"""
 
-    # a splice always copies the audio, so the codec options follow the
-    # input: raw ADTS needs aac_adtstoasc to land in an mp4-family
-    # container, but the same filter errors on the already-repacked AAC
-    # an `.m4a` input holds
+    # a splice always copies the audio: raw ADTS input needs aac_adtstoasc
+    # to land in an mp4-family container, but the same filter errors on the
+    # already-repacked AAC an `.m4a` input holds — and a raw ADTS output
+    # (`.aac`) must stay ADTS unfiltered
     audio_options = ["-c:a", "copy"]
-    if os.path.splitext(input_file)[1].lower() == ".aac":
+    input_ext = os.path.splitext(input_file)[1].lower()
+    output_ext = os.path.splitext(output_file)[1].lower()
+    if input_ext == ".aac" and output_ext in (".m4a", ".mp4", ".mov", ".m4b"):
         audio_options += ["-bsf:a", "aac_adtstoasc"]
 
     # an argv list, not a shell-quoted string: titles with quotes in them
@@ -459,7 +483,7 @@ def splice_files(
                 handle.write(f"file '{escaped}'\n")
 
         # pieces share a codec and container, so a plain copy joins them;
-        # the aac_adtstoasc repack splice_file applies per piece, not here
+        # each keeps the framing splice_file gave it
         args = [
             "ffmpeg",
             "-nostdin",

@@ -14,7 +14,7 @@ except ImportError:
     from concurrent.futures import CancelledError
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
-from typing import Callable, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 import httpx
 from fake_useragent import UserAgent
@@ -207,7 +207,12 @@ class SXMSession:
         await self._get_token()
         return self.is_logged_in
 
-    async def get(self, url: str, params: Optional[dict] = None) -> httpx.Response:
+    async def get(
+        self,
+        url: str,
+        params: Optional[dict] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> httpx.Response:
         """
         Gets a url that takes no SXM login, such as a presigned stream url
 
@@ -219,7 +224,7 @@ class SXMSession:
         """
 
         self._ensure_metronome_task()
-        return await self.http().get(url, params=params)
+        return await self.http().get(url, params=params, headers=headers)
 
     async def request(
         self,

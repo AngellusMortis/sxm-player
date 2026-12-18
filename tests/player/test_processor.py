@@ -15,6 +15,7 @@ from sxm.player.utils import (
     CUT_TAIL_PADDING,
     XTRA_HEAD_PAD,
     XTRA_TAIL_PAD,
+    AudioFormat,
     create_fs_datetime,
     init_db,
 )
@@ -535,13 +536,15 @@ def _stream_cut() -> XMCutMarker:
 
 
 def _write_stream_file(
-    tmp_path: Path, export_mp3: bool = False, channel: str = "octane"
+    tmp_path: Path,
+    audio_format: AudioFormat = AudioFormat.M4A,
+    channel: str = "octane",
 ) -> Path:
     """The continuous stream file a recorder writes for `channel`."""
 
     streams = tmp_path / "streams"
     streams.mkdir(exist_ok=True)
-    ext = "mp3" if export_mp3 else "aac"
+    ext = audio_format.stream_ext
     stream_file = streams / f"{channel}.{ext}"
     stream_file.write_bytes(b"s" * 64)
     return stream_file
@@ -576,14 +579,14 @@ def test_resolve_splice_reads_the_anchored_stream_file(
 def test_resolve_splice_exports_mp3_when_requested(
     tmp_path, monkeypatch, xm_channels_response, xm_live_channel
 ):
-    stream_file = _write_stream_file(tmp_path, export_mp3=True)
+    stream_file = _write_stream_file(tmp_path, audio_format=AudioFormat.MP3)
     worker, _splice_calls = _build_worker(
         tmp_path,
         monkeypatch,
         xm_live_channel,
         xm_channels_response,
         stream_folder=str(tmp_path / "streams"),
-        export_mp3=True,
+        audio_format=AudioFormat.MP3,
     )
     cut = _stream_cut()
     phi = cut.time.timestamp() - 110
@@ -593,6 +596,28 @@ def test_resolve_splice_exports_mp3_when_requested(
     result = worker._resolve_splice({}, cut)
 
     assert result == ([(str(stream_file), 112, 372)], "mp3")
+
+
+def test_resolve_splice_uses_aac_format_when_requested(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    stream_file = _write_stream_file(tmp_path, audio_format=AudioFormat.AAC)
+    worker, _splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        stream_folder=str(tmp_path / "streams"),
+        audio_format=AudioFormat.AAC,
+    )
+    cut = _stream_cut()
+    phi = cut.time.timestamp() - 110
+    spawn = monotonic() - 3600
+    worker._state.set_stream_anchor(("octane", phi, spawn))
+
+    result = worker._resolve_splice({}, cut)
+
+    assert result == ([(str(stream_file), 112, 372)], "aac")
 
 
 def test_resolve_splice_uses_xtra_pads_on_the_stream_file(
@@ -663,6 +688,28 @@ def test_resolve_splice_uses_xtra_pads_on_the_archive(
             "mp3",
         )
     )
+
+
+def test_resolve_splice_keeps_the_archive_chunk_container(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # the spliced output follows the archive chunk's own container, so a
+    # raw ADTS .aac archive cut comes out as .aac
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    cut = _stream_cut()
+    archive = _write_archive(
+        tmp_path,
+        cut.time - WINDOW_PAD,
+        cut.time + cut.duration + WINDOW_PAD,
+        ext="aac",
+    )
+
+    result = worker._resolve_splice(_archives_for(archive), cut)
+
+    assert result is not None
+    assert result[1] == "aac"
 
 
 def test_resolve_splice_waits_for_media_not_yet_on_disk(

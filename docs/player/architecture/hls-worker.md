@@ -23,7 +23,7 @@ proxy's `live.m3u8` into an MPEG-TS output with up to two sinks:
   concurrent instances never collide. Without an output folder the
   sockets share one temp dir.
 - **Buffer sink** — `streams/<channel>.aac` (or `.mp3` with
-  `--export-mp3`) via `file://…`, appended to by the same ffmpeg run.
+  `--format mp3`) via `file://…`, appended to by the same ffmpeg run.
   The buffer must stay a raw ADTS/MP3 stream: an mp4-family container
   only becomes readable at a clean shutdown. An existing buffer is
   deleted at startup, so position 0 always matches this run.

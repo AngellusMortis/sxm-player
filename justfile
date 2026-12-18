@@ -54,6 +54,12 @@ build *ARGS:
 player *ARGS:
     uv run --no-sync sxm player {{ ARGS }}
 
+# Run the sxm HTTP server without the player (prompts for credentials unless
+# SXM_USERNAME/SXM_PASSWORD are set; extra args pass through:
+# `just server --port 9999`)
+server *ARGS:
+    uv run --no-sync sxm server {{ ARGS }}
+
 # Record a channel through the running proxy (`just player`) keeping
 # the source AAC audio: hls splices the segmented playlist into
 # streams/<channel>.m4a and aac copies the continuous ADTS stream to

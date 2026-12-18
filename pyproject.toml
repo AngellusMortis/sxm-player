@@ -156,7 +156,7 @@ ignore = [
     "PLR0911",  # the branchy playlist/segment routines return early by design
     "PLR0912",  # ditto
     "PLR0913",  # the client/CLI signatures are wide by design
-    "PLR0915",  # make_http_handler is a closure factory with all handlers nested
+    "PLR0915",  # _trim_playlist/_append_stream stream builders are long by design
     "PLR0917",  # ditto
     "C901",     # the playlist/proxy and worker-supervision routines are inherently branchy
     "TRY003",   # long messages in raise() move with the exception-style pass

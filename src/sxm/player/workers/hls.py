@@ -8,6 +8,7 @@ from typing import Optional, Tuple
 
 from ..queue import EventMessage, EventTypes
 from ..utils import (
+    AudioFormat,
     FFmpeg,
     ffmpeg_audio_options,
     find_free_port,
@@ -66,7 +67,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         stream_protocol: str = "udp",
         playback_port: Optional[int] = None,
         socket_folder: Optional[str] = None,
-        export_mp3: bool = False,
+        audio_format: AudioFormat = AudioFormat.M4A,
         stream_reset_at: Optional[Tuple[int, int]] = None,
         *args,
         **kwargs,
@@ -90,10 +91,10 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
 
         log_message = f"playing {self.stream_url} via {self.playback_url}"
         if stream_folder is not None:
-            # the rolling buffer must stay a raw ADTS stream (or MP3 when
-            # exporting): an mp4-family file only writes its moov atom at
-            # a clean shutdown, so it is unreadable while growing
-            ext = "mp3" if export_mp3 else "aac"
+            # the rolling buffer must stay a raw ADTS stream (or MP3 for
+            # that format): an mp4-family file only writes its moov atom
+            # at a clean shutdown, so it is unreadable while growing
+            ext = audio_format.stream_ext
             self.stream_file = os.path.join(stream_folder, f"{channel_id}.{ext}")
 
             if pathlib.Path(self.stream_file).exists():

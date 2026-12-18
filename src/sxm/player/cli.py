@@ -19,6 +19,7 @@ from sxm.player.queue import EventMessage, EventTypes
 from sxm.player.runner import Runner, WorkerSpec
 from sxm.player.utils import (
     ACTIVE_PROCESS_STATUSES,
+    AudioFormat,
     LogFileHandlerChoice,
     LogHandlerChoice,
     find_free_port,
@@ -80,14 +81,14 @@ OPTION_PRECACHE = typer.Option(
     envvar="SXM_PRECACHE",
 )
 
-OPTION_EXPORT_MP3 = typer.Option(
-    False,
-    "--export-mp3",
+OPTION_FORMAT = typer.Option(
+    AudioFormat.M4A,
+    "--format",
     help=(
-        "Re-encode recordings to MP3 instead of keeping the source AAC "
-        "audio (stored as .m4a)"
+        "Audio format for recordings: m4a (default, keeps the source AAC "
+        "audio), aac (raw ADTS AAC) or mp3 (re-encoded)"
     ),
-    envvar="SXM_EXPORT_MP3",
+    envvar="SXM_FORMAT",
 )
 
 # every archive recorder resets an overlong stream buffer at this local
@@ -280,7 +281,7 @@ def main(
     reset_songs: bool = OPTION_RESET_SONGS,
     rebase_paths: Optional[str] = OPTION_REBASE_PATHS,
     precache: bool = OPTION_PRECACHE,
-    export_mp3: bool = OPTION_EXPORT_MP3,
+    audio_format: AudioFormat = OPTION_FORMAT,
     stream_reset_time: str = OPTION_STREAM_RESET_TIME,
     player_class: Optional[str] = ARG_PLAYER_CLASS,
 ):
@@ -319,7 +320,7 @@ def main(
         klass=player_class,  # type: ignore[ty:invalid-argument-type]
         output_folder=output_folder,
         reset_songs=reset_songs,
-        export_mp3=export_mp3,
+        audio_format=audio_format,
         rebase_paths=rebase_paths,
         stream_reset_at=_parse_stream_reset_time(stream_reset_time),
     )
@@ -380,9 +381,9 @@ def _supervise(
     klass: Optional[Type[BasePlayer]] = None,
     output_folder: Optional[Path] = None,
     reset_songs: bool = False,
-    export_mp3: bool = False,
+    audio_format: AudioFormat = AudioFormat.M4A,
     rebase_paths: Optional[str] = None,
-    stream_reset_at: Tuple[int, int] = DEFAULT_STREAM_RESET_TIME,
+    stream_reset_at: Optional[Tuple[int, int]] = None,
 ) -> int:
     """
     Runs the SXM proxy (plus the requested player and archive pipeline)
@@ -428,11 +429,12 @@ def _supervise(
         runner.log.info(
             f"SXM client setup: quality {quality.name}, precache {precache}"
         )
-        reset_hour, reset_minute = stream_reset_at
-        runner.log.info(
-            f"Stream buffer reset: daily at {reset_hour:02d}:{reset_minute:02d} "
-            "local time when the buffer is over 12 hours long"
-        )
+        if stream_reset_at is not None:
+            reset_hour, reset_minute = stream_reset_at
+            runner.log.info(
+                f"Stream buffer reset: daily at {reset_hour:02d}:{reset_minute:02d} "
+                "local time when the buffer is over 12 hours long"
+            )
         if output_folder is not None:
             runner.log.info(f"output folder: {path_uri(output_folder)}")
             # reset and missing-file cleanup run exactly once, in the
@@ -491,7 +493,7 @@ def start_archive_streams(
     host: str,
     port: int,
     output_folder: Optional[Path],
-    stream_reset_at: Tuple[int, int] = DEFAULT_STREAM_RESET_TIME,
+    stream_reset_at: Optional[Tuple[int, int]] = DEFAULT_STREAM_RESET_TIME,
     **kwargs,
 ):
     """
@@ -526,7 +528,7 @@ def start_archive_streams(
                 # port; otherwise the historic port + 1 + index derivation
                 playback_port=0 if kwargs.get("auto_ports") else port + 1 + index,
                 socket_folder=socket_folder,
-                export_mp3=bool(kwargs.get("export_mp3")),
+                audio_format=kwargs.get("audio_format", AudioFormat.M4A),
                 stream_reset_at=stream_reset_at,
                 sxm_status=state.sxm_running,
             )

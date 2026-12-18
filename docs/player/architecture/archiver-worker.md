@@ -2,8 +2,8 @@
 
 `ArchiveWorker` (`sxm.player.workers.archiver`) turns a channel's
 continuous [stream buffer](hls-worker.md#the-ffmpeg-process) into
-immutable archive chunks: fixed ten-minute M4A files (or MP3 with
-`--export-mp3`) whose filenames carry their radio-time span, written
+immutable archive chunks: fixed ten-minute M4A files (or `.aac` / `.mp3`
+with `--format aac` / `--format mp3`) whose filenames carry their radio-time span, written
 under `archive/<channel>/` in the output folder. Those chunks are the
 durable record the [processor](processor-worker.md) splices songs and
 shows from — durable because they survive a recorder restart, unlike

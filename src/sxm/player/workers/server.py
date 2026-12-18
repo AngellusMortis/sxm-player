@@ -3,12 +3,28 @@ import contextlib
 import logging
 from functools import lru_cache
 from time import monotonic
-from typing import Any, AsyncIterator, Callable, Coroutine, Dict, Optional, Tuple
+from typing import (
+    Any,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Dict,
+    Optional,
+    Tuple,
+)
 
 from aiohttp import web
 from ua_parser import user_agent_parser
 
-from sxm import DOCS_URL, QualitySize, SXMClient, XMChannel, make_http_handler
+from sxm import (
+    DOCS_URL,
+    QualitySize,
+    SXMClient,
+    XMChannel,
+    make_apis,
+    make_http_dispatcher,
+)
 from sxm.api.http import proxy_match
 from sxm.api.routing import trailing_slash_middleware
 from sxm.api.session import METRONOME_INTERVAL
@@ -464,7 +480,7 @@ class ServerWorker(InterruptableWorker):
 
     def _wrap_with_stream_tracking(
         self,
-        handler: Callable[[web.Request], Coroutine[Any, Any, web.StreamResponse]],
+        handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
     ) -> Callable[[web.Request], Coroutine[Any, Any, web.StreamResponse]]:
         """
         Wraps the proxy handler with streaming-client lifecycle logging.
@@ -479,10 +495,11 @@ class ServerWorker(InterruptableWorker):
         stream stays quiet in the logs and clients behind one IP stay
         distinct.
 
-        A `live.aac` or `live.mp3` request is instead a continuous stream:
-        one request spans the whole listen, so its own lifetime brackets
-        the start/stop log pair and no inactivity timer applies. Redirects,
-        metadata and directory routes do not touch the tracker at all.
+        A `live.aac`, `live.m4a` or `live.mp3` request is instead a
+        continuous stream: one request spans the whole listen, so its own
+        lifetime brackets the start/stop log pair and no inactivity timer
+        applies. Redirects, metadata and directory routes do not touch the
+        tracker at all.
         """
 
         async def tracked_handler(request: web.Request) -> web.StreamResponse:
@@ -491,7 +508,7 @@ class ServerWorker(InterruptableWorker):
             channel_id = route.params.get("channel_id", "") if route else ""
             tail = route.params.get("tail", "") if route else ""
 
-            if kind in ("aac", "mp3"):
+            if kind in ("aac", "m4a", "mp3"):
                 # continuous streams never renew a timer: the single request
                 # is the whole listen, so log around it directly
                 remote = request.remote
@@ -548,10 +565,12 @@ class ServerWorker(InterruptableWorker):
         app.router.add_get(
             "/{_:.*}",
             self._wrap_with_stream_tracking(
-                make_http_handler(
-                    self.sxm.async_client,
-                    precache=self._precache,
-                    on_segment=self._on_segment_air,
+                make_http_dispatcher(
+                    make_apis(
+                        self.sxm.async_client,
+                        precache=self._precache,
+                        on_segment=self._on_segment_air,
+                    )
                 )
             ),
         )

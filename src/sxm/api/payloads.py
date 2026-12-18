@@ -13,17 +13,24 @@ raw AES-128 decryption key a playlist's `#EXT-X-KEY` line names, which
 has no JSON shape and no CLI counterpart.
 """
 
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from pydantic import BaseModel
 
-from sxm.models import XMChannel, XMLiveChannel, XMSong
+from sxm.models import XMChannel, XMImage, XMLiveChannel, XMSong
+from sxm.utils import parse_timestamp
 
 __all__ = [
+    "EpisodePayload",
     "NowPlayingPayload",
+    "ShowDetailPayload",
+    "ShowPayload",
     "channel_payload",
     "channels_payload",
+    "episode_payload",
     "now_playing_payload",
+    "show_detail_payload",
+    "show_payload",
 ]
 
 
@@ -37,6 +44,38 @@ class NowPlayingPayload(BaseModel):
     album: Optional[str] = None
     # epoch milliseconds at which the cut started airing
     played_at_ms: int
+
+
+class ShowPayload(BaseModel):
+    """On-demand show payload served by the CLI and the HTTP API"""
+
+    guid: str
+    title: str
+    short_title: Optional[str] = None
+    description: Optional[str] = None
+    channel: Optional[str] = None
+    images: List[XMImage] = []
+
+
+class EpisodePayload(BaseModel):
+    """On-demand episode payload served by the CLI and the HTTP API"""
+
+    guid: str
+    title: str
+    short_title: Optional[str] = None
+    description: Optional[str] = None
+    show: Optional[str] = None
+    channel: Optional[str] = None
+    images: List[XMImage] = []
+    duration_ms: Optional[int] = None
+    aired_at_ms: Optional[int] = None
+    expires_at_ms: Optional[int] = None
+
+
+class ShowDetailPayload(ShowPayload):
+    """A show along with its latest episodes"""
+
+    episodes: List[EpisodePayload] = []
 
 
 def channels_payload(raw_channels: List[dict]) -> List[dict]:
@@ -81,5 +120,120 @@ def now_playing_payload(channel: XMChannel, data: dict) -> Optional[dict]:
         artist=cut.artists[0].name if cut.artists else None,
         album=album,
         played_at_ms=latest.time_seconds * 1000,
+    )
+    return payload.model_dump()
+
+
+def _entity(raw: dict) -> dict:
+    """Unwraps an item dict (which nests its entity) or passes an entity on"""
+
+    entity = raw.get("entity")
+    return entity if isinstance(entity, dict) else raw
+
+
+def _text(texts: dict, key: str, field: str = "default") -> Optional[str]:
+    """Reads one default/short text out of an SXM texts block, if present"""
+
+    block = texts.get(key)
+    if not isinstance(block, dict):
+        return None
+    value = block.get(field)
+    return value if isinstance(value, str) else None
+
+
+def _iso_to_ms(value: Any) -> Optional[int]:
+    """Converts one of SXM's ISO timestamps into epoch milliseconds"""
+
+    timestamp = parse_timestamp(value)
+    return int(timestamp * 1000) if timestamp is not None else None
+
+
+def _first_not_none(*values: Any) -> Any:
+    """Returns the first value that is not None"""
+
+    for value in values:
+        if value is not None:
+            return value
+    return None
+
+
+def _show_model(raw: dict) -> ShowPayload:
+    entity = _entity(raw)
+    texts = entity.get("texts") or {}
+    related = texts.get("related") or {}
+    channel = related.get("channel") or {}
+
+    return ShowPayload(
+        guid=entity.get("id") or "",
+        title=_text(texts, "title") or "",
+        short_title=_text(texts, "title", "short"),
+        description=_text(texts, "description"),
+        channel=_text(channel, "title"),
+        images=XMImage.from_images(entity.get("images")),
+    )
+
+
+def _episode_model(raw: dict) -> EpisodePayload:
+    entity = _entity(raw)
+    decorations = raw.get("decorations") or {}
+    metadata = raw.get("metadata") or {}
+    texts = entity.get("texts") or {}
+    related = texts.get("related") or {}
+    channel = related.get("channel") or {}
+    show = related.get("show") or {}
+
+    title = _first_not_none(metadata.get("name"), _text(texts, "title"))
+    description = _first_not_none(
+        metadata.get("description"), _text(texts, "description")
+    )
+    show_name = _first_not_none(metadata.get("showName"), _text(show, "title"))
+
+    duration_ms = _first_not_none(metadata.get("duration"), decorations.get("duration"))
+    aired_at_ms = _first_not_none(
+        _iso_to_ms(metadata.get("startTimestamp")),
+        _iso_to_ms(decorations.get("airDate")),
+        _iso_to_ms(decorations.get("originalAirDate")),
+    )
+    expires_at_ms = _iso_to_ms(metadata.get("expiration"))
+
+    return EpisodePayload(
+        guid=entity.get("id") or "",
+        title=title or "",
+        short_title=_text(texts, "title", "short"),
+        description=description,
+        show=show_name,
+        channel=_text(channel, "title"),
+        images=XMImage.from_images(entity.get("images")),
+        duration_ms=int(duration_ms) if duration_ms is not None else None,
+        aired_at_ms=aired_at_ms,
+        expires_at_ms=expires_at_ms,
+    )
+
+
+def show_payload(raw: dict) -> dict:
+    """Builds the payload for a show entity or a search/page item wrapping one"""
+
+    return _show_model(raw).model_dump()
+
+
+def episode_payload(raw: dict) -> dict:
+    """
+    Builds the payload for an episode entity, catalog item or tuned detail
+
+    Accepts a raw entity, a search/page item (with its `decorations`) and
+    the entity/metadata dict the client's episode detail returns; the
+    metadata from tuning fills in anything the catalog leaves out.
+    """
+
+    return _episode_model(raw).model_dump()
+
+
+def show_detail_payload(entity: dict, episodes: List[dict]) -> dict:
+    """Builds a show payload along with its list of episode payloads"""
+
+    show = _show_model(entity)
+    payload = ShowDetailPayload(
+        **show.model_dump(),
+        episodes=[_episode_model(item) for item in episodes],
     )
     return payload.model_dump()

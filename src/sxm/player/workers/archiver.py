@@ -10,6 +10,7 @@ from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,
     METADATA_LEAD,
+    AudioFormat,
     create_fs_datetime,
     from_fs_datetime,
     get_files,
@@ -52,7 +53,7 @@ class ArchiveWorker(HLSLoopedWorker):
         archive_folder: str,
         *args,
         channel_id: Optional[str] = None,
-        export_mp3: bool = False,
+        audio_format: AudioFormat = AudioFormat.M4A,
         processed_folder: Optional[str] = None,
         **kwargs,
     ):
@@ -68,11 +69,12 @@ class ArchiveWorker(HLSLoopedWorker):
         # chunks an unspliced show still needs are spared from cleanup
         self.processed_folder = processed_folder
         self._state.processed_folder = processed_folder
-        # the HLS recorder's rolling buffers end in .aac (or .mp3 when
-        # exporting), and the archive chunks they splice into end in .m4a
-        # (or .mp3); legacy .mp3 stream files are culled as strays
-        self.stream_ext = "mp3" if export_mp3 else "aac"
-        self.chunk_ext = "mp3" if export_mp3 else "m4a"
+        # the HLS recorder's rolling buffers end in .aac (or .mp3 for that
+        # format), and the archive chunks they splice into end in the
+        # chosen container's extension (`.m4a` by default); legacy .mp3
+        # stream files are culled as strays
+        self.stream_ext = audio_format.stream_ext
+        self.chunk_ext = audio_format.value
         # a channel-scoped archiver watches one stream file; None keeps
         # the shared behavior of following whatever the state says
         self.channel_id = channel_id

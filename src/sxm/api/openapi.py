@@ -10,10 +10,10 @@ route the handler registers appears in the spec and every `$ref` the spec
 makes resolves.
 
 The spec covers exactly the `/api/` routes the docs catalog — everything
-under `/api/channels/`. The AES-128 key route is left out because it stays
-unprefixed at `/key/{id}/`, outside the `/api/` namespace; the docs' own
-routes (`DOCS_URL`, `OPENAPI_URL`) are left out because a document does
-not need to catalog itself.
+under `/api/channels/`, `/api/shows/` and `/api/episodes/`. The AES-128
+key route is left out because it stays unprefixed at `/key/{id}/`, outside
+the `/api/` namespace; the docs' own routes (`DOCS_URL`, `OPENAPI_URL`)
+are left out because a document does not need to catalog itself.
 
 The spec is served at `OPENAPI_URL` and browsable through Swagger UI at
 `DOCS_URL` (the UI's assets load from the unpkg CDN, so the page needs
@@ -24,7 +24,12 @@ from typing import Any, Dict, Optional
 
 from sxm.models import XMChannel
 
-from .payloads import NowPlayingPayload
+from .payloads import (
+    EpisodePayload,
+    NowPlayingPayload,
+    ShowDetailPayload,
+    ShowPayload,
+)
 from .routing import _ROUTE_PARAM_RE
 
 __all__ = [
@@ -98,6 +103,18 @@ def _channel_param() -> Dict[str, Any]:
     )
 
 
+def _query_param(name: str, description: str, required: bool = False) -> Dict[str, Any]:
+    """Builds one string query parameter"""
+
+    return {
+        "name": name,
+        "in": "query",
+        "required": required,
+        "description": description,
+        "schema": {"type": "string"},
+    }
+
+
 def _icy_param() -> Dict[str, Any]:
     """Builds the opt-in `Icy-MetaData` request header parameter"""
 
@@ -107,6 +124,37 @@ def _icy_param() -> Dict[str, Any]:
         "required": False,
         "description": "Send `1` to interleave icecast metadata blocks into the audio",
         "schema": {"type": "string", "enum": ["1"]},
+    }
+
+
+def _range_param() -> Dict[str, Any]:
+    """Builds the optional single byte-range request header parameter"""
+
+    return {
+        "name": "Range",
+        "in": "header",
+        "required": False,
+        "description": "A single byte range to fetch, e.g. `bytes=0-1023`",
+        "schema": {"type": "string"},
+    }
+
+
+def _file_response_headers() -> Dict[str, Any]:
+    """Builds the length and range headers a finite audio file answers with"""
+
+    return {
+        "Content-Length": {
+            "description": "Total number of bytes in the audio file",
+            "schema": {"type": "string"},
+        },
+        "Accept-Ranges": {
+            "description": "Always `bytes`: single byte ranges are supported",
+            "schema": {"type": "string", "enum": ["bytes"]},
+        },
+        "Content-Disposition": {
+            "description": "Suggested filename for saved downloads",
+            "schema": {"type": "string"},
+        },
     }
 
 
@@ -209,7 +257,13 @@ def _components() -> Dict[str, Any]:
     """
 
     schemas: Dict[str, Any] = {}
-    for model in (XMChannel, NowPlayingPayload):
+    for model in (
+        XMChannel,
+        NowPlayingPayload,
+        ShowPayload,
+        EpisodePayload,
+        ShowDetailPayload,
+    ):
         # nested models land in `$defs` under the ref template; lift them
         # into the shared components instead of nesting them per model
         schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
@@ -247,6 +301,19 @@ def build_openapi_spec() -> Dict[str, Any]:
                     "tags": ["Channels"],
                     "summary": "List the channel lineup",
                     "operationId": "getChannels",
+                    "parameters": [
+                        _query_param(
+                            "channel_type",
+                            "Lineup filter: `music`, `talk`, `sports`, "
+                            "`in-library`, a genre filter id like `music--rock`, "
+                            "or a raw filter id",
+                        ),
+                        _query_param(
+                            "sort",
+                            "Sort order id: `ALPHABETICAL_ASC`, "
+                            "`CHANNEL_NUMBER_ASC`, or `RECENTLY_PLAYED`",
+                        ),
+                    ],
                     "responses": {
                         "200": _json_response(
                             "The raw catalog JSON SXM serves, XTRA channels "
@@ -307,7 +374,7 @@ def build_openapi_spec() -> Dict[str, Any]:
             },
             "/api/channels/{channel_id}/live.m3u8": {
                 "get": {
-                    "tags": ["Streams"],
+                    "tags": ["Channels"],
                     "summary": "Play the channel's HLS playlist",
                     "operationId": "getLivePlaylist",
                     "parameters": [_channel_param()],
@@ -325,7 +392,7 @@ def build_openapi_spec() -> Dict[str, Any]:
             },
             "/api/channels/{channel_id}/live.aac": {
                 "get": {
-                    "tags": ["Streams"],
+                    "tags": ["Channels"],
                     "summary": "Play the channel as a continuous AAC stream",
                     "description": (
                         "One endless ADTS stream of the decrypted segments, "
@@ -346,7 +413,7 @@ def build_openapi_spec() -> Dict[str, Any]:
             },
             "/api/channels/{channel_id}/live.mp3": {
                 "get": {
-                    "tags": ["Streams"],
+                    "tags": ["Channels"],
                     "summary": "Play the channel as a live-transcoded MP3 stream",
                     "description": (
                         "One `ffmpeg` process per listener transcodes the "
@@ -368,9 +435,36 @@ def build_openapi_spec() -> Dict[str, Any]:
                     },
                 }
             },
+            "/api/channels/{channel_id}/live.m4a": {
+                "get": {
+                    "tags": ["Channels"],
+                    "summary": "Play the channel as a live-remuxed M4A stream",
+                    "description": (
+                        "One `ffmpeg` process per listener remuxes the "
+                        "AAC stream losslessly into a fragmented MP4 "
+                        "container, so the route needs `ffmpeg` on the server. "
+                        "The output is chunked with no known length and no "
+                        "byte ranges; ICY metadata is not offered because "
+                        "interleaved metadata would corrupt the MP4 box "
+                        "structure"
+                    ),
+                    "operationId": "getLiveM4a",
+                    "parameters": [_channel_param()],
+                    "responses": {
+                        "200": _binary_response(
+                            "audio/mp4",
+                            "The losslessly remuxed M4A stream",
+                        ),
+                        "404": _empty_response(
+                            "No channel matches the id, or `ffmpeg` is not installed"
+                        ),
+                        "503": _empty_response("The transcoder produced no audio"),
+                    },
+                }
+            },
             "/api/channels/{channel_id}/{tail}": {
                 "get": {
-                    "tags": ["Streams"],
+                    "tags": ["Channels"],
                     "summary": "Fetch one raw segment",
                     "description": (
                         "The segment path a playlist lists (like "
@@ -398,13 +492,316 @@ def build_openapi_spec() -> Dict[str, Any]:
                     },
                 }
             },
+            "/api/shows/": {
+                "get": {
+                    "tags": ["Shows"],
+                    "summary": "Search shows, or list one channel's shows",
+                    "operationId": "searchShows",
+                    "parameters": [
+                        _query_param("q", "Search query"),
+                        _query_param(
+                            "channel_id",
+                            "Only return shows for this channel: name, url id "
+                            "(`octane`), channel number, or GUID. On its own, "
+                            "lists the channel's shows",
+                        ),
+                    ],
+                    "responses": {
+                        "200": _json_response(
+                            "Matching shows",
+                            {
+                                "type": "array",
+                                "items": {"$ref": "#/components/schemas/ShowPayload"},
+                            },
+                        ),
+                        "400": _json_response(
+                            "Neither `q` nor `channel_id` was given, or "
+                            "`channel_id` matches no channel",
+                            {
+                                "type": "object",
+                                "properties": {"error": {"type": "string"}},
+                            },
+                        ),
+                        "503": _empty_response(
+                            "SXM is unreachable or its catalog answered unusably"
+                        ),
+                    },
+                }
+            },
+            "/api/shows/{show_id}/": {
+                "get": {
+                    "tags": ["Shows"],
+                    "summary": "Describe one show along with its latest episodes",
+                    "operationId": "getShow",
+                    "parameters": [
+                        _path_param("show_id", "Show GUID"),
+                    ],
+                    "responses": {
+                        "200": _json_response(
+                            "The show",
+                            {"$ref": "#/components/schemas/ShowDetailPayload"},
+                        ),
+                        "404": _empty_response("No show matches the id"),
+                        "503": _empty_response(
+                            "SXM could not serve the show's episodes"
+                        ),
+                    },
+                }
+            },
+            "/api/episodes/": {
+                "get": {
+                    "tags": ["Episodes"],
+                    "summary": "Search episodes or list a show's or channel's episodes",
+                    "operationId": "listEpisodes",
+                    "parameters": [
+                        _query_param("q", "Search query"),
+                        _query_param("show_id", "Show GUID to list episodes for"),
+                        _query_param(
+                            "channel_id",
+                            "Only return episodes for this channel: name, url "
+                            "id (`octane`), channel number, or GUID. On its "
+                            "own, lists the channel's episodes",
+                        ),
+                    ],
+                    "responses": {
+                        "200": _json_response(
+                            "Matching tunable episodes",
+                            {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/EpisodePayload"
+                                },
+                            },
+                        ),
+                        "400": _json_response(
+                            "None of `q`, `show_id` or `channel_id` was given, "
+                            "or `channel_id` matches no channel",
+                            {
+                                "type": "object",
+                                "properties": {"error": {"type": "string"}},
+                            },
+                        ),
+                        "503": _empty_response(
+                            "SXM is unreachable or its catalog answered unusably"
+                        ),
+                    },
+                }
+            },
+            "/api/episodes/{episode_id}/": {
+                "get": {
+                    "tags": ["Episodes"],
+                    "summary": "Describe one episode",
+                    "operationId": "getEpisode",
+                    "parameters": [
+                        _path_param("episode_id", "Episode GUID"),
+                    ],
+                    "responses": {
+                        "200": _json_response(
+                            "The episode",
+                            {"$ref": "#/components/schemas/EpisodePayload"},
+                        ),
+                        "404": _empty_response("No episode matches the id"),
+                    },
+                }
+            },
+            "/api/episodes/{episode_id}/stream.m3u8": {
+                "get": {
+                    "tags": ["Episodes"],
+                    "summary": "Play the episode's HLS playlist",
+                    "operationId": "getEpisodePlaylist",
+                    "parameters": [
+                        _path_param("episode_id", "Episode GUID"),
+                    ],
+                    "responses": {
+                        "200": _binary_response(
+                            "application/x-mpegURL",
+                            "The episode's VOD playlist with its key URIs "
+                            "rewritten to the proxy's `/key/{key_id}/` route",
+                        ),
+                        "404": _empty_response("No episode matches the id"),
+                        "503": _empty_response("The playlist does not resolve"),
+                    },
+                }
+            },
+            "/api/episodes/{episode_id}/stream.aac": {
+                "get": {
+                    "tags": ["Episodes"],
+                    "summary": "Download or stream the episode as seekable AAC audio",
+                    "description": (
+                        "The episode's segments are sized from upstream with "
+                        "small range probes (no full download or local copy) "
+                        "and streamed one segment at a time with "
+                        "`Content-Length` and single-range `Range` support, so "
+                        "downloads show progress and players can seek. Requests "
+                        "with `Icy-MetaData: 1` instead receive a chunked "
+                        "stream with interleaved metadata blocks"
+                    ),
+                    "operationId": "getEpisodeAac",
+                    "parameters": [
+                        _path_param("episode_id", "Episode GUID"),
+                        _icy_param(),
+                        _range_param(),
+                    ],
+                    "responses": {
+                        "200": _binary_response(
+                            "audio/aac",
+                            "The episode's decrypted AAC audio",
+                            headers={
+                                **_file_response_headers(),
+                                **_icy_response_headers(),
+                            },
+                        ),
+                        "206": _binary_response(
+                            "audio/aac",
+                            "The requested byte range of the episode's audio",
+                            headers={
+                                "Content-Range": {
+                                    "description": "The byte span returned",
+                                    "schema": {"type": "string"},
+                                },
+                                **_file_response_headers(),
+                            },
+                        ),
+                        "404": _empty_response("No episode matches the id"),
+                        "416": _empty_response(
+                            "The requested byte range is outside the file"
+                        ),
+                        "503": _empty_response(
+                            "The episode's audio could not be sized or fetched"
+                        ),
+                    },
+                }
+            },
+            "/api/episodes/{episode_id}/stream.m4a": {
+                "get": {
+                    "tags": ["Episodes"],
+                    "summary": "Download or stream the episode as M4A audio",
+                    "description": (
+                        "The episode's decrypted AAC audio is losslessly "
+                        "remuxed into a fragmented MP4 (M4A) container with "
+                        "`ffmpeg` and streamed progressively. The response "
+                        "advertises an estimated `Content-Length` (a "
+                        "deliberate upper bound, padded with a trailing "
+                        "`free` box) so downloads show progress, but there "
+                        "is no byte-range support. Needs `ffmpeg` on the "
+                        "server. ICY metadata is not interleaved, because "
+                        "metadata blocks would corrupt the MP4 box structure"
+                    ),
+                    "operationId": "getEpisodeM4a",
+                    "parameters": [
+                        _path_param("episode_id", "Episode GUID"),
+                    ],
+                    "responses": {
+                        "200": _binary_response(
+                            "audio/mp4",
+                            "The episode's M4A audio",
+                            headers={
+                                "Content-Length": {
+                                    "description": (
+                                        "Estimated total length of the audio; "
+                                        "an upper bound, padded to match"
+                                    ),
+                                    "schema": {"type": "string"},
+                                },
+                                "Content-Disposition": {
+                                    "description": (
+                                        "Suggested filename for saved downloads"
+                                    ),
+                                    "schema": {"type": "string"},
+                                },
+                            },
+                        ),
+                        "404": _empty_response(
+                            "No episode matches the id, or `ffmpeg` is not installed"
+                        ),
+                        "503": _empty_response(
+                            "The episode's audio could not be fetched or remuxed"
+                        ),
+                    },
+                }
+            },
+            "/api/episodes/{episode_id}/stream.mp3": {
+                "get": {
+                    "tags": ["Episodes"],
+                    "summary": "Stream the episode transcoded to MP3 audio",
+                    "description": (
+                        "The episode's decrypted AAC audio is transcoded to "
+                        "MP3 on the fly with `ffmpeg` and streamed "
+                        "progressively. The response advertises an estimated "
+                        "`Content-Length` (a deliberate upper bound, padded "
+                        "with a zero tail) so downloads show progress, but "
+                        "there is no byte-range support. Needs `ffmpeg` on "
+                        "the server; requests with `Icy-MetaData: 1` "
+                        "interleave metadata blocks and fall back to chunked "
+                        "encoding without a `Content-Length`"
+                    ),
+                    "operationId": "getEpisodeMp3",
+                    "parameters": [
+                        _path_param("episode_id", "Episode GUID"),
+                        _icy_param(),
+                    ],
+                    "responses": {
+                        "200": _binary_response(
+                            "audio/mpeg",
+                            "The episode's transcoded MP3 audio",
+                            headers={
+                                "Content-Length": {
+                                    "description": (
+                                        "Estimated total length of the audio; "
+                                        "an upper bound, padded to match "
+                                        "(absent when ICY metadata is "
+                                        "interleaved)"
+                                    ),
+                                    "schema": {"type": "string"},
+                                },
+                                "Content-Disposition": {
+                                    "description": (
+                                        "Suggested filename for saved downloads"
+                                    ),
+                                    "schema": {"type": "string"},
+                                },
+                            },
+                        ),
+                        "404": _empty_response(
+                            "No episode matches the id, or `ffmpeg` is not installed"
+                        ),
+                        "503": _empty_response(
+                            "The episode's audio could not be fetched or transcoded"
+                        ),
+                    },
+                }
+            },
+            "/api/episodes/{episode_id}/{tail}": {
+                "get": {
+                    "tags": ["Episodes"],
+                    "summary": "Fetch one raw episode segment",
+                    "operationId": "getEpisodeSegment",
+                    "parameters": [
+                        _path_param("episode_id", "Episode GUID"),
+                        _path_param(
+                            "tail",
+                            "Relative segment filename the playlist lists",
+                        ),
+                    ],
+                    "responses": {
+                        "200": _binary_response(
+                            "audio/x-aac",
+                            "The segment bytes exactly as SXM serves them; "
+                            "HLS players decrypt them with the key from "
+                            "`/key/{key_id}/`",
+                        ),
+                        "503": _empty_response("The segment does not resolve"),
+                    },
+                }
+            },
         },
         "components": _components(),
         "tags": [
-            {"name": "Channels", "description": "Lineup and live metadata"},
+            {"name": "Channels", "description": "Lineup, live metadata and streams"},
+            {"name": "Shows", "description": "On-demand show search and detail"},
             {
-                "name": "Streams",
-                "description": "HLS, continuous audio and segments",
+                "name": "Episodes",
+                "description": "On-demand episode browsing and playback",
             },
         ],
     }

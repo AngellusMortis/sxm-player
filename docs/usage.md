@@ -111,15 +111,32 @@ Octane, for example, is reachable at {{ stream_url('octane') }}, or equivalently
 Every stream, metadata, and segment route lives under one unified
 `/api/channels/` API:
 
-| Route                                    | Serves                                                      | Content type            |
-| ---------------------------------------- | ----------------------------------------------------------- | ----------------------- |
-| `/api/channels/`                         | Raw channel lineup JSON, as returned by SXM (includes XTRA) | `application/json`      |
-| `/api/channels/{channel}/`               | JSON data for that channel                                  | `application/json`      |
-| `/api/channels/{channel}/now-playing/`   | JSON metadata for the cut currently airing                  | `application/json`      |
-| `/api/channels/{channel}/live.m3u8`      | HLS playlist for the channel                                | `application/x-mpegURL` |
-| `/api/channels/{channel}/live.aac`       | Continuous decrypted AAC stream for the channel             | `audio/aac`             |
-| `/api/channels/{channel}/live.mp3`       | Live-transcoded MP3 stream for the channel (needs ffmpeg)   | `audio/mpeg`            |
-| `/api/channels/{channel}/{segment-path}` | Raw AAC audio segment (`live/` and `xtra/` paths)           | `audio/x-aac`           |
+| Route                                       | Serves                                                                              | Content type            |
+| ------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------- |
+| `/api/channels/`                            | Raw channel lineup JSON (includes XTRA; optional `channel_type` and `sort` filters) | `application/json`      |
+| `/api/channels/{channel}/`                  | JSON data for that channel                                                          | `application/json`      |
+| `/api/channels/{channel}/now-playing/`      | JSON metadata for the cut currently airing                                          | `application/json`      |
+| `/api/channels/{channel}/live.m3u8`         | HLS playlist for the channel                                                        | `application/x-mpegURL` |
+| `/api/channels/{channel}/live.aac`          | Continuous decrypted AAC stream for the channel                                     | `audio/aac`             |
+| `/api/channels/{channel}/live.m4a`          | Continuous decrypted AAC stream remuxed to M4A (needs ffmpeg)                       | `audio/mp4`             |
+| `/api/channels/{channel}/live.mp3`          | Live-transcoded MP3 stream for the channel (needs ffmpeg)                           | `audio/mpeg`            |
+| `/api/channels/{channel}/{segment-path}`    | Raw AAC audio segment (`live/` and `xtra/` paths)                                   | `audio/x-aac`           |
+| `/api/shows/?q=`                            | Search on-demand shows, or list one channel's shows (`q` or `channel_id` required)  | `application/json`      |
+| `/api/shows/{show_id}/`                     | One show and its latest episodes                                                    | `application/json`      |
+| `/api/episodes/?q=`                         | Search on-demand episodes, or list one show's or channel's episodes                 | `application/json`      |
+| `/api/episodes/?show_id=`                   | List one show's episodes (optional `channel_id` filter)                             | `application/json`      |
+| `/api/episodes/{episode_id}/`               | One episode's details                                                               | `application/json`      |
+| `/api/episodes/{episode_id}/stream.m3u8`    | HLS playlist for the episode                                                        | `application/x-mpegURL` |
+| `/api/episodes/{episode_id}/stream.m4a`     | Episode remuxed losslessly to M4A audio (needs ffmpeg)                              | `audio/mp4`             |
+| `/api/episodes/{episode_id}/stream.mp3`     | Episode transcoded on the fly to MP3 (needs ffmpeg)                                 | `audio/mpeg`            |
+| `/api/episodes/{episode_id}/{segment-path}` | Raw AAC segment for the episode                                                     | `audio/x-aac`           |
+
+The channel lineup accepts the same filters as the client:
+`/api/channels/?channel_type=music--rock` narrows the catalog by the web
+player's filter-bar id (for example `music`, `talk`, `sports`, `in-library`,
+or a genre id such as `music--rock`), and `?sort=ALPHABETICAL_ASC` orders
+the response (`ALPHABETICAL_ASC`, `CHANNEL_NUMBER_ASC`, or
+`RECENTLY_PLAYED`).
 
 This table catalogs exactly what the API's OpenAPI 3.0 schema documents,
 and both are pinned to each other by a test: the schema is served at
@@ -137,7 +154,8 @@ trailing slash and audio files do not: a directory or document path missing
 its slash (`/api/channels`, `/api/channels/{channel}`,
 `/api/channels/{channel}/now-playing`)
 answers with a `308 Permanent Redirect` to the canonical URL, while the file
-routes (`live.m3u8`, `live.aac`, `live.mp3`, `openapi.json`, and segments)
+routes (`live.m3u8`, `live.aac`, `live.m4a`, `live.mp3`, `openapi.json`, and
+segments)
 never take a trailing slash — a slashed file URL is a plain `404`. The
 redirect is handled by `trailing_slash_middleware`, which every app
 serving the proxy installs.
@@ -147,17 +165,24 @@ the channel's segments and writes them out as one continuous ADTS stream, so
 any player that speaks ordinary audio URLs — MPD, moOde, `ffplay`, an
 icecast-style client — can listen without HLS or AES-128 support. A new
 listener joins a few segments behind the live edge and follows it from
-there. Both `live.aac` and `live.mp3` also support icecast-style ICY
+there. `live.aac` and `live.mp3` also support icecast-style ICY
 metadata: send an `Icy-MetaData: 1` request header and the stream gains an
 `icy-metaint` response header plus `StreamTitle` blocks every 16000 bytes,
 carrying the current song's artist and title. The server does not rewrite
 anything, so serving the playlist is byte-identical to what SXM produces.
 
+`live.m4a` wraps the same decrypted AAC stream in a fragmented M4A (MP4)
+container with one `ffmpeg` process per listener (`-c:a copy`, so the source
+audio is untouched). Because the M4A container is not byte-stream-safe for
+inserted metadata, `live.m4a` never interleaves ICY blocks; a request with
+`Icy-MetaData: 1` receives a plain M4A stream. Like `live.mp3`, it needs
+`ffmpeg` and answers `404` with a console warning when it is missing.
+
 A `live.mp3` request spawns one `ffmpeg` process per listener to transcode
 the channel's decrypted AAC stream to MP3 — handy for players that speak
 neither HLS nor AAC. The bitrate follows the configured stream quality
-(`128k` for `MEDIUM_128k`, and so on). This is the only proxy feature that
-needs ffmpeg: when it is not installed the route answers `404` and the
+(`128k` for `MEDIUM_128k`, and so on). Like the episode audio routes below,
+this needs ffmpeg: when it is not installed the route answers `404` and the
 proxy's log explains how to enable it (the AAC stream at `live.aac`
 works without ffmpeg).
 
@@ -168,6 +193,33 @@ segments so players see no gaps between playlist rotations. XTRA channels work
 exactly the same way from a player's perspective — tune to
 `/api/channels/nitro/live.m3u8` and the proxy stitches the clips together behind
 the scenes (see [XTRA Channels](#xtra-channels)).
+
+On-demand shows and episodes live under `/api/shows/` and `/api/episodes/`.
+`/api/shows/?q=<query>` searches shows and `/api/episodes/?q=<query>`
+searches episodes; `/api/episodes/?show_id=<show_id>` lists one show's
+episodes. Both listings also accept an optional `channel_id=<channel>`
+filter, which takes any standard channel lookup (name, url id, channel
+number, or GUID) and resolves it to the channel the results carry. Passed on
+its own, `/api/shows/?channel_id=<channel>` and
+`/api/episodes/?channel_id=<channel>` list the channel's shows or episodes
+from its SXM channel page.
+Episode `stream.m3u8`, `stream.m4a` and `stream.mp3` routes let episodes be
+played by an HLS player or as plain M4A/MP3 audio. Unlike the endless live
+streams, episodes are finite: `stream.m4a` losslessly remuxes the episode's
+decrypted AAC segments into a fragmented MP4 container with `ffmpeg` and
+streams it as audio arrives, so listeners hear audio before the whole
+episode has been fetched. `stream.m4a` and `stream.mp3` advertise an
+estimated `Content-Length` — a deliberate upper bound computed from the
+audio (the AAC size for M4A, the episode duration for MP3) with the tail
+padded to match (`free` box for M4A, zero bytes for MP3) — so browsers
+show a download progress bar; neither supports byte ranges. `stream.mp3`
+transcodes the audio on the fly with `ffmpeg`; a request with
+`Icy-MetaData: 1` to that route receives interleaved ICY metadata blocks
+and falls back to chunked encoding without a `Content-Length`
+(`stream.m4a` does not interleave metadata, because the blocks would
+corrupt the MP4 box structure). Both routes need `ffmpeg` on the server
+and answer `404` with a console warning when it is not installed;
+`stream.m3u8` and the raw segment route work without it.
 
 A live channel's playlist is a sliding window over the newest 30 segments
 (about five minutes) of the five-hour rewind buffer SXM publishes, so players
@@ -202,6 +254,17 @@ List the channels available to your account with the `channels` command:
 ```bash
 sxm channels
 ```
+
+Filter or sort the lineup with the same options the client exposes:
+
+```bash
+sxm channels --channel-type music--rock --sort ALPHABETICAL_ASC
+```
+
+`--channel-type` takes a catalog filter id (`music`, `talk`, `sports`,
+`in-library`, or a genre filter id such as `music--rock`) and `--sort`
+takes a sort order id (`ALPHABETICAL_ASC`, `CHANNEL_NUMBER_ASC`, or
+`RECENTLY_PLAYED`).
 
 Pass a channel's name, channel number, channel ID, or GUID to see the JSON
 data for just that channel — the same payload the proxy serves at
@@ -290,6 +353,37 @@ for returns `503`.
 A few live channels (play-by-play sports, some talk) publish no cut timeline
 either; for those `sxm` falls back to SXM's public "look around" feed, which
 only knows the title and artist of the current cut.
+
+### On-Demand Shows and Episodes
+
+On-demand shows and episodes can be browsed and downloaded from the CLI:
+
+```bash
+sxm shows search <query>
+sxm episodes search <query>
+sxm episodes --show <show_id>
+sxm episodes download <episode_id> --format m4a --output-file episode.m4a
+```
+
+`sxm shows <show_id>` shows one show with its latest episodes, and
+`sxm episodes <episode_id>` shows one episode. `sxm episodes download`
+saves an episode's audio. `--format` picks the container: `m4a` (the
+default when `ffmpeg` is installed) losslessly remuxes the source AAC into
+an M4A container with `ffmpeg`, `mp3` transcodes it to MP3 (also `ffmpeg`),
+and `aac` writes the raw AAC stream with no `ffmpeg` needed. When `ffmpeg` is
+not installed the download defaults to `aac`; an explicit `m4a` or `mp3`
+download fails with an error (and a non-zero exit code) before any request
+is made. Without `--output-file` the file is saved under the working
+directory named after the episode, and an explicit `--output-file` whose
+extension does not match the format prints a loud warning before the
+download starts. While downloading, the audio is written to a hidden
+`.<name>.<ext>.part` file in the destination folder and renamed to the
+final name only once the download completes, so a truncated file never
+carries the final extension. `--output json` prints the saved path,
+format and byte count. In the default human-readable output a progress bar
+shows the download's elapsed and total audio time, fed by the playlist's
+segment durations for `aac` and by `ffmpeg -progress` for `m4a` and `mp3`
+(it is omitted in `--output json` mode so piped output stays clean).
 
 ### XTRA Channels
 
@@ -518,27 +612,40 @@ run_http_server(sxm, 9000)
 run_http_server(sxm, 9000, ip='127.0.0.1')
 ```
 
-For more control, `make_http_handler` returns a bare aiohttp request handler
-that can be mounted into your own application:
+For more control, `make_http_application` assembles the full aiohttp
+application (routes, trailing-slash middleware and the `/api/docs/` UI), while
+`make_apis` plus `make_http_dispatcher` expose the request handlers
+individually so you can mount them in your own app:
 
 ```python
 import asyncio
 
 from aiohttp import web
 
-from sxm import SXMClientAsync, make_http_handler, trailing_slash_middleware
+from sxm import (
+    SXMClientAsync,
+    make_apis,
+    make_http_application,
+    make_http_dispatcher,
+    trailing_slash_middleware,
+)
 
 sxm = SXMClientAsync('username', 'password')
 
 if asyncio.run(sxm.authenticate()):
-    app = web.Application(middlewares=[trailing_slash_middleware])
-    app.router.add_get('/{_:.*}', make_http_handler(sxm))
-    web.run_app(app, host='127.0.0.1', port=9000)
+    # the ready-made app, identical to `sxm server`
+    app = make_http_application(sxm)
+
+    # or mount the bare handlers into your own application
+    custom = web.Application(middlewares=[trailing_slash_middleware])
+    custom.router.add_get('/{_:.*}', make_http_dispatcher(make_apis(sxm)))
 ```
 
-The handler exposes the same routes as the CLI server (see
-[Streams](#streams)). A second argument, `precache=False`, disables
-background segment prefetching.
+`make_apis` returns a dict keyed `key`, `channels`, `shows` and `episodes`.
+The handlers expose the same routes as the CLI server (see
+[Streams](#streams)). Passing `precache=False` to `make_apis` or
+`make_http_application` disables background segment prefetching for the
+channels handler.
 
 See the [API Reference](api.md) for the full client, model, and server
 interfaces.

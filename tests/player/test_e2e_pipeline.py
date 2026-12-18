@@ -390,10 +390,10 @@ def test_live_record_multiple_channels(tmp_path, socket_enabled):
     assert not _ffmpeg_leftovers(output, port)
 
 
-def test_live_export_mp3(tmp_path, socket_enabled):
+def test_live_mp3_format(tmp_path, socket_enabled):
     output = tmp_path / "output"
     port = _free_port()
-    args = _record_args(output, port, ["octane"], extra=("--export-mp3",))
+    args = _record_args(output, port, ["octane"], extra=("--format", "mp3"))
 
     with _player_run(args, output) as run:
         _wait_until(
@@ -410,7 +410,7 @@ def test_live_export_mp3(tmp_path, socket_enabled):
         )
         assert run.stop() == 0
 
-    # the export mode swaps the whole chain over to MP3; no half-converted
+    # the mp3 format swaps the whole chain over to MP3; no half-converted
     # AAC buffer may linger
     assert not (output / "streams" / "octane.aac").exists()
     assert not _ffmpeg_leftovers(output, port)

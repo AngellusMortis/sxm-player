@@ -1,6 +1,9 @@
 # app-specific
 output
 *.mp3
+*.m4a
+*.aac
+*.part
 .env.yml
 *.log
 channels.json

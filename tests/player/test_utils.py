@@ -689,10 +689,13 @@ def test_ffmpeg_audio_options(filename, options):
     assert ffmpeg_audio_options(filename) == options
 
 
-def test_splice_file_options_follow_the_input_container(monkeypatch, tmp_path):
-    # a splice always copies, but repacking ADTS into the mp4-family
-    # output only applies to raw .aac input: the same bitstream filter
-    # errors on the already-repacked AAC inside an .m4a
+def test_splice_file_options_follow_the_input_and_output_containers(
+    monkeypatch, tmp_path
+):
+    # a splice always copies; repacking ADTS into an mp4-family output only
+    # applies to raw .aac input, the same bitstream filter errors on the
+    # already-repacked AAC inside an .m4a, and a raw .aac output must stay
+    # ADTS unfiltered
     calls = []
 
     def fake_run(args, check):
@@ -703,28 +706,42 @@ def test_splice_file_options_follow_the_input_container(monkeypatch, tmp_path):
     aac_input.write_bytes(b"x")
     m4a_input = tmp_path / "in.m4a"
     m4a_input.write_bytes(b"x")
-    output = str(tmp_path / "out.m4a")
+    mp3_input = tmp_path / "in.mp3"
+    mp3_input.write_bytes(b"x")
+    m4a_output = str(tmp_path / "out.m4a")
+    aac_output = str(tmp_path / "out.aac")
+    mp3_output = str(tmp_path / "out.mp3")
 
-    assert splice_file(str(aac_input), output, 5, 10) == output
-    assert splice_file(str(m4a_input), output, 5, 10) == output
+    assert splice_file(str(aac_input), m4a_output, 5, 10) == m4a_output
+    assert splice_file(str(aac_input), aac_output, 5, 10) == aac_output
+    assert splice_file(str(m4a_input), m4a_output, 5, 10) == m4a_output
+    assert splice_file(str(mp3_input), mp3_output, 5, 10) == mp3_output
 
-    aac_args = " ".join(calls[0])
+    aac_to_m4a = " ".join(calls[0])
     assert "-nostdin" in calls[0]
-    assert "-c:a copy" in aac_args
-    assert "-bsf:a aac_adtstoasc" in aac_args
+    assert "-c:a copy" in aac_to_m4a
+    assert "-bsf:a aac_adtstoasc" in aac_to_m4a
 
-    m4a_args = " ".join(calls[1])
-    assert "-nostdin" in calls[1]
-    assert "-c:a copy" in m4a_args
-    assert "-bsf:a aac_adtstoasc" not in m4a_args
+    aac_to_aac = " ".join(calls[1])
+    assert "-c:a copy" in aac_to_aac
+    assert "-bsf:a aac_adtstoasc" not in aac_to_aac
+
+    m4a_to_m4a = " ".join(calls[2])
+    assert "-nostdin" in calls[2]
+    assert "-c:a copy" in m4a_to_m4a
+    assert "-bsf:a aac_adtstoasc" not in m4a_to_m4a
+
+    mp3_to_mp3 = " ".join(calls[3])
+    assert "-c:a copy" in mp3_to_mp3
+    assert "-bsf:a aac_adtstoasc" not in mp3_to_mp3
 
 
 def test_splice_files_joins_pieces_with_the_concat_demuxer(monkeypatch, tmp_path):
     # one cut spanning several chunks: each window is spliced off its own
     # chunk, then the pieces are joined by a straight copy. The join carries
-    # no aac_adtstoasc repack — the pieces are already in the output
-    # container — and the scratch pieces land in a temp dir that is
-    # cleaned up afterwards
+    # no aac_adtstoasc repack — each piece keeps the framing splice_file
+    # gave it — and the scratch pieces land in a temp dir that is cleaned up
+    # afterwards
     calls = []
     joins = []
 

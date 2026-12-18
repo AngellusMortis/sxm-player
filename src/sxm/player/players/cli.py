@@ -9,11 +9,8 @@ import typer
 from sxm.player.models import PlayerState
 from sxm.player.players.base import BasePlayer, Option
 from sxm.player.runner import Runner
-from sxm.player.utils import MP3_BITRATE
+from sxm.player.utils import MP3_BITRATE, AudioFormat
 from sxm.player.workers import BaseWorker, CLIPlayerWorker
-
-DEFAULT_FILENAME = "player.m4a"
-EXPORT_FILENAME = "player.mp3"
 
 WorkerSpec = Tuple[Type[BaseWorker], str, dict]
 
@@ -75,10 +72,10 @@ class CLIPlayer(BasePlayer):
                 "--filename can only be used with a single --channel-id"
             )
 
-        export_mp3 = bool(kwargs.get("export_mp3"))
-        default_filename = EXPORT_FILENAME if export_mp3 else DEFAULT_FILENAME
+        audio_format = AudioFormat(kwargs.get("audio_format") or AudioFormat.M4A)
+        default_filename = f"player.{audio_format.value}"
         if filename is not None:
-            CLIPlayer._warn_filename_codec(filename, export_mp3)
+            CLIPlayer._warn_filename_codec(filename, audio_format)
 
         output_folder = kwargs.get("output_folder")
         if output_folder is not None:
@@ -156,32 +153,33 @@ class CLIPlayer(BasePlayer):
         return str(path.with_name(f"{path.stem}.{channel}{path.suffix}"))
 
     @staticmethod
-    def _warn_filename_codec(filename: str, export_mp3: bool) -> None:
+    def _warn_filename_codec(filename: str, audio_format: AudioFormat) -> None:
         """
         Warns when an explicit `--filename` names a container that fights
-        the requested codec. The extension decides what ffmpeg writes (it
-        must, or the file would not be playable), so the warning spells
+        the requested `--format`. The extension decides what ffmpeg writes
+        (it must, or the file would not be playable), so the warning spells
         out the consequence instead of overriding either side.
         """
 
         ext = os.path.splitext(filename)[1].lower()
-        if ext not in (".mp3", ".m4a", ".aac") or (ext == ".mp3") == export_mp3:
+        expected = f".{audio_format.value}"
+        if ext not in (".mp3", ".m4a", ".aac") or ext == expected:
             return
 
         if ext == ".mp3":
-            message = (
-                f'--filename "{filename}" ends in ".mp3", which forces a '
-                f"lossy {MP3_BITRATE} MP3 re-encode of the source AAC audio. "
-                "Pass --export-mp3 to make the MP3 export explicit, or "
-                "use an .m4a filename to keep the source audio untouched."
-            )
+            target = f"a lossy {MP3_BITRATE} MP3 re-encode of the source AAC audio"
+        elif ext == ".aac":
+            target = "raw ADTS AAC audio"
         else:
-            message = (
-                f'--export-mp3 was passed, but --filename "{filename}" '
-                f'names an AAC file ("{ext}"); the recording keeps the '
-                "source AAC audio. Name the file .mp3 to export MP3, or "
-                "drop --export-mp3."
-            )
+            target = "the source AAC audio in an M4A container"
+
+        message = (
+            f'--filename "{filename}" ends in "{ext}", but --format is '
+            f'"{audio_format.value}". The filename extension decides what '
+            f"ffmpeg writes, so the recording will contain {target}. "
+            f'Name the file "{expected}" to keep the selected format, or pass '
+            f"--format {ext.lstrip('.')}."
+        )
 
         border = "!" * 78
         body = "\n".join(f"!! {line}" for line in textwrap.wrap(message, 74))

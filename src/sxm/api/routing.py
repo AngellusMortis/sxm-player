@@ -27,7 +27,7 @@ __all__ = [
 # directory or document and canonicalizes with one. `openapi.json` counts
 # as a file even though its bytes are generated, because a json document
 # URL spelled with a slash is a plain miss like the audio ones
-FILE_ENDPOINT_RE = re.compile(r"\.(?:aac|m3u8|mp3|json)$")
+FILE_ENDPOINT_RE = re.compile(r"\.(?:aac|m3u8|m4a|mp3|json)$")
 
 
 # a route path parameter: `{name}` matches one path element and
@@ -147,15 +147,33 @@ class BaseRequestHandler:
 
         table = cls.__dict__.get("_route_table")
         if not table:
-            table = [
-                spec
-                for spec in (
-                    getattr(value, "_route_spec", None) for value in vars(cls).values()
-                )
-                if spec is not None
-            ]
+            collected: List[_RouteSpec] = []
+            for value in vars(cls).values():
+                spec = getattr(value, "_route_spec", None)
+                if spec is not None:
+                    collected.append(spec)
+            table = collected
             cls._route_table = table
         return table
+
+    def routes_for(self, prefix: str = "") -> List[ProxyRoute]:
+        """Returns this handler's routes mounted under a url prefix"""
+
+        if not prefix:
+            return list(self.routes)
+        mounted: List[ProxyRoute] = []
+        for route_ in self.routes:
+            path = prefix + route_.path
+            mounted.append(
+                ProxyRoute(
+                    route_.method,
+                    path,
+                    route_.kind,
+                    compile_route_pattern(path),
+                    route_.handler,
+                )
+            )
+        return mounted
 
     def match(self, path: str) -> Optional[ProxyMatch]:
         """
@@ -184,10 +202,10 @@ class BaseRequestHandler:
 
         return entry_point
 
-    def register_routes(self, app: web.Application) -> None:
+    def register_routes(self, app: web.Application, prefix: str = "") -> None:
         """Adds every route this handler serves onto an aiohttp app"""
 
-        for route_ in self.routes:
+        for route_ in self.routes_for(prefix):
             app.router.add_route(route_.method, route_.path, self._route_entry(route_))
 
     async def __call__(self, request: web.Request) -> web.StreamResponse:
@@ -216,8 +234,8 @@ async def trailing_slash_middleware(
     Directory and document routes (anything whose path does not end in a
     file extension) are canonical with a trailing slash, so a missing one
     gets a permanent redirect carrying the query string along. File
-    routes never take a trailing slash: a `.aac`, `.m3u8`, `.mp3` or
-    `.json` path spelled with one is a plain miss, not a redirect.
+    routes never take a trailing slash: a `.aac`, `.m3u8`, `.m4a`, `.mp3`
+    or `.json` path spelled with one is a plain miss, not a redirect.
     """
 
     path = request.path

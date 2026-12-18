@@ -13,6 +13,7 @@ from sxm.player.utils import (
     METADATA_LEAD,
     XTRA_HEAD_PAD,
     XTRA_TAIL_PAD,
+    AudioFormat,
     from_fs_datetime,
     get_art_thumb_url,
     get_files,
@@ -68,7 +69,7 @@ class ProcessorWorker(HLSLoopedWorker):
         *args,
         channel_id: Optional[str] = None,
         stream_folder: Optional[str] = None,
-        export_mp3: bool = False,
+        audio_format: AudioFormat = AudioFormat.M4A,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -79,7 +80,7 @@ class ProcessorWorker(HLSLoopedWorker):
         # keeps the shared behavior of following whatever the state says
         self.channel_id = channel_id
         self.stream_folder = stream_folder
-        self.export_mp3 = export_mp3
+        self.audio_format = audio_format
 
         # known-unrecoverable cut guids for the current channel, loaded from
         # and persisted to `.splice_failures.json` beside the spliced files
@@ -131,7 +132,7 @@ class ProcessorWorker(HLSLoopedWorker):
 
         if self.stream_folder is None:
             return None
-        ext = "mp3" if self.export_mp3 else "aac"
+        ext = self.audio_format.stream_ext
         return os.path.join(self.stream_folder, f"{self._channel}.{ext}")
 
     def loop(self) -> None:
@@ -296,7 +297,7 @@ class ProcessorWorker(HLSLoopedWorker):
                 # the cut's media is not on disk yet; try again next pass
                 return None
             else:
-                out_ext = "mp3" if self.export_mp3 else "m4a"
+                out_ext = self.audio_format.value
                 return ([(stream_file, int(p_start), int(p_end))], out_ext)
 
         return self._resolve_archive_splice(archives, cut)
@@ -400,7 +401,7 @@ class ProcessorWorker(HLSLoopedWorker):
                 continue
             prev_effective_end = effective_end
 
-            ext = "mp3" if archive_file.endswith(".mp3") else "m4a"
+            ext = os.path.splitext(archive_file)[1].lstrip(".").lower() or "m4a"
             if out_ext is None:
                 out_ext = ext
             elif out_ext != ext:

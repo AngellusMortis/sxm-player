@@ -1,0 +1,733 @@
+"""Tests for on-demand shows and episodes: client modules and payloads."""
+
+import asyncio
+import base64
+import json
+import pathlib
+from datetime import datetime, timezone
+from typing import Any, cast
+
+import httpx
+
+from sxm import SXMClientAsync
+from sxm.api import episode, shows
+from sxm.api.episode import EpisodePlaybackState
+from sxm.api.payloads import (
+    episode_payload,
+    show_detail_payload,
+    show_payload,
+)
+from sxm.models import QualitySize, XMChannel
+
+SAMPLE_DIR = pathlib.Path(__file__).parent / "sample_data"
+
+
+def sample_json(name):
+    return json.loads((SAMPLE_DIR / name).read_text())
+
+
+def sample_text(name):
+    return (SAMPLE_DIR / name).read_text()
+
+
+class FakeSession:
+    # minimal SXMSession stand-in: records every call and answers with
+    # the response (or callable) the test wired in
+    def __init__(self, request_response=None, get_response=None):
+        self.request_response = request_response
+        self.get_response = get_response
+        self.calls = []
+
+    async def request(self, method, path, json_body=None, max_attempts=3):
+        self.calls.append(("request", method, path, json_body))
+        if callable(self.request_response):
+            return self.request_response(method, path, json_body)
+        return self.request_response
+
+    async def get(self, url, params=None):
+        self.calls.append(("get", url))
+        if callable(self.get_response):
+            return self.get_response(url)
+        return self.get_response
+
+
+def fake_session(request_response=None, get_response=None) -> Any:
+    # the SXM session helpers are annotated for SXMSession; Any lets the
+    # stand-in flow through their signatures
+    return FakeSession(request_response=request_response, get_response=get_response)
+
+
+def first_item(search, entity_type):
+    for set_ in search["container"]["sets"]:
+        for item in set_.get("items") or []:
+            if (item.get("entity") or {}).get("type") == entity_type:
+                return item
+    raise AssertionError(f"no {entity_type} item in fixture")
+
+
+def epoch_ms(iso_stamp):
+    stamp = datetime.fromisoformat(iso_stamp.replace("Z", "+00:00"))
+    return int(stamp.astimezone(timezone.utc).timestamp() * 1000)
+
+
+# ----------------------------------------------------------------------
+# payload builders
+# ----------------------------------------------------------------------
+
+
+def test_show_payload_maps_a_page_entity():
+    page = sample_json("show_page.json")
+    entity = page["page"]["entity"]
+
+    payload = show_payload(entity)
+
+    assert payload["guid"] == entity["id"]
+    assert payload["title"] == entity["texts"]["title"]["default"]
+
+
+def test_episode_payload_maps_a_search_item():
+    search = sample_json("shows_search.json")
+    item = first_item(search, "episode-audio")
+    entity = item["entity"]
+    decorations = item["decorations"]
+
+    payload = episode_payload(item)
+
+    assert payload["guid"] == entity["id"]
+    assert payload["title"] == entity["texts"]["title"]["default"]
+    assert payload["duration_ms"] == decorations["duration"]
+    assert payload["aired_at_ms"] == epoch_ms(decorations["airDate"])
+
+
+def test_episode_payload_prefers_tuned_metadata():
+    page = sample_json("episode_page.json")
+    tune = sample_json("episode_tune.json")
+    entity = page["page"]["entity"]
+    metadata = tune["streams"][0]["metadata"]["aod"]["episode"]
+
+    payload = episode_payload({"entity": entity, "metadata": metadata})
+
+    assert payload["guid"] == entity["id"]
+    assert payload["title"] == metadata["name"]
+    assert payload["show"] == metadata["showName"]
+    assert payload["duration_ms"] == metadata["duration"]
+    assert payload["aired_at_ms"] == epoch_ms(metadata["startTimestamp"])
+    assert payload["expires_at_ms"] == epoch_ms(metadata["expiration"])
+
+
+def test_show_detail_payload_embeds_episode_payloads():
+    page = sample_json("show_page.json")
+    entity = page["page"]["entity"]
+    items = shows.page_entities(page, "episode-audio")
+
+    payload = show_detail_payload(entity, items)
+
+    assert payload["guid"] == entity["id"]
+    assert payload["episodes"] == [episode_payload(item) for item in items]
+
+
+# ----------------------------------------------------------------------
+# api.shows
+# ----------------------------------------------------------------------
+
+
+def test_search_posts_the_query_and_filters_episodes():
+    data = sample_json("shows_search.json")
+    session = fake_session(request_response=httpx.Response(200, json=data))
+
+    result = asyncio.run(shows.search(session, "howard"))
+
+    assert result == data
+    call = session.calls[-1]
+    assert call[0] == "request"
+    assert call[1] == "POST"
+    assert call[2] == shows.SEARCH_PATH
+    assert call[3]["searchString"] == "howard"
+    assert "filter" not in call[3]
+
+    asyncio.run(shows.search(session, "howard", episodes_only=True))
+
+    assert session.calls[-1][3]["filter"] == {"one": {"filterId": "episodes"}}
+
+
+def test_search_returns_none_on_failures():
+    session = fake_session(request_response=httpx.Response(503))
+    assert asyncio.run(shows.search(session, "x")) is None
+
+    session = fake_session(request_response=None)
+    assert asyncio.run(shows.search(session, "x")) is None
+
+    session = fake_session(request_response=httpx.Response(200, content=b"{"))
+    assert asyncio.run(shows.search(session, "x")) is None
+
+
+def test_search_entities_filters_and_dedupes():
+    data = {
+        "container": {
+            "sets": [
+                {
+                    "items": [
+                        {"entity": {"type": "show", "id": "a"}},
+                        {"entity": {"type": "show", "id": "a"}},
+                        {"entity": {"type": "episode-audio", "id": "e1"}},
+                        {"entity": {"type": "episode-linear", "id": "e2"}},
+                    ]
+                },
+                {"items": [{"entity": {"type": "show", "id": "b"}}]},
+            ]
+        }
+    }
+
+    result = shows.search_entities(data, "show")
+
+    assert [item["entity"]["id"] for item in result] == ["a", "b"]
+    assert shows.search_entities(None, "show") == []
+
+
+def test_page_entities_and_entity_read_the_page_shape():
+    page = sample_json("show_page.json")
+
+    entity = shows.page_entity(page)
+    items = shows.page_entities(page, "episode-audio")
+
+    assert entity == page["page"]["entity"]
+    ids = [item["entity"]["id"] for item in items]
+    assert ids
+    assert len(ids) == len(set(ids))
+    assert all(item["entity"]["type"] == "episode-audio" for item in items)
+    assert shows.page_entity(None) is None
+    assert shows.page_entities(None, "episode-audio") == []
+
+
+def test_filter_items_by_channel_matches_upstream_titles(channels_response):
+    channels = [XMChannel.from_dict(raw) for raw in channels_response]
+    octane = next(channel for channel in channels if channel.id == "octane")
+    turbo = next(channel for channel in channels if channel.channel_number == 41)
+    search = sample_json("shows_search.json")
+
+    show_items = shows.search_entities(search, "show")
+    episode_items = shows.search_entities(search, "episode-audio")
+
+    assert shows.filter_items_by_channel(show_items, octane) == show_items
+    assert shows.filter_items_by_channel(episode_items, octane) == episode_items
+    assert shows.filter_items_by_channel(show_items, turbo) == []
+    assert shows.filter_items_by_channel(episode_items, turbo) == []
+
+
+def test_filter_items_by_channel_matches_short_titles_and_numbers():
+    turbo = XMChannel(
+        guid="turbo-guid",
+        id="siriusxm-turbo",
+        name="SiriusXM Turbo",
+        short_description="",
+        medium_description="",
+        is_available=True,
+        is_favorite=False,
+        is_mature=False,
+        ip_only=False,
+        channel_number=41,
+        images=[],
+    )
+    items = [
+        {
+            "entity": {"id": "by-number", "texts": {}},
+            "decorations": {"channelNumber": 41},
+        },
+        {
+            "entity": {"id": "by-canonical", "texts": {}},
+            "decorations": {"channelNumberCanonical": 41},
+        },
+        {
+            "entity": {
+                "id": "by-short",
+                "texts": {"related": {"channel": {"title": {"short": "Turbo"}}}},
+            }
+        },
+        {
+            "entity": {
+                "id": "by-name",
+                "texts": {
+                    "related": {"channel": {"title": {"default": "siriusxm turbo"}}}
+                },
+            }
+        },
+        {
+            "entity": {
+                "id": "other-channel",
+                "texts": {"related": {"channel": {"title": {"default": "Octane"}}}},
+            },
+            "decorations": {"channelNumber": 37},
+        },
+        {"entity": {"id": "no-channel", "texts": {}}},
+    ]
+
+    result = shows.filter_items_by_channel(items, turbo)
+
+    assert [item["entity"]["id"] for item in result] == [
+        "by-number",
+        "by-canonical",
+        "by-short",
+        "by-name",
+    ]
+
+
+def test_get_pages_request_the_browse_path_with_query():
+    page = sample_json("show_page.json")
+    session = fake_session(request_response=httpx.Response(200, json=page))
+
+    result = asyncio.run(shows.get_show_page(session, "show-guid"))
+
+    assert result == page
+    call = session.calls[-1]
+    assert call[1] == "GET"
+    assert call[2].startswith(shows.SHOW_PAGE_PATH.format(guid="show-guid") + "?q=")
+
+    asyncio.run(shows.get_episode_page(session, "episode-guid"))
+    assert session.calls[-1][2].startswith(
+        shows.EPISODE_PAGE_PATH.format(guid="episode-guid") + "?q="
+    )
+
+
+def test_get_page_returns_none_on_failures():
+    session = fake_session(request_response=httpx.Response(500))
+    assert asyncio.run(shows.get_show_page(session, "x")) is None
+    assert asyncio.run(shows.get_episode_page(session, "x")) is None
+
+
+def _decode_view_query(path):
+    encoded = path.split("q=")[1][2:]
+    encoded += "=" * (-len(encoded) % 4)
+    return json.loads(base64.urlsafe_b64decode(encoded))
+
+
+def _channel_item(entity_id, entity_type):
+    return {"entity": {"id": entity_id, "type": entity_type}}
+
+
+def _channel_set(set_id, items, total):
+    return {
+        "id": set_id,
+        "items": items,
+        "pagination": {"offset": {"offset": 0, "limit": 30, "size": total}},
+    }
+
+
+def _channel_container(container_id, *sets):
+    return {"id": container_id, "sets": list(sets)}
+
+
+def test_channel_catalog_lists_matching_container_items():
+    page = {
+        "page": {
+            "containers": [
+                _channel_container(
+                    "episodes",
+                    _channel_set("e", [_channel_item("e1", "episode-audio")], 1),
+                ),
+                _channel_container(
+                    "shows",
+                    _channel_set(
+                        "s",
+                        [
+                            _channel_item("s1", "show"),
+                            _channel_item("s2", "show"),
+                            _channel_item("s1", "show"),
+                        ],
+                        3,
+                    ),
+                ),
+            ]
+        }
+    }
+    session = fake_session(request_response=httpx.Response(200, json=page))
+
+    items = asyncio.run(
+        shows.get_channel_catalog(session, "channel-linear", "guid", "show")
+    )
+
+    assert items is not None
+    assert [item["entity"]["id"] for item in items] == ["s1", "s2"]
+    assert len(session.calls) == 1
+    assert session.calls[0][2].startswith(
+        shows.CHANNEL_PAGE_PATH.format(channel_type="channel-linear", guid="guid")
+        + "?q="
+    )
+
+
+def test_channel_catalog_paginates_partial_sets():
+    # the channel page only carries the first slice of a set; the rest
+    # comes from the container endpoint's set-keyed pagination
+    page = {
+        "page": {
+            "containers": [
+                _channel_container(
+                    "episodes",
+                    _channel_set("set-1", [_channel_item("e1", "episode-audio")], 2),
+                )
+            ]
+        }
+    }
+    container = {
+        "container": {
+            "sets": [
+                {
+                    "id": "set-1",
+                    "items": [_channel_item("e2", "episode-audio")],
+                }
+            ]
+        }
+    }
+
+    def request_response(method, path, _body):
+        if "/containers/" in path:
+            return httpx.Response(200, json=container)
+        return httpx.Response(200, json=page)
+
+    session = fake_session(request_response=request_response)
+
+    items = asyncio.run(
+        shows.get_channel_catalog(session, "channel-linear", "guid", "episode-audio")
+    )
+
+    assert items is not None
+    assert [item["entity"]["id"] for item in items] == ["e1", "e2"]
+    assert len(session.calls) == 2
+    assert session.calls[1][2].startswith(
+        shows.CHANNEL_CONTAINER_PATH.format(
+            channel_type="channel-linear", guid="guid", container_id="episodes"
+        )
+    )
+    view_input = _decode_view_query(session.calls[1][2])
+    offset = view_input["sets"]["set-1"]["pagination"]["offset"]
+    assert offset["setItemsOffset"] == 1
+    assert offset["setItemsLimit"] == shows.BROWSE_PAGE_SIZE
+
+
+def test_channel_catalog_returns_empty_when_no_matching_container():
+    page = {
+        "page": {
+            "containers": [
+                _channel_container(
+                    "related",
+                    _channel_set("r", [_channel_item("c1", "channel-xtra")], 1),
+                )
+            ]
+        }
+    }
+    session = fake_session(request_response=httpx.Response(200, json=page))
+
+    assert (
+        asyncio.run(shows.get_channel_catalog(session, "channel-xtra", "guid", "show"))
+        == []
+    )
+
+
+def test_channel_catalog_returns_none_on_page_failures():
+    session = fake_session(request_response=httpx.Response(503))
+    assert (
+        asyncio.run(
+            shows.get_channel_catalog(session, "channel-linear", "guid", "show")
+        )
+        is None
+    )
+
+    session = fake_session(request_response=None)
+    assert (
+        asyncio.run(
+            shows.get_channel_catalog(session, "channel-linear", "guid", "show")
+        )
+        is None
+    )
+
+
+def test_channel_catalog_returns_none_when_pagination_fails():
+    page = {
+        "page": {
+            "containers": [
+                _channel_container(
+                    "shows", _channel_set("set-1", [_channel_item("s1", "show")], 5)
+                )
+            ]
+        }
+    }
+
+    def request_response(method, path, _body):
+        if "/containers/" in path:
+            return httpx.Response(503)
+        return httpx.Response(200, json=page)
+
+    session = fake_session(request_response=request_response)
+    assert (
+        asyncio.run(
+            shows.get_channel_catalog(session, "channel-linear", "guid", "show")
+        )
+        is None
+    )
+
+
+def test_tune_episode_posts_the_tune_body():
+    tune = sample_json("episode_tune.json")
+    session = fake_session(request_response=httpx.Response(200, json=tune))
+
+    result = asyncio.run(shows.tune_episode(session, "ep-guid"))
+
+    assert result == tune
+    method, path, body = session.calls[-1][1:]
+    assert method == "POST"
+    assert path == "/playback/play/v1/tuneSource"
+    assert body == {
+        "id": "ep-guid",
+        "type": "episode-audio",
+        "manifestVariant": "FULL",
+        "trackResumeSupported": False,
+        "hlsVersion": "V3",
+        "mtcVersion": "V2",
+    }
+
+
+def test_tune_episode_returns_none_on_failure():
+    session = fake_session(request_response=httpx.Response(500))
+    assert asyncio.run(shows.tune_episode(session, "x")) is None
+
+
+# ----------------------------------------------------------------------
+# api.episode
+# ----------------------------------------------------------------------
+
+
+def test_select_variant_matches_stream_quality():
+    master = sample_text("episode_master.m3u8")
+
+    large = episode._select_variant(master, QualitySize.LARGE_256k)
+    medium = episode._select_variant(master, QualitySize.MEDIUM_128k)
+    small = episode._select_variant(master, QualitySize.SMALL_64k)
+    assert large is not None
+    assert "_256k_" in large
+    assert medium is not None
+    assert "_96k_" in medium
+    assert small is not None
+    assert "_64k_" in small
+
+
+def test_select_variant_falls_back_to_first_variant():
+    master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8\n"
+    assert episode._select_variant(master, QualitySize.LARGE_256k) == "low.m3u8"
+
+
+def test_ensure_tuned_stores_stream_url_expiry_and_metadata():
+    tune = sample_json("episode_tune.json")
+    session = fake_session(request_response=httpx.Response(200, json=tune))
+    state = EpisodePlaybackState()
+    primary = tune["streams"][0]["urls"][0]
+
+    metadata = asyncio.run(episode.ensure_tuned(session, state, "ep-guid"))
+
+    assert state.master_url == primary["url"]
+    assert state.variant_url is None
+    assert state.directory == primary["url"].rsplit("/", 1)[0]
+    assert metadata == tune["streams"][0]["metadata"]["aod"]["episode"]
+
+
+def test_ensure_tuned_skips_tune_while_urls_are_fresh():
+    session = fake_session(request_response=httpx.Response(500))
+    state = EpisodePlaybackState()
+    state.master_url = "https://example.test/master.m3u8"
+    state.valid_until = 10**12
+
+    asyncio.run(episode.ensure_tuned(session, state, "ep-guid"))
+
+    assert session.calls == []
+
+
+def test_get_playlist_rewrites_key_and_picks_variant():
+    tune = sample_json("episode_tune.json")
+    master_url = tune["streams"][0]["urls"][0]["url"]
+    master = sample_text("episode_master.m3u8")
+    variant = sample_text("episode_variant.m3u8")
+
+    def get_response(url):
+        if url == master_url:
+            return httpx.Response(200, text=master)
+        if "_256k_" in url:
+            return httpx.Response(200, text=variant)
+        return httpx.Response(404)
+
+    session = fake_session(
+        request_response=httpx.Response(200, json=tune), get_response=get_response
+    )
+    state = EpisodePlaybackState()
+
+    playlist = asyncio.run(
+        episode.get_playlist(session, state, "ep-guid", QualitySize.LARGE_256k)
+    )
+
+    assert playlist is not None
+    assert 'URI="/key/' in playlist
+    assert "/playback/key/v1/" not in playlist
+    urls = [call[1] for call in session.calls if call[0] == "get"]
+    assert any("_256k_" in url for url in urls)
+    assert state.variant_url is not None
+    assert "_256k_" in state.variant_url
+
+    # a second call serves the cached playlist without fetching again
+    calls = len(session.calls)
+    again = asyncio.run(
+        episode.get_playlist(session, state, "ep-guid", QualitySize.LARGE_256k)
+    )
+    assert again == playlist
+    assert len(session.calls) == calls
+
+
+def test_get_playlist_returns_none_when_playlist_unavailable():
+    session = fake_session(request_response=httpx.Response(500))
+    state = EpisodePlaybackState()
+
+    assert (
+        asyncio.run(
+            episode.get_playlist(session, state, "ep-guid", QualitySize.LARGE_256k)
+        )
+        is None
+    )
+
+
+def test_get_segment_requires_a_resolved_directory_and_rejects_traversal():
+    session = fake_session(get_response=httpx.Response(200, content=b"seg"))
+    state = EpisodePlaybackState()
+
+    assert asyncio.run(episode.get_segment(session, state, "seg.aac")) is None
+    assert session.calls == []
+
+    state.directory = "https://cdn.test/episode"
+    for name in ["http://evil/x", "/absolute/x", "../escape"]:
+        assert asyncio.run(episode.get_segment(session, state, name)) is None
+    assert session.calls == []
+
+    assert asyncio.run(episode.get_segment(session, state, "seg.aac")) == b"seg"
+    assert session.calls[-1][1] == "https://cdn.test/episode/seg.aac"
+
+
+# ----------------------------------------------------------------------
+# client wrappers
+# ----------------------------------------------------------------------
+
+
+def make_client(session):
+    client = SXMClientAsync("user", "password")
+    # the fake session replaces the real one before any request is made
+    cast(Any, client)._session = session
+    return client
+
+
+def test_client_search_shows_and_episodes():
+    search = sample_json("shows_search.json")
+    session = fake_session(request_response=httpx.Response(200, json=search))
+    client = make_client(session)
+
+    found_shows = asyncio.run(client.search_shows("howard"))
+    found_episodes = asyncio.run(client.search_episodes("howard"))
+
+    assert found_shows == shows.search_entities(search, "show")
+    assert found_episodes == shows.search_entities(search, "episode-audio")
+
+
+def test_client_get_show_and_episodes():
+    page = sample_json("show_page.json")
+    session = fake_session(request_response=httpx.Response(200, json=page))
+    client = make_client(session)
+
+    entity = asyncio.run(client.get_show("show-guid"))
+    episodes = asyncio.run(client.get_show_episodes("show-guid"))
+
+    assert entity == page["page"]["entity"]
+    assert episodes == shows.page_entities(page, "episode-audio")
+
+
+def test_client_get_channel_shows_and_episodes(channels_response):
+    channels = [XMChannel.from_dict(raw) for raw in channels_response]
+    octane = next(channel for channel in channels if channel.id == "octane")
+    page = {
+        "page": {
+            "containers": [
+                _channel_container(
+                    "shows",
+                    _channel_set("s", [_channel_item("s1", "show")], 1),
+                )
+            ]
+        }
+    }
+    session = fake_session(request_response=httpx.Response(200, json=page))
+    client = make_client(session)
+
+    found = asyncio.run(client.get_channel_shows(octane))
+
+    assert found == [_channel_item("s1", "show")]
+    assert session.calls[-1][2].startswith(
+        shows.CHANNEL_PAGE_PATH.format(channel_type="channel-linear", guid=octane.guid)
+        + "?q="
+    )
+
+    xtra = octane.model_copy(update={"is_xtra": True})
+    asyncio.run(client.get_channel_episodes(xtra))
+    assert session.calls[-1][2].startswith(
+        shows.CHANNEL_PAGE_PATH.format(channel_type="channel-xtra", guid=xtra.guid)
+        + "?q="
+    )
+
+
+def test_client_get_episode_tunes_for_metadata():
+    page = sample_json("episode_page.json")
+    tune = sample_json("episode_tune.json")
+
+    def request_response(method, path, _body):
+        if path.startswith(shows.EPISODE_PAGE_PATH.split("{")[0]):
+            return httpx.Response(200, json=page)
+        return httpx.Response(200, json=tune)
+
+    session = fake_session(request_response=request_response)
+    client = make_client(session)
+
+    data = asyncio.run(client.get_episode(page["page"]["entity"]["id"]))
+
+    assert data is not None
+    assert data["entity"] == page["page"]["entity"]
+    assert data["metadata"] == tune["streams"][0]["metadata"]["aod"]["episode"]
+
+
+def test_client_get_episode_returns_none_when_missing():
+    session = fake_session(request_response=httpx.Response(404))
+    client = make_client(session)
+
+    assert asyncio.run(client.get_episode("nope")) is None
+
+
+def test_client_get_episode_playlist_and_segment():
+    tune = sample_json("episode_tune.json")
+    master_url = tune["streams"][0]["urls"][0]["url"]
+    master = sample_text("episode_master.m3u8")
+    variant = sample_text("episode_variant.m3u8")
+    segment_name = next(
+        line.strip()
+        for line in variant.split("\n")
+        if line.strip() and not line.startswith("#")
+    )
+
+    def get_response(url):
+        if url == master_url:
+            return httpx.Response(200, text=master)
+        if url.endswith(".m3u8"):
+            return httpx.Response(200, text=variant)
+        return httpx.Response(200, content=b"segment-bytes")
+
+    session = fake_session(
+        request_response=httpx.Response(200, json=tune), get_response=get_response
+    )
+    client = make_client(session)
+    guid = sample_json("episode_page.json")["page"]["entity"]["id"]
+
+    playlist = asyncio.run(client.get_episode_playlist(guid))
+    assert playlist is not None
+    assert 'URI="/key/' in playlist
+
+    assert asyncio.run(client.get_episode_segment(guid, segment_name)) == (
+        b"segment-bytes"
+    )

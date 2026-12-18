@@ -13,6 +13,7 @@ from typing import (
     List,
     Optional,
     Set,
+    Tuple,
     Union,
 )
 
@@ -23,8 +24,9 @@ from tenacity import retry, stop_after_attempt, wait_exponential, wait_fixed
 from sxm.models import ChannelType, QualitySize, XMChannel
 from sxm.utils import ensure_event_loop
 
-from . import cache, catalog, linear, now_playing, playback, xtra
+from . import cache, catalog, episode, linear, now_playing, playback, shows, xtra
 from .catalog import ChannelSortFilter, ChannelTypeFilter
+from .episode import EpisodePlaybackState
 from .linear import LinearPlaybackState
 from .session import SXMSession
 from .xtra import XtraPlaybackState
@@ -115,6 +117,8 @@ class SXMClientAsync:
     _linear_states: Dict[str, LinearPlaybackState]
     # XTRA playback state, keyed by channel guid
     _xtra_states: Dict[str, XtraPlaybackState]
+    # on-demand episode playback state, keyed by episode guid
+    _episode_states: Dict[str, EpisodePlaybackState]
     # AES-128 keys for stream segments, keyed by key id
     _playback_keys: Dict[str, bytes]
 
@@ -141,6 +145,7 @@ class SXMClientAsync:
         # mid-stream session reset does not wipe what players are reading
         self._linear_states = {}
         self._xtra_states = {}
+        self._episode_states = {}
         self._playback_keys = {}
 
         self.stream_quality = quality
@@ -645,6 +650,138 @@ class SXMClientAsync:
             return None
         return await now_playing.get_live_update(self._session, channel)
 
+    async def search_shows(self, query: str) -> Optional[List[dict]]:
+        """
+        Searches SXM's on-demand catalog for shows
+
+        Returns the matching show entities (empty when SXM finds none),
+        or None when SXM could not be searched.
+        """
+
+        response = await shows.search(self._session, query)
+        if response is None:
+            return None
+        return shows.search_entities(response, "show")
+
+    async def search_episodes(self, query: str) -> Optional[List[dict]]:
+        """
+        Searches SXM's on-demand catalog for tunable episodes
+
+        Returns the matching `episode-audio` items (empty when SXM finds
+        none), or None when SXM could not be searched.
+        """
+
+        response = await shows.search(self._session, query, episodes_only=True)
+        if response is None:
+            return None
+        return shows.search_entities(response, "episode-audio")
+
+    async def get_channel_shows(self, channel: XMChannel) -> Optional[List[dict]]:
+        """
+        Gets the shows SXM's channel page lists for a channel
+
+        Returns the matching show entities (empty when the channel has
+        none), or None when SXM could not serve the channel's page.
+        """
+
+        channel_type = "channel-xtra" if channel.is_xtra else "channel-linear"
+        return await shows.get_channel_catalog(
+            self._session, channel_type, channel.guid, "show"
+        )
+
+    async def get_channel_episodes(self, channel: XMChannel) -> Optional[List[dict]]:
+        """
+        Gets the episodes SXM's channel page lists for a channel
+
+        Returns the matching `episode-audio` items (empty when the
+        channel has none), or None when SXM could not serve the channel's
+        page.
+        """
+
+        channel_type = "channel-xtra" if channel.is_xtra else "channel-linear"
+        return await shows.get_channel_catalog(
+            self._session, channel_type, channel.guid, "episode-audio"
+        )
+
+    async def get_show(self, show_id: str) -> Optional[dict]:
+        """
+        Gets one on-demand show's entity, or None when SXM does not know it
+        """
+
+        page = await shows.get_show_page(self._session, show_id)
+        return shows.page_entity(page)
+
+    async def get_show_episodes(self, show_id: str) -> Optional[List[dict]]:
+        """
+        Gets the episodes a show's page lists, or None on an SXM failure
+        """
+
+        page = await shows.get_show_page(self._session, show_id)
+        if page is None:
+            return None
+        return shows.page_entities(page, "episode-audio")
+
+    async def get_episode(self, episode_id: str) -> Optional[dict]:
+        """
+        Gets one on-demand episode's entity and tuned playback metadata
+
+        Tunes the episode when its stream urls are missing or lapsing, so
+        the returned `metadata` fills in what the catalog page leaves out.
+        Returns None when SXM does not know the episode.
+        """
+
+        page = await shows.get_episode_page(self._session, episode_id)
+        entity = shows.page_entity(page)
+        if entity is None:
+            return None
+
+        state = self._episode_states.setdefault(episode_id, EpisodePlaybackState())
+        metadata = await episode.ensure_tuned(self._session, state, episode_id)
+        return {"entity": entity, "metadata": metadata}
+
+    async def get_episode_playlist(self, episode_id: str) -> Optional[str]:
+        """
+        Gets an on-demand episode's playlist, rewritten for the proxy
+
+        The `#EXT-X-KEY` uris point at the proxy's `/key/<id>` route, like
+        a linear channel playlist. Returns None when SXM served none.
+        """
+
+        state = self._episode_states.setdefault(episode_id, EpisodePlaybackState())
+        return await episode.get_playlist(
+            self._session, state, episode_id, quality=self.stream_quality
+        )
+
+    async def get_episode_segment(self, episode_id: str, name: str) -> Optional[bytes]:
+        """Gets one on-demand episode segment's bytes, or None on failure"""
+
+        state = self._episode_states.setdefault(episode_id, EpisodePlaybackState())
+        if state.directory is None:
+            # a segment request can beat the playlist request; resolving
+            # the playlist first gives it a directory to fetch from
+            await episode.get_playlist(
+                self._session, state, episode_id, quality=self.stream_quality
+            )
+        return await episode.get_segment(self._session, state, name)
+
+    async def get_episode_segment_range(
+        self, episode_id: str, name: str, range_header: str
+    ) -> Optional[Tuple[bytes, int]]:
+        """
+        Gets part of one on-demand episode segment and its full size
+
+        Returns `(bytes, total_size)` for the requested HTTP `Range`, or
+        None on failure. Lets callers size an episode without downloading
+        its audio.
+        """
+
+        state = self._episode_states.setdefault(episode_id, EpisodePlaybackState())
+        if state.directory is None:
+            await episode.get_playlist(
+                self._session, state, episode_id, quality=self.stream_quality
+            )
+        return await episode.get_segment_range(self._session, state, name, range_header)
+
     async def get_playback_key(self, key_id: str) -> Union[bytes, None]:
         """
         Gets the AES-128 key a stream's segments are encrypted with
@@ -967,6 +1104,60 @@ class SXMClient:
         """Sync counterpart of `SXMClientAsync.get_playback_key`; see there"""
 
         return make_sync(self.async_client.get_playback_key)(key_id=key_id)
+
+    def search_shows(self, query: str) -> Optional[List[dict]]:
+        """Sync counterpart of `SXMClientAsync.search_shows`; see there"""
+
+        return make_sync(self.async_client.search_shows)(query)
+
+    def search_episodes(self, query: str) -> Optional[List[dict]]:
+        """Sync counterpart of `SXMClientAsync.search_episodes`; see there"""
+
+        return make_sync(self.async_client.search_episodes)(query)
+
+    def get_channel_shows(self, channel: XMChannel) -> Optional[List[dict]]:
+        """Sync counterpart of `SXMClientAsync.get_channel_shows`; see there"""
+
+        return make_sync(self.async_client.get_channel_shows)(channel)
+
+    def get_channel_episodes(self, channel: XMChannel) -> Optional[List[dict]]:
+        """Sync counterpart of `SXMClientAsync.get_channel_episodes`; see there"""
+
+        return make_sync(self.async_client.get_channel_episodes)(channel)
+
+    def get_show(self, show_id: str) -> Optional[dict]:
+        """Sync counterpart of `SXMClientAsync.get_show`; see there"""
+
+        return make_sync(self.async_client.get_show)(show_id)
+
+    def get_show_episodes(self, show_id: str) -> Optional[List[dict]]:
+        """Sync counterpart of `SXMClientAsync.get_show_episodes`; see there"""
+
+        return make_sync(self.async_client.get_show_episodes)(show_id)
+
+    def get_episode(self, episode_id: str) -> Optional[dict]:
+        """Sync counterpart of `SXMClientAsync.get_episode`; see there"""
+
+        return make_sync(self.async_client.get_episode)(episode_id)
+
+    def get_episode_playlist(self, episode_id: str) -> Optional[str]:
+        """Sync counterpart of `SXMClientAsync.get_episode_playlist`; see there"""
+
+        return make_sync(self.async_client.get_episode_playlist)(episode_id)
+
+    def get_episode_segment(self, episode_id: str, name: str) -> Optional[bytes]:
+        """Sync counterpart of `SXMClientAsync.get_episode_segment`; see there"""
+
+        return make_sync(self.async_client.get_episode_segment)(episode_id, name)
+
+    def get_episode_segment_range(
+        self, episode_id: str, name: str, range_header: str
+    ) -> Optional[Tuple[bytes, int]]:
+        """Sync counterpart of `SXMClientAsync.get_episode_segment_range`"""
+
+        return make_sync(self.async_client.get_episode_segment_range)(
+            episode_id, name, range_header
+        )
 
     def get_channel(self, name: str) -> Union[XMChannel, None]:
         return make_sync(self.async_client.get_channel)(name)

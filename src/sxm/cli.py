@@ -2,21 +2,48 @@
 
 import json
 import logging
+import pathlib
+import shutil
+import subprocess
 import sys
+import textwrap
+import threading
+import time
+from datetime import datetime, timezone
 from enum import Enum
-from typing import List, NoReturn, Optional, Set, Tuple, Union
+from typing import Iterator, List, NoReturn, Optional, Set, Tuple, Union
 
 import click
 import typer
 from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    Progress,
+    ProgressColumn,
+    Task,
+    TaskID,
+    TimeElapsedColumn,
+)
 from rich.table import Table
+from rich.text import Text
 from typer.core import TyperGroup
 
 from sxm import QualitySize, SXMClient, XMChannel
 from sxm.api import (
+    StreamSegment,
     channel_payload,
     channels_payload,
+    decrypt_segment,
+    episode_filename,
+    episode_payload,
+    filter_items_by_channel,
+    m4a_file_command,
+    mp3_bitrate,
+    mp3_file_command,
     now_playing_payload,
+    parse_stream_playlist,
+    show_detail_payload,
+    show_payload,
 )
 
 app = typer.Typer()
@@ -28,6 +55,14 @@ class OutputChoice(str, Enum):
     AUTO = "auto"
     RICH = "rich"
     JSON = "json"
+
+
+class DownloadFormat(str, Enum):
+    """Container an episode download is saved in."""
+
+    M4A = "m4a"
+    MP3 = "mp3"
+    AAC = "aac"
 
 
 # commands that print the lineup or one channel resolve their own
@@ -86,6 +121,14 @@ OPTION_OUTPUT = typer.Option(
     envvar="SXM_OUTPUT",
 )
 ARGUMENT_CHANNEL = typer.Argument(..., help="SXM channel to check")
+OPTION_DOWNLOAD_FORMAT = typer.Option(
+    None,
+    "--format",
+    help=(
+        "Audio format to save: m4a, mp3 or aac (defaults to m4a, or aac when "
+        "ffmpeg is not installed; m4a and mp3 require ffmpeg)"
+    ),
+)
 
 
 def _setup_logging(verbose: bool, quiet: bool) -> None:
@@ -114,8 +157,21 @@ def _fail(message: str, output: OutputChoice) -> NoReturn:
     if _wants_json(output):
         _emit_json({"error": message})
     else:
-        typer.echo(message, err=True)
+        typer.secho(message, fg=typer.colors.RED, err=True)
     raise typer.Exit(code=1)
+
+
+def _resolve_channel_filter(
+    sxm: SXMClient, channel_id: Optional[str], output: OutputChoice
+) -> Optional[XMChannel]:
+    """Resolves the optional `--channel-id` filter to an XMChannel"""
+
+    if channel_id is None:
+        return None
+    channel = sxm.get_channel(channel_id)
+    if channel is None:
+        _fail(f"No channel found for '{channel_id}'", output)
+    return channel
 
 
 def _resolve_credentials(
@@ -270,6 +326,19 @@ def channels(
     channel_id: Optional[str] = typer.Argument(
         None, help="SXM channel to show; without one, lists the whole lineup"
     ),
+    channel_type: Optional[str] = typer.Option(
+        None,
+        "--channel-type",
+        help=(
+            "Filter the lineup by catalog type or genre filter id "
+            "(e.g. music, music--rock, in-library)"
+        ),
+    ),
+    sort: Optional[str] = typer.Option(
+        None,
+        "--sort",
+        help="Sort order for the lineup (e.g. ALPHABETICAL_ASC, RECENTLY_PLAYED)",
+    ),
     username: Optional[str] = OPTION_USERNAME_OPTIONAL,
     password: Optional[str] = OPTION_PASSWORD_OPTIONAL,
     verbose: bool = OPTION_VERBOSE,
@@ -305,7 +374,9 @@ def channels(
             console.print(table)
         return
 
-    raw_channels = sxm.get_channels(xtra_channels=True)
+    raw_channels = sxm.get_channels(
+        xtra_channels=True, channel_type=channel_type, sort=sort
+    )
     if _wants_json(output):
         _emit_json(channels_payload(raw_channels))
         return
@@ -369,6 +440,699 @@ def now_playing(
 app.add_typer(channels_app, name="channels")
 
 
+def _print_record(payload: dict) -> None:
+    """Prints a payload as a Field/Value table"""
+
+    console = Console(highlight=False)
+    table = Table("Field", "Value")
+    for key, entry in payload.items():
+        shown = json.dumps(entry) if isinstance(entry, (dict, list)) else entry
+        table.add_row(key, str(shown))
+    console.print(table)
+
+
+def _format_duration(duration_ms: Optional[int]) -> str:
+    """Formats a millisecond duration as `minutes:seconds`"""
+
+    if duration_ms is None:
+        return ""
+    seconds = duration_ms // 1000
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def _format_aired(aired_at_ms: Optional[int]) -> str:
+    """Formats an epoch-millisecond air time as a UTC date"""
+
+    if aired_at_ms is None:
+        return ""
+    aired = datetime.fromtimestamp(aired_at_ms / 1000, tz=timezone.utc)
+    return aired.strftime("%Y-%m-%d")
+
+
+def _print_show_table(payloads: List[dict]) -> None:
+    """Prints show payloads as a table"""
+
+    console = Console(highlight=False)
+    table = Table("ID", "Title", "Channel")
+    for payload in payloads:
+        table.add_row(payload["guid"], payload["title"], payload.get("channel") or "")
+    console.print(table)
+
+
+def _print_episode_table(payloads: List[dict]) -> None:
+    """Prints episode payloads as a table"""
+
+    console = Console(highlight=False)
+    table = Table("ID", "Title", "Show", "Duration", "Aired")
+    for payload in payloads:
+        table.add_row(
+            payload["guid"],
+            payload["title"],
+            payload.get("show") or "",
+            _format_duration(payload.get("duration_ms")),
+            _format_aired(payload.get("aired_at_ms")),
+        )
+    console.print(table)
+
+
+shows_app = typer.Typer(cls=ChannelsGroup)
+
+
+@shows_app.callback(invoke_without_command=True)
+def shows(
+    ctx: typer.Context,
+    show_id: Optional[str] = typer.Argument(
+        None, help="SXM show to show; use `sxm shows search` to find one"
+    ),
+    channel_id: Optional[str] = typer.Option(
+        None,
+        "--channel-id",
+        help="List one channel's shows (name, id, number, or GUID)",
+    ),
+    username: Optional[str] = OPTION_USERNAME_OPTIONAL,
+    password: Optional[str] = OPTION_PASSWORD_OPTIONAL,
+    verbose: bool = OPTION_VERBOSE,
+    quiet: bool = OPTION_QUIET,
+    quality: QualitySize = OPTION_QUALITY,
+    output: OutputChoice = OPTION_OUTPUT,
+) -> None:
+    """Shows one show, or lists one channel's shows"""
+
+    if ctx.invoked_subcommand is not None:
+        return
+
+    _setup_logging(verbose, quiet)
+    if show_id is None and channel_id is None:
+        _fail(
+            "Provide a show id, `--channel-id <channel>`, or use "
+            "`sxm shows search <query>` to find one",
+            output,
+        )
+
+    username, password = _resolve_credentials(username, password)
+    sxm = SXMClient(username, password, quality=quality, channel_cache=True)
+
+    if show_id is None:
+        channel = _resolve_channel_filter(sxm, channel_id, output)
+        if channel is None:
+            _fail(f"No channel found for '{channel_id}'", output)
+        items = sxm.get_channel_shows(channel)
+        if items is None:
+            _fail(f"Could not get shows for channel '{channel_id}'", output)
+        payloads = [show_payload(item) for item in items]
+        if _wants_json(output):
+            _emit_json(payloads)
+            return
+        _print_show_table(payloads)
+        return
+
+    entity = sxm.get_show(show_id)
+    if entity is None:
+        _fail(f"No show found for '{show_id}'", output)
+    episodes = sxm.get_show_episodes(show_id)
+    if episodes is None:
+        _fail(f"Could not get episodes for show '{show_id}'", output)
+
+    payload = show_detail_payload(entity, episodes)
+    if _wants_json(output):
+        _emit_json(payload)
+        return
+
+    _print_record({key: value for key, value in payload.items() if key != "episodes"})
+    _print_episode_table(payload["episodes"])
+
+
+@shows_app.command("search")
+def shows_search(
+    query: str = typer.Argument(..., help="Search query"),
+    channel_id: Optional[str] = typer.Option(
+        None,
+        "--channel-id",
+        help="Only list shows for this channel (name, id, number, or GUID)",
+    ),
+    username: str = OPTION_USERNAME,
+    password: str = OPTION_PASSWORD,
+    verbose: bool = OPTION_VERBOSE,
+    quiet: bool = OPTION_QUIET,
+    quality: QualitySize = OPTION_QUALITY,
+    output: OutputChoice = OPTION_OUTPUT,
+) -> None:
+    """Searches SXM's on-demand catalog for shows"""
+
+    _setup_logging(verbose, quiet)
+    sxm = SXMClient(username, password, quality=quality, channel_cache=True)
+    channel = _resolve_channel_filter(sxm, channel_id, output)
+
+    items = sxm.search_shows(query)
+    if items is None:
+        _fail("Could not search SXM for shows", output)
+    if channel is not None:
+        items = filter_items_by_channel(items, channel)
+
+    payloads = [show_payload(item) for item in items]  # type: ignore[union-attr]
+    if _wants_json(output):
+        _emit_json(payloads)
+        return
+
+    _print_show_table(payloads)
+
+
+episodes_app = typer.Typer(cls=ChannelsGroup)
+
+
+@episodes_app.callback(invoke_without_command=True)
+def episodes(
+    ctx: typer.Context,
+    episode_id: Optional[str] = typer.Argument(None, help="SXM episode to show"),
+    show: Optional[str] = typer.Option(
+        None, "--show", help="Lists one show's episodes"
+    ),
+    channel_id: Optional[str] = typer.Option(
+        None,
+        "--channel-id",
+        help=(
+            "Only list episodes for this channel (with `--show`), or "
+            "list the channel's episodes on its own"
+        ),
+    ),
+    username: Optional[str] = OPTION_USERNAME_OPTIONAL,
+    password: Optional[str] = OPTION_PASSWORD_OPTIONAL,
+    verbose: bool = OPTION_VERBOSE,
+    quiet: bool = OPTION_QUIET,
+    quality: QualitySize = OPTION_QUALITY,
+    output: OutputChoice = OPTION_OUTPUT,
+) -> None:
+    """Shows one on-demand episode, or lists a show's or channel's episodes"""
+
+    if ctx.invoked_subcommand is not None:
+        return
+
+    _setup_logging(verbose, quiet)
+    if episode_id is None and show is None and channel_id is None:
+        _fail(
+            "Provide an episode id, `--show <show_id>`, `--channel-id <channel>` "
+            "or use `sxm episodes search <query>`",
+            output,
+        )
+
+    username, password = _resolve_credentials(username, password)
+    sxm = SXMClient(username, password, quality=quality, channel_cache=True)
+
+    if episode_id is not None:
+        data = sxm.get_episode(episode_id)
+        if data is None:
+            _fail(f"No episode found for '{episode_id}'", output)
+        payload = episode_payload(data)
+        if _wants_json(output):
+            _emit_json(payload)
+        else:
+            _print_record(payload)
+        return
+
+    if show is None:
+        channel = _resolve_channel_filter(sxm, channel_id, output)
+        if channel is None:
+            _fail(f"No channel found for '{channel_id}'", output)
+        items = sxm.get_channel_episodes(channel)
+        if items is None:
+            _fail(f"Could not get episodes for channel '{channel_id}'", output)
+        payloads = [episode_payload(item) for item in items]
+        if _wants_json(output):
+            _emit_json(payloads)
+            return
+        _print_episode_table(payloads)
+        return
+
+    channel = _resolve_channel_filter(sxm, channel_id, output)
+    items = sxm.get_show_episodes(show)
+    if items is None:
+        _fail(f"Could not get episodes for show '{show}'", output)
+    if channel is not None:
+        items = filter_items_by_channel(items, channel)
+    payloads = [episode_payload(item) for item in items]
+    if _wants_json(output):
+        _emit_json(payloads)
+        return
+    _print_episode_table(payloads)
+
+
+@episodes_app.command("search")
+def episodes_search(
+    query: str = typer.Argument(..., help="Search query"),
+    channel_id: Optional[str] = typer.Option(
+        None,
+        "--channel-id",
+        help="Only list episodes for this channel (name, id, number, or GUID)",
+    ),
+    username: str = OPTION_USERNAME,
+    password: str = OPTION_PASSWORD,
+    verbose: bool = OPTION_VERBOSE,
+    quiet: bool = OPTION_QUIET,
+    quality: QualitySize = OPTION_QUALITY,
+    output: OutputChoice = OPTION_OUTPUT,
+) -> None:
+    """Searches SXM's on-demand catalog for episodes"""
+
+    _setup_logging(verbose, quiet)
+    sxm = SXMClient(username, password, quality=quality, channel_cache=True)
+    channel = _resolve_channel_filter(sxm, channel_id, output)
+
+    items = sxm.search_episodes(query)
+    if items is None:
+        _fail("Could not search SXM for episodes", output)
+    if channel is not None:
+        items = filter_items_by_channel(items, channel)
+    payloads = [episode_payload(item) for item in items]  # type: ignore[union-attr]
+    if _wants_json(output):
+        _emit_json(payloads)
+        return
+    _print_episode_table(payloads)
+
+
+class _EpisodeDownloadError(Exception):
+    """Raised when an episode's audio cannot be fully downloaded"""
+
+
+def _warn_download(message: str) -> None:
+    """Prints a loud warning to stderr without polluting piped output"""
+
+    border = "!" * 78
+    body = "\n".join(f"!! {line}" for line in textwrap.wrap(message, 74))
+    typer.secho(
+        f"\n{border}\n{body}\n{border}",
+        fg=typer.colors.BRIGHT_RED,
+        bold=True,
+        err=True,
+    )
+
+
+def _warn_download_extension(path: pathlib.Path, audio_format: DownloadFormat) -> None:
+    """Warns loudly when an explicit path's extension fights the chosen format"""
+
+    ext = path.suffix.lower()
+    if not ext or ext == f".{audio_format.value}":
+        return
+    _warn_download(
+        f'--output-file "{path}" ends in "{ext}", but the download is '
+        f'"{audio_format.value}"; the file will still contain '
+        f"{audio_format.value.upper()} audio, so players may not recognise it "
+        "from its name."
+    )
+
+
+def _remove_partial_download(path: pathlib.Path) -> None:
+    """Deletes a partially written download so no truncated file lingers"""
+
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as ex:
+        logging.getLogger(__name__).warning(
+            "Could not remove partial download %s: %s", path, ex
+        )
+
+
+def _format_seconds(seconds: Optional[float]) -> str:
+    """Formats an audio time in seconds as `m:ss` or `h:mm:ss`"""
+
+    if seconds is None or seconds < 0:
+        return "--:--"
+    total = int(seconds)
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+class _AudioTimeColumn(ProgressColumn):
+    """Progress column showing elapsed and total audio time"""
+
+    def render(self, task: Task) -> Text:
+        completed = _format_seconds(task.completed)
+        if task.total is None:
+            return Text(completed)
+        return Text(f"{completed} / {_format_seconds(task.total)}")
+
+
+class _DownloadProgress:
+    """
+    Rich progress bar for one episode download
+
+    Tracks seconds of audio; the bar is only rendered when enabled, so
+    piped or JSON output is left untouched.
+    """
+
+    def __init__(self, enabled: bool, total: Optional[float], description: str):
+        self._enabled = enabled
+        self._total = total
+        self._description = description
+        self._progress: Optional[Progress] = None
+        self._task_id: Optional[TaskID] = None
+        self._completed = 0.0
+
+    def __enter__(self) -> "_DownloadProgress":  # noqa: PYI034
+        if self._enabled:
+            console = Console(stderr=True, highlight=False)
+            console.print(self._description)
+            self._progress = Progress(
+                BarColumn(),
+                _AudioTimeColumn(),
+                TimeElapsedColumn(),
+                console=console,
+                transient=True,
+            )
+            self._progress.__enter__()
+            self._task_id = self._progress.add_task("", total=self._total)
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if self._progress is not None:
+            self._progress.__exit__(exc_type, exc, tb)
+
+    def advance(self, amount: float) -> None:
+        """Moves the bar forward by a number of audio seconds"""
+
+        self.set_completed(self._completed + amount)
+
+    def set_completed(self, value: float) -> None:
+        """Sets elapsed audio seconds, clamped to the total and monotonic"""
+
+        if not self._enabled:
+            return
+        value = max(value, self._completed)
+        if self._total is not None and value > self._total:
+            value = self._total
+        self._completed = value
+        if self._progress is not None and self._task_id is not None:
+            self._progress.update(self._task_id, completed=value)
+
+    def finish(self) -> None:
+        """Jumps the bar to the known total once the download completes"""
+
+        if self._total is not None:
+            self.set_completed(self._total)
+
+
+def _parse_ffmpeg_progress_line(line: str) -> Optional[float]:
+    """
+    Parses one `ffmpeg -progress` line into elapsed audio seconds
+
+    Both `out_time_us` and `out_time_ms` are microseconds (despite the
+    latter's name), and `out_time` is an `HH:MM:SS.ffffff` clock.
+    """
+
+    stripped = line.strip()
+    if stripped.startswith(("out_time_us=", "out_time_ms=")):
+        raw = stripped.split("=", 1)[1].strip()
+        try:
+            microseconds = int(raw)
+        except ValueError:
+            return None
+        if microseconds < 0:
+            return None
+        return microseconds / 1_000_000
+    if stripped.startswith("out_time="):
+        raw = stripped.split("=", 1)[1].strip()
+        try:
+            hours, minutes, seconds = raw.split(":")
+            return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+        except ValueError:
+            return None
+    return None
+
+
+def _episode_audio_seconds(
+    segments: List[StreamSegment], duration_ms: Optional[int]
+) -> Optional[float]:
+    """
+    Total audio seconds of an episode's segments
+
+    Sums the playlist's `#EXTINF` durations when every segment has one,
+    falling back to the episode payload's `duration_ms`; returns None when
+    neither is available.
+    """
+
+    durations = [segment.duration for segment in segments]
+    if durations and all(d is not None and d > 0 for d in durations):
+        return sum(d for d in durations if d is not None)
+    if duration_ms is not None and duration_ms > 0:
+        return duration_ms / 1000
+    return None
+
+
+def _iter_download_audio(
+    sxm: SXMClient,
+    episode_id: str,
+    segments: List[StreamSegment],
+    total_seconds: Optional[float] = None,
+) -> Iterator[Tuple[bytes, float]]:
+    """
+    Yields an episode's decrypted audio with its duration in seconds
+
+    Each item is the raw ADTS audio of one segment plus that segment's
+    audio length: its `#EXTINF` duration when the playlist has one, else an
+    even share of `total_seconds` (zero when the total is unknown).
+    """
+
+    fallback = total_seconds / len(segments) if total_seconds and segments else 0.0
+    for segment in segments:
+        if segment.key_id is None:
+            raise _EpisodeDownloadError(f"segment '{segment.uri}' has no playback key")
+        data = sxm.get_episode_segment(episode_id, segment.uri)
+        if not data:
+            raise _EpisodeDownloadError(f"could not fetch segment '{segment.uri}'")
+        key = sxm.get_playback_key(segment.key_id)
+        if key is None:
+            raise _EpisodeDownloadError("could not fetch the playback key")
+        try:
+            audio = decrypt_segment(segment, data, key)
+        except ValueError:
+            raise _EpisodeDownloadError(
+                f"segment '{segment.uri}' could not be decrypted"
+            ) from None
+        seconds = fallback
+        if segment.duration is not None and segment.duration > 0:
+            seconds = segment.duration
+        yield audio, seconds
+
+
+def _write_audio_file(
+    path: pathlib.Path,
+    command: Optional[List[str]],
+    audio_chunks: Iterator[Tuple[bytes, float]],
+    progress: Optional[_DownloadProgress] = None,
+) -> None:
+    """
+    Writes an episode's decrypted audio to `path`
+
+    With `command` the audio is piped through ffmpeg (a lossless M4A remux
+    or an MP3 transcode); without it the raw ADTS AAC is written directly.
+    With `progress` the bar advances per AAC segment, or follows ffmpeg's
+    own `-progress` output for the transcoded formats.
+    """
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if command is None:
+        with path.open("wb") as handle:
+            for chunk, seconds in audio_chunks:
+                handle.write(chunk)
+                if progress is not None:
+                    progress.advance(seconds)
+        return
+
+    if progress is not None:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+    else:
+        process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+    stderr_chunks: List[bytes] = []
+
+    def drain_stderr() -> None:
+        stderr = process.stderr
+        if stderr is not None:
+            stderr_chunks.append(stderr.read())
+
+    drainer = threading.Thread(target=drain_stderr, daemon=True)
+    drainer.start()
+
+    holder = {"seconds": 0.0}
+    holder_lock = threading.Lock()
+    progress_reader: Optional[threading.Thread] = None
+    if progress is not None and process.stdout is not None:
+        stdout = process.stdout
+
+        def drain_progress() -> None:
+            for raw_line in stdout:
+                if isinstance(raw_line, bytes):
+                    line = raw_line.decode("utf-8", "replace")
+                else:
+                    line = raw_line
+                seconds = _parse_ffmpeg_progress_line(line)
+                if seconds is None:
+                    continue
+                with holder_lock:
+                    holder["seconds"] = max(holder["seconds"], seconds)
+
+        progress_reader = threading.Thread(target=drain_progress, daemon=True)
+        progress_reader.start()
+
+    def sync_progress() -> None:
+        if progress is None:
+            return
+        with holder_lock:
+            seconds = holder["seconds"]
+        if seconds > 0:
+            progress.set_completed(seconds)
+
+    try:
+        stdin = process.stdin
+        if stdin is None:
+            raise _EpisodeDownloadError("ffmpeg did not open a stdin pipe")
+        try:
+            for chunk, _segment_seconds in audio_chunks:
+                stdin.write(chunk)
+                sync_progress()
+        except BrokenPipeError:
+            # ffmpeg exited early; the return code below reports why
+            pass
+        finally:
+            stdin.close()
+        while process.poll() is None:
+            sync_progress()
+            time.sleep(0.05)
+        returncode = process.wait()
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    drainer.join(timeout=5)
+    if progress_reader is not None:
+        progress_reader.join(timeout=5)
+    if returncode != 0:
+        detail = b"".join(stderr_chunks).decode("utf-8", "replace").strip()
+        raise _EpisodeDownloadError(
+            f"ffmpeg could not write {path}: {detail or f'exit code {returncode}'}"
+        )
+    if not path.exists():
+        raise _EpisodeDownloadError(f"ffmpeg did not create {path}")
+    if progress is not None:
+        progress.finish()
+
+
+@episodes_app.command("download")
+def episodes_download(
+    episode_id: str = typer.Argument(..., help="SXM episode to download"),
+    audio_format: Optional[DownloadFormat] = OPTION_DOWNLOAD_FORMAT,
+    output_file: Optional[str] = typer.Option(
+        None,
+        "--output-file",
+        help="Write to this path (default: a filename from the episode title)",
+    ),
+    username: str = OPTION_USERNAME,
+    password: str = OPTION_PASSWORD,
+    verbose: bool = OPTION_VERBOSE,
+    quiet: bool = OPTION_QUIET,
+    quality: QualitySize = OPTION_QUALITY,
+    output: OutputChoice = OPTION_OUTPUT,
+) -> None:
+    """
+    Downloads an on-demand episode as an M4A, MP3 or AAC file
+
+    M4A (the default when ffmpeg is installed) and MP3 need ffmpeg; AAC is
+    the raw stream and the default when ffmpeg is missing.
+    """
+
+    _setup_logging(verbose, quiet)
+    ffmpeg = shutil.which("ffmpeg")
+    if audio_format is None:
+        audio_format = DownloadFormat.M4A if ffmpeg is not None else DownloadFormat.AAC
+    if audio_format is not DownloadFormat.AAC and ffmpeg is None:
+        _fail(
+            f"{audio_format.value.upper()} download requires ffmpeg, "
+            "which is not installed",
+            output,
+        )
+
+    sxm = SXMClient(username, password, quality=quality, channel_cache=True)
+    data = sxm.get_episode(episode_id)
+    if data is None:
+        _fail(f"No episode found for '{episode_id}'", output)
+    info = episode_payload(data)
+
+    ext = f".{audio_format.value}"
+    path = (
+        pathlib.Path(output_file)
+        if output_file
+        else pathlib.Path(episode_filename(info, episode_id, ext))
+    )
+    if output_file:
+        _warn_download_extension(path, audio_format)
+
+    # the download lands in a hidden .part file and is renamed onto the final
+    # name only once it completes, so a truncated file never carries the
+    # final extension
+    part_path = path.parent / f".{path.name}.part"
+    progress_enabled = not _wants_json(output)
+    if audio_format is DownloadFormat.AAC:
+        command: Optional[List[str]] = None
+    elif audio_format is DownloadFormat.MP3:
+        command = mp3_file_command(
+            mp3_bitrate(quality), str(part_path), progress=progress_enabled
+        )
+    else:
+        command = m4a_file_command(str(part_path), progress=progress_enabled)
+
+    playlist = sxm.get_episode_playlist(episode_id)
+    if not playlist:
+        _fail(f"Could not get playback playlist for episode '{episode_id}'", output)
+    try:
+        segments = parse_stream_playlist(playlist)
+    except ValueError:
+        _fail(f"Playlist for episode '{episode_id}' is malformed", output)
+    if not segments:
+        _fail(f"Episode '{episode_id}' has no playable segments", output)
+
+    total_seconds = _episode_audio_seconds(segments, info.get("duration_ms"))
+    progress = _DownloadProgress(
+        progress_enabled, total_seconds, f"Downloading {path.name}"
+    )
+    try:
+        with progress:
+            _write_audio_file(
+                part_path,
+                command,
+                _iter_download_audio(sxm, episode_id, segments, total_seconds),
+                progress if progress_enabled else None,
+            )
+    except _EpisodeDownloadError as ex:
+        _remove_partial_download(part_path)
+        _fail(str(ex), output)
+    except BaseException:
+        _remove_partial_download(part_path)
+        raise
+    part_path.replace(path)
+
+    saved_format = audio_format.value
+    if _wants_json(output):
+        _emit_json(
+            {"path": str(path), "format": saved_format, "bytes": path.stat().st_size}
+        )
+        return
+    typer.echo(str(path))
+
+
+app.add_typer(shows_app, name="shows")
+app.add_typer(episodes_app, name="episodes")
+
+
 def main(args: Optional[List[str]] = None) -> None:
     """
     Entrypoint for the SXM CLI; `args` defaults to sys.argv[1:], so callers
@@ -381,9 +1145,10 @@ def main(args: Optional[List[str]] = None) -> None:
 def _player_unavailable() -> None:
     """Stands in for the player commands without the player extra installed."""
 
-    typer.echo(
+    typer.secho(
         "the player and server commands need the 'player' extra: "
         "pip install 'sxm[player]'",
+        fg=typer.colors.RED,
         err=True,
     )
     raise typer.Exit(code=1)

@@ -19,7 +19,7 @@ command-line options in, a set of worker specs out.
 **Recording mode** (no output folder) — every channel gets its own
 [`CLIPlayerWorker`](cli-player-worker.md) in direct mode, each reading
 the proxy's `live.m3u8` itself. A single channel records to
-`--filename` (or `player.m4a`, `player.mp3` with `--export-mp3`);
+`--filename` (or `player.m4a`; `player.aac` / `player.mp3` with `--format aac` / `--format mp3`);
 several channels fan out to `player.<channel>.m4a` files. This is
 plain recording — nothing is archived or spliced.
 
@@ -35,9 +35,9 @@ behind it — producing the documented
 direct recorder for the single channel writing `--filename`.
 
 A `--filename` alongside more than one channel is a usage error, and
-a `--filename` fighting the requested codec (`.mp3` without
-`--export-mp3`, `.m4a` with it) prints a loud warning instead of
-silently re-encoding.
+a `--filename` fighting the requested format (`.mp3` without `--format mp3`,
+`.m4a` with `--format mp3`) prints a loud warning instead of
+silently diverging from it.
 
 ## Full flow
 

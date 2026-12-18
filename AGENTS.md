@@ -10,7 +10,8 @@ Designed for personal use only (see README.md).
 - `just install` / `just lint` (ruff fix + format, then ty) /
   `just lint-check` / `just test` (delegates to `./.bin/test.sh`) /
   `just build` (sdist + wheel) /
-  `just player` (run the player app) / `just ffmpeg` (record a
+  `just player` (run the player app) / `just server` (run the HTTP
+  server) / `just ffmpeg` (record a
   channel via the running proxy) / `just docs` (serve docs with live reload) /
   `just docs-build` (build docs site) / `just lock` (recreate `uv.lock` +
   `pylock.toml`).
@@ -65,6 +66,10 @@ Designed for personal use only (see README.md).
   README/CONTRIBUTING/HISTORY/AUTHORS.md are pulled in with snippet includes.
 
 ## Conventions
+
+- NEVER read `.json` or any other sample/fixture file directly into context
+  (no `read_file` on them, no dumping them into output). If you need their
+  contents, use `terminal` to extract only the specific pieces you need.
 
 - Packages and Python support are frozen (`requires-python >=3.7`, py3.9-era
   pins in `uv.lock`/`pylock.toml`). Do not upgrade them; a later pass

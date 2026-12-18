@@ -22,15 +22,21 @@ CHANNEL_CACHE_VERSION = 1
 CHANNEL_CACHE_TTL = 24 * 60 * 60
 
 
-def channels_cache_path() -> Path:
-    """Where the cached channel lineup lives, following the XDG cache spec"""
+def _cache_root() -> Path:
+    """The package's cache folder, following the XDG cache spec"""
 
     xdg_cache_home = os.environ.get("XDG_CACHE_HOME", "")
     if xdg_cache_home and os.path.isabs(xdg_cache_home):
         base = Path(xdg_cache_home)
     else:
         base = Path.home() / ".cache"
-    return base / "sxm" / "channels.json"
+    return base / "sxm"
+
+
+def channels_cache_path() -> Path:
+    """Where the cached channel lineup lives, following the XDG cache spec"""
+
+    return _cache_root() / "channels.json"
 
 
 def load_channels_cache() -> Optional[List[dict]]:

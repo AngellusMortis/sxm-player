@@ -37,8 +37,8 @@ one not already in the database:
    on-demand clips onto an exact timeline, so their pads only absorb
    a couple of seconds of anchor jitter.
 3. **Splices and catalogs.** Each window is cut with ffmpeg and the
-   windows are concatenated into the final M4A (or MP3 with
-   `--export-mp3`) file, laid out as
+   windows are concatenated into the final M4A (or `.aac` / `.mp3` with
+   `--format`) file, laid out as
    `processed/<channel>/<songs|shows>/<Artist>/<Album>/<Title>.<guid>.m4a`.
    The database row stores the path relative to the database file, so
    the whole output folder stays movable.

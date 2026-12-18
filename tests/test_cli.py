@@ -1,11 +1,24 @@
+import io
 import json
 import logging
+import pathlib
+from typing import Optional
 from unittest.mock import MagicMock
 
 import pytest
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from typer.testing import CliRunner
 
 from sxm import __main__ as sxm_main
+from sxm.api import StreamSegment
+from sxm.api import shows as shows_api
+from sxm.api.payloads import episode_payload, show_detail_payload, show_payload
+from sxm.cli import (
+    _DownloadProgress,
+    _episode_audio_seconds,
+    _parse_ffmpeg_progress_line,
+    _write_audio_file,
+)
 from sxm.cli import app as cli_app
 from sxm.models import QualitySize, XMChannel
 
@@ -188,7 +201,9 @@ def test_channels_lineup(app, channels_response, monkeypatch):
     client_cls.assert_called_once_with(
         "u", "p", quality=QualitySize.LARGE_256k, channel_cache=True
     )
-    client.get_channels.assert_called_once_with(xtra_channels=True)
+    client.get_channels.assert_called_once_with(
+        xtra_channels=True, channel_type=None, sort=None
+    )
     assert "ID" in result.output
     assert "octane" in result.output
     assert "37" in result.output
@@ -205,7 +220,40 @@ def test_channels_lineup_json(app, channels_response, monkeypatch):
     )
 
     assert result.exit_code == 0
-    client.get_channels.assert_called_once_with(xtra_channels=True)
+    client.get_channels.assert_called_once_with(
+        xtra_channels=True, channel_type=None, sort=None
+    )
+
+
+def test_channels_lineup_filters(app, channels_response, monkeypatch):
+    client = MagicMock()
+    client.get_channels.return_value = channels_response
+    client_cls = MagicMock(return_value=client)
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(
+        app,
+        [
+            "channels",
+            "--channel-type",
+            "music--rock",
+            "--sort",
+            "ALPHABETICAL_ASC",
+            "--username",
+            "u",
+            "--password",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    client.get_channels.assert_called_once_with(
+        xtra_channels=True,
+        channel_type="music--rock",
+        sort="ALPHABETICAL_ASC",
+    )
     # byte-identical with what the proxy serves at /api/channels/
     assert json.loads(result.output) == channels_response
 
@@ -653,3 +701,1152 @@ def test_quality_env_var(app, monkeypatch):
     client_cls.assert_called_once_with(
         "u", "p", quality=QualitySize.SMALL_64k, channel_cache=True
     )
+
+
+SAMPLE_DIR = pathlib.Path(__file__).parent / "sample_data"
+
+
+def sample_json(name):
+    return json.loads((SAMPLE_DIR / name).read_text())
+
+
+def _install_client(monkeypatch, client):
+    monkeypatch.setattr("sxm.cli.SXMClient", MagicMock(return_value=client))
+
+
+def test_shows_search_json(app, monkeypatch):
+    client = MagicMock()
+    items = shows_api.search_entities(sample_json("shows_search.json"), "show")
+    client.search_shows.return_value = items
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "shows",
+            "search",
+            "howard",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == [show_payload(item) for item in items]
+    client.search_shows.assert_called_once_with("howard")
+
+
+def test_shows_search_rich(app, monkeypatch):
+    client = MagicMock()
+    items = shows_api.search_entities(sample_json("shows_search.json"), "show")
+    client.search_shows.return_value = items
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        ["shows", "search", "howard", "-U", "u", "-P", "p", "--output", "rich"],
+    )
+
+    assert result.exit_code == 0
+    assert show_payload(items[0])["title"] in result.output
+
+
+def test_shows_search_failure(app, monkeypatch):
+    client = MagicMock()
+    client.search_shows.return_value = None
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "shows",
+            "search",
+            "howard",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "Could not search SXM for shows"}
+
+
+def test_shows_search_filters_by_channel(app, monkeypatch, octane_channel):
+    client = MagicMock()
+    items = shows_api.search_entities(sample_json("shows_search.json"), "show")
+    client.search_shows.return_value = items
+    client.get_channel.return_value = octane_channel
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "shows",
+            "search",
+            "howard",
+            "--channel-id",
+            "37",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == [show_payload(item) for item in items]
+    client.get_channel.assert_called_once_with("37")
+
+
+def test_shows_search_channel_filter_excludes_other_channels(
+    app, monkeypatch, xm_channels
+):
+    client = MagicMock()
+    items = shows_api.search_entities(sample_json("shows_search.json"), "show")
+    client.search_shows.return_value = items
+    client.get_channel.return_value = next(
+        channel for channel in xm_channels if channel.channel_number == 41
+    )
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "shows",
+            "search",
+            "howard",
+            "--channel-id",
+            "turbo",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == []
+
+
+def test_shows_search_unknown_channel_filter(app, monkeypatch):
+    client = MagicMock()
+    client.get_channel.return_value = None
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "shows",
+            "search",
+            "howard",
+            "--channel-id",
+            "bogus",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "No channel found for 'bogus'"}
+    client.search_shows.assert_not_called()
+
+
+def test_shows_detail_json(app, monkeypatch):
+    client = MagicMock()
+    page = sample_json("show_page.json")
+    entity = page["page"]["entity"]
+    episodes = shows_api.page_entities(page, "episode-audio")
+    client.get_show.return_value = entity
+    client.get_show_episodes.return_value = episodes
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "shows",
+            entity["id"],
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == show_detail_payload(entity, episodes)
+    client.get_show.assert_called_once_with(entity["id"])
+
+
+def test_shows_requires_id(app, monkeypatch):
+    client = MagicMock()
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        ["shows", "-U", "u", "-P", "p", "--output", "json"],
+    )
+
+    assert result.exit_code == 1
+    assert "error" in json.loads(result.output)
+    client.get_show.assert_not_called()
+
+
+def test_shows_by_channel_json(app, monkeypatch, octane_channel):
+    client = MagicMock()
+    items = shows_api.search_entities(sample_json("shows_search.json"), "show")
+    client.get_channel.return_value = octane_channel
+    client.get_channel_shows.return_value = items
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "shows",
+            "--channel-id",
+            "octane",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == [show_payload(item) for item in items]
+    client.get_channel.assert_called_once_with("octane")
+    client.get_channel_shows.assert_called_once_with(octane_channel)
+    client.search_shows.assert_not_called()
+
+
+def test_shows_by_channel_failure(app, monkeypatch, octane_channel):
+    client = MagicMock()
+    client.get_channel.return_value = octane_channel
+    client.get_channel_shows.return_value = None
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "shows",
+            "--channel-id",
+            "octane",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {
+        "error": "Could not get shows for channel 'octane'"
+    }
+
+
+def test_shows_by_channel_unknown_channel(app, monkeypatch):
+    client = MagicMock()
+    client.get_channel.return_value = None
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "shows",
+            "--channel-id",
+            "bogus",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "No channel found for 'bogus'"}
+    client.get_channel_shows.assert_not_called()
+
+
+def test_shows_detail_unknown(app, monkeypatch):
+    client = MagicMock()
+    client.get_show.return_value = None
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "shows",
+            "bogus",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "No show found for 'bogus'"}
+
+
+def test_episodes_search_json(app, monkeypatch):
+    client = MagicMock()
+    items = shows_api.search_entities(sample_json("shows_search.json"), "episode-audio")
+    client.search_episodes.return_value = items
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "search",
+            "howard",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == [episode_payload(item) for item in items]
+    client.search_episodes.assert_called_once_with("howard")
+
+
+def test_episodes_search_filters_by_channel(app, monkeypatch, octane_channel):
+    client = MagicMock()
+    items = shows_api.search_entities(sample_json("shows_search.json"), "episode-audio")
+    client.search_episodes.return_value = items
+    client.get_channel.return_value = octane_channel
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "search",
+            "howard",
+            "--channel-id",
+            "octane",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == [episode_payload(item) for item in items]
+    client.get_channel.assert_called_once_with("octane")
+
+
+def test_episodes_search_unknown_channel_filter(app, monkeypatch):
+    client = MagicMock()
+    client.get_channel.return_value = None
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "search",
+            "howard",
+            "--channel-id",
+            "bogus",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "No channel found for 'bogus'"}
+    client.search_episodes.assert_not_called()
+
+
+def test_episodes_by_show_json(app, monkeypatch):
+    client = MagicMock()
+    items = shows_api.page_entities(sample_json("show_page.json"), "episode-audio")
+    client.get_show_episodes.return_value = items
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "--show",
+            "show-guid",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == [episode_payload(item) for item in items]
+    client.get_show_episodes.assert_called_once_with("show-guid")
+
+
+def test_episodes_by_show_filters_by_channel(app, monkeypatch, octane_channel):
+    client = MagicMock()
+    items = shows_api.page_entities(sample_json("show_page.json"), "episode-audio")
+    client.get_show_episodes.return_value = items
+    client.get_channel.return_value = octane_channel
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "--show",
+            "show-guid",
+            "--channel-id",
+            "octane",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == [episode_payload(item) for item in items]
+    client.get_channel.assert_called_once_with("octane")
+
+
+def test_episodes_detail_json(app, monkeypatch):
+    client = MagicMock()
+    page = sample_json("episode_page.json")
+    entity = page["page"]["entity"]
+    data = {"entity": entity}
+    client.get_episode.return_value = data
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            entity["id"],
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == episode_payload(data)
+    client.get_episode.assert_called_once_with(entity["id"])
+
+
+def test_episodes_requires_id_or_show(app, monkeypatch):
+    client = MagicMock()
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        ["episodes", "-U", "u", "-P", "p", "--output", "json"],
+    )
+
+    assert result.exit_code == 1
+    assert "error" in json.loads(result.output)
+    client.get_episode.assert_not_called()
+
+
+def test_episodes_by_channel_json(app, monkeypatch, octane_channel):
+    client = MagicMock()
+    items = shows_api.search_entities(sample_json("shows_search.json"), "episode-audio")
+    client.get_channel.return_value = octane_channel
+    client.get_channel_episodes.return_value = items
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "--channel-id",
+            "octane",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == [episode_payload(item) for item in items]
+    client.get_channel.assert_called_once_with("octane")
+    client.get_channel_episodes.assert_called_once_with(octane_channel)
+    client.get_show_episodes.assert_not_called()
+
+
+def test_episodes_by_channel_failure(app, monkeypatch, octane_channel):
+    client = MagicMock()
+    client.get_channel.return_value = octane_channel
+    client.get_channel_episodes.return_value = None
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "--channel-id",
+            "octane",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {
+        "error": "Could not get episodes for channel 'octane'"
+    }
+
+
+def test_episodes_by_channel_unknown_channel(app, monkeypatch):
+    client = MagicMock()
+    client.get_channel.return_value = None
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "--channel-id",
+            "bogus",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "No channel found for 'bogus'"}
+    client.get_channel_episodes.assert_not_called()
+
+
+def test_episodes_detail_unknown(app, monkeypatch):
+    client = MagicMock()
+    client.get_episode.return_value = None
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "bogus",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "No episode found for 'bogus'"}
+
+
+STREAM_KEY = bytes(range(16))
+
+
+def _adts_frames(count, frame_len=400):
+    header = bytearray([0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC])
+    header[3] = (header[3] & 0xFC) | ((frame_len >> 11) & 0x03)
+    header[4] = (frame_len >> 3) & 0xFF
+    header[5] = (header[5] & 0x1F) | ((frame_len & 0x07) << 5)
+    return (bytes(header) + b"\x00" * (frame_len - 7)) * count
+
+
+def _encrypt_segment(payload, iv):
+    pad = 16 - len(payload) % 16
+    encryptor = Cipher(algorithms.AES(STREAM_KEY), modes.CBC(iv)).encryptor()
+    return encryptor.update(payload + bytes([pad]) * pad) + encryptor.finalize()
+
+
+def _wire_episode_download(client, payloads):
+    page = sample_json("episode_page.json")
+    client.get_episode.return_value = {"entity": page["page"]["entity"]}
+    uris = [f"episode-{i}.aac" for i in range(len(payloads))]
+    encrypted = {
+        uri: _encrypt_segment(payload, i.to_bytes(16, "big"))
+        for i, (uri, payload) in enumerate(zip(uris, payloads))
+    }
+    client.get_episode_playlist.return_value = (
+        '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="/key/k"\n' + "\n".join(uris) + "\n"
+    )
+    client.get_episode_segment.side_effect = lambda _episode_id, name: encrypted.get(
+        name
+    )
+    client.get_playback_key.return_value = STREAM_KEY
+    return b"".join(payloads)
+
+
+class FakePopen:
+    # stands in for the ffmpeg process an episode download spawns
+
+    last: Optional["FakePopen"] = None
+
+    def __init__(self, args, stdin=None, stderr=None, stdout=None):
+        self.args = list(args)
+        self.target = pathlib.Path(self.args[-1])
+        self.written = bytearray()
+        self.stdin = self
+        self.stderr = io.BytesIO(b"")
+        self.stdout = io.BytesIO(b"")
+        self.returncode = 0
+        self.killed = False
+        self.closed = False
+        FakePopen.last = self
+
+    def write(self, data):
+        self.written.extend(data)
+
+    def close(self):
+        self.closed = True
+        # emulate ffmpeg finishing the target file when its stdin closes
+        self.target.write_bytes(bytes(self.written))
+
+    def read(self, *_args):
+        return b""
+
+    def poll(self):
+        return self.returncode if self.closed else None
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+
+class FailingPopen(FakePopen):
+    # an ffmpeg that exits non-zero without writing its target
+
+    def __init__(self, args, stdin=None, stderr=None, stdout=None):
+        super().__init__(args, stdin=stdin, stderr=stderr, stdout=stdout)
+        self.returncode = 1
+        self.stderr = io.BytesIO(b"boom")
+
+    def close(self):
+        self.closed = True
+
+
+def test_episodes_download_m4a_json(app, monkeypatch, tmp_path):
+    client = MagicMock()
+    audio = _wire_episode_download(client, [_adts_frames(1), _adts_frames(2)])
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("sxm.cli.subprocess.Popen", FakePopen)
+    out = tmp_path / "episode.m4a"
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "download",
+            "ep1",
+            "--output-file",
+            str(out),
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "path": str(out),
+        "format": "m4a",
+        "bytes": len(audio),
+    }
+    part = tmp_path / f".{out.name}.part"
+    assert out.read_bytes() == audio
+    assert not part.exists()
+    proc = FakePopen.last
+    assert proc is not None
+    assert proc.target == part
+    args = proc.args
+    assert "-nostdin" in args
+    assert args[args.index("-c:a") + 1] == "copy"
+    assert args[args.index("-bsf:a") + 1] == "aac_adtstoasc"
+    assert args[-1] == str(part)
+
+
+def test_episodes_download_mp3_transcodes(app, monkeypatch, tmp_path):
+    client = MagicMock()
+    audio = _wire_episode_download(client, [_adts_frames(1)])
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("sxm.cli.subprocess.Popen", FakePopen)
+    out = tmp_path / "episode.mp3"
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "download",
+            "ep1",
+            "--format",
+            "mp3",
+            "--output-file",
+            str(out),
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "path": str(out),
+        "format": "mp3",
+        "bytes": len(audio),
+    }
+    proc = FakePopen.last
+    assert proc is not None
+    args = proc.args
+    assert args[args.index("-c:a") + 1] == "libmp3lame"
+    assert args[args.index("-b:a") + 1] == "256k"
+
+
+def test_episodes_download_defaults_to_episode_filename(app, monkeypatch, tmp_path):
+    client = MagicMock()
+    audio = _wire_episode_download(client, [_adts_frames(1)])
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("sxm.cli.subprocess.Popen", FakePopen)
+    monkeypatch.chdir(tmp_path)
+
+    result = runner.invoke(
+        app,
+        ["episodes", "download", "ep1", "-U", "u", "-P", "p", "--output", "json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    saved = pathlib.Path(payload["path"])
+    assert saved.parent == pathlib.Path(".")
+    assert saved.suffix == ".m4a"
+    assert saved.read_bytes() == audio
+
+
+def test_episodes_download_m4a_without_ffmpeg_fails(app, monkeypatch):
+    client = MagicMock()
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: None)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "download",
+            "ep1",
+            "--format",
+            "m4a",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {
+        "error": "M4A download requires ffmpeg, which is not installed"
+    }
+    client.get_episode.assert_not_called()
+
+
+def test_episodes_download_defaults_to_aac_without_ffmpeg(app, monkeypatch, tmp_path):
+    client = MagicMock()
+    audio = _wire_episode_download(client, [_adts_frames(1)])
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: None)
+    monkeypatch.chdir(tmp_path)
+
+    result = runner.invoke(
+        app,
+        ["episodes", "download", "ep1", "-U", "u", "-P", "p", "--output", "json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    saved = pathlib.Path(payload["path"])
+    assert payload["format"] == "aac"
+    assert saved.suffix == ".aac"
+    assert saved.read_bytes() == audio
+
+
+def test_episodes_download_aac_without_ffmpeg_succeeds(app, monkeypatch, tmp_path):
+    client = MagicMock()
+    audio = _wire_episode_download(client, [_adts_frames(1)])
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: None)
+    monkeypatch.chdir(tmp_path)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "download",
+            "ep1",
+            "--format",
+            "aac",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    saved = pathlib.Path(payload["path"])
+    assert payload["format"] == "aac"
+    assert saved.suffix == ".aac"
+    assert saved.read_bytes() == audio
+
+
+def test_episodes_download_mp3_without_ffmpeg_fails(app, monkeypatch):
+    client = MagicMock()
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: None)
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "download",
+            "ep1",
+            "--format",
+            "mp3",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {
+        "error": "MP3 download requires ffmpeg, which is not installed"
+    }
+    client.get_episode.assert_not_called()
+
+
+def test_episodes_download_warns_on_extension_mismatch(app, monkeypatch, tmp_path):
+    client = MagicMock()
+    audio = _wire_episode_download(client, [_adts_frames(1)])
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("sxm.cli.subprocess.Popen", FakePopen)
+    out = tmp_path / "episode.mp3"
+
+    result = CliRunner(mix_stderr=False).invoke(
+        app,
+        [
+            "episodes",
+            "download",
+            "ep1",
+            "--output-file",
+            str(out),
+            "-U",
+            "u",
+            "-P",
+            "p",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    warning = result.stderr.replace("!! ", "")
+    assert "--output-file" in warning
+    assert "ends in" in warning
+    assert '".mp3"' in warning
+    assert '"m4a"' in warning
+    assert out.read_bytes() == audio
+
+
+def test_episodes_download_removes_partial_file_on_failure(app, monkeypatch, tmp_path):
+    client = MagicMock()
+    _wire_episode_download(client, [_adts_frames(1), _adts_frames(2)])
+    original = client.get_episode_segment.side_effect
+    calls = {"count": 0}
+
+    def flaky(_episode_id, name):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            return None
+        return original(_episode_id, name)
+
+    client.get_episode_segment.side_effect = flaky
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("sxm.cli.subprocess.Popen", FakePopen)
+    out = tmp_path / "episode.m4a"
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "download",
+            "ep1",
+            "--output-file",
+            str(out),
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "could not fetch segment" in result.output
+    part = tmp_path / f".{out.name}.part"
+    assert not out.exists()
+    assert not part.exists()
+
+
+def test_episodes_download_ffmpeg_failure_reports_stderr(app, monkeypatch, tmp_path):
+    client = MagicMock()
+    _wire_episode_download(client, [_adts_frames(1)])
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("sxm.cli.subprocess.Popen", FailingPopen)
+    out = tmp_path / "episode.m4a"
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "download",
+            "ep1",
+            "--output-file",
+            str(out),
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 1
+    error = json.loads(result.output)["error"]
+    assert "ffmpeg could not write" in error
+    assert "boom" in error
+    assert not out.exists()
+
+
+def test_episodes_download_unknown_episode(app, monkeypatch):
+    client = MagicMock()
+    client.get_episode.return_value = None
+    _install_client(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        ["episodes", "download", "bogus", "-U", "u", "-P", "p", "--output", "json"],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "No episode found for 'bogus'"}
+
+
+def test_episode_audio_seconds_sums_extinf():
+    segments = [
+        StreamSegment(0, "a.aac", "k", None, 9.5),
+        StreamSegment(1, "b.aac", "k", None, 10.5),
+    ]
+
+    assert _episode_audio_seconds(segments, 999_999) == 20.0
+
+
+def test_episode_audio_seconds_falls_back_to_payload_duration():
+    segments = [
+        StreamSegment(0, "a.aac", "k", None),
+        StreamSegment(1, "b.aac", "k", None),
+    ]
+
+    assert _episode_audio_seconds(segments, 42_000) == 42.0
+
+
+def test_episode_audio_seconds_unknown():
+    segments = [StreamSegment(0, "a.aac", "k", None)]
+
+    assert _episode_audio_seconds(segments, None) is None
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("out_time_us=60023583", 60.023583),
+        ("out_time_ms=60023583", 60.023583),
+        ("out_time=01:02:03.500000", 3723.5),
+        ("out_time_us=N/A", None),
+        ("progress=continue", None),
+    ],
+)
+def test_parse_ffmpeg_progress_line(line, expected):
+    result = _parse_ffmpeg_progress_line(line)
+
+    if expected is None:
+        assert result is None
+    else:
+        assert result == pytest.approx(expected)
+
+
+def test_download_progress_clamps_to_total_and_is_monotonic():
+    progress = _DownloadProgress(True, 10.0, "Downloading episode.m4a")
+
+    progress.set_completed(4.0)
+    progress.set_completed(2.0)
+    assert progress._completed == 4.0
+    progress.set_completed(99.0)
+    assert progress._completed == 10.0
+    progress.finish()
+    assert progress._completed == 10.0
+
+
+def test_download_progress_disabled_is_noop():
+    progress = _DownloadProgress(False, 10.0, "Downloading episode.m4a")
+
+    with progress:
+        progress.advance(5.0)
+        progress.finish()
+
+    assert progress._completed == 0.0
+
+
+def test_write_audio_file_advances_progress_per_aac_segment(tmp_path):
+    out = tmp_path / "episode.aac"
+    progress = _DownloadProgress(True, 4.0, "Downloading episode.aac")
+    segments = [(b"aa", 1.0), (b"bb", 3.0)]
+
+    with progress:
+        _write_audio_file(out, None, iter(segments), progress)
+
+    assert out.read_bytes() == b"aabb"
+    assert progress._completed == 4.0
+
+
+class ProgressPopen(FakePopen):
+    # an ffmpeg that reports its progress on stdout as -progress lines
+
+    def __init__(self, args, stdin=None, stderr=None, stdout=None):
+        super().__init__(args, stdin=stdin, stderr=stderr, stdout=stdout)
+        self.stdout = io.BytesIO(
+            b"out_time_us=1500000\nprogress=continue\nout_time_us=3000000\n"
+        )
+
+
+def test_write_audio_file_tracks_ffmpeg_progress(monkeypatch, tmp_path):
+    monkeypatch.setattr("sxm.cli.subprocess.Popen", ProgressPopen)
+    out = tmp_path / "episode.m4a"
+    progress = _DownloadProgress(True, 3.0, "Downloading episode.m4a")
+    segments = [(b"first", 1.5), (b"second", 1.5)]
+
+    with progress:
+        _write_audio_file(out, ["ffmpeg", str(out)], iter(segments), progress)
+
+    assert out.read_bytes() == b"firstsecond"
+    assert progress._completed == 3.0
+
+
+def test_episodes_download_rich_renders_progress(app, monkeypatch, tmp_path):
+    client = MagicMock()
+    audio = _wire_episode_download(client, [_adts_frames(1), _adts_frames(2)])
+    _install_client(monkeypatch, client)
+    monkeypatch.setattr("sxm.cli.shutil.which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("sxm.cli.subprocess.Popen", FakePopen)
+    out = tmp_path / "episode.m4a"
+
+    result = runner.invoke(
+        app,
+        [
+            "episodes",
+            "download",
+            "ep1",
+            "--output-file",
+            str(out),
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--output",
+            "rich",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert out.read_bytes() == audio
+    part = tmp_path / f".{out.name}.part"
+    assert not part.exists()
+    proc = FakePopen.last
+    assert proc is not None
+    args = proc.args
+    assert args[args.index("-progress") + 1] == "pipe:1"
+    assert args[-1] == str(part)

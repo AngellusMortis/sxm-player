@@ -4,6 +4,7 @@ import pytest
 from sxm.player.models import PlayerState
 from sxm.player.players import BasePlayer, CLIPlayer
 from sxm.player.runner import Runner
+from sxm.player.utils import AudioFormat
 from sxm.player.workers import CLIPlayerWorker
 
 
@@ -185,15 +186,22 @@ def test_cli_player_output_folder_filename_still_requires_single_channel():
 BORDER = "!" * 78
 
 
-def test_cli_player_export_mp3_swaps_default_extensions():
-    # --export-mp3 trades the bit-exact m4a default for an MP3 transcode,
-    # including the per-channel files derived from the default filename
-    specs, _state = _cli_player_specs(("octane",), None, export_mp3=True)
+def test_cli_player_format_swaps_default_extensions():
+    # --format selects the recording container, including the per-channel
+    # files derived from the default filename
+    specs, _state = _cli_player_specs(("octane",), None, audio_format=AudioFormat.MP3)
 
     assert specs is not None
     assert specs[0][2]["filename"] == "player.mp3"
 
-    specs, _state = _cli_player_specs(("octane", "nitro"), None, export_mp3=True)
+    specs, _state = _cli_player_specs(("octane",), None, audio_format=AudioFormat.AAC)
+
+    assert specs is not None
+    assert specs[0][2]["filename"] == "player.aac"
+
+    specs, _state = _cli_player_specs(
+        ("octane", "nitro"), None, audio_format=AudioFormat.MP3
+    )
 
     assert specs is not None
     assert [(spec[1], spec[2]["filename"]) for spec in specs] == [
@@ -202,10 +210,10 @@ def test_cli_player_export_mp3_swaps_default_extensions():
     ]
 
 
-def test_cli_player_warns_on_mp3_filename_without_export(capsys):
-    # the extension decides what ffmpeg writes, so a .mp3 filename without
-    # --export-mp3 silently forces a lossy re-encode; the warning banner
-    # makes that consequence unmissable
+def test_cli_player_warns_on_mp3_filename_with_m4a_format(capsys):
+    # the extension decides what ffmpeg writes, so a .mp3 filename with the
+    # default m4a format silently forces a lossy re-encode; the warning
+    # banner makes that consequence unmissable
     _cli_player_specs(("octane",), "out.mp3")
 
     captured = capsys.readouterr()
@@ -213,25 +221,28 @@ def test_cli_player_warns_on_mp3_filename_without_export(capsys):
     assert BORDER in captured.err
     # textwrap may split hyphenated words across lines, so the assertions
     # stick to unbreakable fragments
-    assert 'out.mp3"' in captured.err
     assert "lossy" in captured.err
     assert "320k" in captured.err
+    assert ".mp3" in captured.err
+    assert "m4a" in captured.err
 
 
-def test_cli_player_warns_on_aac_filename_with_export(capsys):
-    # --export-mp3 cannot reach a .m4a/.aac filename: the extension keeps
-    # the source AAC audio, contradicting the requested export
-    _cli_player_specs(("octane",), "out.m4a", export_mp3=True)
+def test_cli_player_warns_on_m4a_filename_with_mp3_format(capsys):
+    # --format mp3 cannot reach an .m4a filename: the extension keeps the
+    # source AAC audio, contradicting the requested format
+    _cli_player_specs(("octane",), "out.m4a", audio_format=AudioFormat.MP3)
 
     captured = capsys.readouterr()
     assert BORDER in captured.err
-    assert "keeps the source AAC" in captured.err
+    assert "M4A container" in captured.err
+    assert "mp3" in captured.err
 
 
-def test_cli_player_silent_when_filename_matches_export(capsys):
-    # the extension and the flag agree: nothing to warn about
-    _cli_player_specs(("octane",), "out.mp3", export_mp3=True)
+def test_cli_player_silent_when_filename_matches_format(capsys):
+    # the extension and the format agree: nothing to warn about
+    _cli_player_specs(("octane",), "out.mp3", audio_format=AudioFormat.MP3)
     _cli_player_specs(("octane",), "out.m4a")
+    _cli_player_specs(("octane",), "out.aac", audio_format=AudioFormat.AAC)
 
     captured = capsys.readouterr()
     assert captured.err == ""

@@ -6,6 +6,7 @@ from typing import Optional
 from sxm.player.models import PlayerState
 from sxm.player.queue import EventMessage, EventTypes
 from sxm.player.runner import Runner, Worker
+from sxm.player.utils import AudioFormat
 from sxm.player.workers import (
     ArchiveWorker,
     CLIPlayerWorker,
@@ -218,7 +219,7 @@ def handle_trigger_hls_stream_event(
             # otherwise None keeps the historic proxy-port + 1 derivation
             playback_port=0 if kwargs.get("auto_ports") else None,
             socket_folder=socket_folder,
-            export_mp3=bool(kwargs.get("export_mp3")),
+            audio_format=kwargs.get("audio_format", AudioFormat.M4A),
             sxm_status=state.sxm_running,
         )
         state.stream_channel = event.msg[0]
@@ -282,7 +283,7 @@ def _spawn_scoped_pipeline(
     channel_id: str,
     output_folder: str,
     stream_data: tuple,
-    export_mp3: bool,
+    audio_format: AudioFormat,
 ):
     """
     Spawns the per-channel archiver and processor behind a scoped
@@ -305,7 +306,7 @@ def _spawn_scoped_pipeline(
             channels=state.get_raw_channels(),
             raw_live_data=state.get_raw_live(),
             channel_id=channel_id,
-            export_mp3=export_mp3,
+            audio_format=audio_format,
         )
 
     processor_name = f"{ProcessorWorker.NAME}_{channel_id}"
@@ -320,7 +321,7 @@ def _spawn_scoped_pipeline(
             raw_live_data=state.get_raw_live(),
             channel_id=channel_id,
             stream_folder=stream_folder,
-            export_mp3=export_mp3,
+            audio_format=audio_format,
         )
 
 
@@ -345,7 +346,7 @@ def handle_hls_stream_started_event(
                 channel_id,
                 output_folder,
                 event.msg,
-                bool(kwargs.get("export_mp3")),
+                kwargs.get("audio_format", AudioFormat.M4A),
             )
         return
 
@@ -371,7 +372,7 @@ def handle_hls_stream_started_event(
             stream_data=state.stream_data,
             channels=state.get_raw_channels(),
             raw_live_data=state.get_raw_live(),
-            export_mp3=bool(kwargs.get("export_mp3")),
+            audio_format=kwargs.get("audio_format", AudioFormat.M4A),
         )
 
         runner.create_worker(
@@ -383,7 +384,7 @@ def handle_hls_stream_started_event(
             channels=state.get_raw_channels(),
             raw_live_data=state.get_raw_live(),
             stream_folder=stream_folder,
-            export_mp3=bool(kwargs.get("export_mp3")),
+            audio_format=kwargs.get("audio_format", AudioFormat.M4A),
         )
 
 

@@ -3,7 +3,7 @@
 `ServerWorker` (`sxm.player.workers.server`) is the process that
 actually talks to SXM. It is an `InterruptableWorker` named `sxm` that
 owns one `SXMClient` and one aiohttp application serving the
-[SXMRequestHandler](../../http-server.md) — the same proxy `sxm server`
+[HTTP API handlers](../../http-server.md) — the same proxy `sxm server`
 runs, embedded in the player's supervision.
 
 No other worker contacts SXM directly: everything they learn about the
@@ -69,7 +69,7 @@ flowchart TD
 
     subgraph sw["ServerWorker (name: sxm)"]
         C["SXMClient<br />auth, tune, segment fetch"]
-        AP["aiohttp app<br />SXMRequestHandler routes"]
+        AP["aiohttp app<br />HTTP API handler routes"]
         TK["Stream tracking<br />client/channel keys, disconnect timers"]
         AN["Anchor tracking<br />segment air time vs radio time"]
         MO["Metronome<br />radio vs wall clock offset"]

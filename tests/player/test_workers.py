@@ -15,6 +15,7 @@ from sxm.player.models import DBEpisode
 from sxm.player.queue import EventMessage, EventTypes, Queue
 from sxm.player.utils import (
     MP3_BITRATE,
+    AudioFormat,
     create_fs_datetime,
     ffmpeg_audio_options,
     init_db,
@@ -1040,9 +1041,9 @@ def test_scoped_archiver_kill_targets_own_channel(runtime, queues, tmp_path):
     assert event.msg == "octane"
 
 
-def test_hls_worker_stream_file_options_follow_export_flag(runtime, queues, tmp_path):
-    # the rolling buffer stays raw ADTS (a growing m4a is unreadable), so
-    # the default recorder bit-exact copies; only --export-mp3 transcodes
+def test_hls_worker_stream_file_options_follow_the_format(runtime, queues, tmp_path):
+    # the rolling buffer stays raw ADTS (a growing m4a is unreadable), so the
+    # m4a and aac formats bit-exact copy; only --format mp3 transcodes
     stream_folder = tmp_path / "streams"
     stream_folder.mkdir()
     # a leftover file from a previous run is cleared so the new recording
@@ -1060,13 +1061,28 @@ def test_hls_worker_stream_file_options_follow_export_flag(runtime, queues, tmp_
     assert "-bsf:a" not in default.command
     assert "libmp3lame" not in default.command
 
-    export = _build_hls_worker(
-        runtime, queues, name="hls_export", stream_folder=stream_folder, export_mp3=True
+    aac = _build_hls_worker(
+        runtime,
+        queues,
+        name="hls_aac",
+        stream_folder=stream_folder,
+        audio_format=AudioFormat.AAC,
     )
 
-    assert export.stream_file == str(stream_folder / "octane.mp3")
-    assert f"-c:a libmp3lame -b:a {MP3_BITRATE} file:" in export.command
-    assert "-bsf:a" not in export.command
+    assert aac.stream_file == str(stream_folder / "octane.aac")
+    assert aac.command.endswith(f"-c:a copy file://{stream_folder / 'octane.aac'} ")
+
+    mp3 = _build_hls_worker(
+        runtime,
+        queues,
+        name="hls_mp3",
+        stream_folder=stream_folder,
+        audio_format=AudioFormat.MP3,
+    )
+
+    assert mp3.stream_file == str(stream_folder / "octane.mp3")
+    assert f"-c:a libmp3lame -b:a {MP3_BITRATE} file:" in mp3.command
+    assert "-bsf:a" not in mp3.command
 
 
 def test_hls_worker_auto_playback_port_picks_a_free_udp_port(
@@ -1295,7 +1311,7 @@ def test_hls_worker_scheduled_reset_skips_empty_buffer(
     assert lifecycle == ["stop", "start"]
 
 
-def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, export_mp3):
+def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, audio_format):
     # drives one shared-archiver pass over a stream file old enough to
     # hold a full chunk, with the ffmpeg splice replaced by a byte writer
     # that records the chunk filename it was handed
@@ -1308,8 +1324,7 @@ def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, export_mp3):
 
     monkeypatch.setattr("sxm.player.workers.archiver.splice_file", fake_splice)
 
-    stream_ext = "mp3" if export_mp3 else "aac"
-    stream_file = tmp_path / f"octane.{stream_ext}"
+    stream_file = tmp_path / f"octane.{audio_format.stream_ext}"
     stream_file.write_bytes(b"x" * 4096)
     mtime = time.time() - 20 * 60
     os.utime(stream_file, (mtime, mtime))
@@ -1320,7 +1335,7 @@ def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, export_mp3):
         str(tmp_path / "archives"),
         stream_data=("octane", None),
         channels=[],
-        export_mp3=export_mp3,
+        audio_format=audio_format,
         hls_stream_queue=queues(),
     )
     # no anchor means no chunk grid: name chunks from the mtime the
@@ -1393,24 +1408,36 @@ def _run_archiver_capture(
 def test_archiver_splices_m4a_chunks_by_default(runtime, queues, tmp_path, monkeypatch):
     # the default chunk keeps the source AAC in an m4a container
     outputs = _run_archiver_once(
-        runtime, queues, tmp_path, monkeypatch, export_mp3=False
+        runtime, queues, tmp_path, monkeypatch, audio_format=AudioFormat.M4A
     )
 
     assert len(outputs) == 1
     assert outputs[0].endswith(".m4a")
 
 
-def test_archiver_splices_mp3_chunks_when_exporting(
+def test_archiver_splices_mp3_chunks_when_requested(
     runtime, queues, tmp_path, monkeypatch
 ):
-    # --export-mp3 swaps both the watched stream file and the chunk it
+    # --format mp3 swaps both the watched stream file and the chunk it
     # splices into the lossy MP3 pipeline
     outputs = _run_archiver_once(
-        runtime, queues, tmp_path, monkeypatch, export_mp3=True
+        runtime, queues, tmp_path, monkeypatch, audio_format=AudioFormat.MP3
     )
 
     assert len(outputs) == 1
     assert outputs[0].endswith(".mp3")
+
+
+def test_archiver_splices_aac_chunks_when_requested(
+    runtime, queues, tmp_path, monkeypatch
+):
+    # --format aac keeps the raw ADTS stream all the way through the chunks
+    outputs = _run_archiver_once(
+        runtime, queues, tmp_path, monkeypatch, audio_format=AudioFormat.AAC
+    )
+
+    assert len(outputs) == 1
+    assert outputs[0].endswith(".aac")
 
 
 def test_archiver_catches_up_one_chunk_per_window(

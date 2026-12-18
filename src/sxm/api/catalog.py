@@ -71,7 +71,7 @@ def _enum_value(value: Optional[Any]) -> Optional[str]:
     return str(value)
 
 
-def _encode_query(view_input: dict) -> str:
+def encode_query(view_input: dict) -> str:
     """Encodes a browse ViewInput payload into the `q` url parameter"""
 
     encoded = base64.urlsafe_b64encode(
@@ -116,7 +116,7 @@ async def _fetch_page(
 
     path = (
         f"/browse/v1/pages/curated-grouping/{BROWSE_ALL_CHANNELS_PAGE_ID}"
-        f"/containers/{BROWSE_ALL_CHANNELS_CONTAINER_ID}?q={_encode_query(view_input)}"
+        f"/containers/{BROWSE_ALL_CHANNELS_CONTAINER_ID}?q={encode_query(view_input)}"
     )
 
     response = await session.request("GET", path)

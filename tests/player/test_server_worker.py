@@ -561,12 +561,13 @@ def test_server_worker_keeps_clients_sharing_an_ip_distinct(
     }
 
 
+@pytest.mark.parametrize("route", ["live.aac", "live.m4a", "live.mp3"])
 def test_server_worker_continuous_streams_log_start_and_stop(
-    runtime, monkeypatch, caplog
+    runtime, monkeypatch, caplog, route
 ):
-    # a live.aac request is one continuous stream: its own request
-    # lifetime brackets the start/stop log pair and no inactivity timer
-    # applies
+    # a live.aac/live.m4a/live.mp3 request is one continuous stream: its own
+    # request lifetime brackets the start/stop log pair and no inactivity
+    # timer applies
     worker, _ = _build_server_worker(runtime, monkeypatch)
     caplog.set_level(logging.INFO)
     served = []
@@ -579,7 +580,7 @@ def test_server_worker_continuous_streams_log_start_and_stop(
 
     async def fetches():
         await tracked(
-            FakeRequest("/api/channels/octane/live.aac", "127.0.0.1", FFMPEG_USER_AGENT)
+            FakeRequest(f"/api/channels/octane/{route}", "127.0.0.1", FFMPEG_USER_AGENT)
         )
 
     asyncio.run(fetches())
@@ -1089,13 +1090,14 @@ def test_server_worker_run_serves_the_proxy_until_terminated(
     loops = []
     caplog.set_level(logging.INFO)
 
-    def fake_make_http_handler(client, precache=None, on_segment=None):
+    def fake_make_apis(client, precache=None, on_segment=None):
         handlers.append((client, precache, on_segment))
 
-        async def handler(request):
-            return None
+        class FakeHandler:
+            def routes_for(self, prefix):
+                return []
 
-        return handler
+        return {"channels": FakeHandler()}
 
     def fake_run_app(app, **kwargs):
         apps.append((app, kwargs))
@@ -1111,9 +1113,7 @@ def test_server_worker_run_serves_the_proxy_until_terminated(
             loop.run_until_complete(app.cleanup())
             loop.close()
 
-    monkeypatch.setattr(
-        "sxm.player.workers.server.make_http_handler", fake_make_http_handler
-    )
+    monkeypatch.setattr("sxm.player.workers.server.make_apis", fake_make_apis)
     monkeypatch.setattr("sxm.player.workers.server.web.run_app", fake_run_app)
 
     request_logger = logging.getLogger("sxm.player.server.request")

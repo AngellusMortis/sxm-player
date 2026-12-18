@@ -1,0 +1,189 @@
+"""HLS playlist parsing and AES-128 segment decryption helpers."""
+
+import re
+from typing import List, NamedTuple, Optional
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+# how far into a decrypted segment to look for the first adts frame
+ADTS_SYNC_SCAN_LIMIT = 1024
+
+KEY_ID_RE = re.compile(r'URI="/key/([^"]+)"')
+KEY_IV_RE = re.compile(r"IV=0x([0-9A-Fa-f]+)")
+EXTINF_RE = re.compile(r"#EXTINF:([0-9.]+)")
+
+
+class StreamSegment(NamedTuple):
+    """
+    One media segment of a served playlist, carrying the key line above it
+
+    `duration` is the segment's `#EXTINF` length in seconds when the
+    playlist declares one.
+    """
+
+    seq: int
+    uri: str
+    key_id: Optional[str]
+    iv: Optional[bytes]
+    duration: Optional[float] = None
+
+
+def _segment_padding(last_block: bytes) -> int:
+    """Reads the PKCS#7 pad length from a plaintext's final block"""
+
+    pad = last_block[-1] if last_block else 0
+    if 0 < pad <= 16 and last_block[-pad:] == bytes([pad]) * pad:
+        return pad
+    return 0
+
+
+def hls_decrypt(data: bytes, key: bytes, iv: bytes) -> bytes:
+    """Decrypts an AES-128-CBC media segment and strips PKCS7 padding"""
+
+    decryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+    plain = decryptor.update(data) + decryptor.finalize()
+
+    # padding is only stripped when it validates, so a segment that was not
+    # padded keeps every byte
+    pad = _segment_padding(plain[-16:])
+    if pad:
+        plain = plain[:-pad]
+    return plain
+
+
+def find_adts(data: bytes) -> int:
+    """
+    Finds where a decrypted segment's audio starts
+
+    The first ADTS frame is only accepted once the frame it claims to have
+    also carries a sync word, so ID3 tags and other lead-in bytes drop off.
+    Returns 0 when nothing validates, which stands for "keep everything".
+    """
+
+    limit = min(len(data) - 7, ADTS_SYNC_SCAN_LIMIT)
+    for i in range(limit):
+        if data[i] != 0xFF or (data[i + 1] & 0xF6) != 0xF0:
+            continue
+        frame_len = (
+            (data[i + 3] & 0x03) << 11 | data[i + 4] << 3 | (data[i + 5] & 0xE0) >> 5
+        )
+        next_frame = i + frame_len
+        if frame_len < 7 or next_frame + 2 > len(data):
+            continue
+        if data[next_frame] == 0xFF and (data[next_frame + 1] & 0xF6) == 0xF0:
+            return i
+    return 0
+
+
+def _decrypt_prefix(data: bytes, key: bytes, iv: bytes) -> bytes:
+    """Decrypts the leading whole AES blocks of a ciphertext without its tail"""
+
+    usable = len(data) - (len(data) % 16)
+    if usable <= 0:
+        return b""
+    decryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+    return decryptor.update(data[:usable])
+
+
+def _last_plain_block(suffix: bytes, key: bytes) -> Optional[bytes]:
+    """Decrypts a ciphertext's final block from its last two blocks"""
+
+    if len(suffix) < 32:
+        return None
+    prev, last = suffix[-32:-16], suffix[-16:]
+    decryptor = Cipher(algorithms.AES(key), modes.CBC(prev)).decryptor()
+    return decryptor.update(last) + decryptor.finalize()
+
+
+def segment_audio_length(
+    prefix: bytes, suffix: bytes, total_size: int, key: bytes, iv: bytes
+) -> Optional[int]:
+    """
+    Works out how many decrypted audio bytes one segment yields
+
+    `prefix` is the start of the encrypted segment (or the whole segment
+    when it is short), `suffix` its tail, and `total_size` its encrypted
+    length. Returns None when the probe cannot establish the length.
+    """
+
+    if total_size <= 0 or not prefix:
+        return None
+
+    if len(prefix) >= total_size:
+        try:
+            plain = hls_decrypt(prefix[:total_size], key, iv)
+        except ValueError:
+            return None
+        audio = len(plain) - find_adts(plain)
+    else:
+        plain_prefix = _decrypt_prefix(prefix, key, iv)
+        offset = find_adts(plain_prefix)
+        block = _last_plain_block(suffix, key)
+        if block is None:
+            return None
+        audio = (total_size - _segment_padding(block)) - offset
+
+    return audio if audio > 0 else None
+
+
+def decrypt_segment(segment: StreamSegment, data: bytes, key: bytes) -> bytes:
+    """
+    Decrypts one encrypted segment into its raw ADTS audio
+
+    Uses the segment's explicit IV, falling back to the media sequence
+    number the HLS spec derives it from when the key line leaves it out,
+    and drops non-audio lead-in before the first ADTS frame. Raises
+    ValueError when the segment cannot be decrypted.
+    """
+
+    # without an explicit IV the hls spec derives it from the media
+    # sequence number
+    iv = segment.iv if segment.iv is not None else segment.seq.to_bytes(16, "big")
+    plain = hls_decrypt(data, key, iv)
+    return plain[find_adts(plain) :]
+
+
+def parse_stream_playlist(text: str) -> List[StreamSegment]:
+    """
+    Collects a served playlist's segments in play order
+
+    Each segment carries the `#EXT-X-KEY` line above it; a key line without
+    an `IV` leaves it to the caller, which then derives it from the segment's
+    media sequence number the way the HLS spec tells players to. An
+    `#EXTINF` duration line, when present, is attached to the segment below
+    it and the next segment starts without one.
+    """
+
+    seq = 0
+    key_id: Optional[str] = None
+    iv: Optional[bytes] = None
+    duration: Optional[float] = None
+    segments: List[StreamSegment] = []
+
+    for raw_line in text.split("\n"):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+            seq = int(line.split(":", 1)[1])
+        elif line.startswith("#EXT-X-KEY:"):
+            match = KEY_ID_RE.search(line)
+            key_id = match.group(1) if match else None
+            match = KEY_IV_RE.search(line)
+            if match is None:
+                iv = None
+            else:
+                iv = bytes.fromhex(f"{int(match.group(1), 16):032x}")
+        elif line.startswith("#EXTINF:"):
+            match = EXTINF_RE.match(line)
+            if match is not None:
+                try:
+                    duration = float(match.group(1))
+                except ValueError:
+                    duration = None
+        elif not line.startswith("#"):
+            segments.append(StreamSegment(seq, line, key_id, iv, duration))
+            duration = None
+            seq += 1
+
+    return segments

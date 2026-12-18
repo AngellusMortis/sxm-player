@@ -47,21 +47,23 @@ export SXM_PASSWORD=mypassword
 sxm player --channel-id octane
 ```
 
-The commonly-used options also read from environment variables:
+The commonly-used options also read from environment variables (the
+archiving options `--format` and `--stream-reset-time` apply to
+`sxm player` only):
 
-| Option                 | Flag       | Environment variable    | Default             |
-| ---------------------- | ---------- | ----------------------- | ------------------- |
-| `--port` / `-p`        | port       | `SXM_PORT`              | 9999                |
-| `--host` / `-h`        | bind IP    | `SXM_HOST`              | `127.0.0.1`         |
-| `--quality`            | see below  | `SXM_QUALITY`           | `LARGE_256k`        |
-| `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`          | on                  |
-| `--export-mp3`         | MP3 export | `SXM_EXPORT_MP3`        | off                 |
-| `--stream-reset-time`  | HH:MM      | `SXM_STREAM_RESET_TIME` | 03:00               |
-| `--log-handler`        | log format | `SXM_LOG_HANDLER`       | auto                |
-| `--log-file-handler`   | file fmt   | `SXM_LOG_FILE_HANDLER`  | json                |
-| `--log-file-verbose`   | file level | `SXM_LOG_FILE_VERBOSE`  | follows `--verbose` |
-| `--quiet` / `-q`       | mute       | `SXM_QUIET`             | off                 |
-| `--verbose` / `-v`     | debug logs | `SXM_DEBUG`             | off                 |
+| Option                 | Flag        | Environment variable    | Default             |
+| ---------------------- | ----------- | ----------------------- | ------------------- |
+| `--port` / `-p`        | port        | `SXM_PORT`              | 9999                |
+| `--host` / `-h`        | bind IP     | `SXM_HOST`              | `127.0.0.1`         |
+| `--quality`            | see below   | `SXM_QUALITY`           | `LARGE_256k`        |
+| `--no-precache` / `-n` | toggle      | `SXM_PRECACHE`          | on                  |
+| `--format`             | m4a/aac/mp3 | `SXM_FORMAT`            | m4a                 |
+| `--stream-reset-time`  | HH:MM       | `SXM_STREAM_RESET_TIME` | 03:00               |
+| `--log-handler`        | log format  | `SXM_LOG_HANDLER`       | auto                |
+| `--log-file-handler`   | file fmt    | `SXM_LOG_FILE_HANDLER`  | json                |
+| `--log-file-verbose`   | file level  | `SXM_LOG_FILE_VERBOSE`  | follows `--verbose` |
+| `--quiet` / `-q`       | mute        | `SXM_QUIET`             | off                 |
+| `--verbose` / `-v`     | debug logs  | `SXM_DEBUG`             | off                 |
 
 Console logs render rich-formatted when attached to a terminal and JSON
 when piped; `--log-handler rich` / `json` / `plain` forces a format (plain
@@ -83,9 +85,12 @@ Stream quality is selectable with `--quality`:
 | `MEDIUM_128k` | 128 kbps        |
 | `LARGE_256k`  | 256 kbps        |
 
-`--export-mp3` trades the default source-quality M4A recordings for a
-lossy 320 kbps MP3 transcode. It applies to every recording the run makes:
+`--format` picks the audio container for every recording the run makes:
 CLIPlayer output files, archive chunks, and processed songs/shows alike.
+`m4a` (the default) keeps the source-quality AAC, stored as `.aac` for the
+rolling stream buffer and wrapped losslessly into `.m4a` for archive chunks
+and processed songs. `aac` keeps the raw source AAC everywhere (`.aac`
+files). `mp3` transcodes to a lossy 320 kbps MP3 (`.mp3` files).
 
 ### Streams
 
@@ -117,11 +122,12 @@ there are no cut markers for the processor to splice songs from.
 Besides the segmented HLS playlist, each channel also serves a continuous
 ADTS AAC stream at `/api/channels/<channel>/live.aac` — an endless,
 icecast-style byte stream of the decrypted audio, suitable for players that
-handle AAC natively instead of HLS. Both streams can also carry icecast ICY
-metadata (send an `Icy-MetaData: 1` request header), and a transcoded
-`live.mp3` variant exists for players that speak neither HLS nor AAC — the
-route catalog and the ffmpeg requirement for MP3 live in the
-[bare-proxy docs](../usage.md#streams).
+handle AAC natively instead of HLS. `live.aac` and `live.mp3` can also carry
+icecast ICY metadata (send an `Icy-MetaData: 1` request header). Two
+remux/transcode variants exist for players that speak neither HLS nor AAC:
+`live.m4a` wraps the same AAC stream in a container (needs `ffmpeg`), and
+`live.mp3` transcodes to MP3 (needs `ffmpeg`). The route catalog and the
+ffmpeg requirement live in the [bare-proxy docs](../usage.md#streams).
 
 Verify the proxy is working with `ffmpeg`:
 
@@ -267,19 +273,24 @@ sxm player --channel-id octane --channel-id nitro
 # records to player.octane.m4a and player.nitro.m4a
 ```
 
-Pass the global `--export-mp3` flag to transcode to MP3 instead, swapping the
+Pass `--format mp3` to transcode to MP3 instead, swapping the
 default filenames to `player.mp3` / `player.<channel>.mp3` and re-encoding the
 recordings at a lossy 320 kbps:
 
 ```bash
-sxm player --export-mp3 --channel-id octane --channel-id nitro
+sxm player --format mp3 --channel-id octane --channel-id nitro
 # records to player.octane.mp3 and player.nitro.mp3
 ```
 
+Pass `--format aac` to keep the raw AAC stream without the M4A container:
+
+```bash
+sxm player --format aac --channel-id octane
+# records to player.aac
+```
+
 An explicit `--filename` whose extension disagrees with the requested codec
-gets a loud warning before recording continues: a `.mp3` filename without
-`--export-mp3` silently forces the lossy re-encode, while `--export-mp3` plus
-an `.m4a`/`.aac` filename keeps the source AAC despite the flag.
+gets a loud warning before recording continues.
 
 With `--output-folder`, the channels feed the
 [archiving pipeline](#archiving-and-processing) instead: no

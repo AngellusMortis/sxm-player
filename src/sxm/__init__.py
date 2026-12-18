@@ -14,7 +14,9 @@ from sxm.api import (
     SXMClientAsync,
     SXMError,
     build_openapi_spec,
-    make_http_handler,
+    make_apis,
+    make_http_application,
+    make_http_dispatcher,
     run_http_server,
     trailing_slash_middleware,
 )
@@ -67,7 +69,9 @@ __all__ = [
     "XMShow",
     "XMSong",
     "build_openapi_spec",
-    "make_http_handler",
+    "make_apis",
+    "make_http_application",
+    "make_http_dispatcher",
     "run_http_server",
     "trailing_slash_middleware",
 ]
