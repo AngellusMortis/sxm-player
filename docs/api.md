@@ -28,7 +28,11 @@ fetch the channel's playlist again to recover.
 ## HTTP Proxy Server
 
 The proxy re-serves SXM's HLS streams without authentication under the
-unified `/api/channels/` API.
+unified `/api/channels/` API. The API describes itself: a hand-maintained
+OpenAPI 3.0 schema (built by `build_openapi_spec`) is served at
+`/api/docs/openapi.json`, with Swagger UI at `/api/docs/`.
+
+::: sxm.build_openapi_spec
 
 ::: sxm.make_http_handler
 

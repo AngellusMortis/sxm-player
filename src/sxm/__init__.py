@@ -7,10 +7,13 @@ client's public surface so `from sxm import SXMClient` keeps working.
 """
 
 from sxm.api import (
+    DOCS_URL,
+    OPENAPI_URL,
     SegmentRetrievalException,
     SXMClient,
     SXMClientAsync,
     SXMError,
+    build_openapi_spec,
     make_http_handler,
     run_http_server,
     trailing_slash_middleware,
@@ -39,6 +42,8 @@ from sxm.models import (
 __author__ = "Christopher Bailey"
 __email__ = "cbailey@mort.is"
 __all__ = [
+    "DOCS_URL",
+    "OPENAPI_URL",
     "ChannelSort",
     "ChannelType",
     "MusicChannelType",
@@ -61,6 +66,7 @@ __all__ = [
     "XMMarker",
     "XMShow",
     "XMSong",
+    "build_openapi_spec",
     "make_http_handler",
     "run_http_server",
     "trailing_slash_middleware",

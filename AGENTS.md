@@ -41,7 +41,9 @@ Designed for personal use only (see README.md).
 - `src/sxm/api/`: SXM API machinery — `client.py` (sync/async clients),
   `session.py`, `playback.py`, `now_playing.py`, `xtra.py`, `payloads.py`
   (shared CLI/HTTP JSON builders), `routing.py` (route decorator, trailing-slash
-  middleware, `BaseRequestHandler`), `http.py` (proxy handler/server).
+  middleware, `BaseRequestHandler`), `http.py` (proxy handler/server),
+  `openapi.py` (hand-maintained OpenAPI 3.0 schema + Swagger UI page,
+  served at `/api/docs/openapi.json` and `/api/docs/`).
 - `src/sxm/player/`: the player app. `cli.py` is the `sxm player`/`sxm server`
   commands and `__main__.py` the `python -m sxm.player` alias; `command.py`
   custom click command; `runner.py` spawns and supervises worker processes;
@@ -86,6 +88,14 @@ Designed for personal use only (see README.md).
   helpers (all mapped to pydantic models). The `/key/{key_id}/` route is the
   one exception — it stays unprefixed because generated playlists embed
   absolute `/key/<id>` URIs.
+- The endpoint catalog lives in two synced places besides the route table
+  itself: the OpenAPI schema in `sxm.api.openapi` (served at
+  `/api/docs/openapi.json`) and the route table in `docs/usage.md`. The
+  schema documents exactly the `/api/` endpoints minus `/api/docs/`
+  itself — the `/key/{key_id}/` route is deliberately absent; docs cover it
+  as prose instead. A test in `tests/test_http.py` pins the schema to the
+  handler's route table, so any route change must update the schema and
+  `docs/usage.md` with it.
 - Packaging is hatch/hatchling (PEP 621 `[project]` metadata); the version
   comes from git tags via `hatch-vcs` — release by tagging `vX.Y.Z`. There is
   no `__version__` in the package.

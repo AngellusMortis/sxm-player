@@ -48,6 +48,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from sxm.models import QualitySize, XMChannel
 
 from .client import SXMClient, SXMClientAsync
+from .openapi import DOCS_URL, OPENAPI_URL, SWAGGER_UI_HTML, build_openapi_spec
 from .payloads import channel_payload, channels_payload, now_playing_payload
 from .routing import (
     BaseRequestHandler,
@@ -215,7 +216,9 @@ class SXMRequestHandler(BaseRequestHandler):
     `/api/channels/{id}/live.mp3` (ffmpeg required), and any raw segment
     path under `/api/channels/{id}/{segment}`. AES-128 keys stay
     unprefixed at `/key/{id}/` because generated playlists embed that
-    absolute URI in their `#EXT-X-KEY` lines.
+    absolute URI in their `#EXT-X-KEY` lines. The API also describes
+    itself: its OpenAPI spec is served at `/api/docs/openapi.json` with a
+    Swagger UI page at `/api/docs/` (see `sxm.api.openapi`).
 
     Directories and documents keep a trailing slash; audio files do not.
     The trailing slash rule is enforced by `trailing_slash_middleware`,
@@ -446,6 +449,26 @@ class SXMRequestHandler(BaseRequestHandler):
                 headers={"Content-Type": "text/plain"},
             )
         return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
+
+    @route("GET", DOCS_URL, kind="docs")
+    async def _docs_ui(self, request: web.Request) -> web.Response:
+        """Serves the Swagger UI page describing the proxy's routes"""
+
+        return web.Response(
+            status=HTTPStatus.OK,
+            body=SWAGGER_UI_HTML.encode("utf-8"),
+            headers={"Content-Type": "text/html; charset=utf-8"},
+        )
+
+    @route("GET", OPENAPI_URL, kind="openapi")
+    async def _openapi_spec(self, request: web.Request) -> web.Response:
+        """Serves the OpenAPI description of the proxy's routes"""
+
+        return web.Response(
+            status=HTTPStatus.OK,
+            body=json.dumps(build_openapi_spec()).encode("utf-8"),
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
 
     # ------------------------------------------------------------------
     # continuous audio streams
@@ -873,8 +896,8 @@ def proxy_match(path: str) -> Optional[ProxyMatch]:
     instance, which is what lets other components (like the player's
     server worker) classify a request from its path alone. `kind` is one
     of `channels`, `channel`, `now-playing`, `playlist`, `aac`, `mp3`,
-    `segment` or `key`; `None` means the path names nothing the proxy
-    serves.
+    `segment`, `key`, `docs` or `openapi`; `None` means the path names
+    nothing the proxy serves.
     """
 
     for spec in SXMRequestHandler._route_specs():
@@ -926,6 +949,7 @@ def run_http_server(
     app.on_cleanup.append(on_cleanup)
     try:
         logger.info("running SXM proxy server on http://%s:%s", ip, port)
+        logger.info("API docs: http://%s:%s%s", ip, port, DOCS_URL)
         web.run_app(
             app,
             host=ip,

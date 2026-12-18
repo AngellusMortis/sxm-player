@@ -117,18 +117,27 @@ Every stream, metadata, and segment route lives under one unified
 | `/api/channels/{channel}/live.aac`       | Continuous decrypted AAC stream for the channel             | `audio/aac`             |
 | `/api/channels/{channel}/live.mp3`       | Live-transcoded MP3 stream for the channel (needs ffmpeg)   | `audio/mpeg`            |
 | `/api/channels/{channel}/{segment-path}` | Raw AAC audio segment (`live/` and `xtra/` paths)           | `audio/x-aac`           |
-| `/key/{key-id}/`                         | AES-128 decryption key a playlist's `#EXT-X-KEY` line names | `text/plain`            |
+
+This table catalogs exactly what the API's OpenAPI 3.0 schema documents,
+and both are pinned to each other by a test: the schema is served at
+`/api/docs/openapi.json` and browsable through Swagger UI at `/api/docs/`
+(the UI's assets load from the unpkg CDN, so the page needs internet
+access — so do the streams it documents).
+
+One route stays outside both the `/api/` prefix and the schema:
+`/key/{key-id}/` serves the raw AES-128 decryption key a playlist's
+`#EXT-X-KEY` line names, because generated playlists embed its absolute
+`URI="/key/<id>"` in those lines.
 
 One canonical URL exists per route. Directories and documents carry a
 trailing slash and audio files do not: a directory or document path missing
 its slash (`/api/channels`, `/api/channels/{channel}`,
 `/api/channels/{channel}/now-playing`)
 answers with a `308 Permanent Redirect` to the canonical URL, while the file
-routes (`live.m3u8`, `live.aac`, `live.mp3`, and segments) never take a
-trailing slash — a slashed file URL is a plain `404`. The redirect is handled
-by `trailing_slash_middleware`, which every app serving the proxy installs.
-The key route stays outside the `/api/` prefix because generated playlists
-embed its absolute `URI="/key/<id>"` in their `#EXT-X-KEY` lines.
+routes (`live.m3u8`, `live.aac`, `live.mp3`, `openapi.json`, and segments)
+never take a trailing slash — a slashed file URL is a plain `404`. The
+redirect is handled by `trailing_slash_middleware`, which every app
+serving the proxy installs.
 
 A `live.aac` request is a plain AAC stream, not segments: the proxy decrypts
 the channel's segments and writes them out as one continuous ADTS stream, so

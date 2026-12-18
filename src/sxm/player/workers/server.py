@@ -8,7 +8,7 @@ from typing import Any, AsyncIterator, Callable, Coroutine, Dict, Optional, Tupl
 from aiohttp import web
 from ua_parser import user_agent_parser
 
-from sxm import QualitySize, SXMClient, XMChannel, make_http_handler
+from sxm import DOCS_URL, QualitySize, SXMClient, XMChannel, make_http_handler
 from sxm.api.http import proxy_match
 from sxm.api.routing import trailing_slash_middleware
 from sxm.api.session import METRONOME_INTERVAL
@@ -408,6 +408,7 @@ class ServerWorker(InterruptableWorker):
         await self.send_channel_list()
 
         self._log.info(f"{self.name} has started on http://{self._ip}:{self._port}")
+        self._log.info(f"API docs: http://{self._ip}:{self._port}{DOCS_URL}")
 
         # the client is ready: authenticated and the lineup shipped. This is
         # the startup event the parent waits on, making readiness event

@@ -23,6 +23,7 @@ from sxm.api.http import (
     proxy_match,
     run_http_server,
 )
+from sxm.api.openapi import DOCS_URL, OPENAPI_URL, build_openapi_spec, spec_path
 from sxm.api.routing import ProxyMatch, trailing_slash_middleware
 from sxm.models import QualitySize
 
@@ -332,6 +333,8 @@ def test_parse_stream_playlist_defaults_iv_to_none():
             "segment",
             {"channel_id": "octane", "tail": "live/guid/primary/0001.aac"},
         ),
+        (DOCS_URL, "docs", {}),
+        (OPENAPI_URL, "openapi", {}),
     ],
 )
 def test_proxy_match_kinds(path, expected_kind, expected_params):
@@ -349,6 +352,7 @@ def test_proxy_match_unknown_path():
         "/api/channels/octane/live.aac/",
         "/api/channels/octane/live.mp3/",
         "/api/channels/octane/live/guid/primary/0001.aac/",
+        f"{OPENAPI_URL}/",
     ],
 )
 def test_proxy_match_rejects_slashed_file_paths(path):
@@ -379,6 +383,7 @@ def test_proxy_match_no_slash_now_playing_falls_to_segment():
         "/api/channels/octane",
         "/api/channels/octane/now-playing",
         "/key/stream-key",
+        "/api/docs",
     ],
 )
 def test_middleware_redirects_missing_trailing_slash(path):
@@ -406,6 +411,7 @@ def test_middleware_redirect_preserves_query_string():
         "/api/channels/octane/",
         "/api/channels/octane/now-playing/",
         "/key/stream-key/",
+        "/api/docs/",
     ],
 )
 def test_middleware_passes_canonical_paths_through(path):
@@ -425,6 +431,7 @@ def test_middleware_passes_canonical_paths_through(path):
         "/api/channels/octane/live.mp3",
         "/api/channels/octane/live/guid/primary/0001.aac",
         "/api/channels/octane/v1/token/256k/seg1.aac",
+        OPENAPI_URL,
     ],
 )
 def test_middleware_passes_file_paths_through(path):
@@ -442,6 +449,7 @@ def test_middleware_passes_file_paths_through(path):
         "/api/channels/octane/live.aac/",
         "/api/channels/octane/live.mp3/",
         "/api/channels/octane/live/guid/primary/0001.aac/",
+        f"{OPENAPI_URL}/",
     ],
 )
 def test_middleware_rejects_slashed_file_paths(path):
@@ -1337,3 +1345,71 @@ def test_run_http_server_registers_cleanup_callback():
 
     handler_cleanup.assert_awaited_once()
     sxm.async_client.close_session.assert_awaited_once()
+
+
+# ----------------------------------------------------------------------
+# api docs
+# ----------------------------------------------------------------------
+
+
+def test_docs_ui_served(handler):
+    response = fetch(handler, DOCS_URL)
+
+    assert response.status == HTTPStatus.OK
+    assert response.content_type == "text/html"
+    assert b"swagger-ui" in response.body
+
+
+def test_openapi_spec_served(handler):
+    response = fetch(handler, OPENAPI_URL)
+
+    assert response.status == HTTPStatus.OK
+    assert json.loads(response.body) == build_openapi_spec()
+
+
+def test_openapi_spec_lists_every_documented_route(handler):
+    # the spec documents the /api/ routes the docs catalog: everything
+    # under /api/channels/. The /key/ route is not /api/ prefixed and the
+    # docs' own routes are excluded, so neither belongs in the spec
+    documented = {
+        spec_path(entry.path)
+        for entry in handler.routes
+        if entry.path.startswith("/api/") and not entry.path.startswith(DOCS_URL)
+    }
+
+    assert documented == set(build_openapi_spec()["paths"])
+
+
+def _collect_refs(node, refs):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "$ref":
+                refs.append(value)
+            else:
+                _collect_refs(value, refs)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_refs(item, refs)
+
+
+def test_openapi_refs_resolve_and_spec_serializes():
+    spec = build_openapi_spec()
+    schemas = spec["components"]["schemas"]
+
+    refs: list = []
+    _collect_refs(spec, refs)
+    for ref in refs:
+        assert ref.startswith("#/components/schemas/")
+        assert ref.rsplit("/", 1)[1] in schemas
+
+    # the served document is plain serializable data
+    assert json.dumps(spec)
+
+
+def test_openapi_components_match_the_payload_models():
+    schemas = build_openapi_spec()["components"]["schemas"]
+
+    assert set(schemas) >= {"XMChannel", "NowPlayingPayload", "XMImage"}
+    payload = schemas["NowPlayingPayload"]
+    assert "channel_id" in payload["required"]
+    assert payload["properties"]["channel_id"]["type"] == "string"
