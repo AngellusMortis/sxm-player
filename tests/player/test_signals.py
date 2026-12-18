@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from sxm_player.signals import (
+from sxm.player.signals import (
     SharedFlag,
     SignalObject,
     TerminateInterrupt,

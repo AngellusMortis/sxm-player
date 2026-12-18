@@ -3,9 +3,9 @@ import time
 
 import pytest
 
-from sxm_player.queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes
-from sxm_player.runner import RESTART_COOLDOWN, Runner
-from sxm_player.workers import (
+from sxm.player.queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes
+from sxm.player.runner import RESTART_COOLDOWN, Runner
+from sxm.player.workers import (
     HLSLoopedWorker,
     InterruptableWorker,
     SXMLoopedWorker,
@@ -107,7 +107,7 @@ def _wait_until_dead(process, timeout=5.0):
 def no_signals(monkeypatch):
     # Runner.__enter__ installs SIGINT/SIGTERM handlers; the in-process
     # context-manager tests must not take over the pytest process's signals
-    monkeypatch.setattr("sxm_player.runner.init_signals", lambda *a, **k: None)
+    monkeypatch.setattr("sxm.player.runner.init_signals", lambda *a, **k: None)
 
 
 def test_create_worker_starts_process_and_reports_events():
@@ -153,7 +153,7 @@ def test_stop_workers_gracefully_shuts_down():
 def test_stop_workers_terminates_hung_worker(monkeypatch):
     # bounded graceful waits keep the test quick; the escalation itself is
     # covered below
-    monkeypatch.setattr("sxm_player.runner.TERMINATE_JOIN_SECS", 0.05)
+    monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
     runner = Runner(None, False)
     runner.create_worker(StubbornWorker, StubbornWorker.NAME)
 
@@ -168,7 +168,7 @@ def test_terminate_escalates_to_sigkill(monkeypatch):
     # a worker that never reacts to SIGTERM must still die: terminate
     # escalates to SIGKILL instead of leaving a zombie that hangs the
     # interpreter's atexit join
-    monkeypatch.setattr("sxm_player.runner.TERMINATE_JOIN_SECS", 0.1)
+    monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.1)
     runner = Runner(None, False)
     worker = runner.create_worker(UnkillableWorker, UnkillableWorker.NAME)
 
@@ -258,7 +258,7 @@ def test_create_worker_times_out_when_never_ready():
 
 
 def test_full_stop_terminates_hung_worker(monkeypatch):
-    monkeypatch.setattr("sxm_player.runner.TERMINATE_JOIN_SECS", 0.05)
+    monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
     runner = Runner(None, False)
     worker = runner.create_worker(StubbornWorker, StubbornWorker.NAME)
 

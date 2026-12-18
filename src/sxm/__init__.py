@@ -1,12 +1,18 @@
-"""Top-level package for sxm."""
+"""
+Top-level package for sxm: the SXM API client and the pluggable player.
 
-from sxm.client import (
+The client and HLS-proxy building blocks live in the `sxm.api` subpackage
+and the supervised player in `sxm.player`; this module re-exports the
+client's public surface so `from sxm import SXMClient` keeps working.
+"""
+
+from sxm.api.client import (
     SegmentRetrievalException,
     SXMClient,
     SXMClientAsync,
     SXMError,
 )
-from sxm.http import make_http_handler, run_http_server
+from sxm.api.http import make_http_handler, run_http_server
 from sxm.models import (
     ChannelSort,
     ChannelType,

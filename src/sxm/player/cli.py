@@ -1,4 +1,4 @@
-"""Console script for sxm_player."""
+"""Console script for sxm.player."""
 
 import os
 import sys
@@ -11,13 +11,13 @@ import psutil
 import typer
 
 from sxm import QualitySize
-from sxm_player import handlers
-from sxm_player.command import validate_player
-from sxm_player.models import PlayerState
-from sxm_player.players import BasePlayer
-from sxm_player.queue import EventMessage, EventTypes
-from sxm_player.runner import Runner, WorkerSpec
-from sxm_player.utils import (
+from sxm.player import handlers
+from sxm.player.command import validate_player
+from sxm.player.models import PlayerState
+from sxm.player.players import BasePlayer
+from sxm.player.queue import EventMessage, EventTypes
+from sxm.player.runner import Runner, WorkerSpec
+from sxm.player.utils import (
     ACTIVE_PROCESS_STATUSES,
     LogFileHandlerChoice,
     LogHandlerChoice,
@@ -27,7 +27,7 @@ from sxm_player.utils import (
     prepare_db,
     rebase_db_paths,
 )
-from sxm_player.workers import HLSWorker, ServerWorker, StatusWorker
+from sxm.player.workers import HLSWorker, ServerWorker, StatusWorker
 
 # same flags, prompts, and env vars as the `sxm` CLI, but defined locally:
 # sxm-client's `sxm.cli` option constants are not part of its documented API

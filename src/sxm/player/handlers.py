@@ -3,10 +3,10 @@ import re
 from time import monotonic
 from typing import Optional
 
-from sxm_player.models import PlayerState
-from sxm_player.queue import EventMessage, EventTypes
-from sxm_player.runner import Runner, Worker
-from sxm_player.workers import (
+from sxm.player.models import PlayerState
+from sxm.player.queue import EventMessage, EventTypes
+from sxm.player.runner import Runner, Worker
+from sxm.player.workers import (
     ArchiveWorker,
     CLIPlayerWorker,
     HLSWorker,

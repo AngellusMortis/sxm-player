@@ -2,7 +2,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 from typing import List, Optional, Tuple
 
-from sxm_player.handlers import (
+from sxm.player.handlers import (
     handle_hls_stderror_lines_event,
     handle_hls_stream_started_event,
     handle_kill_hls_stream_event,
@@ -12,10 +12,10 @@ from sxm_player.handlers import (
     handle_update_offset_event,
     handle_update_stream_anchor_event,
 )
-from sxm_player.models import PlayerState
-from sxm_player.queue import EventMessage, EventTypes, Queue
-from sxm_player.runner import STOP_WAIT_SECS, Runner, Worker
-from sxm_player.workers import (
+from sxm.player.models import PlayerState
+from sxm.player.queue import EventMessage, EventTypes, Queue
+from sxm.player.runner import STOP_WAIT_SECS, Runner, Worker
+from sxm.player.workers import (
     ArchiveWorker,
     HLSWorker,
     ProcessorWorker,
@@ -41,7 +41,7 @@ class FakeWorker(Worker):
 
 def _make_runner(monkeypatch) -> Tuple[Runner, List[FakeWorker]]:
     monkeypatch.setattr(
-        "sxm_player.runner.configure_root_logger", lambda *args, **kwargs: None
+        "sxm.player.runner.configure_root_logger", lambda *args, **kwargs: None
     )
     runner = Runner(log_file=None, debug=False)
 
@@ -496,7 +496,7 @@ def test_scoped_stream_started_records_the_recorders_spawn_time(monkeypatch):
     # time is recorded before any anchor can arrive for it
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
-    monkeypatch.setattr("sxm_player.handlers.monotonic", lambda: 500.0)
+    monkeypatch.setattr("sxm.player.handlers.monotonic", lambda: 500.0)
 
     handle_hls_stream_started_event(
         _stream_started("hls_octane"),
@@ -512,7 +512,7 @@ def test_scoped_stream_started_records_the_recorders_spawn_time(monkeypatch):
 def test_legacy_stream_started_records_the_shared_streams_spawn_time(monkeypatch):
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
-    monkeypatch.setattr("sxm_player.handlers.monotonic", lambda: 500.0)
+    monkeypatch.setattr("sxm.player.handlers.monotonic", lambda: 500.0)
 
     handle_hls_stream_started_event(
         _stream_started(HLSWorker.NAME),
@@ -531,7 +531,7 @@ def test_update_stream_anchor_computes_phi_and_routes_to_the_channel(monkeypatch
     # the channel and rides to that channel's scoped pipeline only
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
-    monkeypatch.setattr("sxm_player.handlers.monotonic", lambda: 500.0)
+    monkeypatch.setattr("sxm.player.handlers.monotonic", lambda: 500.0)
 
     target = FakeWorker("hls_octane")
     target.channel_id = "octane"

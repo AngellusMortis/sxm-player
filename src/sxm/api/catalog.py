@@ -13,7 +13,8 @@ from sxm.models import (
     SportsChannelType,
     TalkChannelType,
 )
-from sxm.session import SXMSession
+
+from .session import SXMSession
 
 _LOGGER = logging.getLogger(__name__)
 

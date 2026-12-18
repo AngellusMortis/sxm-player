@@ -9,7 +9,7 @@ from aiohttp import web
 from ua_parser import user_agent_parser
 
 from sxm import QualitySize, SXMClient, XMChannel, make_http_handler
-from sxm.session import METRONOME_INTERVAL
+from sxm.api.session import METRONOME_INTERVAL
 
 from ..queue import EventMessage, EventTypes
 from ..signals import TerminateInterrupt
@@ -528,7 +528,7 @@ class ServerWorker(InterruptableWorker):
     def run(self) -> None:
         """Runs SXM proxy server"""
 
-        request_logger = logging.getLogger("sxm_player.server.request")
+        request_logger = logging.getLogger("sxm.player.server.request")
         # aiohttp 3.7 guards `print` with `if print:`; its annotation predates that
         request_logger._info = request_logger.info  # type: ignore[ty:missing-attribute]
         request_logger.info = request_logger.debug

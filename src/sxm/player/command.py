@@ -7,14 +7,14 @@ from typing import List, Optional, Type, Union
 import typer
 from typer.core import TyperCommand
 
-from sxm_player.players import BasePlayer
+from sxm.player.players import BasePlayer
 
 if sys.version_info >= (3, 11):
     import tomllib
 else:
     import tomli as tomllib
 
-BASE_PLAYER = "sxm_player.players.BasePlayer "
+BASE_PLAYER = "sxm.player.players.BasePlayer "
 CONFIG_FILE_PARAM_HINT = "'-c' / '--config-file'"
 
 
@@ -111,7 +111,7 @@ class ConfigCommandClass(TyperCommand):
 
 
 def _get_module(class_name):
-    module_path = "sxm_player.players"
+    module_path = "sxm.player.players"
 
     if "." in class_name:
         try:

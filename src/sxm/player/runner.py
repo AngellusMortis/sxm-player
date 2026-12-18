@@ -7,18 +7,18 @@ from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
 
 import psutil
 
-from sxm_player.queue import Queue
-from sxm_player.signals import (
+from sxm.player.queue import Queue
+from sxm.player.signals import (
     SharedFlag,
     default_signal_handler,
     init_signals,
 )
-from sxm_player.utils import (
+from sxm.player.utils import (
     LogFileHandlerChoice,
     LogHandlerChoice,
     configure_root_logger,
 )
-from sxm_player.workers import BaseWorker, HLSStatusSubscriber, SXMStatusSubscriber
+from sxm.player.workers import BaseWorker, HLSStatusSubscriber, SXMStatusSubscriber
 
 STOP_WAIT_SECS = 3.0
 RESTART_COOLDOWN = 30.0
@@ -275,7 +275,7 @@ class Runner:
         configure_root_logger(
             log_level, log_file, log_handler, log_file_handler, self.file_log_level
         )
-        self.log = logging.getLogger("sxm_player")
+        self.log = logging.getLogger("sxm.player")
         self.log_level = log_level
         self.log_file = log_file
         self.log_handler = log_handler

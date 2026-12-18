@@ -5,14 +5,14 @@ import pathlib
 # typer's rich rendering enables terminal mode when CI env vars such as
 # GITHUB_ACTIONS are set, which injects ANSI escapes into CliRunner-captured
 # output and breaks the CLI tests' substring assertions. typer reads this
-# switch once at import time, so it must be set before any sxm_player import
+# switch once at import time, so it must be set before any sxm.player import
 os.environ.setdefault("_TYPER_FORCE_DISABLE_TERMINAL", "1")
 
 import pytest
 import typer
 
-from sxm_player.cli import main
-from sxm_player.command import ConfigCommandClass
+from sxm.player.cli import main
+from sxm.player.command import ConfigCommandClass
 
 BASE_DIR = pathlib.Path(__file__).parent.absolute()
 SAMPLE_DIR = BASE_DIR / "sample_data"
@@ -69,7 +69,7 @@ def app(monkeypatch):
     # wide width so panels render without wrapping.
     monkeypatch.setenv("COLUMNS", "200")
 
-    # mirrors what `typer.run` builds inside `sxm_player.__main__.start`
+    # mirrors what `typer.run` builds inside `sxm.player.__main__.start`
     typer_app = typer.Typer()
     typer_app.command(
         cls=ConfigCommandClass,

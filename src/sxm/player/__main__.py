@@ -1,7 +1,7 @@
 import typer
 
-from sxm_player.cli import main
-from sxm_player.command import ConfigCommandClass
+from sxm.player.cli import main
+from sxm.player.command import ConfigCommandClass
 
 
 def start():

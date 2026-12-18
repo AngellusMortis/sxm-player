@@ -6,11 +6,11 @@ from typing import ClassVar, Iterable, List, Optional, Tuple, Type, Union
 import click
 import typer
 
-from sxm_player.models import PlayerState
-from sxm_player.players.base import BasePlayer, Option
-from sxm_player.runner import Runner
-from sxm_player.utils import MP3_BITRATE
-from sxm_player.workers import BaseWorker, CLIPlayerWorker
+from sxm.player.models import PlayerState
+from sxm.player.players.base import BasePlayer, Option
+from sxm.player.runner import Runner
+from sxm.player.utils import MP3_BITRATE
+from sxm.player.workers import BaseWorker, CLIPlayerWorker
 
 DEFAULT_FILENAME = "player.m4a"
 EXPORT_FILENAME = "player.mp3"

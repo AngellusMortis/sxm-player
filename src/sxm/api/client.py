@@ -18,13 +18,14 @@ import httpx
 from make_it_sync import make_sync
 from tenacity import retry, stop_after_attempt, wait_exponential, wait_fixed
 
-from sxm import catalog, linear, now_playing, playback, xtra
-from sxm.catalog import ChannelSortFilter, ChannelTypeFilter
-from sxm.linear import LinearPlaybackState
 from sxm.models import ChannelType, QualitySize, XMChannel
-from sxm.session import SXMSession
 from sxm.utils import ensure_event_loop
-from sxm.xtra import XtraPlaybackState
+
+from . import catalog, linear, now_playing, playback, xtra
+from .catalog import ChannelSortFilter, ChannelTypeFilter
+from .linear import LinearPlaybackState
+from .session import SXMSession
+from .xtra import XtraPlaybackState
 
 __all__ = ["SXMClient", "SXMClientAsync", "SegmentRetrievalException"]
 

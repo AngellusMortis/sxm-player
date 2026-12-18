@@ -4,9 +4,9 @@ from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import ClassVar, Dict, List, Optional, Set, Tuple, cast
 
-from sxm_player.models import DBEpisode
-from sxm_player.queue import EventMessage, EventTypes
-from sxm_player.utils import (
+from sxm.player.models import DBEpisode
+from sxm.player.queue import EventMessage, EventTypes
+from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,
     METADATA_LEAD,
@@ -16,7 +16,7 @@ from sxm_player.utils import (
     path_uri,
     splice_file,
 )
-from sxm_player.workers.base import HLSLoopedWorker
+from sxm.player.workers.base import HLSLoopedWorker
 
 __all__ = ["ArchiveWorker"]
 

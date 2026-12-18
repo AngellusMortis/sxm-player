@@ -8,18 +8,18 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-import sxm_player.workers.base as worker_base
+import sxm.player.workers.base as worker_base
 from sxm.models import XMLiveChannel
-from sxm_player import TerminateInterrupt
-from sxm_player.models import DBEpisode
-from sxm_player.queue import EventMessage, EventTypes, Queue
-from sxm_player.utils import (
+from sxm.player import TerminateInterrupt
+from sxm.player.models import DBEpisode
+from sxm.player.queue import EventMessage, EventTypes, Queue
+from sxm.player.utils import (
     MP3_BITRATE,
     create_fs_datetime,
     ffmpeg_audio_options,
     init_db,
 )
-from sxm_player.workers import (
+from sxm.player.workers import (
     ArchiveWorker,
     BaseWorker,
     CLIPlayerWorker,
@@ -30,9 +30,9 @@ from sxm_player.workers import (
     LoopedWorker,
     SXMLoopedWorker,
 )
-from sxm_player.workers.cli import FFMPEG_HLS_COMMAND, FFMPEG_MPEGTS_COMMAND
-from sxm_player.workers.hls import SOCKET_TEMP_DIR
-from sxm_player.workers.status import StatusWorker
+from sxm.player.workers.cli import FFMPEG_HLS_COMMAND, FFMPEG_MPEGTS_COMMAND
+from sxm.player.workers.hls import SOCKET_TEMP_DIR
+from sxm.player.workers.status import StatusWorker
 
 # CLIPlayerWorker mixes in the ffmpeg process manager. These commands stand
 # in for a real ffmpeg invocation: one writes to stderr and dies immediately,
@@ -554,7 +554,7 @@ def test_cli_player_direct_mode_never_requests_hls_stream(runtime, queues):
 def test_cli_player_commands_follow_playback_url_format(runtime, queues, monkeypatch):
     # mpegts input framing only fits the shared HLS playback URL; a direct
     # proxy playlist (.m3u8) is fed to ffmpeg untyped
-    monkeypatch.setattr("sxm_player.workers.cli.time.sleep", lambda secs: None)
+    monkeypatch.setattr("sxm.player.workers.cli.time.sleep", lambda secs: None)
 
     shared = _build_cli_player_worker(runtime, queues)
     shared._handle_event(
@@ -833,7 +833,7 @@ def test_status_worker_survives_connection_errors(runtime, queues, monkeypatch):
     def refused(*args, **kwargs):
         raise httpx.ConnectError("Connection refused")
 
-    monkeypatch.setattr("sxm_player.workers.status.httpx.get", refused)
+    monkeypatch.setattr("sxm.player.workers.status.httpx.get", refused)
 
     worker = _build_status_worker(runtime, queues)
 
@@ -852,7 +852,7 @@ def test_status_worker_resets_sxm_after_repeated_connection_errors(
     def refused(*args, **kwargs):
         raise httpx.ConnectError("Connection refused")
 
-    monkeypatch.setattr("sxm_player.workers.status.httpx.get", refused)
+    monkeypatch.setattr("sxm.player.workers.status.httpx.get", refused)
 
     worker = _build_status_worker(runtime, queues)
 
@@ -877,7 +877,7 @@ def test_status_worker_recovery_resets_failure_counters(runtime, queues, monkeyp
             raise result
         return result
 
-    monkeypatch.setattr("sxm_player.workers.status.httpx.get", flaky)
+    monkeypatch.setattr("sxm.player.workers.status.httpx.get", flaky)
 
     worker = _build_status_worker(runtime, queues)
 
@@ -1132,7 +1132,7 @@ def _drive_reset_worker(
     monkeypatch.setattr(worker, "start_ffmpeg", lambda: lifecycle.append("start"))
     monkeypatch.setattr(worker, "stop_ffmpeg", lambda: lifecycle.append("stop"))
     monkeypatch.setattr(worker, "check_process", lambda: True)
-    monkeypatch.setattr("sxm_player.workers.hls.datetime", _FakeLocalTime)
+    monkeypatch.setattr("sxm.player.workers.hls.datetime", _FakeLocalTime)
     monkeypatch.setattr(
         _FakeLocalTime, "now_value", now or datetime(2026, 12, 17, 4, 0)
     )
@@ -1159,7 +1159,7 @@ def test_hls_worker_scheduled_reset_restarts_overlong_buffer(
         probes.append(path)
         return 13 * 60 * 60.0
 
-    monkeypatch.setattr("sxm_player.workers.hls.probe_duration", fake_probe)
+    monkeypatch.setattr("sxm.player.workers.hls.probe_duration", fake_probe)
     worker, stream_file, lifecycle = _drive_reset_worker(
         runtime, queues, monkeypatch, tmp_path
     )
@@ -1184,7 +1184,7 @@ def test_hls_worker_scheduled_reset_keeps_short_buffer(
     runtime, queues, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(
-        "sxm_player.workers.hls.probe_duration", lambda path: 1 * 60 * 60.0
+        "sxm.player.workers.hls.probe_duration", lambda path: 1 * 60 * 60.0
     )
     worker, stream_file, lifecycle = _drive_reset_worker(
         runtime, queues, monkeypatch, tmp_path
@@ -1206,7 +1206,7 @@ def test_hls_worker_scheduled_reset_waits_for_scheduled_time(
         probes.append(path)
         return 13 * 60 * 60.0
 
-    monkeypatch.setattr("sxm_player.workers.hls.probe_duration", fake_probe)
+    monkeypatch.setattr("sxm.player.workers.hls.probe_duration", fake_probe)
     worker, _stream_file, lifecycle = _drive_reset_worker(
         runtime,
         queues,
@@ -1234,7 +1234,7 @@ def test_hls_worker_scheduled_reset_skips_shared_recorder(
     def boom(path):
         raise AssertionError("the shared recorder must not be probed")
 
-    monkeypatch.setattr("sxm_player.workers.hls.probe_duration", boom)
+    monkeypatch.setattr("sxm.player.workers.hls.probe_duration", boom)
     worker, stream_file, lifecycle = _drive_reset_worker(
         runtime, queues, monkeypatch, tmp_path, name="hls"
     )
@@ -1258,7 +1258,7 @@ def test_hls_worker_scheduled_reset_skips_empty_buffer(
         probes.append(path)
         return 13 * 60 * 60.0
 
-    monkeypatch.setattr("sxm_player.workers.hls.probe_duration", fake_probe)
+    monkeypatch.setattr("sxm.player.workers.hls.probe_duration", fake_probe)
     worker, stream_file, lifecycle = _drive_reset_worker(
         runtime, queues, monkeypatch, tmp_path
     )
@@ -1287,7 +1287,7 @@ def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, export_mp3):
         outputs.append(output_file)
         return output_file
 
-    monkeypatch.setattr("sxm_player.workers.archiver.splice_file", fake_splice)
+    monkeypatch.setattr("sxm.player.workers.archiver.splice_file", fake_splice)
 
     stream_ext = "mp3" if export_mp3 else "aac"
     stream_file = tmp_path / f"octane.{stream_ext}"
@@ -1336,7 +1336,7 @@ def _run_archiver_capture(
         calls.append((output_file, start, end))
         return output_file
 
-    monkeypatch.setattr("sxm_player.workers.archiver.splice_file", fake_splice)
+    monkeypatch.setattr("sxm.player.workers.archiver.splice_file", fake_splice)
 
     stream_file = tmp_path / "octane.aac"
     stream_file.write_bytes(b"x" * 4096)

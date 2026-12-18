@@ -51,7 +51,7 @@ class BaseWorker:
         *args,
         **kwargs,
     ):
-        self._log = logging.getLogger(f"sxm_player.{name}")
+        self._log = logging.getLogger(f"sxm.player.{name}")
 
         self.name = name
 

@@ -294,9 +294,9 @@ list: `channel_id = ["octane", "nitro"]`.
 `sxm-player` is primarily a command line application, but its building blocks
 are importable for player-class authors and anyone embedding the supervised
 proxy in a larger application. They are re-exported from the root package,
-so `from sxm_player import BasePlayer, BaseWorker, Episode, PlayerState, Runner, Song`
-works without reaching into submodules (`sxm_player.players`,
-`sxm_player.workers`, and the event queue remain importable as well).
+so `from sxm.player import BasePlayer, BaseWorker, Episode, PlayerState, Runner, Song`
+works without reaching into submodules (`sxm.player.players`,
+`sxm.player.workers`, and the event queue remain importable as well).
 
 ### Writing a player class
 
@@ -311,8 +311,8 @@ from typing import ClassVar, List, Optional, Tuple, Type
 
 import click
 
-from sxm_player.players import BasePlayer, Option
-from sxm_player.workers import BaseWorker
+from sxm.player.players import BasePlayer, Option
+from sxm.player.workers import BaseWorker
 
 
 class MyParamsPlayer(BasePlayer):
@@ -333,7 +333,7 @@ class MyParamsPlayer(BasePlayer):
 ```
 
 Run it with `sxm-player MyParamsPlayer --my-option value`; typer resolves the
-class name against `sxm_player.players` (or a full dotted path) and validates
+class name against `sxm.player.players` (or a full dotted path) and validates
 that it inherits from `BasePlayer`.
 
 ### Supervised runtime
@@ -342,8 +342,8 @@ The runtime a player plugs into lives in `Runner`: it spawns multiprocessing
 workers, routes events between them over an event queue, and supervises
 restarts. `PlayerState` is the shared state object the main loop maintains —
 the parsed channel lineup, live metadata, stream data, and the reconnect
-cooldown bookkeeping. Handlers in `sxm_player.handlers` react to the event
-types defined in `sxm_player.queue`.
+cooldown bookkeeping. Handlers in `sxm.player.handlers` react to the event
+types defined in `sxm.player.queue`.
 
 See the [API Reference](api.md) for the player, state, queue, and runner
 interfaces.

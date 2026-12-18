@@ -32,13 +32,13 @@ from sxm import (
     XMLiveChannel,
     XMSong,
 )
-from sxm.catalog import (
+from sxm.api.catalog import (
     BROWSE_ALL_CHANNELS_CONTAINER_ID,
     BROWSE_ALL_CHANNELS_PAGE_ID,
     BROWSE_ALL_CHANNELS_SET_ID,
 )
+from sxm.api.session import FALLBACK_UA
 from sxm.models import EDGE_IMAGE_BASE
-from sxm.session import FALLBACK_UA
 
 TEST_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -112,7 +112,14 @@ def is_xtra(channel):
 
 
 # the modules of the package that read the clock
-CLOCK_MODULES = ["client", "linear", "now_playing", "session", "utils", "xtra"]
+CLOCK_MODULES = [
+    "sxm.api.client",
+    "sxm.api.linear",
+    "sxm.api.now_playing",
+    "sxm.api.session",
+    "sxm.utils",
+    "sxm.api.xtra",
+]
 
 
 class FakeClock:
@@ -757,7 +764,7 @@ def clock(monkeypatch, fake_sxm):
     # server stamps stream url expiries from the same clock
     fake_clock = FakeClock()
     for module in CLOCK_MODULES:
-        monkeypatch.setattr(f"sxm.{module}.time", fake_clock)
+        monkeypatch.setattr(f"{module}.time", fake_clock)
     fake_sxm.time = fake_clock.time
     return fake_clock
 
@@ -1106,7 +1113,7 @@ def test_fallback_user_agent(monkeypatch):
     # when the browser user-agent generator blows up for any reason the
     # client still works with the hard-coded fallback
     monkeypatch.setattr(
-        "sxm.session.UserAgent", MagicMock(side_effect=RuntimeError("offline"))
+        "sxm.api.session.UserAgent", MagicMock(side_effect=RuntimeError("offline"))
     )
 
     # reuse the fake server without the explicit user agent

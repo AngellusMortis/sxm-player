@@ -21,8 +21,9 @@ except ImportError:
 from aiohttp import web
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from sxm.client import SXMClient, SXMClientAsync
 from sxm.models import XMLiveChannel, XMSong
+
+from .client import SXMClient, SXMClientAsync
 
 __all__ = ["make_http_handler", "run_http_server"]
 

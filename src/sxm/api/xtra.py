@@ -8,9 +8,10 @@ from collections import deque
 from typing import Callable, Dict, List, Optional
 
 from sxm.models import QualitySize, XMChannel
-from sxm.playback import tune_source
-from sxm.session import SXMSession
 from sxm.utils import format_time
+
+from .playback import tune_source
+from .session import SXMSession
 
 _LOGGER = logging.getLogger(__name__)
 

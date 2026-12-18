@@ -5,8 +5,8 @@ from typing import List
 import pytest
 from sqlalchemy.orm.session import Session
 
-from sxm_player import DBEpisode, DBSong, Episode, Song
-from sxm_player.models import (
+from sxm.player import DBEpisode, DBSong, Episode, Song
+from sxm.player.models import (
     COOLDOWN_SCHEDULE,
     XTRA_ITEMS_CAP,
     PlayerState,
@@ -61,9 +61,9 @@ class FakeClock:
 def clock(monkeypatch):
     fake = FakeClock()
 
-    import sxm_player.models
+    import sxm.player.models
 
-    monkeypatch.setattr(sxm_player.models, "time", fake)
+    monkeypatch.setattr(sxm.player.models, "time", fake)
     return fake
 
 
@@ -217,7 +217,7 @@ def test_raw_live_roundtrip(state, xm_live_channel):
 def test_mark_attempt_backoff(clock):
     # first failure allows an immediate retry, the cooldown then gates
     # further attempts
-    logger = logging.getLogger("sxm_player.test")
+    logger = logging.getLogger("sxm.player.test")
     player_state = PlayerState()
 
     assert player_state.mark_attempt(logger) is True
@@ -232,7 +232,7 @@ def test_mark_attempt_announces_cooldown_once(clock, caplog):
     # attempts log the plain connect message; skipped attempts announce
     # the retry wait once per cooldown window instead of on every spin
     caplog.set_level(logging.INFO)
-    logger = logging.getLogger("sxm_player.test")
+    logger = logging.getLogger("sxm.player.test")
     player_state = PlayerState()
 
     assert player_state.mark_attempt(logger) is True

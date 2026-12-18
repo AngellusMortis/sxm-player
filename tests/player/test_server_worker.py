@@ -8,11 +8,11 @@ import pytest
 from aiohttp import web
 
 from sxm import QualitySize
-from sxm.session import METRONOME_INTERVAL
-from sxm_player import TerminateInterrupt
-from sxm_player.queue import EventTypes, Queue
-from sxm_player.workers import ServerWorker
-from sxm_player.workers.server import (
+from sxm.api.session import METRONOME_INTERVAL
+from sxm.player import TerminateInterrupt
+from sxm.player.queue import EventTypes, Queue
+from sxm.player.workers import ServerWorker
+from sxm.player.workers.server import (
     DISCONNECT_AFTER_SEGMENTS,
     LIVE_SEGMENT_SECONDS,
     PLAYLIST_POLL_DISCONNECT_SECONDS,
@@ -104,7 +104,7 @@ def _build_server_worker(runtime, monkeypatch):
         created.append(client)
         return client
 
-    monkeypatch.setattr("sxm_player.workers.server.SXMClient", fake_client)
+    monkeypatch.setattr("sxm.player.workers.server.SXMClient", fake_client)
 
     worker = runtime.build(
         ServerWorker,
@@ -186,7 +186,7 @@ def test_describe_user_agent_parses_each_string_once(monkeypatch):
             "device": {"family": "Other"},
         }
 
-    monkeypatch.setattr("sxm_player.workers.server.user_agent_parser.Parse", fake_parse)
+    monkeypatch.setattr("sxm.player.workers.server.user_agent_parser.Parse", fake_parse)
 
     assert _describe_user_agent("widget-ua/3") == "Widget 3, WidgOS"
     assert _describe_user_agent("widget-ua/3") == "Widget 3, WidgOS"
@@ -319,7 +319,7 @@ def test_server_worker_playlist_polls_use_the_poll_window(runtime, monkeypatch, 
         sleeps.append(seconds)
         await holder["release"].wait()
 
-    monkeypatch.setattr("sxm_player.workers.server.asyncio.sleep", gated_sleep)
+    monkeypatch.setattr("sxm.player.workers.server.asyncio.sleep", gated_sleep)
 
     async def handler(request):
         pass
@@ -415,7 +415,7 @@ def test_server_worker_logs_disconnect_after_a_missed_window(
         sleeps.append(seconds)
         await real_sleep(0)
 
-    monkeypatch.setattr("sxm_player.workers.server.asyncio.sleep", quick_sleep)
+    monkeypatch.setattr("sxm.player.workers.server.asyncio.sleep", quick_sleep)
 
     async def handler(request):
         pass
@@ -710,7 +710,7 @@ def test_server_worker_ships_anchors_for_live_segment_paths(runtime, monkeypatch
     # a live segment path names its channel, so its air time anchors that
     # channel's stream file without any per-client bookkeeping
     worker, _ = _build_server_worker(runtime, monkeypatch)
-    monkeypatch.setattr("sxm_player.workers.server.monotonic", lambda: 100.0)
+    monkeypatch.setattr("sxm.player.workers.server.monotonic", lambda: 100.0)
 
     worker._on_segment_air("live/octane/primary/seg1.aac", 1000.0)
 
@@ -726,7 +726,7 @@ def test_server_worker_ships_anchors_for_xtra_segments_from_playlist_contents(
     # xtra segment paths carry no channel of their own, so the anchor rides
     # on the playlist-content attribution the same way segment fetches do
     worker, _ = _build_server_worker(runtime, monkeypatch)
-    monkeypatch.setattr("sxm_player.workers.server.monotonic", lambda: 100.0)
+    monkeypatch.setattr("sxm.player.workers.server.monotonic", lambda: 100.0)
     worker._note_playlist_segments("octane", SimpleNamespace(body=OCTANE_XTRA_PLAYLIST))
 
     worker._on_segment_air("xtra/octane-stream/octane_clip1.aac", 1000.0)
@@ -744,7 +744,7 @@ def test_server_worker_folds_guid_anchor_channels_onto_catalog_ids(
     # the same stream file the scoped pipeline uses, so it must carry the
     # catalog id
     worker, _ = _build_server_worker(runtime, monkeypatch)
-    monkeypatch.setattr("sxm_player.workers.server.monotonic", lambda: 100.0)
+    monkeypatch.setattr("sxm.player.workers.server.monotonic", lambda: 100.0)
     worker._channel_name_map = {"0fed9647-cc82-24d7-526d-98762e8a52cd": "octane"}
 
     worker._on_segment_air(
@@ -765,7 +765,7 @@ def test_server_worker_skips_anchor_broadcasts_within_a_second_of_drift(
     # plays straight through, so only a real discontinuity re-anchors it
     worker, _ = _build_server_worker(runtime, monkeypatch)
     clock = iter([100.0, 110.0, 120.0, 130.0])
-    monkeypatch.setattr("sxm_player.workers.server.monotonic", lambda: next(clock))
+    monkeypatch.setattr("sxm.player.workers.server.monotonic", lambda: next(clock))
 
     # radio 1009 @ mono 110 sits at the same file position as radio 1000 @
     # mono 100, so the second segment is skipped; radio 1012 @ mono 120 and
@@ -792,7 +792,7 @@ def test_server_worker_ignores_unattributable_segment_anchors(runtime, monkeypat
     # a segment no playlist carried and no live path names cannot anchor
     # any stream, so it broadcasts nothing instead of guessing
     worker, _ = _build_server_worker(runtime, monkeypatch)
-    monkeypatch.setattr("sxm_player.workers.server.monotonic", lambda: 100.0)
+    monkeypatch.setattr("sxm.player.workers.server.monotonic", lambda: 100.0)
 
     worker._on_segment_air("xtra/unknown-stream/clip.aac", 1000.0)
     worker._on_segment_air("live/seg1.aac", 1000.0)
@@ -826,7 +826,7 @@ def test_server_worker_xtra_streams_disconnect_on_xtra_windows(
         sleeps.append(seconds)
         await real_sleep(0)
 
-    monkeypatch.setattr("sxm_player.workers.server.asyncio.sleep", quick_sleep)
+    monkeypatch.setattr("sxm.player.workers.server.asyncio.sleep", quick_sleep)
 
     async def handler(request):
         pass
@@ -938,11 +938,11 @@ def test_server_worker_run_serves_the_proxy_until_terminated(
             loop.close()
 
     monkeypatch.setattr(
-        "sxm_player.workers.server.make_http_handler", fake_make_http_handler
+        "sxm.player.workers.server.make_http_handler", fake_make_http_handler
     )
-    monkeypatch.setattr("sxm_player.workers.server.web.run_app", fake_run_app)
+    monkeypatch.setattr("sxm.player.workers.server.web.run_app", fake_run_app)
 
-    request_logger = logging.getLogger("sxm_player.server.request")
+    request_logger = logging.getLogger("sxm.player.server.request")
     try:
         worker.run()
 
@@ -991,7 +991,7 @@ def test_server_worker_run_raises_when_auth_fails(runtime, monkeypatch, caplog):
             loop.run_until_complete(app.cleanup())
             loop.close()
 
-    monkeypatch.setattr("sxm_player.workers.server.web.run_app", fake_run_app)
+    monkeypatch.setattr("sxm.player.workers.server.web.run_app", fake_run_app)
 
     with pytest.raises(RuntimeError, match="bad credentials"):
         worker.run()
@@ -1035,7 +1035,7 @@ def test_server_worker_metronome_ships_offsets(runtime, monkeypatch, caplog):
         if len(sleeps) >= 3:
             raise TerminateInterrupt
 
-    monkeypatch.setattr("sxm_player.workers.server.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("sxm.player.workers.server.asyncio.sleep", fake_sleep)
 
     with pytest.raises(TerminateInterrupt):
         asyncio.run(worker._metronome_loop())

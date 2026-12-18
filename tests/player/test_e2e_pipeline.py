@@ -35,15 +35,15 @@ from typing import Callable, Optional, cast
 import psutil
 import pytest
 
-from sxm_player.models import DBSong
-from sxm_player.queue import Queue
-from sxm_player.utils import (
+from sxm.player.models import DBSong
+from sxm.player.queue import Queue
+from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,
     from_fs_datetime,
     init_db,
 )
-from sxm_player.workers.processor import ProcessorWorker
+from sxm.player.workers.processor import ProcessorWorker
 from tests.player.test_metronome_baseline import HAS_SXM_CREDENTIALS, _find_credentials
 
 # budgets tuned from live runs: channel catalog fetch plus first HLS
@@ -105,7 +105,7 @@ class _PlayerRun:
         # by path so appended log lines are always visible
         self._log_file = self.log_path.open("w")
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "sxm_player", *args],
+            [sys.executable, "-m", "sxm.player", *args],
             stdout=self._log_file,
             stderr=subprocess.STDOUT,
             env=env,

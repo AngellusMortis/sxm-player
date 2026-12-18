@@ -46,7 +46,7 @@ Homepage = "https://github.com/AngellusMortis/sxm-player"
 [project.scripts]
 sxm = "sxm.__main__:main"
 # interim: dropped when the player CLI moves to `sxm player`
-sxm-player = "sxm_player.__main__:start"
+sxm-player = "sxm.player.__main__:start"
 
 [dependency-groups]
 player = [
@@ -83,7 +83,6 @@ source = "vcs"
 [tool.hatch.build.targets.sdist]
 only-include = [
     "src/sxm",
-    "src/sxm_player",
     "docs",
     "tests",
     "AUTHORS.md",
@@ -94,7 +93,7 @@ only-include = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/sxm", "src/sxm_player"]
+packages = ["src/sxm"]
 
 [tool.ruff]
 exclude = [".*", "dist", "venv", "docs"]
@@ -131,7 +130,7 @@ ignore = [
     # --- legacy codebase: frozen py3.7-era deps, revisit when the freeze lifts ---
     "ANN",      # the codebase is largely unannotated; typing lands with the dep update
     "D",        # docstrings are sparse; documenting the codebase is a dedicated pass
-    "A005",     # sxm/http.py and sxm_player/queue.py shadow stdlib modules; renaming is an API break
+    "A005",     # sxm/api/http.py and sxm/player/queue.py shadow stdlib modules; renaming is an API break
     "FA100",    # PEP 585/604 rewrites need the py3.9+ target or a future import
     "UP006",    # List/Dict -> list/dict needs PEP 585 at runtime, not just annotations
     "UP007",    # Union[X, Y] -> X | Y ditto
@@ -177,22 +176,22 @@ convention = "numpy"
 ignore-one-line-docstrings = true
 
 [tool.ruff.lint.isort]
-known-first-party = ["sxm", "sxm_player"]
+known-first-party = ["sxm"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 # The debug worker exists to drop into an interactive debugger.
-"src/sxm_player/debug/**" = ["T100"]
+"src/sxm/player/debug/**" = ["T100"]
 "tests/conftest.py" = ["INP001"]
 "tests/player/conftest.py" = ["INP001"]
 # Command line entry points print their output.
 "**/__main__.py" = ["T201"]
 "src/sxm/cli.py" = ["T201"]
-"src/sxm_player/cli.py" = ["T201"]
-"src/sxm_player/players/cli.py" = ["T201"]
-"src/sxm_player/workers/cli.py" = ["T201"]
+"src/sxm/player/cli.py" = ["T201"]
+"src/sxm/player/players/cli.py" = ["T201"]
+"src/sxm/player/workers/cli.py" = ["T201"]
 "tests/**/*.py" = [
     "FBT",
     "D",
@@ -210,7 +209,7 @@ max-complexity = 10
 [tool.ty.src]
 # the suite's own imports (mock patch targets, fixture shapes) drift from
 # the package stubs; check it against the same environment as the package
-include = ["src/sxm", "src/sxm_player", "tests"]
+include = ["src/sxm", "tests"]
 
 [tool.ty.rules]
 # pinned py3.9-era deps ship imprecise stubs on modern local interpreters;
@@ -222,7 +221,7 @@ testpaths = ["tests"]
 # --rich is opt-in for pytest-rich and is passed by .bin/test.sh (so its
 # --no-rich flag can drop it for plain, wrap-proof output); IDE-launched
 # pytest runs therefore render without rich
-addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm --cov=sxm_player --cov-append"
+addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm --cov-append"
 markers = ["live: hits the real SXM API (skipped without credentials)"]
 # a hung event loop or a stalled SXM mock must fail the build, not stall it;
 # tests that legitimately need longer opt out with @pytest.mark.timeout(0)

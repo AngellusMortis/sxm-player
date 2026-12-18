@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from sxm_player.queue import EventMessage, EventTypes, Queue
+from sxm.player.queue import EventMessage, EventTypes, Queue
 
 
 def _message(msg="hello"):

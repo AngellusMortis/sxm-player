@@ -1,7 +1,7 @@
 # API Reference
 
-Everything on this page is re-exported from the root `sxm_player` package, so
-`from sxm_player import Runner, PlayerState, Song, BasePlayer, ...` works without
+Everything on this page is re-exported from the root `sxm.player` package, so
+`from sxm.player import Runner, PlayerState, Song, BasePlayer, ...` works without
 reaching into submodules. The SXM session, channel models (`XMChannel`,
 `XMLiveChannel`), and the HLS proxy underneath are provided by
 [sxm-client](https://angellusmortis.github.io/sxm-client/api/).
@@ -17,11 +17,11 @@ click context's `meta`). See
 [Writing a player class](usage.md#writing-a-player-class) for a worked
 example.
 
-::: sxm_player.BasePlayer
+::: sxm.player.BasePlayer
 
-::: sxm_player.CLIPlayer
+::: sxm.player.CLIPlayer
 
-::: sxm_player.Option
+::: sxm.player.Option
 
 ## Runner
 
@@ -29,7 +29,7 @@ example.
 multiprocessing workers, routes events between them over an event queue,
 and handles restarts and graceful shutdown.
 
-::: sxm_player.Runner
+::: sxm.player.Runner
 
 ## Shutdown
 
@@ -39,7 +39,7 @@ break out of its run loop on SIGTERM: it derives from `BaseException`, not
 Embedders that run their own loop around a `Runner` catch it alongside
 `KeyboardInterrupt` to shut down cleanly.
 
-::: sxm_player.TerminateInterrupt
+::: sxm.player.TerminateInterrupt
 
 ## State
 
@@ -47,7 +47,7 @@ Embedders that run their own loop around a `Runner` catch it alongside
 parsed channel lineup, live now-playing metadata, the active stream, and
 the reconnect cooldown bookkeeping.
 
-::: sxm_player.PlayerState
+::: sxm.player.PlayerState
 
 ## Metadata Models
 
@@ -59,13 +59,13 @@ and `DBEpisode` are the SQLAlchemy models for the archive database
 that query the archive directly work against these. `Song.from_orm` /
 `Episode.from_orm` convert a database row into its pydantic counterpart.
 
-::: sxm_player.Song
+::: sxm.player.Song
 
-::: sxm_player.Episode
+::: sxm.player.Episode
 
-::: sxm_player.DBSong
+::: sxm.player.DBSong
 
-::: sxm_player.DBEpisode
+::: sxm.player.DBEpisode
 
 ## Event Queue
 
@@ -74,11 +74,11 @@ Workers communicate with the main process over a multiprocessing queue of
 runner pushes updates down per-worker subscriber queues; workers push
 events back up the shared event queue.
 
-::: sxm_player.EventTypes
+::: sxm.player.EventTypes
 
-::: sxm_player.EventMessage
+::: sxm.player.EventMessage
 
-::: sxm_player.Queue
+::: sxm.player.Queue
 
 ## Workers
 
@@ -102,32 +102,32 @@ when archiving is enabled — `HLSWorker` records the stream, `ArchiveWorker`
 rotates the raw recordings, and `ProcessorWorker` splices them into songs
 and shows. `CLIPlayerWorker` backs the built-in `CLIPlayer`.
 
-::: sxm_player.BaseWorker
+::: sxm.player.BaseWorker
 
-::: sxm_player.InterruptableWorker
+::: sxm.player.InterruptableWorker
 
-::: sxm_player.LoopedWorker
+::: sxm.player.LoopedWorker
 
-::: sxm_player.EventedWorker
+::: sxm.player.EventedWorker
 
-::: sxm_player.SXMStatusSubscriber
+::: sxm.player.SXMStatusSubscriber
 
-::: sxm_player.HLSStatusSubscriber
+::: sxm.player.HLSStatusSubscriber
 
-::: sxm_player.SXMLoopedWorker
+::: sxm.player.SXMLoopedWorker
 
-::: sxm_player.HLSLoopedWorker
+::: sxm.player.HLSLoopedWorker
 
-::: sxm_player.ComboLoopedWorker
+::: sxm.player.ComboLoopedWorker
 
-::: sxm_player.ServerWorker
+::: sxm.player.ServerWorker
 
-::: sxm_player.StatusWorker
+::: sxm.player.StatusWorker
 
-::: sxm_player.HLSWorker
+::: sxm.player.HLSWorker
 
-::: sxm_player.ArchiveWorker
+::: sxm.player.ArchiveWorker
 
-::: sxm_player.ProcessorWorker
+::: sxm.player.ProcessorWorker
 
-::: sxm_player.CLIPlayerWorker
+::: sxm.player.CLIPlayerWorker

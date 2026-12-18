@@ -3,13 +3,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 
-from sxm_player.cli import handle_event
-from sxm_player.debug.worker import DebugWorker
-from sxm_player.models import PlayerState
-from sxm_player.queue import EventTypes, Queue
-from sxm_player.runner import STOP_WAIT_SECS, Runner, Worker
-from sxm_player.signals import SharedFlag
-from sxm_player.workers import (
+from sxm.player.cli import handle_event
+from sxm.player.debug.worker import DebugWorker
+from sxm.player.models import PlayerState
+from sxm.player.queue import EventTypes, Queue
+from sxm.player.runner import STOP_WAIT_SECS, Runner, Worker
+from sxm.player.signals import SharedFlag
+from sxm.player.workers import (
     ArchiveWorker,
     HLSWorker,
     ProcessorWorker,
@@ -75,7 +75,7 @@ class Harness:
 @pytest.fixture
 def debug_harness(monkeypatch):
     monkeypatch.setattr(
-        "sxm_player.runner.configure_root_logger", lambda *args, **kwargs: None
+        "sxm.player.runner.configure_root_logger", lambda *args, **kwargs: None
     )
     runner = Runner(log_file=None, debug=False)
     state = PlayerState()

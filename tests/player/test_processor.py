@@ -8,9 +8,9 @@ from time import monotonic
 from typing import List, Optional, Tuple
 
 from sxm.models import XMArtist, XMCutMarker, XMEpisodeMarker, XMLiveChannel, XMSong
-from sxm_player.models import DBEpisode, DBSong
-from sxm_player.queue import Queue
-from sxm_player.utils import (
+from sxm.player.models import DBEpisode, DBSong
+from sxm.player.queue import Queue
+from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,
     XTRA_HEAD_PAD,
@@ -18,7 +18,7 @@ from sxm_player.utils import (
     create_fs_datetime,
     init_db,
 )
-from sxm_player.workers.processor import ProcessorWorker
+from sxm.player.workers.processor import ProcessorWorker
 
 # slack around a cut inside its archive window; large enough for the cut
 # plus both pads, small enough to exclude the fixture's neighboring cuts
@@ -45,12 +45,12 @@ def _build_worker(
         splice_calls.append((input_file, output_file, start, end))
         return output_file
 
-    monkeypatch.setattr("sxm_player.workers.processor.splice_file", fake_splice)
+    monkeypatch.setattr("sxm.player.workers.processor.splice_file", fake_splice)
     # the fixture archives are synthetic bytes, so the duration probe is
     # replaced too: a generous default says every named window is covered,
     # and tests for the short-media behavior override it
     monkeypatch.setattr(
-        "sxm_player.workers.processor.probe_duration", lambda _: 10_000.0
+        "sxm.player.workers.processor.probe_duration", lambda _: 10_000.0
     )
 
     worker = ProcessorWorker(
@@ -766,7 +766,7 @@ def test_resolve_splice_skips_cuts_beyond_a_chunks_real_end(
     )
     _archive, archives = _predates_archives(tmp_path, cut)
     # the cut starts 92s into the chunk, but the chunk only holds 70s
-    monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 70.0)
+    monkeypatch.setattr("sxm.player.workers.processor.probe_duration", lambda _: 70.0)
 
     assert worker._resolve_splice(archives, cut) is None
 
@@ -783,7 +783,7 @@ def test_resolve_splice_skips_cuts_that_do_not_fit_before_the_real_end(
     _archive, archives = _predates_archives(tmp_path, cut)
     # the cut starts 92s into the chunk and runs 180s, but the chunk
     # only holds 150s
-    monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 150.0)
+    monkeypatch.setattr("sxm.player.workers.processor.probe_duration", lambda _: 150.0)
 
     assert worker._resolve_splice(archives, cut) is None
 
@@ -801,7 +801,7 @@ def test_resolve_splice_trims_padding_to_a_chunks_real_end(
     archive, archives = _predates_archives(tmp_path, cut)
     # the cut's audio runs from 92 to 272s into the chunk and its padded
     # window would end at 352, so a 300s chunk loses only tail padding
-    monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 300.0)
+    monkeypatch.setattr("sxm.player.workers.processor.probe_duration", lambda _: 300.0)
 
     assert worker._resolve_splice(archives, cut) == (
         [(str(archive), 92, 300)],
@@ -819,7 +819,7 @@ def test_resolve_splice_falls_back_to_named_window_when_chunk_unreadable(
         tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
     )
     archive, archives = _predates_archives(tmp_path, cut)
-    monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: None)
+    monkeypatch.setattr("sxm.player.workers.processor.probe_duration", lambda _: None)
 
     assert worker._resolve_splice(archives, cut) == (
         [(str(archive), 92, 352)],
@@ -971,7 +971,7 @@ def test_loop_splices_a_show_across_multiple_chunks(
         join_calls.append((windows, output_file))
         return output_file
 
-    monkeypatch.setattr("sxm_player.workers.processor.splice_files", fake_join)
+    monkeypatch.setattr("sxm.player.workers.processor.splice_files", fake_join)
 
     worker, splice_calls = _build_worker(
         tmp_path, monkeypatch, xm_live_channel, xm_channels_response
@@ -1015,7 +1015,7 @@ def test_loop_skips_cuts_past_a_chunks_real_end(
     _write_archive(
         tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
     )
-    monkeypatch.setattr("sxm_player.workers.processor.probe_duration", lambda _: 70.0)
+    monkeypatch.setattr("sxm.player.workers.processor.probe_duration", lambda _: 70.0)
     worker.loop()
     worker.loop()
 

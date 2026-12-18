@@ -14,8 +14,8 @@ import structlog
 from rich.logging import RichHandler
 from sqlalchemy import text
 
-from sxm_player.models import DBEpisode, DBSong
-from sxm_player.utils import (
+from sxm.player.models import DBEpisode, DBSong
+from sxm.player.utils import (
     LOG_FORMAT,
     MP3_BITRATE,
     RICH_WORKER_STYLE,
@@ -147,11 +147,11 @@ def test_log_format_carries_the_process_name():
     assert "%(hostname)s" not in LOG_FORMAT
 
     line = logging.Formatter(LOG_FORMAT).format(
-        logging.LogRecord("sxm_player.sxm", logging.INFO, __file__, 1, "hi", None, None)
+        logging.LogRecord("sxm.player.sxm", logging.INFO, __file__, 1, "hi", None, None)
     )
 
     assert current_process().name in line
-    assert "sxm_player.sxm" in line
+    assert "sxm.player.sxm" in line
     assert line.endswith("INFO hi")
 
 
@@ -184,13 +184,13 @@ def test_json_console_handler_renders_machine_readable_lines():
         console = root.handlers[-1]
 
         record = logging.LogRecord(
-            "sxm_player.sxm", logging.INFO, __file__, 1, "hello", None, None
+            "sxm.player.sxm", logging.INFO, __file__, 1, "hello", None, None
         )
         line = json.loads(console.format(record))
 
         assert line["event"] == "hello"
         assert line["level"] == "info"
-        assert line["logger"] == "sxm_player.sxm"
+        assert line["logger"] == "sxm.player.sxm"
         assert line["worker"] == current_process().name
         assert isinstance(line["process"], int)
         assert "timestamp" in line
@@ -218,7 +218,7 @@ def test_log_file_gets_json_lines_alongside_any_console_handler(tmp_path):
         assert isinstance(console, RichHandler)
 
         record = logging.LogRecord(
-            "sxm_player.sxm", logging.INFO, __file__, 1, "hello", None, None
+            "sxm.player.sxm", logging.INFO, __file__, 1, "hello", None, None
         )
         line = json.loads(file_handler.format(record))
 
@@ -250,7 +250,7 @@ def test_plain_console_handler_keeps_the_log_format():
         assert not isinstance(console, logging.FileHandler)
 
         record = logging.LogRecord(
-            "sxm_player.sxm", logging.INFO, __file__, 1, "hi", None, None
+            "sxm.player.sxm", logging.INFO, __file__, 1, "hi", None, None
         )
         assert console.format(record) == logging.Formatter(LOG_FORMAT).format(record)
     finally:
@@ -269,7 +269,7 @@ def test_rich_console_handler_renders_worker_name_column():
         assert isinstance(console, RichHandler)
 
         record = logging.LogRecord(
-            "sxm_player.sxm", logging.INFO, __file__, 1, "hi", None, None
+            "sxm.player.sxm", logging.INFO, __file__, 1, "hi", None, None
         )
         rendered = console.render_message(record, "hi")
 
@@ -303,7 +303,7 @@ def test_plain_log_file_handler_keeps_the_log_format(tmp_path):
         assert isinstance(file_handler, logging.FileHandler)
 
         record = logging.LogRecord(
-            "sxm_player.sxm", logging.INFO, __file__, 1, "hi", None, None
+            "sxm.player.sxm", logging.INFO, __file__, 1, "hi", None, None
         )
         assert file_handler.format(record) == logging.Formatter(LOG_FORMAT).format(
             record
@@ -398,12 +398,12 @@ def test_auto_console_follows_the_terminal(monkeypatch):
     root, saved = _isolated_root()
 
     try:
-        monkeypatch.setattr("sxm_player.utils.sys.stderr", _FakeStream(True))
+        monkeypatch.setattr("sxm.player.utils.sys.stderr", _FakeStream(True))
         configure_root_logger("INFO")
         assert isinstance(root.handlers[-1], RichHandler)
         root.handlers[:] = []
 
-        monkeypatch.setattr("sxm_player.utils.sys.stderr", _FakeStream(False))
+        monkeypatch.setattr("sxm.player.utils.sys.stderr", _FakeStream(False))
         configure_root_logger("INFO")
         assert isinstance(
             root.handlers[-1].formatter, structlog.stdlib.ProcessorFormatter
@@ -698,7 +698,7 @@ def test_splice_file_options_follow_the_input_container(monkeypatch, tmp_path):
     def fake_run(args, check):
         calls.append(args)
 
-    monkeypatch.setattr("sxm_player.utils.subprocess.run", fake_run)
+    monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
     aac_input = tmp_path / "in.aac"
     aac_input.write_bytes(b"x")
     m4a_input = tmp_path / "in.m4a"
@@ -735,7 +735,7 @@ def test_splice_files_joins_pieces_with_the_concat_demuxer(monkeypatch, tmp_path
             with open(list_file) as handle:
                 joins.append(handle.read().splitlines())
 
-    monkeypatch.setattr("sxm_player.utils.subprocess.run", fake_run)
+    monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
     chunk_one = tmp_path / "one.m4a"
     chunk_two = tmp_path / "two.m4a"
     chunk_one.write_bytes(b"x")
@@ -768,7 +768,7 @@ def test_splice_files_returns_none_when_a_piece_fails(monkeypatch, tmp_path):
     def failing_run(args, check):
         raise subprocess.CalledProcessError(1, args)
 
-    monkeypatch.setattr("sxm_player.utils.subprocess.run", failing_run)
+    monkeypatch.setattr("sxm.player.utils.subprocess.run", failing_run)
     chunk = tmp_path / "one.m4a"
     chunk.write_bytes(b"x")
     output = str(tmp_path / "out.m4a")
@@ -784,7 +784,7 @@ def test_splice_file_passes_a_quoted_path_as_one_argument(monkeypatch, tmp_path)
     def fake_run(args, check):
         calls.append(args)
 
-    monkeypatch.setattr("sxm_player.utils.subprocess.run", fake_run)
+    monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
     source = tmp_path / "in.aac"
     source.write_bytes(b"x")
     output = str(tmp_path / 'Turn Me On "Mr. Deadman".m4a')
@@ -804,7 +804,7 @@ def test_probe_duration_passes_a_quoted_path_as_one_argument(monkeypatch, tmp_pa
         calls.append(args)
         return _Result()
 
-    monkeypatch.setattr("sxm_player.utils.subprocess.run", fake_run)
+    monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
     media = str(tmp_path / 'Turn Me On "Mr. Deadman".m4a')
 
     assert probe_duration(media) == 12.5

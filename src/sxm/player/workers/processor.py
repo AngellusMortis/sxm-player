@@ -6,8 +6,8 @@ from time import monotonic
 from typing import ClassVar, Dict, List, Optional, Tuple, Union
 
 from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
-from sxm_player.models import DBEpisode, DBSong
-from sxm_player.utils import (
+from sxm.player.models import DBEpisode, DBSong
+from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,
     METADATA_LEAD,
@@ -21,8 +21,8 @@ from sxm_player.utils import (
     splice_file,
     splice_files,
 )
-from sxm_player.workers.archiver import ARCHIVE_CHUNK
-from sxm_player.workers.base import HLSLoopedWorker
+from sxm.player.workers.archiver import ARCHIVE_CHUNK
+from sxm.player.workers.base import HLSLoopedWorker
 
 __all__ = ["ProcessorWorker"]
 

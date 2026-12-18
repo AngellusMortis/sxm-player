@@ -24,7 +24,7 @@ from sqlalchemy.orm.session import Session
 from sqlalchemy.pool import NullPool
 
 from sxm.models import XMImage
-from sxm_player.models import DBEpisode, DBSong
+from sxm.player.models import DBEpisode, DBSong
 
 ACTIVE_PROCESS_STATUSES = [
     psutil.STATUS_RUNNING,
@@ -114,7 +114,7 @@ unrelated_loggers = {
     "urllib3.connectionpool": logging.INFO,
 }
 
-logger = logging.getLogger("sxm_player.utils")
+logger = logging.getLogger("sxm.player.utils")
 
 
 def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:

@@ -7,8 +7,9 @@ from typing import List, Optional
 import httpx
 
 from sxm.models import XMChannel
-from sxm.session import SXMSession
 from sxm.utils import format_time, json_object, parse_timestamp
+
+from .session import SXMSession
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -1,9 +1,9 @@
 from typing import List, Optional, Tuple, Type
 
-from sxm_player.models import PlayerState
-from sxm_player.players.base import BasePlayer
-from sxm_player.runner import Runner
-from sxm_player.workers import BaseWorker, DebugWorker
+from sxm.player.models import PlayerState
+from sxm.player.players.base import BasePlayer
+from sxm.player.runner import Runner
+from sxm.player.workers import BaseWorker, DebugWorker
 
 
 class DebugPlayer(BasePlayer):

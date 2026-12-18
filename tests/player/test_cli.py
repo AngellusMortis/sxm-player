@@ -13,8 +13,8 @@ import typer
 from typer.testing import CliRunner
 
 from sxm import QualitySize
-from sxm_player import __main__ as sxm_player_main
-from sxm_player.cli import (
+from sxm.player import __main__ as sxm_player_main
+from sxm.player.cli import (
     _parse_stream_reset_time,
     _resolve_log_destinations,
     _resolve_log_levels,
@@ -24,15 +24,15 @@ from sxm_player.cli import (
     spawn_sxm_worker,
     start_archive_streams,
 )
-from sxm_player.models import DBSong, PlayerState
-from sxm_player.queue import EventMessage, EventTypes
-from sxm_player.runner import Runner, Worker
-from sxm_player.utils import (
+from sxm.player.models import DBSong, PlayerState
+from sxm.player.queue import EventMessage, EventTypes
+from sxm.player.runner import Runner, Worker
+from sxm.player.utils import (
     LogFileHandlerChoice,
     LogHandlerChoice,
     init_db,
 )
-from sxm_player.workers import (
+from sxm.player.workers import (
     ArchiveWorker,
     HLSWorker,
     ProcessorWorker,
@@ -239,10 +239,10 @@ def test_main_entry_point(monkeypatch):
 
 def test_player_help(app, monkeypatch):
     # a PLAYER_CLASS contributes its own CLI options; `sxm-player
-    # sxm_player.players.CLIPlayer --help` must show them
+    # sxm.player.players.CLIPlayer --help` must show them
     _set_credentials(monkeypatch)
 
-    result = runner.invoke(app, ["sxm_player.players.CLIPlayer", "--help"])
+    result = runner.invoke(app, ["sxm.player.players.CLIPlayer", "--help"])
 
     assert result.exit_code == 0
     assert "--channel-id" in result.output
@@ -252,7 +252,7 @@ def test_player_help(app, monkeypatch):
 def test_player_class_missing_module(app, monkeypatch):
     _set_credentials(monkeypatch)
 
-    result = runner.invoke(app, ["sxm_player.no_such_module.Foo"])
+    result = runner.invoke(app, ["sxm.player.no_such_module.Foo"])
 
     assert result.exit_code == 2
     assert "Invalid value for '[PLAYER_CLASS]'" in _flat(result.output)
@@ -265,13 +265,13 @@ def test_player_class_unknown_name(app, monkeypatch):
     result = runner.invoke(app, ["Foo"])
 
     assert result.exit_code == 2
-    assert "Foo does not exist in sxm_player.players" in _flat(result.output)
+    assert "Foo does not exist in sxm.player.players" in _flat(result.output)
 
 
 def test_player_class_not_a_class(app, monkeypatch):
     _set_credentials(monkeypatch)
 
-    result = runner.invoke(app, ["sxm_player.command.BASE_PLAYER"])
+    result = runner.invoke(app, ["sxm.player.command.BASE_PLAYER"])
 
     assert result.exit_code == 2
     assert "BASE_PLAYER is not a class" in _flat(result.output)
@@ -280,11 +280,11 @@ def test_player_class_not_a_class(app, monkeypatch):
 def test_player_class_not_a_player(app, monkeypatch):
     _set_credentials(monkeypatch)
 
-    result = runner.invoke(app, ["sxm_player.command.ConfigCommandClass"])
+    result = runner.invoke(app, ["sxm.player.command.ConfigCommandClass"])
 
     assert result.exit_code == 2
     assert "ConfigCommandClass does not inherit from" in _flat(result.output)
-    assert "sxm_player.players.BasePlayer" in _flat(result.output)
+    assert "sxm.player.players.BasePlayer" in _flat(result.output)
 
 
 def test_cli_player_requires_channel_id(app, monkeypatch):
@@ -292,7 +292,7 @@ def test_cli_player_requires_channel_id(app, monkeypatch):
     # a required option from that set must then abort startup with exit 2
     _set_credentials(monkeypatch)
 
-    result = runner.invoke(app, ["sxm_player.players.CLIPlayer"])
+    result = runner.invoke(app, ["sxm.player.players.CLIPlayer"])
 
     assert result.exit_code == 2
     assert "Missing option '--channel-id'" in result.output
@@ -364,7 +364,7 @@ def test_player_class_from_envvar_registers_params(app, monkeypatch):
     # the player's own options must register when the class arrives via
     # SXM_PLAYER_CLASS rather than the positional argument
     _set_credentials(monkeypatch)
-    monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm_player.players.CLIPlayer")
+    monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm.player.players.CLIPlayer")
 
     result = runner.invoke(app, ["--help"])
 
@@ -374,7 +374,7 @@ def test_player_class_from_envvar_registers_params(app, monkeypatch):
 
 def test_player_class_from_envvar_accepts_player_options(app, monkeypatch):
     _set_credentials(monkeypatch)
-    monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm_player.players.CLIPlayer")
+    monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm.player.players.CLIPlayer")
     # a downstream validation error proves parsing got past --channel-id
     monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
@@ -390,7 +390,7 @@ def test_player_class_from_config_file_registers_params(app, monkeypatch, tmp_pa
     monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
     config_file = tmp_path / "sxm-player.toml"
-    config_file.write_text('player_class = "sxm_player.players.CLIPlayer"\n')
+    config_file.write_text('player_class = "sxm.player.players.CLIPlayer"\n')
 
     result = runner.invoke(app, ["-c", str(config_file), "--channel-id", "octane"])
 
@@ -477,7 +477,7 @@ def supervisor(monkeypatch):
     """
 
     monkeypatch.setattr(
-        "sxm_player.runner.configure_root_logger", lambda *args, **kwargs: None
+        "sxm.player.runner.configure_root_logger", lambda *args, **kwargs: None
     )
     fake_runner = Runner(log_file=None, debug=False)
     created: List[FakeWorker] = []
@@ -760,7 +760,7 @@ def test_event_loop_failed_spawn_enters_cooldown(supervisor, caplog, monkeypatch
     def boom(*args, **kwargs):
         raise RuntimeError("never started")
 
-    monkeypatch.setattr("sxm_player.cli.spawn_sxm_worker", boom)
+    monkeypatch.setattr("sxm.player.cli.spawn_sxm_worker", boom)
 
     event_loop(fake_runner, state, **_event_loop_kwargs())
 
@@ -860,7 +860,7 @@ def _player_with_status(supervisor, monkeypatch, status):
     fake_runner.workers["player1"] = player
 
     monkeypatch.setattr(
-        "sxm_player.cli.psutil.Process",
+        "sxm.player.cli.psutil.Process",
         lambda pid: SimpleNamespace(status=lambda: status),
     )
 
@@ -909,7 +909,7 @@ def test_check_player_runs_until_all_players_stop(supervisor, monkeypatch):
         fake_runner.workers[name] = player
 
     monkeypatch.setattr(
-        "sxm_player.cli.psutil.Process",
+        "sxm.player.cli.psutil.Process",
         lambda pid: SimpleNamespace(status=lambda: status_by_pid(pid)),
     )
 

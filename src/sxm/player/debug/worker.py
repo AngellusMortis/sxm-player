@@ -1,8 +1,8 @@
 import os
 from bdb import BdbQuit
 
-from sxm_player.queue import EventMessage, EventTypes
-from sxm_player.workers.base import InterruptableWorker
+from sxm.player.queue import EventMessage, EventTypes
+from sxm.player.workers.base import InterruptableWorker
 
 __all__ = ["DebugWorker"]
 

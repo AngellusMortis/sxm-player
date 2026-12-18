@@ -5,8 +5,9 @@ import logging
 from typing import Optional
 
 from sxm.models import XMChannel
-from sxm.session import SXMSession
 from sxm.utils import json_object
+
+from .session import SXMSession
 
 _LOGGER = logging.getLogger(__name__)
 

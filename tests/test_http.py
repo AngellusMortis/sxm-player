@@ -10,7 +10,7 @@ import pytest
 from aiohttp import web
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from sxm.http import (
+from sxm.api.http import (
     STREAM_JOIN_SEGMENTS,
     _find_adts,
     _hls_decrypt,
@@ -133,11 +133,11 @@ def run_stream(handler, path, sleeps=0, writes_limit=None):
     FakeStreamResponse.writes_limit = writes_limit
 
     async def scenario():
-        with patch("sxm.http.web.StreamResponse", FakeStreamResponse):
+        with patch("sxm.api.http.web.StreamResponse", FakeStreamResponse):
             return await handler(SimpleNamespace(path=path, query={}))
 
     try:
-        with patch("sxm.http.sleep", CancelingSleep(sleeps)):
+        with patch("sxm.api.http.sleep", CancelingSleep(sleeps)):
             return asyncio.run(scenario())
     finally:
         FakeStreamResponse.writes_limit = None
@@ -635,7 +635,7 @@ def test_precache_task_refreshes_live_playlist(stub_sxm):
 
         return response
 
-    with patch("sxm.http.sleep", _fast_sleep):
+    with patch("sxm.api.http.sleep", _fast_sleep):
         response = asyncio.run(scenario())
 
     assert response.status == HTTPStatus.OK
@@ -670,7 +670,7 @@ def test_channel_switch_cancels_previous_precache(stub_sxm):
 
         await handler.cleanup()
 
-    with patch("sxm.http.sleep", _fast_sleep):
+    with patch("sxm.api.http.sleep", _fast_sleep):
         asyncio.run(scenario())
 
 
@@ -697,7 +697,7 @@ def test_unavailable_playlist_stops_precaching(stub_sxm):
 
         await handler.cleanup()
 
-    with patch("sxm.http.sleep", _fast_sleep):
+    with patch("sxm.api.http.sleep", _fast_sleep):
         asyncio.run(scenario())
 
 
@@ -718,7 +718,7 @@ def test_cleanup_stops_precache_loop(stub_sxm):
         await asyncio.sleep(0.02)
         assert stub_sxm.get_playlist.await_count == baseline
 
-    with patch("sxm.http.sleep", _fast_sleep):
+    with patch("sxm.api.http.sleep", _fast_sleep):
         asyncio.run(scenario())
 
 
@@ -736,7 +736,7 @@ def test_run_http_server_starts_app():
     sxm = MagicMock()
     sxm.authenticate.return_value = True
 
-    with patch("sxm.http.web.run_app") as run_app:
+    with patch("sxm.api.http.web.run_app") as run_app:
         run_http_server(sxm, 9999, ip="127.0.0.1", logger=MagicMock())
 
     run_app.assert_called_once()
@@ -751,9 +751,9 @@ def test_run_http_server_passes_precache_flag():
     sxm = MagicMock()
     sxm.authenticate.return_value = True
 
-    with patch("sxm.http.make_http_handler") as make_handler:
+    with patch("sxm.api.http.make_http_handler") as make_handler:
         make_handler.return_value = AsyncMock()
-        with patch("sxm.http.web.run_app"):
+        with patch("sxm.api.http.web.run_app"):
             run_http_server(sxm, 9999, precache=False, logger=MagicMock())
 
     make_handler.assert_called_once_with(sxm.async_client, precache=False)
@@ -765,10 +765,10 @@ def test_run_http_server_registers_cleanup_callback():
     sxm.async_client.close_session = AsyncMock()
     handler_cleanup = AsyncMock()
 
-    with patch("sxm.http.make_http_handler") as make_handler:
+    with patch("sxm.api.http.make_http_handler") as make_handler:
         make_handler.return_value = AsyncMock()
         make_handler.return_value.cleanup = handler_cleanup
-        with patch("sxm.http.web.run_app") as run_app:
+        with patch("sxm.api.http.web.run_app") as run_app:
             run_http_server(sxm, 9999, logger=MagicMock())
 
             app = run_app.call_args.args[0]

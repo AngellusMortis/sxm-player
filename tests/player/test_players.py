@@ -1,10 +1,10 @@
 import click
 import pytest
 
-from sxm_player.models import PlayerState
-from sxm_player.players import BasePlayer, CLIPlayer
-from sxm_player.runner import Runner
-from sxm_player.workers import CLIPlayerWorker
+from sxm.player.models import PlayerState
+from sxm.player.players import BasePlayer, CLIPlayer
+from sxm.player.runner import Runner
+from sxm.player.workers import CLIPlayerWorker
 
 
 def test_base_player_has_no_params():

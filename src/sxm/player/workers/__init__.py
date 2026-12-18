@@ -1,8 +1,8 @@
-from sxm_player.workers.cli import CLIPlayerWorker
-from sxm_player.workers.hls import HLSWorker
-from sxm_player.workers.processor import ProcessorWorker
-from sxm_player.workers.server import ServerWorker
-from sxm_player.workers.status import StatusWorker
+from sxm.player.workers.cli import CLIPlayerWorker
+from sxm.player.workers.hls import HLSWorker
+from sxm.player.workers.processor import ProcessorWorker
+from sxm.player.workers.server import ServerWorker
+from sxm.player.workers.status import StatusWorker
 
 from .archiver import ArchiveWorker
 from .base import (
@@ -19,7 +19,7 @@ from .base import (
 
 # debug.py is not included in published package
 try:
-    from sxm_player.debug.worker import DebugWorker
+    from sxm.player.debug.worker import DebugWorker
 except ImportError:
     DebugWorker = None
 

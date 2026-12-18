@@ -22,7 +22,7 @@ from typing import Optional, Tuple
 import pytest
 
 from sxm import SXMClientAsync, XMChannel, XMLiveChannel
-from sxm_player.models import PlayerState
+from sxm.player.models import PlayerState
 
 # the Date header behind `get_offset` has second resolution; a shared base
 # shows up well inside these bounds, a different base is off by orders of

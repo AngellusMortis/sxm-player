@@ -3,7 +3,7 @@ from .cli import CLIPlayer
 
 # debug.py is not included in published package
 try:
-    from sxm_player.debug.player import DebugPlayer
+    from sxm.player.debug.player import DebugPlayer
 except ImportError:
     DebugPlayer = None
 
