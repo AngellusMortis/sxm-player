@@ -1106,3 +1106,82 @@ def test_loop_retries_splice_failure_after_ttl_expires(
     assert f"{cut.guid}, cannot splice; will not retry" in caplog.text
     state = json.loads(state_path.read_text())
     assert state[cut.guid] > stale
+
+
+def test_loop_stops_retrying_after_repeated_too_small_splices(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    # a splice that comes out too small is transient-retried once; the
+    # second tiny splice proves it is not healing, so the guid is
+    # recorded and later passes skip it instead of re-warning forever
+    worker, splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    # ClassVar counters would leak between tests in the same process
+    monkeypatch.setattr(ProcessorWorker, "_splice_too_small", {})
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    cut = live.song_cuts[0]
+    _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+
+    def small_splice(input_file: str, output_file: str, start: int, end: int):
+        Path(output_file).write_bytes(b"\0" * 100)
+        splice_calls.append((input_file, output_file, start, end))
+        return output_file
+
+    monkeypatch.setattr("sxm.player.workers.processor.splice_file", small_splice)
+    caplog.set_level("INFO")
+
+    worker.loop()  # first attempt: too small, retried next pass
+    assert "came out too small 2 times" not in caplog.text
+    state_path = _splice_failures_path(tmp_path)
+    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    assert cut.guid not in state
+
+    worker.loop()  # second attempt: still too small, recorded for good
+    assert "spliced file too small, deleting" in caplog.text
+    assert f"came out too small 2 times for {cut.guid}" in caplog.text
+    state = json.loads(state_path.read_text())
+    assert cut.guid in state
+
+    caplog.clear()
+    splice_calls.clear()
+    worker.loop()  # later passes skip the cut without another word
+    assert splice_calls == []
+    assert "too small" not in caplog.text
+    assert _db_session(tmp_path).query(DBSong).filter_by(guid=cut.guid).count() == 0
+
+
+def test_resolve_splice_skips_overlapping_duplicate_chunks(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # a near-identical chunk from an older naming grid (pre-drift-lock
+    # archives) overlaps the kept chunk's media; splicing both would
+    # repeat that span, so only the first of each overlapping run is used
+    worker, _ = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    cut = live.song_cuts[0]
+    drift = timedelta(seconds=8)
+    first = _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+    twin = _write_archive(
+        tmp_path,
+        cut.time - WINDOW_PAD + drift,
+        cut.time + cut.duration + WINDOW_PAD + drift,
+    )
+
+    archives = {}
+    for path in (first, twin):
+        parts = path.name.split(".")
+        archives[f"{parts[1]}.{parts[2]}"] = str(path)
+
+    splice = worker._resolve_splice(archives, cut)
+
+    assert splice is not None
+    windows, _ = splice
+    assert len(windows) == 1
+    assert windows[0][0] == str(first)

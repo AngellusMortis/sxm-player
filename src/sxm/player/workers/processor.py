@@ -38,6 +38,11 @@ CONTINUITY_TOLERANCE = timedelta(seconds=1)
 # its retry, and the file stays small on its own
 SPLICE_FAILURE_TTL = timedelta(hours=24)
 SPLICE_FAILURE_MAX = 1000
+# a splice that comes out too small gets this many retries before it is
+# recorded as a permanent failure: a transient bad probe can heal on the
+# next pass, but a cut that comes out tiny twice would otherwise retry
+# and re-warn every pass forever
+TOO_SMALL_RETRIES = 1
 
 
 class ProcessorWorker(HLSLoopedWorker):
@@ -50,6 +55,9 @@ class ProcessorWorker(HLSLoopedWorker):
     # probed durations of archive chunks, keyed by path: a chunk file is
     # immutable once written, so one probe serves the worker's lifetime
     _archive_durations: ClassVar[Dict[str, float]] = {}
+    # consecutive too-small splice attempts per cut guid, to tell a
+    # transient one (retry) from a permanent one (stop retrying)
+    _splice_too_small: ClassVar[Dict[str, int]] = {}
 
     _delay: float = ARCHIVE_CHUNK.total_seconds()
 
@@ -212,7 +220,9 @@ class ProcessorWorker(HLSLoopedWorker):
 
         return self._known_splice_failures
 
-    def _record_splice_failure(self, cut: Union[XMCutMarker, XMEpisodeMarker]) -> None:
+    def _record_splice_failure(
+        self, cut: Union[XMCutMarker, XMEpisodeMarker], reason: str
+    ) -> None:
         """
         Marks a cut as permanently unsplicable: warns once, then persists
         the guid so later passes skip it instead of re-warning."""
@@ -222,8 +232,7 @@ class ProcessorWorker(HLSLoopedWorker):
             return
 
         self._log.warning(
-            f"{self._channel}: archive begins after the start of "
-            f"{cut.guid}, cannot splice; will not retry"
+            f"{self._channel}: {reason} for {cut.guid}, cannot splice; will not retry"
         )
         failures[cut.guid] = datetime.now(timezone.utc).timestamp()
 
@@ -325,7 +334,9 @@ class ProcessorWorker(HLSLoopedWorker):
         if selected[0][0] > start:
             # the archive begins inside the padded span: the cut's head is
             # not on disk and no later chunk can ever backfill it
-            self._record_splice_failure(cut)
+            self._record_splice_failure(
+                cut, "archive begins after the start of the cut"
+            )
             return None
 
         return self._archive_windows(selected, start, end, cut, lead)
@@ -373,6 +384,20 @@ class ProcessorWorker(HLSLoopedWorker):
                     f"{path_uri(archive_file)}, cannot splice {cut.guid}"
                 )
                 return None
+            if (
+                prev_effective_end is not None
+                and named_start < prev_effective_end - CONTINUITY_TOLERANCE
+            ):
+                # duplicate coverage: a near-identical chunk from an older
+                # naming grid (pre-drift-lock archives or a rebased grid)
+                # overlaps the kept chunk's media; splicing both would
+                # repeat that span, so only the first of each overlapping
+                # run is used
+                self._log.debug(
+                    f"{self._channel}: skipping overlapping archive chunk "
+                    f"{path_uri(archive_file)} (duplicate of a kept chunk)"
+                )
+                continue
             prev_effective_end = effective_end
 
             ext = "mp3" if archive_file.endswith(".mp3") else "m4a"
@@ -487,11 +512,19 @@ class ProcessorWorker(HLSLoopedWorker):
 
         if path is None or pathlib.Path(path).stat().st_size < 1000:
             if path is not None:
+                pathlib.Path(path).unlink()
                 self._log.error(
                     f"spliced file too small, deleting {path_uri(path)}: "
                     f"{path_uri(windows[0][0])}"
                 )
-                pathlib.Path(path).unlink()
+                attempts = self._splice_too_small.get(cut.guid, 0) + 1
+                self._splice_too_small[cut.guid] = attempts
+                if attempts > TOO_SMALL_RETRIES:
+                    # the resolved window was proven to exist, so a second
+                    # tiny splice is not transient: stop retrying the cut
+                    self._record_splice_failure(
+                        cut, f"spliced file came out too small {attempts} times"
+                    )
             return None
 
         is_song = False

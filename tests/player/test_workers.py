@@ -1304,6 +1304,9 @@ def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, export_mp3):
         export_mp3=export_mp3,
         hls_stream_queue=queues(),
     )
+    # no anchor means no chunk grid: name chunks from the mtime the
+    # recorder's clock implies, so the pass actually splices
+    worker._state.set_stream_anchor(("octane", mtime, time.monotonic() - 20 * 60))
     worker.loop()
     return outputs
 
@@ -1351,8 +1354,11 @@ def _run_archiver_capture(
         channels=[],
         hls_stream_queue=queues(),
     )
-    if anchor is not None:
-        worker._state.set_stream_anchor(("octane", *anchor))
+    if anchor is None:
+        # no anchor means no chunk grid: default to one consistent with
+        # the stream file's mtime, so the pass actually splices
+        anchor = (mtime, time.monotonic() - mtime_age)
+    worker._state.set_stream_anchor(("octane", *anchor))
 
     if precreate:
         archive_dir = tmp_path / "archives" / "octane"

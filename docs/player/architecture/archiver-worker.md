@@ -32,12 +32,36 @@ channel it owns:
    again. Chunk names stay truthful even across recorder restarts,
    because the anchor maps position 0 to when the recorder actually
    spawned.
-4. **Prunes** — a chunk is deleted when it is superseded by a newer
-   chunk with the same start time, or older than 24 hours — _unless_
-   it overlaps a show that has aired but not been spliced yet, in
-   which case it is kept until the processor catches up. Age is judged
-   by modification time, since reading a chunk does not extend its
-   life.
+
+    Two guards make that pass idempotent:
+
+    - **No anchor, no pass.** Until the server reports a segment and
+      establishes the anchor — a fresh recording, or the first pass
+      after a restart — the pass is skipped rather than naming chunks
+      from a guess. Guessed names never match later passes, so the
+      exists check would always miss and re-splice everything.
+    - **The chunk grid is locked per recorder spawn.** Segment air
+      times jitter a few seconds pass to pass; measuring the anchor
+      fresh every pass would shift every chunk name and re-splice the
+      whole archive under near-identical names forever. Instead the
+      position-0 creation time is measured once and locked: jitter
+      never renames a chunk, and only a sustained movement beyond 15
+      seconds (a real upstream resync) rebases the grid with a warning.
+      Chunks from a superseded grid are not deleted — they age out via
+      the 24-hour retention, and the processor skips overlapping
+      duplicate chunks when splicing.
+
+    A failed splice leaves nothing behind: a partial output file would
+    shadow the retry with truncated media, so it is unlinked before
+    the next pass re-attempts the chunk.
+
+4. **Prunes** — at the start of every pass, independently of
+   splicing: a chunk is deleted when it is older than 24 hours —
+   _unless_ it overlaps a show that has aired but not been spliced
+   yet, in which case it is kept until the processor catches up. Age
+   is judged by modification time, since reading a chunk does not
+   extend its life. Nothing is pruned before the first chunk exists
+   (the channel's archive folder is created on the first splice).
 
 The anchor is what keeps the archive honest: a recorder restart
 rewrites the buffer from position 0 while the run's original start
@@ -52,8 +76,11 @@ flowchart TD
         V{"buffer file name<br />matches the channel?"}
         DEL["delete the stray file<br />and move on"]
         G{"buffer grew since<br />the last pass?"}
-        SP["splice completed windows:<br />buffer +5s offset, then every 10 min"]
-        PR["prune chunks over 24h old,<br />spare pending-show chunks,<br />drop superseded duplicates"]
+        A{"stream anchor<br />established?"}
+        NOA["skip the splice —<br />chunk names would be guesses,<br />pruning still runs"]
+        GRID["lock the chunk grid per spawn:<br />jitter keeps names stable,<br />only a sustained &gt;15s move rebases"]
+        SP["splice completed windows:<br />buffer +5s offset, then every 10 min,<br />failed splices leave no partial file"]
+        PR["prune chunks over 24h old,<br />spare pending-show chunks,<br />every pass, before splicing"]
         KS["publish KILL_HLS_STREAM"]
         ST["set local shutdown"]
     end
@@ -61,17 +88,20 @@ flowchart TD
     BUF[("(stream buffer)<br />streams/channel-id.aac<br />from the [HLS Worker](hls-worker.md)")]
     ANC[/"stream anchor<br />UPDATE_STREAM_ANCHOR"/]
     CH[("archive/channel-id/<br />channel-id.start.end.m4a<br />immutable 10-minute chunks")]
-    PROC["[Processor Worker](processor-worker.md)"]
+    PROC["[Processor Worker](processor-worker.md)<br />skips overlapping duplicate chunks"]
     DB[("song database<br />episode guids already spliced")]
 
     BUF --> L
-    ANC --> SP
+    ANC --> A
+    L --> PR
     L --> V
     V -->|"stray file"| DEL
     V -->|"this channel's buffer"| G
     G -->|"stalled"| KS
     KS -.->|"teardown"| HLS["[HLS Worker](hls-worker.md) rebuilt by the parent"]
-    G -->|"growing"| SP --> CH
+    G -->|"growing"| A
+    A -->|"no anchor yet"| NOA
+    A -->|"anchored"| GRID --> SP --> CH
     CH --> PROC
     CH --> PR
     DB -->|"pending shows to keep"| PR

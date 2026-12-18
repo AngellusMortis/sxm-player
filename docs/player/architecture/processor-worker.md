@@ -27,7 +27,9 @@ one not already in the database:
    longer than one chunk (a show) or straddling a chunk boundary
    becomes several windows, each on its own chunk's timeline. Chunks
    must cover the padded span continuously; a real gap means the cut
-   is skipped whole rather than spliced with a hole.
+   is skipped whole rather than spliced with a hole. Overlapping
+   duplicate chunks (leftovers from a superseded chunk grid) are
+   skipped so a span is never spliced twice.
 2. **Applies the padding.** Linear-channel air-time stamps run ahead
    of the audio and drift, so cuts get a wide head and tail pad to
    guarantee the whole song is captured — capture-completeness beats
@@ -42,7 +44,9 @@ one not already in the database:
    the whole output folder stays movable.
 4. **Remembers unrecoverable failures.** A cut whose head predates the
    oldest media on disk (the archive begins after the song started)
-   can never be spliced. Its GUID is recorded in
+   can never be spliced. So can a cut that repeatedly splices to a
+   too-small file — tried once more, then treated the same way. Its
+   GUID is recorded in
    `processed/<channel>/.splice_failures.json` — bounded and TTL'd —
    so later passes skip it instead of re-warning, keeping the log for
    real issues only.
@@ -53,10 +57,10 @@ flowchart TD
         L["loop, every 10 minutes<br />(first pass after 90s)"]
         SRC["resolve the source, with pads:<br />wide for linear, tight for XTRA"]
         CHK{"where does the cut's<br />media live?"}
-        WIN["build windows per chunk straddled,<br />continuity checked"]
+        WIN["build windows per chunk straddled,<br />continuity checked,<br />overlapping duplicates skipped"]
         CUT["splice with ffmpeg, concatenate windows"]
         ROW["insert database rows<br />(paths relative to the DB)"]
-        FAIL["record unrecoverable cut<br />in .splice_failures.json"]
+        FAIL["record unrecoverable cut<br />in .splice_failures.json<br />(includes repeats of too-small splices)"]
     end
 
     LIVE[/"live markers<br />song cuts + episode markers<br />from UPDATE_METADATA"/]

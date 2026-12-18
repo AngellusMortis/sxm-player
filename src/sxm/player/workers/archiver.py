@@ -23,6 +23,14 @@ __all__ = ["ArchiveWorker"]
 ARCHIVE_DROPOFF = timedelta(hours=24)
 ARCHIVE_CHUNK = timedelta(minutes=10)
 ARCHIVE_BUFFER = timedelta(seconds=5)
+# segment air times jitter by a few seconds pass to pass, so a fresh
+# anchor measurement every pass would shift every chunk name and make
+# the exists check miss — re-splicing the whole archive under
+# near-identical names forever. A channel's chunk grid is locked per
+# recorder spawn instead, and only a sustained movement beyond this
+# tolerance (a real upstream resync or accumulated clock drift) adopts
+# the fresh measurement's grid
+CHUNK_REBASE_TOLERANCE = timedelta(seconds=15)
 
 
 class ArchiveWorker(HLSLoopedWorker):
@@ -32,6 +40,9 @@ class ArchiveWorker(HLSLoopedWorker):
     archive_folder: str
     channel_id: Optional[str] = None
     last_size: ClassVar[Dict[str, int]] = {}
+    # locked chunk grids, channel -> (recorder spawn, position-0 creation
+    # time); ClassVar to mirror last_size's shared-instance behavior
+    _chunk_plans: ClassVar[Dict[str, Tuple[float, datetime]]] = {}
 
     _delay: float = ARCHIVE_CHUNK.total_seconds()
 
@@ -81,11 +92,15 @@ class ArchiveWorker(HLSLoopedWorker):
         return self.channel_id or self._state.stream_channel
 
     def loop(self) -> None:
-        if self._channel is None or self.stream_folder is None:
+        channel = self._channel
+        if channel is None or self.stream_folder is None:
             self.local_shutdown_event.set()
             return
 
-        deleted = 0
+        # retention is independent of splicing: chunks age out even
+        # while the anchor gate holds new splices back (a fresh
+        # recording, or the first pass after a restart)
+        deleted = self._delete_old_archives(os.path.join(self.archive_folder, channel))
         archived = None
 
         if self.channel_id is not None:
@@ -114,8 +129,7 @@ class ArchiveWorker(HLSLoopedWorker):
         if not self._validate_name(abs_path):
             deleted += 1
         elif self._validate_size(abs_path):
-            archived, removed = self._process_stream_file(abs_path)
-            deleted += removed
+            archived = self._process_stream_file(abs_path)
 
         return (archived, deleted)
 
@@ -198,11 +212,14 @@ class ArchiveWorker(HLSLoopedWorker):
             )
         return windows
 
-    def _delete_old_archives(
-        self, archive_folder: str, archive_base: str, current_file: str
-    ) -> int:
-        """Deletes any old versions of archive that is about to be made"""
+    def _delete_old_archives(self, archive_folder: str) -> int:
+        """Deletes archive chunks past their 24-hour retention."""
 
+        # the channel archive folder is created on the first splice; a
+        # fresh install (or the first pass after wiping the archive)
+        # has nothing to prune yet
+        if not os.path.isdir(archive_folder):
+            return 0
         archive_files = get_files(archive_folder)
         pending_shows = self._pending_show_windows()
 
@@ -217,70 +234,97 @@ class ArchiveWorker(HLSLoopedWorker):
             )
 
             age = now - modified_time
-            if age > ARCHIVE_DROPOFF:
-                # a show that has aired but not been spliced still needs its
-                # chunks; they are kept until the processor catches up
-                chunk_window = self._chunk_window(archive_file)
-                if chunk_window is not None and any(
-                    chunk_window[1] > window[0] and chunk_window[0] < window[1]
-                    for window in pending_shows
-                ):
-                    self._log.debug(
-                        f"kept old archive for a pending show: {path_uri(abs_path)}"
-                    )
-                    continue
-            if (
-                archive_file.startswith(archive_base) and archive_file != current_file
-            ) or age > ARCHIVE_DROPOFF:
-                self._log.debug(f"deleted old archive: {path_uri(abs_path)}")
-                pathlib.Path(abs_path).unlink()
-                removed += 1
+            if age <= ARCHIVE_DROPOFF:
+                continue
+
+            # a show that has aired but not been spliced still needs its
+            # chunks; they are kept until the processor catches up
+            chunk_window = self._chunk_window(archive_file)
+            if chunk_window is not None and any(
+                chunk_window[1] > window[0] and chunk_window[0] < window[1]
+                for window in pending_shows
+            ):
+                self._log.debug(
+                    f"kept old archive for a pending show: {path_uri(abs_path)}"
+                )
+                continue
+
+            self._log.debug(f"deleted old archive: {path_uri(abs_path)}")
+            pathlib.Path(abs_path).unlink()
+            removed += 1
         return removed
 
-    def _process_stream_file(self, abs_path) -> Tuple[int, int]:
+    def _chunk_plan(
+        self, channel_id: str, spawn: float, fresh_creation: datetime
+    ) -> datetime:
+        """
+        The locked radio-time grid a channel's chunk names are built on.
+
+        The anchor's implied position-0 creation time jitters a few
+        seconds between measurements, but the locked grid keeps chunk
+        names stable for a recorder's whole life, so the exists check
+        actually recognizes last pass's chunks. Older chunks from a
+        superseded grid are left to age out — the stream file still
+        holds their media, and the processor skips overlapping
+        duplicate chunks when splicing.
+        """
+
+        plan = self._chunk_plans.get(channel_id)
+        if plan is not None and plan[0] == spawn:
+            planned = plan[1]
+            drift = abs((fresh_creation - planned).total_seconds())
+            if drift <= CHUNK_REBASE_TOLERANCE.total_seconds():
+                return planned
+            self._log.warning(
+                f"{channel_id}: stream anchor moved by {drift:.1f}s, "
+                "rebasing chunk names onto the corrected grid"
+            )
+        self._chunk_plans[channel_id] = (spawn, fresh_creation)
+        return fresh_creation
+
+    def _process_stream_file(self, abs_path) -> int:
         """
         Processes stream file by creating an archive from
         it if necessary"""
 
         channel_id = self._channel
         if channel_id is None or self.archive_folder is None:
-            return (0, 0)
+            return 0
         channel_archive = os.path.join(self.archive_folder, channel_id)
+
+        anchor = self._state.get_stream_anchor(channel_id)
+        if anchor is None:
+            # position 0 has no radio-time mapping until the server serves
+            # a segment — a fresh recording, or the anchor not yet
+            # re-established after a restart. Naming chunks without it
+            # would only guess, and guessed names never match later passes
+            self._log.debug(
+                f"{channel_id}: no stream anchor yet, skipping archive pass"
+            )
+            return 0
 
         # one full ARCHIVE_CHUNK of audio must exist beyond the initial
         # ARCHIVE_BUFFER offset before any chunk is eligible
         buffer_seconds = ARCHIVE_BUFFER.total_seconds()
         chunk_seconds = ARCHIVE_CHUNK.total_seconds()
 
-        anchor = self._state.get_stream_anchor(channel_id)
-        if anchor is not None:
-            # the anchor maps the stream file's position 0 to radio time:
-            # a recorder restart rewrites the file from position 0 while
-            # the run's original start time no longer describes it. p
-            # seconds of audio exist since the recorder spawned, so the
-            # chunk names stay truthful even across restarts
-            phi, spawn = anchor
-            creation_time = datetime.fromtimestamp(
-                phi + buffer_seconds, tz=timezone.utc
-            )
-            span = (monotonic() - spawn) - 2 * buffer_seconds
-        else:
-            # no anchor recorded yet: fall back to the legacy mapping of
-            # position 0 to the channel's first live update
-            now = self._state.radio_time or datetime.now(timezone.utc)
-            # mtime, not atime: splice_file reads the stream file every cycle,
-            # which keeps bumping atime forward and would make start_time drift
-            start_time = self._state.start_time or datetime.fromtimestamp(
-                pathlib.Path(abs_path).stat().st_mtime, tz=timezone.utc
-            )
-
-            creation_time = start_time + ARCHIVE_BUFFER
-            span = ((now - ARCHIVE_BUFFER) - creation_time).total_seconds()
+        # the anchor maps the stream file's position 0 to radio time:
+        # a recorder restart rewrites the file from position 0 while
+        # the run's original start time no longer describes it. p
+        # seconds of audio exist since the recorder spawned, so the
+        # chunk names stay truthful even across restarts
+        phi, spawn = anchor
+        creation_time = self._chunk_plan(
+            channel_id,
+            spawn,
+            datetime.fromtimestamp(phi + buffer_seconds, tz=timezone.utc),
+        )
+        span = (monotonic() - spawn) - 2 * buffer_seconds
 
         chunks = int(span / chunk_seconds)
 
         archived = 0
-        removed = 0
+
         for i in range(chunks):
             chunk_start = creation_time + timedelta(seconds=chunk_seconds * i)
             chunk_end = creation_time + timedelta(seconds=chunk_seconds * (i + 1))
@@ -294,9 +338,6 @@ class ArchiveWorker(HLSLoopedWorker):
                 continue
 
             pathlib.Path(channel_archive).mkdir(exist_ok=True, parents=True)
-            removed += self._delete_old_archives(
-                channel_archive, archive_base, archive_filename
-            )
             if (
                 splice_file(
                     abs_path,
@@ -304,8 +345,14 @@ class ArchiveWorker(HLSLoopedWorker):
                     int(buffer_seconds + chunk_seconds * i),
                     int(buffer_seconds + chunk_seconds * (i + 1)),
                 )
-                is not None
+                is None
             ):
+                # a failed splice can leave a partial file behind, and a
+                # partial chunk would shadow the retry (the exists check
+                # above) with truncated media
+                if os.path.exists(archive_output):
+                    pathlib.Path(archive_output).unlink()
+            else:
                 archived += 1
 
-        return (archived, removed)
+        return archived
