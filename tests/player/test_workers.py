@@ -31,6 +31,7 @@ from sxm.player.workers import (
     LoopedWorker,
     SXMLoopedWorker,
 )
+from sxm.player.workers.archiver import STALLED_PASSES_BEFORE_RESET
 from sxm.player.workers.cli import FFMPEG_HLS_COMMAND, FFMPEG_MPEGTS_COMMAND
 from sxm.player.workers.hls import SOCKET_TEMP_DIR
 from sxm.player.workers.status import StatusWorker
@@ -1017,7 +1018,8 @@ def test_scoped_archiver_ignores_other_channels_files(runtime, queues, tmp_path)
 
 def test_scoped_archiver_kill_targets_own_channel(runtime, queues, tmp_path):
     # a stalled stream file resets only the scoped archiver's own channel,
-    # not every pipeline the runner happens to be running
+    # not every pipeline the runner happens to be running — and only after
+    # repeated stalled passes, not on a single paused one
     stream_folder = tmp_path / "streams"
     stream_folder.mkdir()
     (stream_folder / "octane.aac").write_bytes(b"junk")
@@ -1032,7 +1034,12 @@ def test_scoped_archiver_kill_targets_own_channel(runtime, queues, tmp_path):
         hls_stream_queue=queues(),
     )
 
+    # the first pass records the buffer size; the stall only counts from there
     worker.loop()
+    for _ in range(STALLED_PASSES_BEFORE_RESET - 1):
+        worker.loop()
+        assert runtime.event_queue.safe_get() is None
+
     worker.loop()
 
     event = runtime.event_queue.safe_get()

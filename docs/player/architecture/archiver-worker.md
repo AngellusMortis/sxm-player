@@ -20,10 +20,13 @@ channel it owns:
 
 1. **Validates the buffer's name** — anything in `streams/` that is
    not this channel's buffer is a stray file and is deleted.
-2. **Checks the buffer is growing** — a byte-for-byte stalled buffer
-   means the recorder has gone bad, so the worker publishes
-   `KILL_HLS_STREAM` and the main loop tears the channel's pipeline
-   down for a rebuild.
+2. **Checks the buffer is growing** — a buffer that is byte-for-byte
+   unchanged since the previous pass is tolerated for a few passes,
+   since an upstream playlist rewrite can stall the recorder's ffmpeg
+   temporarily. After three consecutive stalled passes (about 30
+   minutes without growth) the buffer is considered wedged, so the
+   worker publishes `KILL_HLS_STREAM` and the main loop tears the
+   channel's pipeline down for a rebuild.
 3. **Splices completed chunks** — with the buffer's position 0
    [anchored](server-worker.md#stream-tracking) in radio time, every
    completed 10-minute window after the initial 5-second buffer offset
@@ -97,7 +100,7 @@ flowchart TD
     L --> V
     V -->|"stray file"| DEL
     V -->|"this channel's buffer"| G
-    G -->|"stalled"| KS
+    G -->|"stalled 3 passes"| KS
     KS -.->|"teardown"| HLS["[HLS Worker](hls-worker.md) rebuilt by the parent"]
     G -->|"growing"| A
     A -->|"no anchor yet"| NOA

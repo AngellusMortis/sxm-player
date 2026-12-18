@@ -24,6 +24,11 @@ __all__ = ["ArchiveWorker"]
 ARCHIVE_DROPOFF = timedelta(hours=24)
 ARCHIVE_CHUNK = timedelta(minutes=10)
 ARCHIVE_BUFFER = timedelta(seconds=5)
+# consecutive no-growth passes (10 minutes each) tolerated before the
+# channel is reset: an upstream playlist rewrite can stall the recorder's
+# ffmpeg for a while without the recorder being wedged, and resetting the
+# channel tears its whole pipeline down for a rebuild
+STALLED_PASSES_BEFORE_RESET = 3
 # segment air times jitter by a few seconds pass to pass, so a fresh
 # anchor measurement every pass would shift every chunk name and make
 # the exists check miss — re-splicing the whole archive under
@@ -41,6 +46,9 @@ class ArchiveWorker(HLSLoopedWorker):
     archive_folder: str
     channel_id: Optional[str] = None
     last_size: ClassVar[Dict[str, int]] = {}
+    # consecutive no-growth passes per stream file, keyed like last_size;
+    # a growth observation clears the entry
+    stalled_passes: ClassVar[Dict[str, int]] = {}
     # locked chunk grids, channel -> (recorder spawn, position-0 creation
     # time); ClassVar to mirror last_size's shared-instance behavior
     _chunk_plans: ClassVar[Dict[str, Tuple[float, datetime]]] = {}
@@ -147,23 +155,31 @@ class ArchiveWorker(HLSLoopedWorker):
         return True
 
     def _validate_size(self, stream_file) -> bool:
-        if not self._check_size(stream_file):
-            self._log.error("archive not increasing, resetting channel")
-            self.push_event(
-                EventMessage(self.name, EventTypes.KILL_HLS_STREAM, self.channel_id)
+        if self._check_size(stream_file):
+            return True
+
+        stalled = self.stalled_passes.get(stream_file, 0) + 1
+        self.stalled_passes[stream_file] = stalled
+        if stalled < STALLED_PASSES_BEFORE_RESET:
+            self._log.warning(
+                f"archive not increasing (stalled pass {stalled} of "
+                f"{STALLED_PASSES_BEFORE_RESET}), waiting before resetting channel"
             )
             return False
-        return True
+
+        self._log.error("archive not increasing, resetting channel")
+        self.push_event(
+            EventMessage(self.name, EventTypes.KILL_HLS_STREAM, self.channel_id)
+        )
+        return False
 
     def _check_size(self, abs_path: str) -> bool:
         current = pathlib.Path(abs_path).stat().st_size
-        if (
-            self.last_size.get(abs_path) is not None
-            and self.last_size[abs_path] == current
-        ):
+        if self.last_size.get(abs_path) == current:
             return False
 
         self.last_size[abs_path] = current
+        self.stalled_passes.pop(abs_path, None)
         return True
 
     def _chunk_window(self, archive_file: str) -> Optional[Tuple[datetime, datetime]]:

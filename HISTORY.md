@@ -33,6 +33,7 @@
 - `sxm episodes download` prefetches several segments in parallel and shows the average download speed in its progress bar
 - Closing a client whose event loop has already closed (right after the sync `iter_channels()`, for example) no longer raises `Event loop is closed`
 - Worker shutdown and failure logs classify expected stops as info instead of `died unexpectedly` errors, playlist fetch errors log the exception repr (httpx errors can have an empty message), and the noisy XTRA metadata-update debug line is gone
+- The archiver tolerates a stalled stream buffer for three consecutive passes (about 30 minutes) before resetting the channel, instead of resetting it after a single upstream playlist jump
 - Removes `HLS_AES_KEY`, `AuthenticationError`, `ConfigurationError`, `get_configuration()`, `configuration`, `urls`, `sxmak_token`, `gup_id`, `get_hls_root()`, `get_primary_hls_root()`, `get_secondary_hls_root()`, `is_session_authenticated` and the proxy's `/key/1` route
 - Removes the models and fields only the legacy API filled in: `XMArt`, `XMCategory`, `XMHLSInfo`, `XMPosition`, `XMChannel.streaming_name`, `sort_order`, `url` and `categories`, `XMCut.cut_type`, `XMSong.itunes_id`, the `medium_title`, `long_title` and description fields of shows and episodes, and `XMLiveChannel.id`, `hls_infos`, `custom_hls_infos`, `tune_time`, `primary_hls`, `secondary_hls`, `set_stream_quality()` and `set_hls_roots()`
 - Drops the `ua-parser` dependency

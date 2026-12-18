@@ -8,9 +8,12 @@ from multiprocessing import Event
 from pathlib import Path
 from time import monotonic
 
-from sxm.player.queue import Queue
+from sxm.player.queue import EventTypes, Queue
 from sxm.player.utils import from_fs_datetime
-from sxm.player.workers.archiver import ArchiveWorker
+from sxm.player.workers.archiver import (
+    STALLED_PASSES_BEFORE_RESET,
+    ArchiveWorker,
+)
 
 # radio time of the fake recorder's position 0
 PHI = datetime(2026, 12, 18, tzinfo=timezone.utc).timestamp()
@@ -29,6 +32,7 @@ def _build_worker(tmp_path, monkeypatch):
     monkeypatch.setattr("sxm.player.workers.archiver.splice_file", fake_splice)
     # ClassVars would leak state between tests in the same process
     monkeypatch.setattr(ArchiveWorker, "last_size", {})
+    monkeypatch.setattr(ArchiveWorker, "stalled_passes", {})
     monkeypatch.setattr(ArchiveWorker, "_chunk_plans", {})
 
     worker = ArchiveWorker(
@@ -93,6 +97,51 @@ def test_pass_without_an_anchor_writes_nothing(tmp_path, monkeypatch):
 
     assert splice_calls == []
     assert _archive_names(tmp_path) == []
+
+
+def test_stalled_buffer_resets_only_after_repeated_passes(tmp_path, monkeypatch):
+    # an upstream playlist rewrite can stall the recorder for a while without
+    # it being wedged, so one no-growth pass is tolerated; the channel is
+    # reset only once the stall has lasted STALLED_PASSES_BEFORE_RESET passes
+    worker, _splice_calls = _build_worker(tmp_path, monkeypatch)
+    _write_stream_file(tmp_path)
+
+    worker.loop()  # baseline sample: no previous size to compare against
+
+    for _ in range(STALLED_PASSES_BEFORE_RESET - 1):
+        worker.loop()
+        assert worker.event_queue.safe_get() is None
+
+    worker.loop()
+    event = worker.event_queue.safe_get()
+    assert event is not None
+    assert event.msg_type == EventTypes.KILL_HLS_STREAM
+    assert event.msg == "octane"
+
+
+def test_growing_buffer_clears_stall_count(tmp_path, monkeypatch):
+    # a pass with growth ends the stall episode: a later stall starts its
+    # count over instead of resetting the channel on its first stalled pass
+    worker, _splice_calls = _build_worker(tmp_path, monkeypatch)
+    _write_stream_file(tmp_path)
+    worker.loop()
+
+    for _ in range(STALLED_PASSES_BEFORE_RESET - 1):
+        worker.loop()
+    assert worker.event_queue.safe_get() is None
+
+    _write_stream_file(tmp_path, size=8192)
+    worker.loop()
+    assert worker.event_queue.safe_get() is None
+
+    for _ in range(STALLED_PASSES_BEFORE_RESET - 1):
+        worker.loop()
+        assert worker.event_queue.safe_get() is None
+
+    worker.loop()
+    event = worker.event_queue.safe_get()
+    assert event is not None
+    assert event.msg_type == EventTypes.KILL_HLS_STREAM
 
 
 def test_anchor_jitter_keeps_chunk_names_stable(tmp_path, monkeypatch):

@@ -32,13 +32,6 @@ Working list of open issues. Items are removed once fixed; the fix history lives
 - **Evidence:** `78` warnings for `#1045 Octane Test Drive` from 19:43:00 to 19:57:26 (only that channel), with zero peek/tune/clip errors (upstream answered 200). Same segment re-fetched every 10 s while frozen. Recovery only when the SXM peek cursor advances past seen ids (e.g. new `45fda921` at 19:43:40, `277eb78a`/`058ae371` at 19:52:16–26).
 - **Fix:** bound the dedupe set (LRU/age-out), or allow re-appending repeated clips with a small guard; clear/rotate `seen_streams` on re-tune, and treat "0 new clips" as retryable rather than terminal.
 
-### 5. [Low] Consider tolerating stalled archives longer before resetting a channel
-
-- **Where:** archiver no-growth check (`archive not increasing, resetting channel`).
-- **Problem:** upstream media-sequence jumps (`Media sequence changed unexpectedly: 580452 -> 420320`, `skipping 327126 segments ahead, expired from playlists`) leave ffmpeg fetching no segments, and the archiver's fixed 10-minute no-growth threshold resets the channel.
-- **Evidence:** `9` resets across `siriusxm-turbo`, `ozzys-boneyard`, `maximum-metallica` (07:14, 11:08, 18:35), each preceded by the ffmpeg sequence jump; `octane` and `liquid-metal` survived the same jump.
-- **Fix:** decide whether to lengthen/threshold the stall check (upstream trigger, not an app defect).
-
 ## Verified Fixed (from the same log analysis)
 
 - Scoped worker kill cascading to full app shutdown — fixed by `48b516f` (`src/sxm/player/workers/base.py`); the 18:35:08 triple archiver reset under the new code did not cascade.
