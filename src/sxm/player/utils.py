@@ -58,7 +58,7 @@ def find_free_port(ip: str, *, udp: bool = False) -> int:
     """
     Binds a temporary socket to an OS-assigned port and returns the port.
 
-    Used for ``--port 0`` coexistence: each sxm-player instance picks a
+    Used for ``--port 0`` coexistence: each sxm player instance picks a
     free TCP port for its HTTP proxy (and a free UDP port per playback
     stream) instead of colliding with a concurrently running instance.
     The probe socket is closed before the caller binds for real, so a

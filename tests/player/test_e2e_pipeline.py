@@ -2,7 +2,7 @@
 Live end-to-end pipeline checks (opt-in; hits the real SXM API).
 
 Opt in with `./.bin/test.sh --e2e` (or `SXM_E2E=1`); each check spawns a
-real `sxm-player` subprocess with real credentials (~15s per test), so the
+real `sxm player` subprocess with real credentials (~15s per test), so the
 suite stays fast and offline by default. The checks assert the observable
 behavior of the recording pipeline: the HLS recorders grow their rolling
 stream buffers, the proxy tracks external clients, archiver/processor
@@ -88,7 +88,7 @@ def _free_port() -> int:
 
 
 class _PlayerRun:
-    """One running `sxm-player` subprocess plus its combined log file."""
+    """One running `sxm player` subprocess plus its combined log file."""
 
     def __init__(self, args: list, output_folder: Path):
         creds = _find_credentials()

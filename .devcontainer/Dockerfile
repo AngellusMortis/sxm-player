@@ -32,9 +32,9 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
 FROM deps AS dev
 # the repo is bind mounted here, so only the dependencies are baked in
 ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONPATH=/workspaces/sxm-player/:/workspaces/sxm-client/src
+ENV PYTHONPATH=/workspaces/sxm-player/
 RUN useradd --create-home --uid 1000 sxm \
-    && mkdir -p /workspaces/sxm-player /workspaces/sxm-client \
+    && mkdir -p /workspaces/sxm-player \
     && chown -R sxm:sxm /app /workspaces
 USER sxm
 WORKDIR /workspaces/sxm-player

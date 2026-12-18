@@ -9,9 +9,6 @@
     "containerUser": "sxm",
     "updateRemoteUserUID": true,
     "workspaceFolder": "/workspaces/sxm-player",
-    "mounts": [
-        "source=${localWorkspaceFolder}/../sxm-client,target=/workspaces/sxm-client,type=bind,consistency=cached",
-    ],
     "onCreateCommand": "uv sync --all-groups",
     "customizations": {
         "vscode": {

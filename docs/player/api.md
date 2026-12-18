@@ -3,8 +3,8 @@
 Everything on this page is re-exported from the root `sxm.player` package, so
 `from sxm.player import Runner, PlayerState, Song, BasePlayer, ...` works without
 reaching into submodules. The SXM session, channel models (`XMChannel`,
-`XMLiveChannel`), and the HLS proxy underneath are provided by
-[sxm-client](https://angellusmortis.github.io/sxm-client/api/).
+`XMLiveChannel`), and the bare HLS proxy underneath are covered by the
+client's [API Reference](../api.md).
 
 ## Players
 

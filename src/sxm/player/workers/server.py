@@ -101,7 +101,7 @@ def _channel_from_segment_path(segment_path: str) -> Optional[str]:
 
 
 class ServerWorker(InterruptableWorker):
-    """SXM Client proxy server for sxm-player to interface with"""
+    """SXM Client proxy server for `sxm player` to interface with"""
 
     NAME = "sxm"
 

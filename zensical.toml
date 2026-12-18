@@ -1,6 +1,6 @@
 [project]
 site_url = "https://angellusmortis.github.io/sxm-player/"
-site_name = "sxm-player"
+site_name = "sxm"
 site_description = "A Python client for the SiriusXM internet radio service, with a pluggable player"
 site_author = "Christopher Bailey"
 copyright = "MIT — Christopher Bailey"
@@ -10,7 +10,6 @@ edit_uri = "edit/master/docs/"
 # docs files that are never published with the site
 exclude_docs = """
 macros.py
-player/macros.py
 _data/*
 """
 
@@ -113,10 +112,10 @@ pymdownx.tilde = {}
 [project.plugins.table-reader]
 data_path = "docs/_data"
 
-# Jinja macros defined in docs/macros.py (root pages) and
-# docs/player/macros.py (player pages)
+# Jinja macros defined in docs/macros.py serve both the root and the
+# player pages (the plugin takes a single module name)
 [project.plugins.macros]
-module_name = ["docs/macros", "docs/player/macros"]
+module_name = "docs/macros"
 
 # injects docs/_data/*.json and *.yaml files as {{ variables }}
 [project.plugins.markdownextradata]

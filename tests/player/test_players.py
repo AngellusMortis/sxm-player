@@ -31,7 +31,7 @@ def _cli_player_specs(channel_id, filename, **kwargs):
     # command's `map_extra_args` would have stashed them
     state = PlayerState()
     runner = Runner(None, False)
-    command = click.Command("sxm-player")
+    command = click.Command("sxm player")
 
     with click.Context(command) as ctx:
         ctx.meta["filename"] = filename

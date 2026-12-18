@@ -76,11 +76,11 @@ ffmpeg CHANNEL="octane" FORMAT="hls" *ARGS:
 # isolated uvx environment instead of the frozen py3.9 dev toolchain;
 # mkdocstrings reads the sources from the repo root (paths option), not a wheel
 docs *ARGS:
-    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python zensical serve {{ ARGS }}
+    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python --with pandas --with tabulate zensical serve {{ ARGS }}
 
 # Build the docs site with zensical (extra args pass through: `just docs-build --strict`)
 docs-build *ARGS:
-    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python zensical build --clean {{ ARGS }}
+    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python --with pandas --with tabulate zensical build --clean {{ ARGS }}
 
 # Recreate the lockfiles (uv.lock + pylock.toml); pass --upgrade to bump versions
 lock *ARGS:

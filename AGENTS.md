@@ -1,20 +1,21 @@
-# sxm-player
+# sxm
 
-Personal SiriusXM internet-radio player, published to PyPI. Designed for
-personal use only (see README.md).
+Python library and CLI for the SiriusXM internet radio service, published to
+PyPI as `sxm`, with the supervised player application (`sxm player` /
+`sxm server`, `player` extra) merged in from the former sxm-player package.
+Designed for personal use only (see README.md).
 
 ## Commands
 
 - `just install` / `just lint` (ruff fix + format, then ty) /
   `just lint-check` / `just test` (delegates to `./.bin/test.sh`) /
   `just build` (sdist + wheel) /
-  `just player` (run the player server) / `just ffmpeg` (record a
-  channel via the running server) / `just docs` (serve docs with live reload) /
+  `just player` (run the player app) / `just ffmpeg` (record a
+  channel via the running proxy) / `just docs` (serve docs with live reload) /
   `just docs-build` (build docs site) / `just lock` (recreate `uv.lock` +
   `pylock.toml`).
-- `just install` also overlays an editable `../sxm-client` (if that checkout
-  exists); the other recipes run `uv run --no-sync` so the overlay survives,
-  so re-run `just install` after pulling dependency changes.
+- The other recipes run `uv run --no-sync`, so re-run `just install` after
+  pulling dependency changes.
 - ALL test runs — local, agent, and CI — go through `./.bin/test.sh` (the
   `just test` recipe just forwards to it). Global switches (`--ci`,
   `--no-sxm-creds`, `--e2e` (opts in live E2E pipeline tests)), path args,
@@ -32,19 +33,28 @@ personal use only (see README.md).
 
 ## Layout
 
-- `src/sxm_player/`: package. `cli.py` is the typer CLI and `__main__.py` builds it;
-  `command.py` custom command; `runner.py` spawns and supervises worker
-  processes; `queue.py` event queue + signal handling; `handlers.py` music
-  event handlers; `models.py` pydantic models; `utils.py`; `debug/` debug
+- `src/sxm/`: client package. `cli.py` is the base `sxm` typer CLI
+  (`list-channels`, `now-playing`; it registers `player`/`server` from
+  `sxm.player.cli` when the player extra is installed). `models.py` pydantic
+  models; `utils.py`; `__main__.py` builds the CLI.
+- `src/sxm/api/`: SXM API machinery — `client.py` (sync/async clients),
+  `session.py`, `playback.py`, `now_playing.py`, `xtra.py`, `http.py`
+  (proxy handler/server).
+- `src/sxm/player/`: the player app. `cli.py` is the `sxm player`/`sxm server`
+  commands and `__main__.py` the `python -m sxm.player` alias; `command.py`
+  custom click command; `runner.py` spawns and supervises worker processes;
+  `queue.py` event queue + signal handling; `handlers.py` music event
+  handlers; `models.py` pydantic models; `utils.py`; `debug/` debug
   player/worker.
-- `src/sxm_player/players/`: audio player implementations (`base.py`, `cli.py`).
-- `src/sxm_player/workers/`: multiprocessing workers (`hls`, `archiver`,
+- `src/sxm/player/players/`: audio player implementations (`base.py`, `cli.py`).
+- `src/sxm/player/workers/`: multiprocessing workers (`hls`, `archiver`,
   `processor`, `server`, `status`).
-- `tests/`: pytest suite + sample SXM API JSON fixtures (fixtures live in
-  `tests/conftest.py`).
+- `tests/`: client pytest suite + sample SXM API JSON fixtures (fixtures live
+  in `tests/conftest.py`); `tests/player/` is the player suite.
 - `docs/`: markdown docs built with zensical (`zensical.toml`) and published
-  to GitHub Pages by `.github/workflows/docs.yml`. The API reference renders
-  via mkdocstrings. Zensical needs py3.11+, so it runs in an isolated uvx
+  to GitHub Pages by `.github/workflows/docs.yml`. `docs/` covers the client
+  and `docs/player/` the player app; the API references render via
+  mkdocstrings. Zensical needs py3.11+, so it runs in an isolated uvx
   py3.13 environment, outside the frozen py3.9 toolchain. Root
   README/CONTRIBUTING/HISTORY/AUTHORS.md are pulled in with snippet includes.
 

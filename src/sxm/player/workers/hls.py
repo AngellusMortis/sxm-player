@@ -36,7 +36,7 @@ STREAM_FILE_GRACE = 30.0
 
 # without an output folder every unix socket lands in one shared temp
 # dir; the proxy-port keyed filenames keep concurrent instances apart
-SOCKET_TEMP_DIR = "sxm-player-sockets"
+SOCKET_TEMP_DIR = "sxm-sockets"
 
 # a stream buffer longer than this at the scheduled reset time forces a
 # recorder restart, capping the rolling buffer's growth

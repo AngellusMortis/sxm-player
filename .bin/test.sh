@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared test harness for sxm-player. ALL test runs (local, agent, CI) go
+# Shared test harness for sxm. ALL test runs (local, agent, CI) go
 # through this script. New harness behavior belongs here, never in a
 # bespoke pytest invocation.
 #

@@ -30,7 +30,7 @@ from sxm.player.utils import (
 from sxm.player.workers import HLSWorker, ServerWorker, StatusWorker
 
 # same flags, prompts, and env vars as the `sxm` CLI, but defined locally:
-# sxm-client's `sxm.cli` option constants are not part of its documented API
+# the root `sxm.cli` option constants are not part of its documented API
 OPTION_USERNAME = typer.Option(
     ..., "--username", "-U", help="SXM username", prompt=True, envvar="SXM_USERNAME"
 )

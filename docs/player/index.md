@@ -1,17 +1,16 @@
-# sxm-player
+# Player
 
-A pluggable SXM music player written in Python, built on the
-[sxm-client](https://angellusmortis.github.io/sxm-client/) library (code on
-[GitHub](https://github.com/AngellusMortis/sxm-client)).
+The `sxm` player is a pluggable SXM music player built on the
+[sxm](../index.md) client library, installed as the `player` extra:
+
+```bash
+pip install 'sxm[player]'
+```
 
 !!! warning "Designed for personal use only"
 
-    `sxm-player` is a 100% unofficial project and you use it at your own risk. It is
-    designed to be used for personal use with a small number of users listening
-    to it at once — similar to playing music over speakers from the radio
-    directly. Using `sxm-player` in any corporate setting, to attempt to pirate
-    music, or to try to make a profit off your subscription may result in you
-    getting in legal trouble.
+    `sxm` is a 100% unofficial project and you use it at your own risk. See
+    the [home page](../index.md) for details.
 
 ## Features
 
@@ -25,17 +24,17 @@ A pluggable SXM music player written in Python, built on the
 
 ## How it works
 
-`sxm-player` wraps the [sxm](https://angellusmortis.github.io/sxm-client/) client with a
+`sxm player` and `sxm server` wrap the [sxm](../index.md) client with a
 supervised, multiprocessing worker architecture: a server worker owns the SXM
 session and the HLS proxy, while archiver, processor, and player workers react
 to the events it publishes. That makes the proxy far more resilient to network
 interruptions and SXM playback errors than the bare client — if the stream
-hiccups, `sxm-player` tears the client down, cools off, and reconnects
+hiccups, `sxm player` tears the client down, cools off, and reconnects
 automatically.
 
 Beyond the proxy, player classes plug into the CLI as an argument
-(`sxm-player MyPlayer`) to add their own command-line options and worker.
-Out of the box `sxm-player` ships `CLIPlayer`, which records one or more
+(`sxm player MyPlayer`) to add their own command-line options and worker.
+Out of the box `sxm player` runs `CLIPlayer`, which records one or more
 channels to audio files; [sxm-discord](https://github.com/AngellusMortis/sxm-discord) is a
 larger example of a player class.
 

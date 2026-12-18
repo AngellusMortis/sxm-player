@@ -1,4 +1,4 @@
-name: 🧪 CI
+name: 🧺 CI
 
 on:
     push:
@@ -6,22 +6,13 @@ on:
     pull_request:
         branches: [master]
 
-# actions/checkout@v7 refuses paths outside GITHUB_WORKSPACE, so both repos
-# live in subfolders of the workspace: sxm-player in ./sxm-player and its
-# sibling checkout at ../sxm-client (relative to sxm-player/), matching the
-# local dev layout.
 jobs:
     build:
         name: 📦 Build Package
         runs-on: ubuntu-latest
-        defaults:
-            run:
-                working-directory: sxm-player
         steps:
             - name: ⬇️ Checkout Repo
               uses: actions/checkout@v7
-              with:
-                  path: sxm-player
 
             - name: 📦 Install uv
               # matches .python-version; the pinned py3.9-era deps only
@@ -30,34 +21,15 @@ jobs:
               with:
                   python-version: "3.9"
 
-            - name: 🔨 Build sdist and wheel
+            - name: 📦 Build sdist and wheel
               run: uv build
 
     lint:
         name: 🧹 Lint & Format
         runs-on: ubuntu-latest
-        defaults:
-            run:
-                working-directory: sxm-player
         steps:
             - name: ⬇️ Checkout Repo
               uses: actions/checkout@v7
-              with:
-                  path: sxm-player
-
-            # TEMPORARY WORKAROUND until sxm 0.2.9 is published and the
-            # lockfile can pin it: this codebase tracks the unreleased
-            # sxm-client API (xtra_channels, close, ...) live. Checkout the
-            # client as a sibling ../sxm-client and install it editable on
-            # top of the locked env, then clean up once the release lands.
-            - name: ⬇️ Checkout sxm-client
-              uses: actions/checkout@v7
-              with:
-                  repository: AngellusMortis/sxm-client
-                  path: sxm-client
-                  # hatch-vcs derives the version from git tags; it needs
-                  # the history a shallow clone drops
-                  fetch-depth: 0
 
             - name: 📦 Install uv
               # matches .python-version; the pinned py3.9-era deps only
@@ -66,19 +38,9 @@ jobs:
               with:
                   python-version: "3.9"
 
-            - name: 🔨 Install dependencies
+            - name: 📦 Install dependencies
               run: uv sync --all-groups
 
-            - name: 🔗 Install editable sxm-client overlay
-              # same steps as `just install`; --no-deps keeps the environment
-              # on the locked versions, and --python targets the interpreter
-              # uv just synced
-              run: |
-                  PYBIN="$(uv run --no-sync python -c 'import sys; print(sys.executable)')"
-                  uv pip install --python "$PYBIN" --no-deps -e ../sxm-client
-
-            # --no-sync keeps the editable overlay in place (uv run would
-            # otherwise reinstall the locked sxm release over it)
             - name: 🧹 Ruff check
               run: uv run --no-sync ruff check --output-format github .
 
@@ -92,27 +54,11 @@ jobs:
               run: docker buildx build --check --file .devcontainer/Dockerfile .
 
     test:
-        name: 🧪 Test Suite
+        name: 🧺 Test Suite
         runs-on: ubuntu-latest
-        defaults:
-            run:
-                working-directory: sxm-player
         steps:
             - name: ⬇️ Checkout Repo
               uses: actions/checkout@v7
-              with:
-                  path: sxm-player
-
-            # TEMPORARY WORKAROUND (see lint job): run the tests against the
-            # live ../sxm-client checkout, not the last published release
-            - name: ⬇️ Checkout sxm-client
-              uses: actions/checkout@v7
-              with:
-                  repository: AngellusMortis/sxm-client
-                  path: sxm-client
-                  # hatch-vcs derives the version from git tags; it needs
-                  # the history a shallow clone drops
-                  fetch-depth: 0
 
             - name: 📦 Install uv
               # matches .python-version; the pinned py3.9-era deps only
@@ -121,18 +67,10 @@ jobs:
               with:
                   python-version: "3.9"
 
-            - name: 🔨 Install dependencies
+            - name: 📦 Install dependencies
               run: uv sync --all-groups
 
-            - name: 🔗 Install editable sxm-client overlay
-              # same steps as `just install`; --no-deps keeps the environment
-              # on the locked versions, and --python targets the interpreter
-              # uv just synced
-              run: |
-                  PYBIN="$(uv run --no-sync python -c 'import sys; print(sys.executable)')"
-                  uv pip install --python "$PYBIN" --no-deps -e ../sxm-client
-
-            - name: 🧪 Run tests
+            - name: 🧺 Run tests
               # shared test harness; --no-sync inside the script keeps the
-              # editable overlay in place
+              # synced environment intact
               run: ./.bin/test.sh --ci

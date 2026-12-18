@@ -13,17 +13,26 @@ Everything is outlined via the command line with the `--help` option:
 sxm --help
 ```
 
-The CLI has three commands: `server` runs the HTTP proxy server,
-`list-channels` prints the channel lineup, and `now-playing` reports the song
-currently airing on a channel. The two printing commands render
-rich-formatted output on a terminal and JSON when piped; pass
-`--output rich` or `--output json` (or set `SXM_OUTPUT`) to pin a format.
-Errors follow the same format, with an `error` key in JSON mode and a
+The CLI has four commands: `player` runs the supervised player app, `server`
+runs a supervised HTTP proxy server, `list-channels` prints the channel
+lineup, and `now-playing` reports the song currently airing on a channel.
+`player` and `server` are installed with the `player` extra
+(`pip install 'sxm[player]'`); without it they print an install hint. The two
+printing commands render rich-formatted output on a terminal and JSON when
+piped; pass `--output rich` or `--output json` (or set `SXM_OUTPUT`) to pin a
+format. Errors follow the same format, with an `error` key in JSON mode and a
 non-zero exit code.
+
+The player half of the CLI has its own documentation:
+[Player](player/index.md) covers `sxm player` (recording, archiving,
+pluggable player classes) and its [usage page](player/usage.md) documents the
+shared proxy options in depth.
 
 ### HTTP Proxy Server
 
-Create an HTTP proxy server to serve HLS streams for SXM channels:
+Serve HLS streams for SXM channels under supervision — when the SXM session
+or network hiccups, the client worker is torn down and respawned
+automatically:
 
 ```bash
 sxm server --username myuser --password mypassword
@@ -50,10 +59,10 @@ The commonly-used options also read from environment variables:
 | ------------------------------ | ---------- | -------------------- | ------------------- |
 | `--port` / `-p`                | port       | `SXM_PORT`           | `{{ cli.port }}`    |
 | `--host` / `-h`                | bind IP    | `SXM_HOST`           | `{{ cli.host }}`    |
-| `--quality` / `-q`             | see below  | `SXM_QUALITY`        | `{{ cli.quality }}` |
+| `--quality`                    | see below  | `SXM_QUALITY`        | `{{ cli.quality }}` |
 | `--precache` / `--no-precache` | toggle     | `SXM_PRECACHE`       | on                  |
 | `--verbose` / `-v`             | debug logs | `SXM_DEBUG`          | off                 |
-| `--quiet` / `-Q`               | error logs | `SXM_QUIET`          | off                 |
+| `--quiet` / `-q`               | error logs | `SXM_QUIET`          | off                 |
 
 There is no region option: the API `sxm` talks to serves US and Canadian
 accounts alike. Only a US account has been tested against it.
@@ -64,7 +73,7 @@ By default the HTTP server serves on `http://127.0.0.1:9999`; change it with:
 sxm server -p 8000 -h 0.0.0.0
 ```
 
-Stream quality is selectable with `--quality` / `-q`:
+Stream quality is selectable with `--quality`:
 
 | Flag value | Python enum member        | Nominal bitrate |
 | ---------- | ------------------------- | --------------- |
@@ -73,18 +82,18 @@ Stream quality is selectable with `--quality` / `-q`:
 | `LARGE`    | `QualitySize.LARGE_256k`  | 256 kbps        |
 
 ```bash
-sxm server -q MEDIUM
+sxm server --quality MEDIUM
 ```
 
 AAC chunk precaching downloads upcoming segments ahead of playback; disable it
 with `--no-precache` if the extra upstream requests are a concern.
 
-!!! note "Need something more hands-off?"
+!!! note "Need something lighter?"
 
-    The bare proxy stops when the SXM session or network hiccups. For a
-    supervised proxy that recovers automatically — plus stream archiving and
-    pluggable players — see [sxm-player](https://angellusmortis.github.io/sxm-player/),
-    which is built on top of `sxm`.
+    The supervised server is one command, but the proxy is also a small
+    library: `run_http_server` serves the same routes with no supervision,
+    for embedding in your own application — see
+    [Bare HTTP Proxy Server](#bare-http-proxy-server) under the Python API.
 
 ### Streams
 
@@ -440,7 +449,7 @@ longer produces noisy teardown warnings. The async client is also a context
 manager — `async with SXMClientAsync(...) as sxm:` closes the session when
 the block exits.
 
-### HTTP Proxy Server
+### Bare HTTP Proxy Server
 
 The built-in HTTP server is started with `run_http_server`, which builds an
 [aiohttp](https://docs.aiohttp.org/) app around the client, authenticates,

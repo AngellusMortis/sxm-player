@@ -1,11 +1,11 @@
 # Installation
 
-`sxm-player` runs on Python 3.7 or newer, on Linux, macOS, or inside a
-container (e.g. Docker). Windows is not supported.
+`sxm` runs on Python 3.7 or newer, on Linux, macOS, or inside a container
+(e.g. Docker). Windows is not supported.
 
 ## Requirements
 
-Beyond Python, `sxm-player` has two non-Python requirements:
+Beyond Python, the player has two non-Python requirements:
 
 - A SiriusXM account with access to online streaming (not just a car-radio
   account)
@@ -14,17 +14,18 @@ Beyond Python, `sxm-player` has two non-Python requirements:
 
 ## Stable release
 
-Install from [PyPI](https://pypi.org/project/sxm-player/) with `pip`:
+Install from [PyPI](https://pypi.org/project/sxm/) with `pip` — the player
+application ships as the `player` extra:
 
 ```bash
-pip install sxm-player
+pip install 'sxm[player]'
 ```
 
-To use the `sxm-player` command line application without installing it into a
+To use the `sxm` command line application without installing it into a
 specific project, use `uv tool` or `pipx`:
 
 ```bash
-uv tool install sxm-player
+uv tool install 'sxm[player]'
 ```
 
 Releases are built and uploaded to PyPI automatically by the
@@ -34,7 +35,7 @@ whenever a GitHub release is published; see
 
 ## From sources
 
-The sources for `sxm-player` can be downloaded from the
+The sources for `sxm` can be downloaded from the
 [GitHub repo](https://github.com/AngellusMortis/sxm-player).
 
 Clone the public repository:
@@ -47,7 +48,7 @@ cd sxm-player
 Then install the package from the checkout:
 
 ```bash
-pip install .
+pip install '.[player]'
 ```
 
 Or, for a development setup with the test and lint tooling included:

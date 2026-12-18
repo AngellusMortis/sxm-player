@@ -29,8 +29,8 @@ Look through the GitHub issues for features. Anything tagged with
 
 ### Write Documentation
 
-sxm-player could always use more documentation, whether as part of the
-official sxm-player docs, in docstrings, or even on the web in blog posts,
+sxm could always use more documentation, whether as part of the
+official sxm docs, in docstrings, or even on the web in blog posts,
 articles, and such.
 
 ### Submit Feedback
@@ -47,14 +47,14 @@ If you are proposing a feature:
 
 ## Get Started!
 
-Ready to contribute? Here's how to set up `sxm_player` for local development.
+Ready to contribute? Here's how to set up `sxm` for local development.
 
-1. Fork the `sxm_player` repo on GitHub.
+1. Fork the `sxm-player` repo on GitHub.
 
 2. Clone your fork locally:
 
     ```shell
-    git clone git@github.com:your_name_here/sxm_player.git
+    git clone git@github.com:your_name_here/sxm-player.git
     ```
 
 3. Install your local copy into a virtualenv:
@@ -64,13 +64,6 @@ Ready to contribute? Here's how to set up `sxm_player` for local development.
     source .venv/bin/activate
     just install
     ```
-
-    If you also have the `sxm-client` repo checked out next to `sxm_player`
-    (at `../sxm-client`), `just install` layers it into the environment as an
-    editable install, so local changes to the client are picked up without
-    waiting for a release. The other recipes run uv with `--no-sync` to keep
-    that overlay in place, so re-run `just install` after pulling new
-    dependencies.
 
 4. Create a branch for local development:
 

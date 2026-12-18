@@ -2,12 +2,12 @@
 
 !!! warning "Designed for personal use only"
 
-    `sxm-player` is a 100% unofficial project and you use it at your own risk. See
+    `sxm` is a 100% unofficial project and you use it at your own risk. See
     the [home page](index.md) for details.
 
 ## Docker
 
-If you prefer to use `sxm-player` via a Docker container, check out
+If you prefer to use `sxm` via a Docker container, check out
 [sxm-docker](https://github.com/AngellusMortis/sxm-docker).
 
 ## Command Line Interface
@@ -15,23 +15,27 @@ If you prefer to use `sxm-player` via a Docker container, check out
 Everything is outlined via the command line with the `--help` option:
 
 ```bash
-sxm-player --help
+sxm player --help
+sxm server --help
 ```
 
 ### Basic Options
 
-Without declaring a player class argument, `sxm-player` runs as an HLS proxy,
-similar to the underlying [`sxm`](https://angellusmortis.github.io/sxm-client/usage/)
-proxy server — but supervised. It is a lot
-more resilient to network interruptions or SXM playback errors: when the
-stream misbehaves, the SXM client worker is torn down and respawned
-automatically.
+`sxm player` runs the supervised HLS proxy plus a player app; the built-in
+`CLIPlayer` runs by default and records the channels passed with
+`--channel-id` (see [CLIPlayer](#cliplayer)). Naming another player class as
+the trailing argument swaps it out. `sxm server` runs the proxy alone, with
+no player or archiver.
+
+Both are a lot more resilient to network interruptions or SXM playback
+errors than the bare client: when the stream misbehaves, the SXM client
+worker is torn down and respawned automatically.
 
 Minimally, you must provide your SXM username and password. Credentials are
-optional arguments — if one is left off, `sxm-player` prompts for it:
+optional arguments — if one is left off, `sxm` prompts for it:
 
 ```bash
-sxm-player --username myuser --password mypassword
+sxm player --username myuser --password mypassword
 ```
 
 Credentials can also be passed via the `SXM_USERNAME` and `SXM_PASSWORD`
@@ -40,7 +44,7 @@ environment variables:
 ```bash
 export SXM_USERNAME=myuser
 export SXM_PASSWORD=mypassword
-sxm-player
+sxm player --channel-id octane
 ```
 
 The commonly-used options also read from environment variables:
@@ -49,7 +53,6 @@ The commonly-used options also read from environment variables:
 | ---------------------- | ---------- | ----------------------- | ------------------- |
 | `--port` / `-p`        | port       | `SXM_PORT`              | 9999                |
 | `--host` / `-h`        | bind IP    | `SXM_HOST`              | `127.0.0.1`         |
-| `--region` / `-r`      | US or CA   | `SXM_REGION`            | `US`                |
 | `--quality`            | see below  | `SXM_QUALITY`           | `LARGE_256k`        |
 | `--no-precache` / `-n` | toggle     | `SXM_PRECACHE`          | on                  |
 | `--export-mp3`         | MP3 export | `SXM_EXPORT_MP3`        | off                 |
@@ -93,14 +96,14 @@ name, channel number, channel ID, or GUID — Octane, for example, is reachable
 at {{ stream_url('octane') }}, or equivalently `{{ stream_url('37') }}` or
 `{{ stream_url('Octane') }}`.
 
-Two sxm-player instances cannot share one proxy port. Pass `--port 0` to the
+Two instances cannot share one proxy port. Pass `--port 0` to the
 second instance and it auto-selects a free TCP port for the proxy (logged as
 `Auto-selected SXM server port: <port>` at startup) plus a free UDP playback
 port per recorder, so it coexists with an instance already running on the
 default port. The fixed-port playback derivation (`--port` + 1 per recorder)
 is unchanged; only `--port 0` instances allocate dynamically. Unix-socket
 playback keeps its sockets in the output folder's `sockets/` subfolder — or
-one shared temp dir (`sxm-player-sockets` under the system temp folder)
+one shared temp dir (`sxm-sockets` under the system temp folder)
 when no output folder is set — with the instance's proxy port in the file
 name so concurrent runs stay out of each other's way.
 
@@ -118,7 +121,7 @@ instead of HLS.
 Verify the proxy is working with `ffmpeg`:
 
 ```bash
-sxm-player
+sxm server
 ffmpeg -nostdin -y -i http://127.0.0.1:9999/octane.m3u8 \
     -c:a copy -bsf:a aac_adtstoasc output.m4a
 ```
@@ -129,15 +132,9 @@ number, or GUID is available as a just recipe: `just ffmpeg nitro` records the
 HLS playlist into an `.m4a` and `just ffmpeg nitro aac` copies the continuous
 AAC stream into an `.aac` (extra arguments pass through to ffmpeg).
 
-Canadian subscribers need to change the region to `CA`:
-
-```bash
-sxm-player -r CA
-```
-
 ### Archiving and Processing
 
-`sxm-player` can automatically archive the HLS streams it plays and splice
+`sxm player` can automatically archive the HLS streams it plays and splice
 them into separate song and show files, keeping the source AAC audio. It also
 keeps them cataloged in a SQLite database so you can query what songs it has
 stored for playback. Pass `--output-folder` along with the channels
@@ -145,7 +142,7 @@ stored for playback. Pass `--output-folder` along with the channels
 and processor once the SXM client connects:
 
 ```bash
-sxm-player CLIPlayer --channel-id octane --channel-id nitro --output-folder /path/to/output
+sxm player --channel-id octane --channel-id nitro --output-folder /path/to/output
 ```
 
 This creates the following directory structure in the output folder:
@@ -167,7 +164,7 @@ streams
     <channel_id>.aac
 ```
 
-You should never touch any of these files while `sxm-player` is running,
+You should never touch any of these files while `sxm` is running,
 especially the growing stream files in the `streams` folder. The
 `sockets` folder only appears when a player uses unix-socket playback;
 its transient socket files are recreated on demand and safe to delete
@@ -179,7 +176,7 @@ database whose rows point at a different location is adopted with a
 one-shot migration:
 
 ```bash
-sxm-player --output-folder /path/to/output \
+sxm player --output-folder /path/to/output \
     --rebase-paths /old/path/to/processed
 ```
 
@@ -209,7 +206,7 @@ affected.
 
 ### Config File
 
-`sxm-player` can load any setting from a TOML config file. The key for
+`sxm player` can load any setting from a TOML config file. The key for
 any setting is the same as the long version of the option with `-` replaced
 with `_`:
 
@@ -218,25 +215,25 @@ username = "user@example.com"
 password = "not_a_real_password"
 port = 8000
 host = "0.0.0.0"
-region = "CA"
 output_folder = "/path/to/output"
 ```
 
 ```bash
-sxm-player -c /path/to/config.toml
+sxm player -c /path/to/config.toml
 ```
 
 ### Player Classes
 
-`sxm-player` offers a pluggable way to create players that run on top of it.
-To use a player class, add it to the end of the `sxm-player` command as an
-argument (or via the `SXM_PLAYER_CLASS` environment variable):
+`sxm player` offers a pluggable way to create players that run on top of it.
+To use a player class, add it to the end of the `sxm player` command as an
+argument (or via the `SXM_PLAYER_CLASS` environment variable) — the default
+is the built-in `CLIPlayer`:
 
 ```bash
-sxm-player PlayerClass
+sxm player PlayerClass
 ```
 
-Known pluggable player classes you can use to extend `sxm-player`:
+Known pluggable player classes you can use to extend `sxm player`:
 
 - [sxm-discord](https://github.com/AngellusMortis/sxm-discord): A Discord bot
   that lets you play SXM content
@@ -246,13 +243,13 @@ an issue to have it added.
 
 #### CLIPlayer
 
-Out of the box, `sxm-player` provides one player class: `CLIPlayer`. This
-player records SXM channels to audio files on disk locally, pulling each
-channel straight from the SXM proxy and keeping the source AAC audio in an
-M4A container:
+Out of the box, `sxm player` runs `CLIPlayer`, either named explicitly or as
+the default. This player records SXM channels to audio files on disk locally,
+pulling each channel straight from the SXM proxy and keeping the source AAC
+audio in an M4A container:
 
 ```bash
-sxm-player CLIPlayer --channel-id octane --filename octane.m4a
+sxm player --channel-id octane --filename octane.m4a
 ```
 
 Pass `--channel-id` more than once to record several channels at once. With
@@ -261,7 +258,7 @@ it is not allowed and each channel records into its own file derived from
 the default `player.m4a`:
 
 ```bash
-sxm-player CLIPlayer --channel-id octane --channel-id nitro
+sxm player --channel-id octane --channel-id nitro
 # records to player.octane.m4a and player.nitro.m4a
 ```
 
@@ -270,7 +267,7 @@ default filenames to `player.mp3` / `player.<channel>.mp3` and re-encoding the
 recordings at a lossy 320 kbps:
 
 ```bash
-sxm-player --export-mp3 CLIPlayer --channel-id octane --channel-id nitro
+sxm player --export-mp3 --channel-id octane --channel-id nitro
 # records to player.octane.mp3 and player.nitro.mp3
 ```
 
@@ -291,7 +288,7 @@ list: `channel_id = ["octane", "nitro"]`.
 
 ## Python API
 
-`sxm-player` is primarily a command line application, but its building blocks
+`sxm player` is primarily a command line application, but its building blocks
 are importable for player-class authors and anyone embedding the supervised
 proxy in a larger application. They are re-exported from the root package,
 so `from sxm.player import BasePlayer, BaseWorker, Episode, PlayerState, Runner, Song`
@@ -301,7 +298,8 @@ works without reaching into submodules (`sxm.player.players`,
 ### Writing a player class
 
 A player class subclasses `BasePlayer` and registers itself on the CLI by
-being named as the trailing argument to `sxm-player`. It contributes two
+being named as the trailing argument to `sxm player` (the default,
+`CLIPlayer`, is registered the same way). It contributes two
 things: extra command-line options (click `Parameter` objects from
 `get_params()`), and the worker it wants spawned (from `get_worker_args()`),
 which receives the parsed player options through the click context's `meta`:
@@ -332,7 +330,7 @@ class MyParamsPlayer(BasePlayer):
         return (MyWorker, MyWorker.NAME, {"my_option": context.meta["my_option"]})
 ```
 
-Run it with `sxm-player MyParamsPlayer --my-option value`; typer resolves the
+Run it with `sxm player MyParamsPlayer --my-option value`; typer resolves the
 class name against `sxm.player.players` (or a full dotted path) and validates
 that it inherits from `BasePlayer`.
 
@@ -348,7 +346,6 @@ types defined in `sxm.player.queue`.
 See the [API Reference](api.md) for the player, state, queue, and runner
 interfaces.
 
-The SXM session, channel models, and HLS proxy underneath are provided by
-[sxm-client](https://angellusmortis.github.io/sxm-client/); see its
-[API Reference](https://angellusmortis.github.io/sxm-client/api/) for those
-interfaces.
+The SXM session, channel models, and the bare HLS proxy underneath are
+covered by the client pages: see the [API Reference](../api.md) and
+[Usage](../usage.md) for those interfaces.

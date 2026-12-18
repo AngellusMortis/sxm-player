@@ -11,34 +11,41 @@ Install from [PyPI](https://pypi.org/project/sxm/) with `pip`:
 pip install sxm
 ```
 
+The player application — the supervised `sxm player` and `sxm server`
+commands — needs the `player` extra:
+
+```bash
+pip install 'sxm[player]'
+```
+
 To use the `sxm` command line application without installing it into a
 specific project, use `uv tool` or `pipx`:
 
 ```bash
-uv tool install sxm
+uv tool install 'sxm[player]'
 ```
 
 Releases are built and uploaded to PyPI automatically by the
-[release workflow](https://github.com/AngellusMortis/sxm-client/actions/workflows/release.yml)
+[release workflow](https://github.com/AngellusMortis/sxm-player/actions/workflows/release.yml)
 whenever a GitHub release is published; see
 [Contributing](contributing.md) for the release process.
 
 ## From sources
 
-The sources for `sxm-client` can be downloaded from the
-[GitHub repo](https://github.com/AngellusMortis/sxm-client).
+The sources for `sxm` can be downloaded from the
+[GitHub repo](https://github.com/AngellusMortis/sxm-player).
 
 Clone the public repository:
 
 ```bash
-git clone https://github.com/AngellusMortis/sxm-client.git
-cd sxm-client
+git clone https://github.com/AngellusMortis/sxm-player.git
+cd sxm-player
 ```
 
 Then install the package from the checkout:
 
 ```bash
-pip install .
+pip install '.[player]'
 ```
 
 Or, for a development setup with the test and lint tooling included:
