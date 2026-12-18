@@ -53,7 +53,7 @@ def channels_payload(raw_channels: List[dict]) -> List[dict]:
 def channel_payload(channel: XMChannel) -> dict:
     """Builds the payload for a single channel, an `XMChannel` model"""
 
-    return channel.dict()
+    return channel.model_dump()
 
 
 def now_playing_payload(channel: XMChannel, data: dict) -> Optional[dict]:
@@ -82,4 +82,4 @@ def now_playing_payload(channel: XMChannel, data: dict) -> Optional[dict]:
         album=album,
         played_at_ms=latest.time_seconds * 1000,
     )
-    return payload.dict()
+    return payload.model_dump()

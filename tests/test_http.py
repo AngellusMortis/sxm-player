@@ -43,7 +43,7 @@ class StubSXM:
 
 
 class FakeChannel:
-    """The XMChannel surface the proxy touches, `dict()` included"""
+    """The XMChannel surface the proxy touches, `model_dump()` included"""
 
     def __init__(self, **overrides):
         fields = {"id": "octane", "is_xtra": False, "name": "Octane", "genre": "rock"}
@@ -54,7 +54,7 @@ class FakeChannel:
         self.genre = fields["genre"]
         self.fields = fields
 
-    def dict(self):
+    def model_dump(self):
         return dict(self.fields)
 
 

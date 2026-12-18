@@ -255,7 +255,7 @@ def test_channels_single_json(app, octane_channel, monkeypatch):
 
     assert result.exit_code == 0
     # the same XMChannel payload the proxy serves at /api/channels/octane/
-    assert json.loads(result.output) == octane_channel.dict()
+    assert json.loads(result.output) == octane_channel.model_dump()
 
 
 def test_channels_single_unknown(app, monkeypatch):
@@ -302,7 +302,7 @@ def test_channels_single_options_after_positional(app, octane_channel, monkeypat
 
     assert result.exit_code == 0
     client.get_channel.assert_called_once_with("octane")
-    assert json.loads(result.output) == octane_channel.dict()
+    assert json.loads(result.output) == octane_channel.model_dump()
 
 
 def test_channels_single_equals_spelling_after_positional(
@@ -318,7 +318,7 @@ def test_channels_single_equals_spelling_after_positional(
     )
 
     assert result.exit_code == 0
-    assert json.loads(result.output) == octane_channel.dict()
+    assert json.loads(result.output) == octane_channel.model_dump()
 
 
 def test_channels_single_envvars_only(app, octane_channel, monkeypatch):
@@ -334,7 +334,7 @@ def test_channels_single_envvars_only(app, octane_channel, monkeypatch):
     result = runner.invoke(app, ["channels", "--output", "json", "octane"])
 
     assert result.exit_code == 0
-    assert json.loads(result.output) == octane_channel.dict()
+    assert json.loads(result.output) == octane_channel.model_dump()
 
 
 def test_player_help_registers_default_cli_player(app):

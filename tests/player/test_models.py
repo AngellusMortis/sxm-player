@@ -569,10 +569,10 @@ def test_archive_table_schemas():
 
 
 def test_song_from_db_row():
-    # archive rows convert to their pydantic view via from_orm
+    # archive rows convert to their pydantic view via model_validate
     db_song = DBSong(**_song_kwargs())
 
-    song = Song.from_orm(db_song)
+    song = Song.model_validate(db_song)
 
     assert song.guid == "song-guid"
     assert song.pretty_name == '"Test Song" by Test Artist'
@@ -581,7 +581,7 @@ def test_song_from_db_row():
 def test_episode_from_db_row():
     db_episode = DBEpisode(**_episode_kwargs())
 
-    episode = Episode.from_orm(db_episode)
+    episode = Episode.model_validate(db_episode)
 
     assert episode.guid == "episode-guid"
     assert episode.show == "Test Show"

@@ -842,7 +842,7 @@ def _show_cut(xm_live_channel: dict) -> XMEpisodeMarker:
 
     when = datetime(2021, 7, 15, 1, tzinfo=timezone.utc)
     marker = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
-    return marker.copy(
+    return marker.model_copy(
         update={"time": when, "duration": timedelta(minutes=30), "guid": "show-guid"}
     )
 

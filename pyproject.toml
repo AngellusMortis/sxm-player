@@ -27,7 +27,7 @@ dependencies = [
     "fake-useragent",
     "httpx",
     "make-it-sync",
-    "pydantic<2",
+    "pydantic>=2,<3",
     "python-dotenv",
     "rich",
     "tenacity",

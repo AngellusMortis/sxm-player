@@ -20,7 +20,6 @@ The spec is served at `OPENAPI_URL` and browsable through Swagger UI at
 internet access — so do the streams it documents).
 """
 
-import copy
 from typing import Any, Dict, Optional
 
 from sxm.models import XMChannel
@@ -163,6 +162,43 @@ def _empty_response(description: str) -> Dict[str, Any]:
     return {"description": description}
 
 
+def _is_null_schema(node: Any) -> bool:
+    """True for the `{"type": "null"}` branch pydantic emits for optionals"""
+
+    return isinstance(node, dict) and node.get("type") == "null"
+
+
+def _to_openapi_30(node: Any) -> Any:
+    """
+    Rewrites pydantic's JSON Schema output into OpenAPI 3.0 spelling
+
+    pydantic v2 emits JSON Schema 2020-12: optional fields are an `anyOf`
+    of the field's schema and `{"type": "null"}` where OpenAPI 3.0 wants
+    `nullable: true` on the field itself. The rest of the dialect the
+    payload models use (types, `$ref`s, items, enums, defaults) is shared.
+    """
+
+    if isinstance(node, list):
+        return [_to_openapi_30(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+
+    node = {key: _to_openapi_30(value) for key, value in node.items()}
+
+    branches = node.get("anyOf")
+    if isinstance(branches, list):
+        non_null = [branch for branch in branches if not _is_null_schema(branch)]
+        if len(non_null) == len(branches):
+            return node
+        if len(non_null) == 1 and isinstance(non_null[0], dict):
+            node.pop("anyOf")
+            node = {**non_null[0], **node}
+        else:
+            node["anyOf"] = non_null
+        node["nullable"] = True
+    return node
+
+
 def _components() -> Dict[str, Any]:
     """
     Builds the schema components out of the shared pydantic payload models
@@ -174,15 +210,17 @@ def _components() -> Dict[str, Any]:
 
     schemas: Dict[str, Any] = {}
     for model in (XMChannel, NowPlayingPayload):
-        # pydantic memoizes the schema dict per model, so copy before
-        # pulling the nested definitions out — popping them off the cached
-        # object would strip them from every later spec built
-        schema = copy.deepcopy(
-            model.schema(ref_template="#/components/schemas/{model}")
+        # nested models land in `$defs` under the ref template; lift them
+        # into the shared components instead of nesting them per model
+        schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
+        nested = schema.pop("$defs", {})
+        schemas.update(
+            {
+                name: _to_openapi_30(nested_schema)
+                for name, nested_schema in nested.items()
+            }
         )
-        nested = schema.pop("definitions", {})
-        schemas.update(nested)
-        schemas[model.__name__] = schema
+        schemas[model.__name__] = _to_openapi_30(schema)
     return {"schemas": schemas}
 
 

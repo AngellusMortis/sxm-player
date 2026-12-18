@@ -3,7 +3,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple, Union
 
-from pydantic import BaseModel, Field, PrivateAttr  # pylint: disable=no-name-in-module
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr  # pylint: disable=no-name-in-module
 from sqlalchemy import Column, DateTime, String
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm.session import Session
@@ -56,14 +56,13 @@ class Song(BaseModel):
     guid: str
     title: str
     artist: str
-    album: Optional[str]
+    album: Optional[str] = None
     air_time: datetime
     channel: str
     file_path: str
-    image_url: Optional[str]
+    image_url: Optional[str] = None
 
-    class Config:
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
     @property
     def air_time_smart(self):
@@ -119,10 +118,9 @@ class Episode(BaseModel):
     air_time: datetime
     channel: str
     file_path: str
-    image_url: Optional[str]
+    image_url: Optional[str] = None
 
-    class Config:
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
     @staticmethod
     def get_pretty_name(
