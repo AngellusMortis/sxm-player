@@ -1,6 +1,6 @@
-* sxm-player version:
-* Python version:
-* Operating System:
+- sxm version:
+- Python version:
+- Operating System:
 
 ### Description
 

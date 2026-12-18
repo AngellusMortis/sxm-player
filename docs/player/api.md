@@ -10,7 +10,7 @@ client's [API Reference](../api.md).
 
 Players plug into the runner and consume a stream. `BasePlayer` is the
 extension point — subclass it and pass the dotted path as the trailing
-argument to `sxm-player`. A player contributes extra command-line options
+argument to `sxm player`. A player contributes extra command-line options
 (`Option` objects from `get_params()`) and the worker it wants spawned (from
 `get_worker_args()`, which receives the parsed player options through the
 click context's `meta`). See
