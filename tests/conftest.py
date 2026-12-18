@@ -11,14 +11,14 @@ BASE_DIR = pathlib.Path(__file__).parent.absolute()
 SAMPLE_DIR = BASE_DIR / "sample_data"
 
 
-# asyncio.run() (used by the sync client tests) clears the thread's current
-# loop, so hand each test a fresh one for late-GC'd clients and make_sync.
+# asyncio.run() (used by the async client tests) clears the thread's current
+# loop, so hand each test a fresh one for late-GC'd clients' teardown.
 @pytest.fixture(autouse=True)
 def event_loop():
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    # deliberately not closed: clients GC'd after the test call close_session
-    # through make_sync, which needs a live loop
+    # deliberately not closed: clients GC'd after the test close their
+    # session on it, which needs a live loop
 
 
 # a few channels out of SXM's catalog, in lineup order

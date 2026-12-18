@@ -381,9 +381,12 @@ download starts. While downloading, the audio is written to a hidden
 final name only once the download completes, so a truncated file never
 carries the final extension. `--output json` prints the saved path,
 format and byte count. In the default human-readable output a progress bar
-shows the download's elapsed and total audio time, fed by the playlist's
+shows the download's elapsed and total audio time, the average download
+speed, and the time used so far. The audio time is fed by the playlist's
 segment durations for `aac` and by `ffmpeg -progress` for `m4a` and `mp3`
-(it is omitted in `--output json` mode so piped output stays clean).
+(the bar is omitted in `--output json` mode so piped output stays clean).
+Segments are fetched a few at a time in parallel while still being written
+in playlist order, so the download stays ahead of network latency.
 
 ### XTRA Channels
 
@@ -414,10 +417,11 @@ the live-channel data delivered for linear channels.
 
 Everything `sxm` can do via the command line is also available as a Python
 API. Both clients share one implementation: `SXMClient` wraps
-`SXMClientAsync` and runs each coroutine to completion synchronously, so the
-two expose identical methods. Use `SXMClient` for scripts and small apps;
-reach for `SXMClientAsync` when the proxy is embedded in an existing
-`asyncio` application.
+`SXMClientAsync` and runs each coroutine to completion synchronously on a
+single background event loop, so the two expose identical methods and the
+sync client reuses HTTP connections between calls. Use `SXMClient` for
+scripts and small apps; reach for `SXMClientAsync` when the proxy is
+embedded in an existing `asyncio` application.
 
 ### SXM Client
 

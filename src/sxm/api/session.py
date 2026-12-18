@@ -169,8 +169,8 @@ class SXMSession:
         every request goes through here so a closed session reopens
         instead of raising on None. Its connections only work on the event
         loop that opened them, so a session that moves to another loop
-        (the sync client runs every call on a loop of its own) opens a new
-        one there and keeps its SXM login
+        (from the sync client's loop to an aiohttp server's, for example)
+        opens a new one there and keeps its SXM login
         """
 
         loop = asyncio.get_running_loop()

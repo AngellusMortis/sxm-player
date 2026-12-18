@@ -29,10 +29,13 @@
 - Removes `region`, `RegionChoice`, `--region` and `SXM_REGION`: the new API takes no region
 - `SXMClientAsync.username` and `password` are read-only, as they are on `SXMClient`
 - Back-to-back sync client calls no longer reuse a connection from the previous call's event loop, which made their first attempt fail
+- Sync client calls now share one event loop and HTTP connection pool instead of starting a new thread, event loop and connection per call, which made episode downloads pay a fresh TLS handshake per segment
+- `sxm episodes download` prefetches several segments in parallel and shows the average download speed in its progress bar
 - Closing a client whose event loop has already closed (right after the sync `iter_channels()`, for example) no longer raises `Event loop is closed`
 - Removes `HLS_AES_KEY`, `AuthenticationError`, `ConfigurationError`, `get_configuration()`, `configuration`, `urls`, `sxmak_token`, `gup_id`, `get_hls_root()`, `get_primary_hls_root()`, `get_secondary_hls_root()`, `is_session_authenticated` and the proxy's `/key/1` route
 - Removes the models and fields only the legacy API filled in: `XMArt`, `XMCategory`, `XMHLSInfo`, `XMPosition`, `XMChannel.streaming_name`, `sort_order`, `url` and `categories`, `XMCut.cut_type`, `XMSong.itunes_id`, the `medium_title`, `long_title` and description fields of shows and episodes, and `XMLiveChannel.id`, `hls_infos`, `custom_hls_infos`, `tune_time`, `primary_hls`, `secondary_hls`, `set_stream_quality()` and `set_hls_roots()`
 - Drops the `ua-parser` dependency
+- Drops the `make-it-sync` dependency
 
 ## 0.2.8 (2021-07-24)
 

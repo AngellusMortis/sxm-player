@@ -2705,22 +2705,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/54/c2/2333d600ed21d2c2f
 wheels = [{ url = "https://files.pythonhosted.org/packages/1f/83/e125b3abf61031699c393be8209a4f6aeda3e165d95bf50b52a3ba9e9118/linkify_it_py-2.2.1-py3-none-any.whl", upload-time = 2026-12-13T12:19:47Z, size = 22246, hashes = { sha256 = "ad74eb256c2a9512b08a6996607ab18f572a77b0b1b8ca89a39325be6d2a7be7" } }]
 
 [[packages]]
-name = "make-it-sync"
-version = "2.0.0"
-marker = "python_full_version < '3.9'"
-index = "https://pypi.org/simple"
-sdist = { url = "https://files.pythonhosted.org/packages/12/1d/4dcf790222ee625f2e46b2d0d621b989010cb840bf6fa25a8bb8e48aa5ad/make_it_sync-2.0.0.tar.gz", upload-time = 2024-03-29T09:04:56Z, size = 5458, hashes = { sha256 = "2b19630e6e6ad7d87aa32a6120113cb61b88872afc88838b98d1d0dc3eebf8b5" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/0c/21/d65181f962743a917480817da57848df2b9762df557ffa9c78308421134d/make_it_sync-2.0.0-py3-none-any.whl", upload-time = 2024-03-29T09:04:51Z, size = 4264, hashes = { sha256 = "52a7956cafd6613a2e5db6606e82e4f351a9253f44a31bc152cb36bcb80779c0" } }]
-
-[[packages]]
-name = "make-it-sync"
-version = "2.1.1"
-marker = "python_full_version >= '3.9'"
-index = "https://pypi.org/simple"
-sdist = { url = "https://files.pythonhosted.org/packages/97/05/617b390168a7793930f6a6d93e60e0f54e2561d41026a3692dee6160efbd/make_it_sync-2.1.1.tar.gz", upload-time = 2025-10-19T04:43:51Z, size = 5424, hashes = { sha256 = "47fe27b34537f9e3b09a869b6e0e7c723026cfc3e12087d8e248bf55506ced28" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/73/1e/fa8b7aa26dc3ec89b065ec51c8510c7d27365d8f40ce0d28725c7879f981/make_it_sync-2.1.1-py3-none-any.whl", upload-time = 2025-10-19T04:43:49Z, size = 4393, hashes = { sha256 = "6df05eb8b2b86828bc322c4212ae9ffc0b26fa13ed0faeb1fc3df4955ebf1649" } }]
-
-[[packages]]
 name = "markdown-it-py"
 version = "2.2.0"
 marker = "python_full_version < '3.8'"

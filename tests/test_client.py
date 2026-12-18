@@ -906,13 +906,15 @@ def test_session_is_kept_within_an_event_loop(fake_sxm):
 
 
 def test_sync_calls_share_one_login(fake_sxm):
-    # every sync call runs on an event loop of its own, which the HTTP
-    # session of the call before cannot follow, so the SXM login has to
+    # sync calls share one event loop, so the HTTP session (and its
+    # connections) carries over between them and the login only happens once
     client = make_sync_client(fake_sxm)
 
     assert client.authenticate() is True
+    http = client.async_client._session._http
     octane = client.get_channel("octane")
     assert client.get_now_playing(octane)["id"] == OCTANE_GUID
+    assert client.async_client._session._http is http
     client.close_session()
 
     assert fake_sxm.count(EDGE_DEVICE_PATH) == 1
@@ -944,7 +946,8 @@ def test_close_session_from_another_event_loop(fake_sxm):
 
 
 def test_sync_client_closes_after_iterating(fake_sxm):
-    # the sync iterators run on an event loop they close when exhausted
+    # the sync iterators share the client's event loop; exiting the context
+    # closes the HTTP session
     with make_sync_client(fake_sxm) as client:
         channels = list(client.iter_channels())
 
@@ -3227,8 +3230,7 @@ def test_metronome_disabled_for_sync_client(fake_sxm):
     client = make_sync_client(fake_sxm)
     assert client.authenticate() is True
 
-    # the sync client cannot keep a loop alive between calls, so the
-    # background task must never start for the async client it owns
+    # the sync client turns the background metronome task off
     assert client.async_client._session._metronome_enabled is False
     assert client.async_client._session._metronome_task is None
     assert client.offset is None

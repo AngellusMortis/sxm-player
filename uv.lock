@@ -3416,37 +3416,6 @@ wheels = [
 ]
 
 [[package]]
-name = "make-it-sync"
-version = "2.0.0"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version >= '3.8.1' and python_full_version < '3.9'",
-    "python_full_version >= '3.8' and python_full_version < '3.8.1'",
-    "python_full_version < '3.8'",
-]
-sdist = { url = "https://files.pythonhosted.org/packages/12/1d/4dcf790222ee625f2e46b2d0d621b989010cb840bf6fa25a8bb8e48aa5ad/make_it_sync-2.0.0.tar.gz", hash = "sha256:2b19630e6e6ad7d87aa32a6120113cb61b88872afc88838b98d1d0dc3eebf8b5", size = 5458, upload-time = "2024-03-29T09:04:56.369Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/0c/21/d65181f962743a917480817da57848df2b9762df557ffa9c78308421134d/make_it_sync-2.0.0-py3-none-any.whl", hash = "sha256:52a7956cafd6613a2e5db6606e82e4f351a9253f44a31bc152cb36bcb80779c0", size = 4264, upload-time = "2024-03-29T09:04:51.041Z" },
-]
-
-[[package]]
-name = "make-it-sync"
-version = "2.1.1"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.11' and python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.11' and platform_python_implementation == 'PyPy'",
-    "python_full_version == '3.10.*'",
-    "python_full_version > '3.9' and python_full_version < '3.10'",
-    "python_full_version == '3.9'",
-]
-sdist = { url = "https://files.pythonhosted.org/packages/97/05/617b390168a7793930f6a6d93e60e0f54e2561d41026a3692dee6160efbd/make_it_sync-2.1.1.tar.gz", hash = "sha256:47fe27b34537f9e3b09a869b6e0e7c723026cfc3e12087d8e248bf55506ced28", size = 5424, upload-time = "2025-10-19T04:43:51.171Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/73/1e/fa8b7aa26dc3ec89b065ec51c8510c7d27365d8f40ce0d28725c7879f981/make_it_sync-2.1.1-py3-none-any.whl", hash = "sha256:6df05eb8b2b86828bc322c4212ae9ffc0b26fa13ed0faeb1fc3df4955ebf1649", size = 4393, upload-time = "2025-10-19T04:43:49.745Z" },
-]
-
-[[package]]
 name = "markdown-it-py"
 version = "2.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -6443,6 +6412,10 @@ dependencies = [
     { name = "aiohttp", version = "3.10.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.8.*'" },
     { name = "aiohttp", version = "3.13.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.9.*'" },
     { name = "aiohttp", version = "3.14.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "anyio", version = "3.7.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.8'" },
+    { name = "anyio", version = "4.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.8.*'" },
+    { name = "anyio", version = "4.12.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.9.*'" },
+    { name = "anyio", version = "4.16.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
     { name = "cryptography", version = "45.0.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.8'" },
     { name = "cryptography", version = "47.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.8' and python_full_version <= '3.9'" },
     { name = "cryptography", version = "51.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version > '3.9'" },
@@ -6451,8 +6424,6 @@ dependencies = [
     { name = "httpx", version = "0.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.8'" },
     { name = "httpx", version = "0.28.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.8' and python_full_version < '3.10'" },
     { name = "httpx", version = "0.29.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
-    { name = "make-it-sync", version = "2.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.9'" },
-    { name = "make-it-sync", version = "2.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.9'" },
     { name = "pydantic", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.8'" },
     { name = "pydantic", version = "2.10.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.8.*'" },
     { name = "pydantic", version = "2.13.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.9.*'" },
@@ -6546,11 +6517,11 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp" },
+    { name = "anyio" },
     { name = "cryptography" },
     { name = "fake-useragent" },
     { name = "httpx" },
     { name = "ipython", marker = "extra == 'player'" },
-    { name = "make-it-sync" },
     { name = "psutil", marker = "extra == 'player'" },
     { name = "pydantic", specifier = ">=2,<3" },
     { name = "python-dotenv" },

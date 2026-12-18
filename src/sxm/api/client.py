@@ -1,12 +1,15 @@
-import asyncio
 import datetime
 import logging
+import os
+import threading
 import time
+from concurrent.futures import Future
 from http import HTTPStatus
 from typing import (
     Any,
     AsyncGenerator,
     Callable,
+    Coroutine,
     Dict,
     Iterable,
     Iterator,
@@ -14,11 +17,14 @@ from typing import (
     Optional,
     Set,
     Tuple,
+    TypeVar,
     Union,
+    cast,
 )
 
+import anyio
 import httpx
-from make_it_sync import make_sync
+from anyio.from_thread import BlockingPortal
 from tenacity import retry, stop_after_attempt, wait_exponential, wait_fixed
 
 from sxm.models import ChannelType, QualitySize, XMChannel
@@ -39,18 +45,80 @@ __all__ = ["SXMClient", "SXMClientAsync", "SegmentRetrievalException"]
 LIVE_UPDATE_INTERVAL = 5
 
 
-def _drain(generator: AsyncGenerator[dict, None]) -> Iterator[dict]:
-    """Drives an async generator from sync code, on an event loop of its own"""
+T = TypeVar("T")
 
-    loop = asyncio.new_event_loop()
+
+class _SyncLoop:
+    """
+    One event loop in a background thread for the sync client's calls
+
+    Every sync call runs on this same loop, so the HTTP session keeps its
+    connections open between calls. A loop per call made each request pay a
+    fresh connection handshake and leaked its thread and loop.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._portal: Optional[BlockingPortal] = None
+        self._pid: Optional[int] = None
+
+    def _ensure(self) -> BlockingPortal:
+        pid = os.getpid()
+        if self._pid != pid:
+            # a forked child does not inherit the portal's thread or lock state
+            self._lock = threading.Lock()
+        with self._lock:
+            if self._pid != pid:
+                self._portal = None
+                self._pid = pid
+            if self._portal is None:
+                ready: Future = Future()
+
+                async def run_portal() -> None:
+                    async with BlockingPortal() as portal:
+                        ready.set_result(portal)
+                        await portal.sleep_until_stopped()
+
+                def run() -> None:
+                    try:
+                        anyio.run(run_portal)
+                    except BaseException as exc:
+                        if not ready.done():
+                            ready.set_exception(exc)
+
+                threading.Thread(target=run, name="sxm-sync-loop", daemon=True).start()
+                self._portal = cast(BlockingPortal, ready.result())
+            return self._portal
+
+    def run(self, coro: Coroutine[Any, Any, T]) -> T:
+        """Runs a coroutine on the portal's loop, blocking until it returns"""
+
+        async def await_coro() -> T:
+            return await coro
+
+        return self._ensure().call(await_coro)
+
+
+_sync_loop = _SyncLoop()
+
+
+def _drain(generator: AsyncGenerator[dict, None]) -> Iterator[dict]:
+    """Drives an async generator from sync code, on the sync client's loop"""
+
+    async def step() -> Tuple[bool, Optional[dict]]:
+        try:
+            return True, await generator.asend(None)
+        except StopAsyncIteration:
+            return False, None
+
     try:
         while True:
-            yield loop.run_until_complete(generator.asend(None))
-    except StopAsyncIteration:
-        return
+            more, item = _sync_loop.run(step())
+            if not more:
+                return
+            yield cast(dict, item)
     finally:
-        loop.run_until_complete(generator.aclose())
-        loop.close()
+        _sync_loop.run(generator.aclose())
 
 
 class SXMError(Exception):
@@ -138,8 +206,8 @@ class SXMClientAsync:
         self._log = logging.getLogger(__name__)
 
         # the metronome task that tracks the server clock offset only runs
-        # for directly-owned async clients; wrappers that cannot keep an
-        # event loop alive between calls (such as `SXMClient`) turn it off
+        # for directly-owned async clients; the sync wrapper turns it off
+        # and callers poll `get_offset` themselves when they need it
         self._session = SXMSession(username, password, user_agent, metronome=_metronome)
         # playback state; deliberately not cleared by reset_session so a
         # mid-stream session reset does not wipe what players are reading
@@ -957,6 +1025,11 @@ class SXMClient:
             _metronome=False,
         )
 
+    def _run(self, coro: Coroutine[Any, Any, T]) -> T:
+        """Runs one async client call to completion from sync code"""
+
+        return _sync_loop.run(coro)
+
     # typing.Self needs py3.11+ or a typing_extensions dependency
     def __enter__(self) -> "SXMClient":  # noqa: PYI034
         return self
@@ -1000,12 +1073,12 @@ class SXMClient:
     @property
     def channels(self) -> Dict[str, XMChannel]:
         """Cached channel lineup as a dict keyed by channel `guid`"""
-        return make_sync(self.async_client._load_channels)()
+        return self._run(self.async_client._load_channels())
 
     @property
     def favorite_channels(self) -> Dict[str, XMChannel]:
         """Favorite channels as a dict keyed by channel `guid`"""
-        return make_sync(self.async_client._load_favorite_channels)()
+        return self._run(self.async_client._load_favorite_channels())
 
     @property
     def primary(self) -> bool:
@@ -1015,18 +1088,18 @@ class SXMClient:
         self.async_client.set_primary(value, reset_playlists=reset_playlists)
 
     def login(self) -> bool:
-        return make_sync(self.async_client.login)()
+        return self._run(self.async_client.login())
 
     def authenticate(self) -> bool:
-        return make_sync(self.async_client.authenticate)()
+        return self._run(self.async_client.authenticate())
 
     def get_playlist(self, channel_id: str, use_cache: bool = True) -> Union[str, None]:
-        return make_sync(self.async_client.get_playlist)(
-            channel_id=channel_id, use_cache=use_cache
+        return self._run(
+            self.async_client.get_playlist(channel_id=channel_id, use_cache=use_cache)
         )
 
     def get_segment(self, path: str) -> Union[bytes, None]:
-        return make_sync(self.async_client.get_segment)(path=path)
+        return self._run(self.async_client.get_segment(path=path))
 
     def segment_air_time(self, path: str) -> Optional[float]:
         # pure state lookup, no I/O: no event loop needed
@@ -1034,7 +1107,7 @@ class SXMClient:
 
     def get_offset(self) -> Optional[datetime.timedelta]:
         """Sync counterpart of `SXMClientAsync.get_offset`; see there"""
-        return make_sync(self.async_client.get_offset)()
+        return self._run(self.async_client.get_offset())
 
     def get_channels(
         self,
@@ -1045,11 +1118,13 @@ class SXMClient:
     ) -> List[dict]:
         """Sync counterpart of `SXMClientAsync.get_channels`; see there"""
 
-        return make_sync(self.async_client.get_channels)(
-            max_attempts=max_attempts,
-            xtra_channels=xtra_channels,
-            channel_type=channel_type,
-            sort=sort,
+        return self._run(
+            self.async_client.get_channels(
+                max_attempts=max_attempts,
+                xtra_channels=xtra_channels,
+                channel_type=channel_type,
+                sort=sort,
+            )
         )
 
     def get_xtra_channels(
@@ -1060,8 +1135,10 @@ class SXMClient:
     ) -> List[dict]:
         """Sync counterpart of `SXMClientAsync.get_xtra_channels`; see there"""
 
-        return make_sync(self.async_client.get_xtra_channels)(
-            max_attempts=max_attempts, channel_type=channel_type, sort=sort
+        return self._run(
+            self.async_client.get_xtra_channels(
+                max_attempts=max_attempts, channel_type=channel_type, sort=sort
+            )
         )
 
     def iter_channels(
@@ -1103,74 +1180,74 @@ class SXMClient:
     def get_playback_key(self, key_id: str) -> Union[bytes, None]:
         """Sync counterpart of `SXMClientAsync.get_playback_key`; see there"""
 
-        return make_sync(self.async_client.get_playback_key)(key_id=key_id)
+        return self._run(self.async_client.get_playback_key(key_id=key_id))
 
     def search_shows(self, query: str) -> Optional[List[dict]]:
         """Sync counterpart of `SXMClientAsync.search_shows`; see there"""
 
-        return make_sync(self.async_client.search_shows)(query)
+        return self._run(self.async_client.search_shows(query))
 
     def search_episodes(self, query: str) -> Optional[List[dict]]:
         """Sync counterpart of `SXMClientAsync.search_episodes`; see there"""
 
-        return make_sync(self.async_client.search_episodes)(query)
+        return self._run(self.async_client.search_episodes(query))
 
     def get_channel_shows(self, channel: XMChannel) -> Optional[List[dict]]:
         """Sync counterpart of `SXMClientAsync.get_channel_shows`; see there"""
 
-        return make_sync(self.async_client.get_channel_shows)(channel)
+        return self._run(self.async_client.get_channel_shows(channel))
 
     def get_channel_episodes(self, channel: XMChannel) -> Optional[List[dict]]:
         """Sync counterpart of `SXMClientAsync.get_channel_episodes`; see there"""
 
-        return make_sync(self.async_client.get_channel_episodes)(channel)
+        return self._run(self.async_client.get_channel_episodes(channel))
 
     def get_show(self, show_id: str) -> Optional[dict]:
         """Sync counterpart of `SXMClientAsync.get_show`; see there"""
 
-        return make_sync(self.async_client.get_show)(show_id)
+        return self._run(self.async_client.get_show(show_id))
 
     def get_show_episodes(self, show_id: str) -> Optional[List[dict]]:
         """Sync counterpart of `SXMClientAsync.get_show_episodes`; see there"""
 
-        return make_sync(self.async_client.get_show_episodes)(show_id)
+        return self._run(self.async_client.get_show_episodes(show_id))
 
     def get_episode(self, episode_id: str) -> Optional[dict]:
         """Sync counterpart of `SXMClientAsync.get_episode`; see there"""
 
-        return make_sync(self.async_client.get_episode)(episode_id)
+        return self._run(self.async_client.get_episode(episode_id))
 
     def get_episode_playlist(self, episode_id: str) -> Optional[str]:
         """Sync counterpart of `SXMClientAsync.get_episode_playlist`; see there"""
 
-        return make_sync(self.async_client.get_episode_playlist)(episode_id)
+        return self._run(self.async_client.get_episode_playlist(episode_id))
 
     def get_episode_segment(self, episode_id: str, name: str) -> Optional[bytes]:
         """Sync counterpart of `SXMClientAsync.get_episode_segment`; see there"""
 
-        return make_sync(self.async_client.get_episode_segment)(episode_id, name)
+        return self._run(self.async_client.get_episode_segment(episode_id, name))
 
     def get_episode_segment_range(
         self, episode_id: str, name: str, range_header: str
     ) -> Optional[Tuple[bytes, int]]:
         """Sync counterpart of `SXMClientAsync.get_episode_segment_range`"""
 
-        return make_sync(self.async_client.get_episode_segment_range)(
-            episode_id, name, range_header
+        return self._run(
+            self.async_client.get_episode_segment_range(episode_id, name, range_header)
         )
 
     def get_channel(self, name: str) -> Union[XMChannel, None]:
-        return make_sync(self.async_client.get_channel)(name)
+        return self._run(self.async_client.get_channel(name))
 
     def get_now_playing(self, channel: XMChannel) -> Union[Dict[str, Any], None]:
-        return make_sync(self.async_client.get_now_playing)(channel)
+        return self._run(self.async_client.get_now_playing(channel))
 
     def close_session(self):
-        return make_sync(self.async_client.close_session)()
+        return self._run(self.async_client.close_session())
 
     def close(self) -> None:
         """Closes the client's HTTP session. Safe to call more than once."""
-        return make_sync(self.async_client.close)()
+        return self._run(self.async_client.close())
 
     def reset_session(self):
         return self.async_client.reset_session()

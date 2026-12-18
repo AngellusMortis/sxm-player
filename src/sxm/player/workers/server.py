@@ -408,9 +408,8 @@ class ServerWorker(InterruptableWorker):
         """
 
         # authenticating here puts every request of the shared HTTP session
-        # on this loop: the sync wrappers run each call on its own throwaway
-        # loop, and any connection they open crashes later awaits on this
-        # loop with a future from a different event loop
+        # on this loop: a connection opened on the sync client's loop cannot
+        # be awaited here
         #
         # everything before the yield runs during app startup, before the
         # listener accepts requests, so the client is authenticated and the
@@ -458,9 +457,8 @@ class ServerWorker(InterruptableWorker):
         Periodically measures the server clock offset and ships it to
         the runner state.
 
-        The sync client's own metronome task is disabled by design (sync
-        wrappers cannot keep a loop alive between calls), so the poller
-        runs here on the aiohttp loop that already serves the proxy.
+        The sync client's own metronome task is disabled by design, so the
+        poller runs here on the aiohttp loop that already serves the proxy.
         """
 
         while True:

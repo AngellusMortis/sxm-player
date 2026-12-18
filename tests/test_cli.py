@@ -2,6 +2,7 @@ import io
 import json
 import logging
 import pathlib
+import threading
 from typing import Optional
 from unittest.mock import MagicMock
 
@@ -16,6 +17,8 @@ from sxm.api.payloads import episode_payload, show_detail_payload, show_payload
 from sxm.cli import (
     _DownloadProgress,
     _episode_audio_seconds,
+    _format_rate,
+    _iter_download_audio,
     _parse_ffmpeg_progress_line,
     _write_audio_file,
 )
@@ -1633,10 +1636,15 @@ def test_episodes_download_removes_partial_file_on_failure(app, monkeypatch, tmp
     _wire_episode_download(client, [_adts_frames(1), _adts_frames(2)])
     original = client.get_episode_segment.side_effect
     calls = {"count": 0}
+    calls_lock = threading.Lock()
 
     def flaky(_episode_id, name):
-        calls["count"] += 1
-        if calls["count"] == 2:
+        # the download prefetches segments on worker threads, so the call
+        # counter has to be updated atomically
+        with calls_lock:
+            calls["count"] += 1
+            count = calls["count"]
+        if count == 2:
             return None
         return original(_episode_id, name)
 
@@ -1776,9 +1784,44 @@ def test_download_progress_disabled_is_noop():
 
     with progress:
         progress.advance(5.0)
+        progress.add_bytes(1024)
         progress.finish()
 
     assert progress._completed == 0.0
+    assert progress._bytes == 0
+    assert progress.speed_text() == "-- B/s"
+
+
+@pytest.mark.parametrize(
+    ("rate", "expected"),
+    [
+        (-10.0, "0 B/s"),
+        (0.0, "0 B/s"),
+        (512.0, "512 B/s"),
+        (1024.0, "1.0 KiB/s"),
+        (1536.0, "1.5 KiB/s"),
+        (1024.0**2, "1.0 MiB/s"),
+        (5 * 1024.0**3, "5.0 GiB/s"),
+        (1024.0**4, "1.0 TiB/s"),
+        (1024.0**5, "1024.0 TiB/s"),
+    ],
+)
+def test_format_rate(rate, expected):
+    assert _format_rate(rate) == expected
+
+
+def test_download_progress_reports_average_speed(monkeypatch):
+    now = {"value": 100.0}
+    monkeypatch.setattr("sxm.cli.time.monotonic", lambda: now["value"])
+    progress = _DownloadProgress(True, 10.0, "Downloading episode.aac")
+
+    with progress:
+        assert progress.speed_text() == "-- B/s"
+        progress.add_bytes(2 * 1024 * 1024)
+        now["value"] = 101.0
+        assert progress.speed_text() == "2.0 MiB/s"
+        now["value"] = 105.0
+        assert progress.speed_text() == "409.6 KiB/s"
 
 
 def test_write_audio_file_advances_progress_per_aac_segment(tmp_path):
@@ -1791,6 +1834,7 @@ def test_write_audio_file_advances_progress_per_aac_segment(tmp_path):
 
     assert out.read_bytes() == b"aabb"
     assert progress._completed == 4.0
+    assert progress._bytes == 4
 
 
 class ProgressPopen(FakePopen):
@@ -1814,6 +1858,43 @@ def test_write_audio_file_tracks_ffmpeg_progress(monkeypatch, tmp_path):
 
     assert out.read_bytes() == b"firstsecond"
     assert progress._completed == 3.0
+    assert progress._bytes == 11
+
+
+def test_iter_download_audio_prefetches_in_parallel_and_keeps_order():
+    payloads = [_adts_frames(1), _adts_frames(2)]
+    uris = ["a.aac", "b.aac"]
+    encrypted = {
+        uri: _encrypt_segment(payload, i.to_bytes(16, "big"))
+        for i, (uri, payload) in enumerate(zip(uris, payloads))
+    }
+    segments = [StreamSegment(i, uri, "k", None, 1.0) for i, uri in enumerate(uris)]
+    first_started = threading.Event()
+    release_first = threading.Event()
+    completed = []
+    completed_lock = threading.Lock()
+
+    def get_segment(_episode_id, name):
+        if name == "a.aac":
+            first_started.set()
+            release_first.wait(timeout=5)
+        else:
+            assert first_started.wait(timeout=5)
+            release_first.set()
+        with completed_lock:
+            completed.append(name)
+        return encrypted[name]
+
+    client = MagicMock()
+    client.get_episode_segment.side_effect = get_segment
+    client.get_playback_key.return_value = STREAM_KEY
+
+    results = list(_iter_download_audio(client, "ep1", segments, 2.0))
+
+    assert [audio for audio, _seconds in results] == payloads
+    assert [seconds for _audio, seconds in results] == [1.0, 1.0]
+    # the second segment finished first, proving both were in flight at once
+    assert completed == ["b.aac", "a.aac"]
 
 
 def test_episodes_download_rich_renders_progress(app, monkeypatch, tmp_path):

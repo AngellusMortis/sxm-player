@@ -9,9 +9,11 @@ import sys
 import textwrap
 import threading
 import time
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Iterator, List, NoReturn, Optional, Set, Tuple, Union
+from typing import Deque, Iterator, List, NoReturn, Optional, Set, Tuple, Union
 
 import click
 import typer
@@ -766,6 +768,23 @@ def _format_seconds(seconds: Optional[float]) -> str:
     return f"{minutes}:{secs:02d}"
 
 
+_RATE_UNITS = ("B", "KiB", "MiB", "GiB", "TiB")
+
+
+def _format_rate(bytes_per_second: float) -> str:
+    """Formats a transfer rate in binary units, e.g. `1.5 MiB/s`"""
+
+    value = max(bytes_per_second, 0.0)
+    unit = _RATE_UNITS[0]
+    for unit in _RATE_UNITS:
+        if value < 1024 or unit == _RATE_UNITS[-1]:
+            break
+        value /= 1024
+    if unit == "B":
+        return f"{value:.0f} B/s"
+    return f"{value:.1f} {unit}/s"
+
+
 class _AudioTimeColumn(ProgressColumn):
     """Progress column showing elapsed and total audio time"""
 
@@ -776,12 +795,23 @@ class _AudioTimeColumn(ProgressColumn):
         return Text(f"{completed} / {_format_seconds(task.total)}")
 
 
+class _DownloadSpeedColumn(ProgressColumn):
+    """Progress column showing the average download speed"""
+
+    def __init__(self, progress: "_DownloadProgress"):
+        super().__init__()
+        self._progress = progress
+
+    def render(self, task: Task) -> Text:
+        return Text(self._progress.speed_text())
+
+
 class _DownloadProgress:
     """
     Rich progress bar for one episode download
 
-    Tracks seconds of audio; the bar is only rendered when enabled, so
-    piped or JSON output is left untouched.
+    Tracks seconds of audio and bytes written; the bar is only rendered
+    when enabled, so piped or JSON output is left untouched.
     """
 
     def __init__(self, enabled: bool, total: Optional[float], description: str):
@@ -791,14 +821,18 @@ class _DownloadProgress:
         self._progress: Optional[Progress] = None
         self._task_id: Optional[TaskID] = None
         self._completed = 0.0
+        self._bytes = 0
+        self._started_at: Optional[float] = None
 
     def __enter__(self) -> "_DownloadProgress":  # noqa: PYI034
         if self._enabled:
             console = Console(stderr=True, highlight=False)
             console.print(self._description)
+            self._started_at = time.monotonic()
             self._progress = Progress(
                 BarColumn(),
                 _AudioTimeColumn(),
+                _DownloadSpeedColumn(self),
                 TimeElapsedColumn(),
                 console=console,
                 transient=True,
@@ -815,6 +849,23 @@ class _DownloadProgress:
         """Moves the bar forward by a number of audio seconds"""
 
         self.set_completed(self._completed + amount)
+
+    def add_bytes(self, count: int) -> None:
+        """Counts written bytes toward the displayed download speed"""
+
+        if not self._enabled:
+            return
+        self._bytes += count
+
+    def speed_text(self) -> str:
+        """Average download speed since the bar opened, e.g. `2.1 MiB/s`"""
+
+        if not self._enabled or self._started_at is None or self._bytes <= 0:
+            return "-- B/s"
+        elapsed = time.monotonic() - self._started_at
+        if elapsed <= 0:
+            return "-- B/s"
+        return _format_rate(self._bytes / elapsed)
 
     def set_completed(self, value: float) -> None:
         """Sets elapsed audio seconds, clamped to the total and monotonic"""
@@ -882,6 +933,35 @@ def _episode_audio_seconds(
     return None
 
 
+def _download_segment(
+    sxm: SXMClient, episode_id: str, segment: StreamSegment, fallback: float
+) -> Tuple[bytes, float]:
+    """Fetches and decrypts one episode segment with its audio seconds"""
+
+    if segment.key_id is None:
+        raise _EpisodeDownloadError(f"segment '{segment.uri}' has no playback key")
+    data = sxm.get_episode_segment(episode_id, segment.uri)
+    if not data:
+        raise _EpisodeDownloadError(f"could not fetch segment '{segment.uri}'")
+    key = sxm.get_playback_key(segment.key_id)
+    if key is None:
+        raise _EpisodeDownloadError("could not fetch the playback key")
+    try:
+        audio = decrypt_segment(segment, data, key)
+    except ValueError:
+        raise _EpisodeDownloadError(
+            f"segment '{segment.uri}' could not be decrypted"
+        ) from None
+    seconds = fallback
+    if segment.duration is not None and segment.duration > 0:
+        seconds = segment.duration
+    return audio, seconds
+
+
+# segments fetched ahead of the writer so downloads overlap network latency
+DOWNLOAD_PREFETCH = 4
+
+
 def _iter_download_audio(
     sxm: SXMClient,
     episode_id: str,
@@ -894,28 +974,34 @@ def _iter_download_audio(
     Each item is the raw ADTS audio of one segment plus that segment's
     audio length: its `#EXTINF` duration when the playlist has one, else an
     even share of `total_seconds` (zero when the total is unknown).
+
+    Segments are fetched up to `DOWNLOAD_PREFETCH` at a time in worker
+    threads, which then share the sync client's event loop and HTTP
+    connections, while results are still yielded in playlist order.
     """
 
-    fallback = total_seconds / len(segments) if total_seconds and segments else 0.0
-    for segment in segments:
-        if segment.key_id is None:
-            raise _EpisodeDownloadError(f"segment '{segment.uri}' has no playback key")
-        data = sxm.get_episode_segment(episode_id, segment.uri)
-        if not data:
-            raise _EpisodeDownloadError(f"could not fetch segment '{segment.uri}'")
-        key = sxm.get_playback_key(segment.key_id)
-        if key is None:
-            raise _EpisodeDownloadError("could not fetch the playback key")
-        try:
-            audio = decrypt_segment(segment, data, key)
-        except ValueError:
-            raise _EpisodeDownloadError(
-                f"segment '{segment.uri}' could not be decrypted"
-            ) from None
-        seconds = fallback
-        if segment.duration is not None and segment.duration > 0:
-            seconds = segment.duration
-        yield audio, seconds
+    if not segments:
+        return
+    fallback = total_seconds / len(segments) if total_seconds else 0.0
+    source = iter(segments)
+    with ThreadPoolExecutor(max_workers=DOWNLOAD_PREFETCH) as executor:
+        pending: Deque[Future] = deque()
+
+        def submit_next() -> None:
+            segment = next(source, None)
+            if segment is not None:
+                pending.append(
+                    executor.submit(
+                        _download_segment, sxm, episode_id, segment, fallback
+                    )
+                )
+
+        for _ in range(DOWNLOAD_PREFETCH):
+            submit_next()
+        while pending:
+            audio, seconds = pending.popleft().result()
+            submit_next()
+            yield audio, seconds
 
 
 def _write_audio_file(
@@ -930,7 +1016,8 @@ def _write_audio_file(
     With `command` the audio is piped through ffmpeg (a lossless M4A remux
     or an MP3 transcode); without it the raw ADTS AAC is written directly.
     With `progress` the bar advances per AAC segment, or follows ffmpeg's
-    own `-progress` output for the transcoded formats.
+    own `-progress` output for the transcoded formats, and the download
+    speed reflects the bytes written.
     """
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -939,6 +1026,7 @@ def _write_audio_file(
             for chunk, seconds in audio_chunks:
                 handle.write(chunk)
                 if progress is not None:
+                    progress.add_bytes(len(chunk))
                     progress.advance(seconds)
         return
 
@@ -999,6 +1087,8 @@ def _write_audio_file(
         try:
             for chunk, _segment_seconds in audio_chunks:
                 stdin.write(chunk)
+                if progress is not None:
+                    progress.add_bytes(len(chunk))
                 sync_progress()
         except BrokenPipeError:
             # ffmpeg exited early; the return code below reports why
