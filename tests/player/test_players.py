@@ -57,7 +57,7 @@ def test_cli_player_worker_args():
             {
                 "filename": "out.m4a",
                 "channel_id": "octane",
-                "stream_url": "http://127.0.0.1:9999/octane.m3u8",
+                "stream_url": "http://127.0.0.1:9999/api/channels/octane/live.m3u8",
                 "sxm_status": False,
                 "stream_data": ("octane", None),
                 "raw_live_data": (None, None, None, None),
@@ -88,8 +88,14 @@ def test_cli_player_worker_args_multiple_channels():
         ("cli_player_octane", "player.octane.m4a"),
         ("cli_player_nitro", "player.nitro.m4a"),
     ]
-    assert specs[0][2]["stream_url"] == "http://127.0.0.1:9999/octane.m3u8"
-    assert specs[1][2]["stream_url"] == "http://127.0.0.1:9999/nitro.m3u8"
+    assert (
+        specs[0][2]["stream_url"]
+        == "http://127.0.0.1:9999/api/channels/octane/live.m3u8"
+    )
+    assert (
+        specs[1][2]["stream_url"]
+        == "http://127.0.0.1:9999/api/channels/nitro/live.m3u8"
+    )
     assert specs[0][2]["channel_id"] == "octane"
     assert specs[1][2]["channel_id"] == "nitro"
 
@@ -106,7 +112,7 @@ def test_cli_player_worker_args_dedupes_channels():
             {
                 "filename": "player.m4a",
                 "channel_id": "octane",
-                "stream_url": "http://127.0.0.1:9999/octane.m3u8",
+                "stream_url": "http://127.0.0.1:9999/api/channels/octane/live.m3u8",
                 "sxm_status": False,
                 "stream_data": ("octane", None),
                 "raw_live_data": (None, None, None, None),
@@ -159,7 +165,7 @@ def test_cli_player_output_folder_with_filename_records_alongside():
             {
                 "filename": "out.m4a",
                 "channel_id": "octane",
-                "stream_url": "http://127.0.0.1:9999/octane.m3u8",
+                "stream_url": "http://127.0.0.1:9999/api/channels/octane/live.m3u8",
                 "sxm_status": False,
                 "stream_data": ("octane", None),
                 "raw_live_data": (None, None, None, None),

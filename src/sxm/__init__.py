@@ -6,13 +6,15 @@ and the supervised player in `sxm.player`; this module re-exports the
 client's public surface so `from sxm import SXMClient` keeps working.
 """
 
-from sxm.api.client import (
+from sxm.api import (
     SegmentRetrievalException,
     SXMClient,
     SXMClientAsync,
     SXMError,
+    make_http_handler,
+    run_http_server,
+    trailing_slash_middleware,
 )
-from sxm.api.http import make_http_handler, run_http_server
 from sxm.models import (
     ChannelSort,
     ChannelType,
@@ -61,4 +63,5 @@ __all__ = [
     "XMSong",
     "make_http_handler",
     "run_http_server",
+    "trailing_slash_middleware",
 ]

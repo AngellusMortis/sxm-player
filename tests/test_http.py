@@ -1,9 +1,11 @@
+"""Tests for the unified `/api/channels/` HTTP proxy API."""
+
 import asyncio
 import json
 from asyncio.exceptions import CancelledError
 from http import HTTPStatus
 from types import SimpleNamespace
-from typing import Any, List, Optional
+from typing import List, Optional, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,8 +18,10 @@ from sxm.api.http import (
     _hls_decrypt,
     _parse_stream_playlist,
     make_http_handler,
+    proxy_match,
     run_http_server,
 )
+from sxm.api.routing import ProxyMatch, trailing_slash_middleware
 
 
 class StubSXM:
@@ -30,16 +34,53 @@ class StubSXM:
         self.get_channels = AsyncMock()
         self.get_playback_key = AsyncMock()
         self.get_now_playing = AsyncMock()
+        self.segment_air_time = MagicMock(return_value=None)
+
+
+class FakeChannel:
+    """The XMChannel surface the proxy touches, `dict()` included"""
+
+    def __init__(self, **overrides):
+        fields = {"id": "octane", "is_xtra": False, "name": "Octane", "genre": "rock"}
+        fields.update(overrides)
+        self.id = fields["id"]
+        self.is_xtra = fields["is_xtra"]
+        self.name = fields["name"]
+        self.genre = fields["genre"]
+        self.fields = fields
+
+    def dict(self):
+        return dict(self.fields)
+
+
+def fake_channel(**overrides):
+    return FakeChannel(**overrides)
 
 
 # one cacheable segment keeps the precache loop iterating without real sleeps
 PRECACHE_PLAYLIST = "#EXTM3U\nlive/octane-guid/primary/0001.aac\n"
 
+# the id -> channel shortcut used throughout the routed API
+CHANNEL_PATH = "/api/channels/octane/"
 
-def fetch(handler, path, query=None):
-    # the handler only reads `request.path` and `request.query`, so a
-    # namespace stands in for a real aiohttp request without sockets
-    return asyncio.run(handler(SimpleNamespace(path=path, query=query or {})))
+
+def stub_request(path, query=None, headers=None, query_string=""):
+    # the handlers only read `request.path`, `request.query`, the optional
+    # `request.headers` and `request.query_string`, so a namespace stands in
+    # for a real aiohttp request without sockets
+    return cast(
+        "web.Request",
+        SimpleNamespace(
+            path=path, query=query or {}, headers=headers, query_string=query_string
+        ),
+    )
+
+
+def fetch(handler, path, query=None, headers=None):
+    # the handlers only read `request.path`, `request.query` and the
+    # optional `request.headers`, so a namespace stands in for a real
+    # aiohttp request without sockets
+    return asyncio.run(handler(stub_request(path, query=query, headers=headers)))
 
 
 async def _fast_sleep(_delay: float):
@@ -49,6 +90,13 @@ async def _fast_sleep(_delay: float):
 
 def playlist_calls(stub, channel_id):
     return [c for c in stub.get_playlist.await_args_list if c.args[0] == channel_id]
+
+
+def by_path(mapping):
+    def lookup(key):
+        return mapping[key]
+
+    return lookup
 
 
 @pytest.fixture
@@ -90,6 +138,24 @@ def stream_playlist(uris, iv_hex=None, media_sequence=100) -> str:
     return "\n".join(lines)
 
 
+def encrypted_segments(payloads):
+    # `payloads` become consecutively numbered live segments
+    uris = [f"live/guid/primary/{i}.aac" for i in range(len(payloads))]
+    segments = {uri: encrypt_segment(payload) for uri, payload in zip(uris, payloads)}
+    return uris, segments
+
+
+def serve_segments(stub_sxm, payloads, iv_hex=None):
+    # wires the stub client so a stream of these payloads is playable
+    if iv_hex is None:
+        iv_hex = STREAM_IV.hex()
+    uris, segments = encrypted_segments(payloads)
+    stub_sxm.get_playlist.return_value = stream_playlist(uris, iv_hex=iv_hex)
+    stub_sxm.get_segment.side_effect = by_path(segments)
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+    return uris
+
+
 class FakeStreamResponse:
     # stands in for aiohttp's StreamResponse, recording what the handler
     # writes and dropping the connection after writes_limit writes
@@ -127,20 +193,39 @@ class CancelingSleep:
         await asyncio.sleep(0)
 
 
-def run_stream(handler, path, sleeps=0, writes_limit=None):
+def run_stream(handler, path, sleeps=0, *, headers=None, query=None, writes_limit=None):
     # runs one stream request until the sleep budget runs out, returning
     # the fake response the handler wrote to
     FakeStreamResponse.writes_limit = writes_limit
 
     async def scenario():
         with patch("sxm.api.http.web.StreamResponse", FakeStreamResponse):
-            return await handler(SimpleNamespace(path=path, query={}))
+            return await handler(stub_request(path, query=query, headers=headers))
 
     try:
         with patch("sxm.api.http.sleep", CancelingSleep(sleeps)):
             return asyncio.run(scenario())
     finally:
         FakeStreamResponse.writes_limit = None
+
+
+def run_middleware(path, handler_stub, query_string=""):
+    # invokes the middleware directly with a namespace request
+    return asyncio.run(
+        trailing_slash_middleware(
+            stub_request(path, query_string=query_string), handler_stub
+        )
+    )
+
+
+def handled_stub():
+    # a next-handlers stand-in returning an identifiable response
+    return AsyncMock(return_value=web.Response(text="handled"))
+
+
+# ----------------------------------------------------------------------
+# pure helpers
+# ----------------------------------------------------------------------
 
 
 def test_hls_decrypt_strips_padding():
@@ -223,24 +308,164 @@ def test_parse_stream_playlist_defaults_iv_to_none():
     assert segment.seq == 100
 
 
+# ----------------------------------------------------------------------
+# route table
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_kind", "expected_params"),
+    [
+        ("/api/channels/", "channels", {}),
+        ("/api/channels/octane/", "channel", {"channel_id": "octane"}),
+        ("/api/channels/octane/now-playing/", "now-playing", {"channel_id": "octane"}),
+        ("/api/channels/octane/live.m3u8", "playlist", {"channel_id": "octane"}),
+        ("/key/stream-key/", "key", {"key_id": "stream-key"}),
+        ("/api/channels/octane/live.aac", "aac", {"channel_id": "octane"}),
+        (
+            "/api/channels/octane/live/guid/primary/0001.aac",
+            "segment",
+            {"channel_id": "octane", "tail": "live/guid/primary/0001.aac"},
+        ),
+    ],
+)
+def test_proxy_match_kinds(path, expected_kind, expected_params):
+    assert proxy_match(path) == ProxyMatch(expected_kind, expected_params)
+
+
+def test_proxy_match_unknown_path():
+    assert proxy_match("/does/not/match") is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/channels/octane/live.m3u8/",
+        "/api/channels/octane/live.aac/",
+        "/api/channels/octane/live/guid/primary/0001.aac/",
+    ],
+)
+def test_proxy_match_rejects_slashed_file_paths(path):
+    # file routes never accept a trailing slash, so the bare table names
+    # nothing for them
+    assert proxy_match(path) is None
+
+
+def test_proxy_match_no_slash_now_playing_falls_to_segment():
+    # without the middleware's redirect the bare table sees the path as a
+    # segment tail, which is why the middleware owns the canonical form
+    found = proxy_match("/api/channels/octane/now-playing")
+
+    assert found is not None
+    assert found.kind == "segment"
+    assert found.params["tail"] == "now-playing"
+
+
+# ----------------------------------------------------------------------
+# trailing slash middleware
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/channels",
+        "/api/channels/octane",
+        "/api/channels/octane/now-playing",
+        "/key/stream-key",
+    ],
+)
+def test_middleware_redirects_missing_trailing_slash(path):
+    handler_stub = handled_stub()
+
+    response = run_middleware(path, handler_stub)
+
+    assert response.status == HTTPStatus.PERMANENT_REDIRECT
+    assert response.headers["Location"] == f"{path}/"
+    handler_stub.assert_not_awaited()
+
+
+def test_middleware_redirect_preserves_query_string():
+    handler_stub = handled_stub()
+
+    response = run_middleware("/api/channels/octane", handler_stub, "bitrate=96")
+
+    assert response.headers["Location"] == "/api/channels/octane/?bitrate=96"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/channels/",
+        "/api/channels/octane/",
+        "/api/channels/octane/now-playing/",
+        "/key/stream-key/",
+    ],
+)
+def test_middleware_passes_canonical_paths_through(path):
+    handler_stub = handled_stub()
+
+    response = run_middleware(path, handler_stub)
+
+    assert response.status == HTTPStatus.OK
+    handler_stub.assert_awaited_once_with(stub_request(path))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/channels/octane/live.m3u8",
+        "/api/channels/octane/live.aac",
+        "/api/channels/octane/live/guid/primary/0001.aac",
+        "/api/channels/octane/v1/token/256k/seg1.aac",
+    ],
+)
+def test_middleware_passes_file_paths_through(path):
+    handler_stub = handled_stub()
+
+    run_middleware(path, handler_stub)
+
+    handler_stub.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/channels/octane/live.m3u8/",
+        "/api/channels/octane/live.aac/",
+        "/api/channels/octane/live/guid/primary/0001.aac/",
+    ],
+)
+def test_middleware_rejects_slashed_file_paths(path):
+    # a file url spelled with a trailing slash is a plain miss, not a
+    # redirect and never a handler call
+    handler_stub = handled_stub()
+
+    response = run_middleware(path, handler_stub)
+
+    assert response.status == HTTPStatus.NOT_FOUND
+    handler_stub.assert_not_awaited()
+
+
+# ----------------------------------------------------------------------
+# continuous aac stream
+# ----------------------------------------------------------------------
+
+
 def test_stream_unknown_channel_404(handler, stub_sxm):
     stub_sxm.get_channel.return_value = None
 
-    response = fetch(handler, "/bogus.aac")
+    response = fetch(handler, "/api/channels/bogus/live.aac")
 
     assert response.status == HTTPStatus.NOT_FOUND
     stub_sxm.get_playlist.assert_not_awaited()
 
 
 def test_stream_serves_decrypted_segments(handler, stub_sxm):
-    uris = [f"live/guid/primary/{i}.aac" for i in range(3)]
     payloads = [adts_frames(2), adts_frames(3), adts_frames(4)]
-    segments = {uri: encrypt_segment(payload) for uri, payload in zip(uris, payloads)}
-    stub_sxm.get_playlist.return_value = stream_playlist(uris, iv_hex=STREAM_IV.hex())
-    stub_sxm.get_segment.side_effect = lambda path: segments[path]
-    stub_sxm.get_playback_key.return_value = STREAM_KEY
+    serve_segments(stub_sxm, payloads)
 
-    response = run_stream(handler, "/octane.aac", sleeps=1)
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=1)
 
     assert response.headers["Content-Type"] == "audio/aac"
     # the second poll sees the same playlist and must not replay segments
@@ -252,12 +477,9 @@ def test_stream_serves_decrypted_segments(handler, stub_sxm):
 def test_stream_trims_lead_in_before_first_frame(handler, stub_sxm):
     lead_in = b"ID3" + b"\x00" * 49
     payload = adts_frames(2)
-    uri = "live/guid/primary/0.aac"
-    stub_sxm.get_playlist.return_value = stream_playlist([uri], iv_hex=STREAM_IV.hex())
-    stub_sxm.get_segment.return_value = encrypt_segment(lead_in + payload)
-    stub_sxm.get_playback_key.return_value = STREAM_KEY
+    serve_segments(stub_sxm, [lead_in + payload])
 
-    response = run_stream(handler, "/octane.aac", sleeps=1)
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=1)
 
     assert response.chunks == [payload]
 
@@ -272,7 +494,7 @@ def test_stream_derives_iv_from_media_sequence(handler, stub_sxm):
     )
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
-    response = run_stream(handler, "/octane.aac", sleeps=1)
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=1)
 
     assert response.chunks == [payload]
 
@@ -284,10 +506,10 @@ def test_stream_joins_near_the_live_edge(handler, stub_sxm):
     }
     segments = {uri: encrypt_segment(plain) for uri, plain in plains.items()}
     stub_sxm.get_playlist.return_value = stream_playlist(uris, iv_hex=STREAM_IV.hex())
-    stub_sxm.get_segment.side_effect = lambda path: segments[path]
+    stub_sxm.get_segment.side_effect = by_path(segments)
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
-    response = run_stream(handler, "/octane.aac", sleeps=0)
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=0)
 
     # only the last window of segments is sent so the stream starts at the
     # live edge instead of replaying the rewind window
@@ -301,10 +523,10 @@ def test_stream_join_does_not_dump_backlog(handler, stub_sxm):
     }
     segments = {uri: encrypt_segment(plain) for uri, plain in plains.items()}
     stub_sxm.get_playlist.return_value = stream_playlist(uris, iv_hex=STREAM_IV.hex())
-    stub_sxm.get_segment.side_effect = lambda path: segments[path]
+    stub_sxm.get_segment.side_effect = by_path(segments)
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
-    response = run_stream(handler, "/octane.aac", sleeps=1)
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=1)
 
     # segments sliced away at join must count as consumed, so the second
     # poll only streams whatever is new instead of replaying the backlog
@@ -344,7 +566,7 @@ def test_stream_rotates_keys(handler, stub_sxm):
     )
     stub_sxm.get_playlist.return_value = playlist
 
-    response = run_stream(handler, "/octane.aac", sleeps=0)
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=0)
 
     assert response.chunks == [first, second]
     assert stub_sxm.get_playback_key.await_count == 2
@@ -356,7 +578,7 @@ def test_stream_skips_segments_without_a_key(handler, stub_sxm):
     stub_sxm.get_playlist.return_value = playlist
     stub_sxm.get_segment.return_value = b"whatever"
 
-    response = run_stream(handler, "/octane.aac", sleeps=0)
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=0)
 
     assert response.chunks == []
     stub_sxm.get_playback_key.assert_not_awaited()
@@ -368,7 +590,7 @@ def test_stream_skips_upstream_passthrough_urls(handler, stub_sxm):
     )
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
-    response = run_stream(handler, "/octane.aac", sleeps=0)
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=0)
 
     assert response.chunks == []
     stub_sxm.get_segment.assert_not_awaited()
@@ -388,7 +610,7 @@ def test_stream_drops_undecryptable_segment(handler, stub_sxm):
     }.get
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
-    response = run_stream(handler, "/octane.aac", sleeps=0)
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=0)
 
     assert response.chunks == [payload]
 
@@ -410,102 +632,32 @@ def test_stream_sends_unseen_segment_after_sequence_rewind(handler, stub_sxm):
     }.get
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
-    response = run_stream(handler, "/octane.aac", sleeps=1)
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=1)
 
     assert response.chunks == [first, second]
 
 
 def test_stream_disconnect_stops_writing(handler, stub_sxm):
-    uris = [f"live/guid/primary/{i}.aac" for i in range(4)]
     payload = adts_frames(1)
-    stub_sxm.get_playlist.return_value = stream_playlist(
-        uris, iv_hex=STREAM_IV.hex(), media_sequence=0
-    )
-    stub_sxm.get_segment.return_value = encrypt_segment(payload)
-    stub_sxm.get_playback_key.return_value = STREAM_KEY
+    serve_segments(stub_sxm, [payload] * 4)
 
     # the listener hangs up after the second write
-    response = run_stream(handler, "/octane.aac", sleeps=5, writes_limit=2)
+    response = run_stream(
+        handler, "/api/channels/octane/live.aac", sleeps=5, writes_limit=2
+    )
 
     assert len(response.chunks) == 2
 
 
-def test_playback_key(handler, stub_sxm):
-    # playlists reference their AES keys by id; the proxy resolves them
-    # through the client
-    stub_sxm.get_playback_key.return_value = b"x" * 16
-
-    response = fetch(handler, "/key/deadbeef-0000-0000-0000-000000000001")
-
-    assert response.status == HTTPStatus.OK
-    assert response.body == b"x" * 16
-    assert response.headers["Content-Type"] == "text/plain"
-    stub_sxm.get_playback_key.assert_awaited_once_with(
-        "deadbeef-0000-0000-0000-000000000001"
-    )
-
-
-def test_playback_key_unavailable(handler, stub_sxm):
-    stub_sxm.get_playback_key.return_value = None
-
-    response = fetch(handler, "/key/deadbeef-0000-0000-0000-000000000001")
-
-    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
-
-
-def test_playlist(handler, stub_sxm):
-    stub_sxm.get_playlist.return_value = "#EXTM3U\nsegment.aac\n"
-
-    response = fetch(handler, "/octane.m3u8")
-
-    assert response.status == HTTPStatus.OK
-    assert response.body == b"#EXTM3U\nsegment.aac\n"
-    assert response.headers["Content-Type"] == "application/x-mpegURL"
-    stub_sxm.get_playlist.assert_awaited_once_with("octane")
-
-
-def test_playlist_service_unavailable(handler, stub_sxm):
-    stub_sxm.get_playlist.return_value = None
-
-    response = fetch(handler, "/octane.m3u8")
-
-    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
-
-
-def test_playlist_unknown_channel_404(handler, stub_sxm):
-    # an unknown channel is a permanent miss, not a service failure
-    stub_sxm.get_channel.return_value = None
-
-    response = fetch(handler, "/bogus.m3u8")
-
-    assert response.status == HTTPStatus.NOT_FOUND
-    stub_sxm.get_playlist.assert_not_awaited()
-
-
-def test_segment(handler, stub_sxm):
-    stub_sxm.get_segment.return_value = b"audio-bytes"
-
-    response = fetch(handler, "/live/octane-guid/primary/0001.aac")
-
-    assert response.status == HTTPStatus.OK
-    assert response.body == b"audio-bytes"
-    assert response.headers["Content-Type"] == "audio/x-aac"
-    # the leading slash is stripped before hitting the SXM client
-    stub_sxm.get_segment.assert_awaited_once_with("live/octane-guid/primary/0001.aac")
-
-
-def test_segment_service_unavailable(handler, stub_sxm):
-    stub_sxm.get_segment.return_value = None
-
-    response = fetch(handler, "/live/octane-guid/primary/0001.aac")
-
-    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+# ----------------------------------------------------------------------
+# catalog, live data, playlist, key and segment routes
+# ----------------------------------------------------------------------
 
 
 def test_channels(handler, stub_sxm):
     stub_sxm.get_channels.return_value = [{"entity": {"id": "octane-guid"}}]
 
-    response = fetch(handler, "/channels/")
+    response = fetch(handler, "/api/channels/")
 
     assert response.status == HTTPStatus.OK
     assert json.loads(response.body) == [{"entity": {"id": "octane-guid"}}]
@@ -519,7 +671,7 @@ def test_channels_unavailable(handler, stub_sxm):
     # failure, not a permission problem
     stub_sxm.get_channels.return_value = []
 
-    response = fetch(handler, "/channels/")
+    response = fetch(handler, "/api/channels/")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
@@ -527,27 +679,40 @@ def test_channels_unavailable(handler, stub_sxm):
 def test_channels_retrieval_error(handler, stub_sxm):
     stub_sxm.get_channels.side_effect = RuntimeError("session gone")
 
-    response = fetch(handler, "/channels/")
+    response = fetch(handler, "/api/channels/")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
-def test_unknown_path(handler):
-    response = fetch(handler, "/does/not/match")
+def test_channel_serves_one_channel(handler, stub_sxm):
+    stub_sxm.get_channel.return_value = fake_channel()
+
+    response = fetch(handler, CHANNEL_PATH)
+
+    assert response.status == HTTPStatus.OK
+    assert response.headers["Content-Type"] == "application/json; charset=utf-8"
+    assert json.loads(response.body) == {
+        "id": "octane",
+        "is_xtra": False,
+        "name": "Octane",
+        "genre": "rock",
+    }
+    stub_sxm.get_channel.assert_awaited_once_with("octane")
+
+
+def test_channel_unknown_404(handler, stub_sxm):
+    stub_sxm.get_channel.return_value = None
+
+    response = fetch(handler, "/api/channels/bogus/")
 
     assert response.status == HTTPStatus.NOT_FOUND
-
-
-def test_now_playing_requires_channel_param(handler):
-    response = fetch(handler, "/now-playing")
-
-    assert response.status == HTTPStatus.BAD_REQUEST
+    stub_sxm.get_now_playing.assert_not_awaited()
 
 
 def test_now_playing_unknown_channel(handler, stub_sxm):
     stub_sxm.get_channel.return_value = None
 
-    response = fetch(handler, "/now-playing", query={"channel": "bogus"})
+    response = fetch(handler, "/api/channels/bogus/now-playing/")
 
     assert response.status == HTTPStatus.NOT_FOUND
     stub_sxm.get_now_playing.assert_not_awaited()
@@ -555,9 +720,11 @@ def test_now_playing_unknown_channel(handler, stub_sxm):
 
 def test_now_playing_xtra_channel(handler, stub_sxm):
     # XTRA channels stream curated clips on demand and never have live data
-    stub_sxm.get_channel.return_value = MagicMock(id="octane-just-music", is_xtra=True)
+    stub_sxm.get_channel.return_value = fake_channel(
+        id="octane-just-music", is_xtra=True
+    )
 
-    response = fetch(handler, "/now-playing", query={"channel": "octane-just-music"})
+    response = fetch(handler, "/api/channels/octane-just-music/now-playing/")
 
     assert response.status == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.headers["Content-Type"] == "application/json; charset=utf-8"
@@ -572,10 +739,10 @@ def test_now_playing_xtra_channel(handler, stub_sxm):
 
 
 def test_now_playing(handler, stub_sxm, live_update_response):
-    stub_sxm.get_channel.return_value = MagicMock(id="octane", is_xtra=False)
+    stub_sxm.get_channel.return_value = fake_channel()
     stub_sxm.get_now_playing.return_value = live_update_response
 
-    response = fetch(handler, "/now-playing", query={"channel": "octane"})
+    response = fetch(handler, "/api/channels/octane/now-playing/")
 
     assert response.status == HTTPStatus.OK
     assert response.headers["Content-Type"] == "application/json; charset=utf-8"
@@ -593,32 +760,116 @@ def test_now_playing(handler, stub_sxm, live_update_response):
 
 
 def test_now_playing_no_data(handler, stub_sxm):
-    stub_sxm.get_channel.return_value = MagicMock(id="octane", is_xtra=False)
+    stub_sxm.get_channel.return_value = fake_channel()
     stub_sxm.get_now_playing.return_value = None
 
-    response = fetch(handler, "/now-playing", query={"channel": "octane"})
+    response = fetch(handler, "/api/channels/octane/now-playing/")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
 def test_now_playing_malformed_payload(handler, stub_sxm):
     # live channel data always names the channel it is for
-    stub_sxm.get_channel.return_value = MagicMock(id="octane", is_xtra=False)
+    stub_sxm.get_channel.return_value = fake_channel()
     stub_sxm.get_now_playing.return_value = {"items": []}
 
-    response = fetch(handler, "/now-playing", query={"channel": "octane"})
+    response = fetch(handler, "/api/channels/octane/now-playing/")
 
     assert response.status == HTTPStatus.INTERNAL_SERVER_ERROR
 
 
 def test_now_playing_without_cuts(handler, stub_sxm, live_update_response):
     live_update_response["items"] = []
-    stub_sxm.get_channel.return_value = MagicMock(id="octane", is_xtra=False)
+    stub_sxm.get_channel.return_value = fake_channel()
     stub_sxm.get_now_playing.return_value = live_update_response
 
-    response = fetch(handler, "/now-playing", query={"channel": "octane"})
+    response = fetch(handler, "/api/channels/octane/now-playing/")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_playback_key(handler, stub_sxm):
+    # playlists reference their AES keys by id; the proxy resolves them
+    # through the client
+    stub_sxm.get_playback_key.return_value = b"x" * 16
+
+    response = fetch(handler, "/key/deadbeef-0000-0000-0000-000000000001/")
+
+    assert response.status == HTTPStatus.OK
+    assert response.body == b"x" * 16
+    assert response.headers["Content-Type"] == "text/plain"
+    stub_sxm.get_playback_key.assert_awaited_once_with(
+        "deadbeef-0000-0000-0000-000000000001"
+    )
+
+
+def test_playback_key_unavailable(handler, stub_sxm):
+    stub_sxm.get_playback_key.return_value = None
+
+    response = fetch(handler, "/key/deadbeef-0000-0000-0000-000000000001/")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_playlist(handler, stub_sxm):
+    stub_sxm.get_playlist.return_value = "#EXTM3U\nsegment.aac\n"
+
+    response = fetch(handler, "/api/channels/octane/live.m3u8")
+
+    assert response.status == HTTPStatus.OK
+    assert response.body == b"#EXTM3U\nsegment.aac\n"
+    assert response.headers["Content-Type"] == "application/x-mpegURL"
+    stub_sxm.get_playlist.assert_awaited_once_with("octane")
+
+
+def test_playlist_service_unavailable(handler, stub_sxm):
+    stub_sxm.get_playlist.return_value = None
+
+    response = fetch(handler, "/api/channels/octane/live.m3u8")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_playlist_unknown_channel_404(handler, stub_sxm):
+    # an unknown channel is a permanent miss, not a service failure
+    stub_sxm.get_channel.return_value = None
+
+    response = fetch(handler, "/api/channels/bogus/live.m3u8")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+    stub_sxm.get_playlist.assert_not_awaited()
+
+
+def test_segment(handler, stub_sxm):
+    stub_sxm.get_segment.return_value = b"audio-bytes"
+
+    response = fetch(handler, "/api/channels/octane/live/octane-guid/primary/0001.aac")
+
+    assert response.status == HTTPStatus.OK
+    assert response.body == b"audio-bytes"
+    assert response.headers["Content-Type"] == "audio/x-aac"
+    # the channel id in the url is cosmetic; the rest of the path is the
+    # raw SXM segment path handed to the client unchanged
+    stub_sxm.get_segment.assert_awaited_once_with("live/octane-guid/primary/0001.aac")
+
+
+def test_segment_service_unavailable(handler, stub_sxm):
+    stub_sxm.get_segment.return_value = None
+
+    response = fetch(handler, "/api/channels/octane/live/octane-guid/primary/0001.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_unknown_path(handler):
+    response = fetch(handler, "/does/not/match")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+
+
+# ----------------------------------------------------------------------
+# precache loop
+# ----------------------------------------------------------------------
 
 
 def test_precache_task_refreshes_live_playlist(stub_sxm):
@@ -626,9 +877,10 @@ def test_precache_task_refreshes_live_playlist(stub_sxm):
     stub_sxm.get_segment.return_value = b"aac"
 
     async def scenario():
-        # the cleanup attribute rides on a Callable; the handler is typed Any
-        handler: Any = make_http_handler(stub_sxm, precache=True)
-        response = await handler(SimpleNamespace(path="/octane.m3u8"))
+        handler = make_http_handler(stub_sxm, precache=True)
+        response = await handler(
+            stub_request("/api/channels/octane/live.m3u8", headers=None)
+        )
 
         await asyncio.sleep(0.05)
         await handler.cleanup()
@@ -650,18 +902,17 @@ def test_channel_switch_cancels_previous_precache(stub_sxm):
         # needs a cacheable segment so the loop yields to the event loop
         "bpm": "#EXTM3U\nlive/bpm-guid/primary/0001.aac\n",
     }
-    stub_sxm.get_playlist.side_effect = lambda channel_id: playlists[channel_id]
+    stub_sxm.get_playlist.side_effect = by_path(playlists)
     stub_sxm.get_segment.return_value = b"aac"
 
     async def scenario():
-        # the cleanup attribute rides on a Callable; the handler is typed Any
-        handler: Any = make_http_handler(stub_sxm, precache=True)
+        handler = make_http_handler(stub_sxm, precache=True)
 
-        await handler(SimpleNamespace(path="/octane.m3u8"))
+        await handler(stub_request("/api/channels/octane/live.m3u8", headers=None))
         await asyncio.sleep(0.02)
         assert len(playlist_calls(stub_sxm, "octane")) > 1
 
-        await handler(SimpleNamespace(path="/bpm.m3u8"))
+        await handler(stub_request("/api/channels/bpm/live.m3u8", headers=None))
         await asyncio.sleep(0.02)
         baseline = len(playlist_calls(stub_sxm, "octane"))
 
@@ -676,18 +927,19 @@ def test_channel_switch_cancels_previous_precache(stub_sxm):
 
 def test_unavailable_playlist_stops_precaching(stub_sxm):
     playlists = {"octane": PRECACHE_PLAYLIST, "bpm": None}
-    stub_sxm.get_playlist.side_effect = lambda channel_id: playlists[channel_id]
+    stub_sxm.get_playlist.side_effect = by_path(playlists)
     stub_sxm.get_segment.return_value = b"aac"
 
     async def scenario():
-        # the cleanup attribute rides on a Callable; the handler is typed Any
-        handler: Any = make_http_handler(stub_sxm, precache=True)
+        handler = make_http_handler(stub_sxm, precache=True)
 
-        ok = await handler(SimpleNamespace(path="/octane.m3u8"))
+        ok = await handler(stub_request("/api/channels/octane/live.m3u8", headers=None))
         await asyncio.sleep(0.02)
         assert ok.status == HTTPStatus.OK
 
-        degraded = await handler(SimpleNamespace(path="/bpm.m3u8"))
+        degraded = await handler(
+            stub_request("/api/channels/bpm/live.m3u8", headers=None)
+        )
         assert degraded.status == HTTPStatus.SERVICE_UNAVAILABLE
 
         await asyncio.sleep(0.02)
@@ -706,9 +958,8 @@ def test_cleanup_stops_precache_loop(stub_sxm):
     stub_sxm.get_segment.return_value = b"aac"
 
     async def scenario():
-        # the cleanup attribute rides on a Callable; the handler is typed Any
-        handler: Any = make_http_handler(stub_sxm, precache=True)
-        await handler(SimpleNamespace(path="/octane.m3u8"))
+        handler = make_http_handler(stub_sxm, precache=True)
+        await handler(stub_request("/api/channels/octane/live.m3u8", headers=None))
         await asyncio.sleep(0.02)
 
         await handler.cleanup()
@@ -720,6 +971,11 @@ def test_cleanup_stops_precache_loop(stub_sxm):
 
     with patch("sxm.api.http.sleep", _fast_sleep):
         asyncio.run(scenario())
+
+
+# ----------------------------------------------------------------------
+# run_http_server
+# ----------------------------------------------------------------------
 
 
 def test_run_http_server_auth_failure():
@@ -743,6 +999,8 @@ def test_run_http_server_starts_app():
     app = run_app.call_args.args[0]
     _, kwargs = run_app.call_args
     assert isinstance(app, web.Application)
+    # every app the server runs canonicalizes trailing slashes first
+    assert list(app.middlewares) == [trailing_slash_middleware]
     assert kwargs["host"] == "127.0.0.1"
     assert kwargs["port"] == 9999
 
@@ -752,7 +1010,7 @@ def test_run_http_server_passes_precache_flag():
     sxm.authenticate.return_value = True
 
     with patch("sxm.api.http.make_http_handler") as make_handler:
-        make_handler.return_value = AsyncMock()
+        make_handler.return_value = MagicMock()
         with patch("sxm.api.http.web.run_app"):
             run_http_server(sxm, 9999, precache=False, logger=MagicMock())
 
@@ -766,8 +1024,9 @@ def test_run_http_server_registers_cleanup_callback():
     handler_cleanup = AsyncMock()
 
     with patch("sxm.api.http.make_http_handler") as make_handler:
-        make_handler.return_value = AsyncMock()
-        make_handler.return_value.cleanup = handler_cleanup
+        fake_handler = MagicMock()
+        fake_handler.cleanup = handler_cleanup
+        make_handler.return_value = fake_handler
         with patch("sxm.api.http.web.run_app") as run_app:
             run_http_server(sxm, 9999, logger=MagicMock())
 

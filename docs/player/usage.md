@@ -91,10 +91,11 @@ CLIPlayer output files, archive chunks, and processed songs/shows alike.
 
 The proxy serves on `http://127.0.0.1:9999` by default. Any player that
 supports HLS streams (VLC, ffmpeg, QuickTime, etc.) can play a channel at
-`http://127.0.0.1:9999/<channel>.m3u8`, where `<channel>` is the channel's
-name, channel number, channel ID, or GUID — Octane, for example, is reachable
-at {{ stream_url('octane') }}, or equivalently `{{ stream_url('37') }}` or
-`{{ stream_url('Octane') }}`.
+`http://127.0.0.1:9999/api/channels/<channel>/live.m3u8`, where `<channel>` is the
+channel's name, channel number, channel ID, or GUID — Octane, for example, is
+reachable at {{ stream_url('octane') }}, or equivalently `{{ stream_url('37') }}`
+or `{{ stream_url('Octane') }}`. The full route catalog lives in the
+[bare-proxy docs](../usage.md#streams).
 
 Two instances cannot share one proxy port. Pass `--port 0` to the
 second instance and it auto-selects a free TCP port for the proxy (logged as
@@ -109,20 +110,20 @@ name so concurrent runs stay out of each other's way.
 
 XTRA shuffle channels — channel numbers of 1000 and up, like Nitro or
 Octane Top Hits — are part of the lineup and tune like any other channel
-at `<channel>.m3u8`. They play curated clips instead of a live broadcast,
-so they carry no now-playing metadata: archiving still works, but there
-are no cut markers for the processor to splice songs from.
+at `/api/channels/<channel>/live.m3u8`. They play curated clips instead of a live
+broadcast, so they carry no now-playing metadata: archiving still works, but
+there are no cut markers for the processor to splice songs from.
 
 Besides the segmented HLS playlist, each channel also serves a continuous
-ADTS AAC stream at `<channel>.aac` — an endless, icecast-style byte stream
-of the decrypted audio, suitable for players that handle aac natively
-instead of HLS.
+ADTS AAC stream at `/api/channels/<channel>/live.aac` — an endless,
+icecast-style byte stream of the decrypted audio, suitable for players that
+handle AAC natively instead of HLS.
 
 Verify the proxy is working with `ffmpeg`:
 
 ```bash
 sxm server
-ffmpeg -nostdin -y -i http://127.0.0.1:9999/octane.m3u8 \
+ffmpeg -nostdin -y -i http://127.0.0.1:9999/api/channels/octane/live.m3u8 \
     -c:a copy -bsf:a aac_adtstoasc output.m4a
 ```
 

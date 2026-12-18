@@ -96,7 +96,7 @@ class CLIPlayer(BasePlayer):
                     {
                         "filename": filename,
                         "channel_id": channels[0],
-                        "stream_url": f"http://{host}:{port}/{channels[0]}.m3u8",
+                        "stream_url": f"http://{host}:{port}/api/channels/{channels[0]}/live.m3u8",
                         "sxm_status": state.sxm_running,
                         "stream_data": (channels[0], None),
                         "raw_live_data": state.get_raw_live(),
@@ -116,7 +116,7 @@ class CLIPlayer(BasePlayer):
             params = {
                 "filename": out_filename,
                 "channel_id": channel,
-                "stream_url": f"http://{host}:{port}/{channel}.m3u8",
+                "stream_url": f"http://{host}:{port}/api/channels/{channel}/live.m3u8",
                 "sxm_status": state.sxm_running,
                 "stream_data": (channel, None),
                 "raw_live_data": state.get_raw_live(),

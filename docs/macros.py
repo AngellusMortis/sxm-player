@@ -15,4 +15,4 @@ def define_env(env):
     @env.macro
     def stream_url(channel, host="127.0.0.1", port=9999):
         """Return the HLS playlist URL for a channel id, name, number, or GUID."""
-        return f"http://{host}:{port}/{channel}.m3u8"
+        return f"http://{host}:{port}/api/channels/{channel}/live.m3u8"

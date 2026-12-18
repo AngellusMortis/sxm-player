@@ -12,6 +12,7 @@ import base64
 import contextlib
 import email.utils
 import json
+import os
 import threading
 import time as _time
 from asyncio.exceptions import CancelledError
@@ -752,6 +753,20 @@ def make_sync_client(fake, update_handler=None):
     return client
 
 
+def make_cached_client(fake):
+    # a client with the on-disk lineup cache switched on, the way the CLI
+    # commands build one
+    return attach_fake(
+        SXMClientAsync(
+            "user",
+            "password",
+            user_agent=TEST_UA,
+            channel_cache=True,
+        ),
+        fake,
+    )
+
+
 @pytest.fixture
 def fake_sxm(channels_response, live_update_response):
     return FakeSXM(channels_response, live_update_response)
@@ -1219,6 +1234,209 @@ def test_channels_are_cached(fake_sxm):
     # the second access is served from the client's cache; the first
     # walked the catalog page by page, then asked for the library
     assert fake_sxm.count(BROWSE_PATH) == CATALOG_PAGES + 1
+
+
+def test_channel_cache_round_trips(channels_response, monkeypatch, tmp_path):
+    # the on-disk lineup cache: a client with channel_cache set writes the
+    # catalog after fetching it, and a later client resolves the same
+    # lineup — and a filtered XTRA-free view of it — without a request
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    fake = FakeSXM(channels_response, {})
+
+    async def fetch():
+        client = make_cached_client(fake)
+        await client.authenticate()
+        channels = await client.get_channels(xtra_channels=True)
+        await client.close_session()
+        return channels
+
+    assert len(run(fetch())) == ALL_CHANNELS
+    assert fake.count(BROWSE_PATH) == CATALOG_PAGES
+    assert (tmp_path / "sxm" / "channels.json").is_file()
+
+    # no fake server attached: a cache hit must not touch the network
+    reader = SXMClientAsync("user", "password", user_agent=TEST_UA, channel_cache=True)
+    assert len(run(reader.get_channels(xtra_channels=True))) == ALL_CHANNELS
+    assert len(run(reader.get_channels())) == LINEAR_CHANNELS
+
+
+def test_channel_cache_is_opt_in(channels_response, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    fake = FakeSXM(channels_response, {})
+
+    async def fetch():
+        client = make_async_client(fake)
+        await client.authenticate()
+        channels = await client.get_channels(xtra_channels=True)
+        await client.close_session()
+        return channels
+
+    assert len(run(fetch())) == ALL_CHANNELS
+    assert len(run(fetch())) == ALL_CHANNELS
+    # without the flag nothing is cached: both fetches walked the catalog
+    assert fake.count(BROWSE_PATH) == CATALOG_PAGES * 2
+    assert not (tmp_path / "sxm" / "channels.json").exists()
+
+
+def test_channel_cache_refreshes_when_a_day_old(
+    channels_response, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    fake = FakeSXM(channels_response, {})
+
+    async def fetch():
+        client = make_cached_client(fake)
+        await client.authenticate()
+        channels = await client.get_channels(xtra_channels=True)
+        await client.close_session()
+        return channels
+
+    assert len(run(fetch())) == ALL_CHANNELS
+    cache_file = tmp_path / "sxm" / "channels.json"
+
+    # age the file past the TTL: the next call rewalks the catalog and
+    # rewrites the file
+    expired = _time.time() - 24 * 60 * 60 - 1
+    os.utime(cache_file, (expired, expired))
+
+    assert len(run(fetch())) == ALL_CHANNELS
+    assert fake.count(BROWSE_PATH) == CATALOG_PAGES * 2
+    assert os.path.getmtime(cache_file) > expired
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "not json",
+        '{"channels": []}',
+        '{"version": 1}',
+        '{"version": 99, "channels": [{}]}',
+    ],
+)
+def test_channel_cache_treats_bad_files_as_misses(
+    channels_response, monkeypatch, tmp_path, body
+):
+    # a corrupt, empty, or foreign-format cache reads as a miss: the
+    # catalog is fetched again and the unusable file is replaced
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    cache_dir = tmp_path / "sxm"
+    cache_dir.mkdir()
+    (cache_dir / "channels.json").write_text(body)
+
+    fake = FakeSXM(channels_response, {})
+
+    async def fetch():
+        client = make_cached_client(fake)
+        await client.authenticate()
+        channels = await client.get_channels(xtra_channels=True)
+        await client.close_session()
+        return channels
+
+    assert len(run(fetch())) == ALL_CHANNELS
+    assert fake.count(BROWSE_PATH) == CATALOG_PAGES
+    stored = json.loads((cache_dir / "channels.json").read_text())
+    assert len(stored["channels"]) == ALL_CHANNELS
+
+
+def test_channel_cache_never_stores_an_empty_catalog(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    fake = FakeSXM([], {})
+
+    async def fetch():
+        client = make_cached_client(fake)
+        await client.authenticate()
+        channels = await client.get_channels(xtra_channels=True)
+        await client.close_session()
+        return channels
+
+    assert run(fetch()) == []
+    assert not (tmp_path / "sxm" / "channels.json").exists()
+
+
+def test_channel_cache_marks_favorites_live(channels_response, monkeypatch, tmp_path):
+    # favorites are not part of the cache: the library request still runs
+    # even when the catalog itself came from the file
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+    async def seed():
+        client = make_cached_client(FakeSXM(channels_response, {}))
+        await client.authenticate()
+        await client.get_channels(xtra_channels=True)
+        await client.close_session()
+
+    run(seed())
+
+    fresh = FakeSXM(channels_response, {})
+    fresh.library = {OCTANE_GUID}
+
+    async def lookup():
+        client = make_cached_client(fresh)
+        lineup = await client.channels
+        await client.close_session()
+        return lineup
+
+    lineup = run(lookup())
+    assert lineup[OCTANE_GUID].is_favorite is True
+    # the catalog was served from the cache: only the library page was hit
+    assert fresh.count(BROWSE_PATH) == 1
+    assert fresh.filters_seen == ["in-library"]
+
+
+def test_channel_cache_bypasses_on_filtered_or_sorted_views(
+    channels_response, monkeypatch, tmp_path
+):
+    # the file holds the full unfiltered catalog; filtered and sorted
+    # calls go to SXM even with a warm cache, and never rewrite it
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+    async def seed():
+        client = make_cached_client(FakeSXM(channels_response, {}))
+        await client.authenticate()
+        await client.get_channels(xtra_channels=True)
+        await client.close_session()
+
+    run(seed())
+
+    fresh = FakeSXM(channels_response, {})
+    fresh.library = {OCTANE_GUID}
+
+    async def views():
+        client = make_cached_client(fresh)
+        await client.authenticate()
+        library = await client.get_channels(
+            xtra_channels=True, channel_type=ChannelType.IN_LIBRARY
+        )
+        alphabetical = await client.get_channels(
+            xtra_channels=True, sort=ChannelSort.ALPHABETICAL
+        )
+        await client.close_session()
+        return library, alphabetical
+
+    library, alphabetical = run(views())
+    assert len(library) == 1
+    assert len(alphabetical) == ALL_CHANNELS
+    # one page for the single-channel library view, CATALOG_PAGES for the
+    # sorted full catalog: neither call read the cache
+    assert fresh.count(BROWSE_PATH) == 1 + CATALOG_PAGES
+
+
+def test_sync_client_uses_the_channel_cache(channels_response, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    fake = FakeSXM(channels_response, {})
+
+    with SXMClient(
+        "user", "password", user_agent=TEST_UA, channel_cache=True
+    ) as writer:
+        attach_fake(writer.async_client, fake)
+        assert len(writer.get_channels(xtra_channels=True)) == ALL_CHANNELS
+
+    assert (tmp_path / "sxm" / "channels.json").is_file()
+
+    with SXMClient(
+        "user", "password", user_agent=TEST_UA, channel_cache=True
+    ) as reader:
+        assert len(reader.get_channels(xtra_channels=True)) == ALL_CHANNELS
+        assert len(reader.get_channels()) == LINEAR_CHANNELS
 
 
 def test_channels_survive_bad_responses():

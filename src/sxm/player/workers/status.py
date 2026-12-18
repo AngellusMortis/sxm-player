@@ -7,7 +7,7 @@ __all__ = ["StatusWorker"]
 
 CHECK_INTERVAL = 30
 
-# /channels/ refetches the whole paginated catalog from SXM upstream, so
+# /api/channels/ refetches the whole paginated catalog from SXM upstream, so
 # under multi-channel archive load a busy-but-alive proxy can take seconds
 # to answer; a timeout shorter than the historic httpx default (5s) declares
 # a healthy proxy dead and triggers a needless full SXM reset
@@ -46,7 +46,7 @@ class StatusWorker(SXMLoopedWorker):
 
             try:
                 r = httpx.get(
-                    f"http://{self._ip}:{self._port}/channels/",
+                    f"http://{self._ip}:{self._port}/api/channels/",
                     timeout=CHECK_TIMEOUT,
                 )
             except httpx.HTTPError as err:

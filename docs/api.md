@@ -27,10 +27,12 @@ fetch the channel's playlist again to recover.
 
 ## HTTP Proxy Server
 
-The proxy re-serves SXM's HLS streams without authentication, as five
-routes (playlist, AAC segment, decryption key, channel list, now playing).
+The proxy re-serves SXM's HLS streams without authentication under the
+unified `/api/channels/` API.
 
 ::: sxm.make_http_handler
+
+::: sxm.trailing_slash_middleware
 
 ::: sxm.run_http_server
 

@@ -25,6 +25,10 @@ specific project, use `uv tool` or `pipx`:
 uv tool install 'sxm[player]'
 ```
 
+The core package needs no external binaries. `ffmpeg` is only required by
+the `player` extra, for playing and archiving streams; the proxy (HLS
+playlists, the continuous AAC stream, metadata) works without it.
+
 Releases are built and uploaded to PyPI automatically by the
 [release workflow](https://github.com/AngellusMortis/sxm-player/actions/workflows/release.yml)
 whenever a GitHub release is published; see

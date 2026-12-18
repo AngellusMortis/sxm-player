@@ -519,7 +519,7 @@ def _build_direct_cli_player_worker(runtime, queues):
         ("octane", None),
         (None, None, None, None),
         channel_id="octane",
-        stream_url="http://127.0.0.1:9999/octane.m3u8",
+        stream_url="http://127.0.0.1:9999/api/channels/octane/live.m3u8",
         sxm_status_queue=queues(),
         hls_stream_queue=queues(),
     )
@@ -582,7 +582,7 @@ def test_cli_player_commands_follow_playback_url_format(runtime, queues, monkeyp
     ]
     assert direct_commands == [
         FFMPEG_HLS_COMMAND.format(
-            "http://127.0.0.1:9999/octane.m3u8",
+            "http://127.0.0.1:9999/api/channels/octane/live.m3u8",
             ffmpeg_audio_options("out.mp3"),
             "out.mp3",
         )

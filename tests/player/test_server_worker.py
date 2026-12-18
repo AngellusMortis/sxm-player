@@ -208,13 +208,27 @@ def test_server_worker_tracks_client_stream_lifecycle(runtime, monkeypatch, capl
     tracked = worker._wrap_with_stream_tracking(handler)
 
     async def fetches():
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/live/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
-        # channel catalog and now-playing probes do not count as streaming
-        await tracked(FakeRequest("/channels/", "127.0.0.1", CHROME_USER_AGENT))
         await tracked(
-            FakeRequest("/now-playing?channel=octane", "127.0.0.1", CHROME_USER_AGENT)
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg2.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+        # channel catalog and now-playing probes do not count as streaming
+        await tracked(FakeRequest("/api/channels/", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/now-playing/", "127.0.0.1", CHROME_USER_AGENT
+            )
         )
 
     asyncio.run(fetches())
@@ -244,10 +258,22 @@ def test_server_worker_segment_fetches_reset_the_disconnect_timer(
     stream_key = ("127.0.0.1", CHROME_USER_AGENT, "octane")
 
     async def fetches():
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
         first_timer = worker._active_streams[stream_key]
-        await tracked(FakeRequest("/live/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg2.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
         second_timer = worker._active_streams[stream_key]
         # let the cancelled timer settle
         await asyncio.sleep(0)
@@ -281,14 +307,26 @@ def test_server_worker_playlist_polls_renew_active_streams(
 
     async def fetches():
         # a playlist poll before any segment fetch starts nothing
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
         assert worker._active_streams == {}
 
-        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
         segment_timer = worker._active_streams[stream_key]
 
         # a poll after the segment burst renews the stream on the poll window
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
         poll_timer = worker._active_streams[stream_key]
         await asyncio.sleep(0)
 
@@ -330,11 +368,23 @@ def test_server_worker_playlist_polls_use_the_poll_window(runtime, monkeypatch, 
     async def scenario():
         holder["release"] = asyncio.Event()
         # the client tunes its channel, starts streaming, then keeps polling
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
         # let the segment timer start and park
         await real_sleep(0)
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
         # release the parked poll timer and let the stop land
         holder["release"].set()
         await asyncio.wait_for(worker._active_streams[stream_key], timeout=1)
@@ -372,12 +422,16 @@ def test_server_worker_segment_touches_never_shorten_a_poll_deadline(
     async def scenario():
         await tracked(
             FakeRequest(
-                "/live/octane/HLS_octane_256k_v3/octane_256k_1.aac",
+                "/api/channels/octane/live/octane/HLS_octane_256k_v3/octane_256k_1.aac",
                 "127.0.0.1",
                 FFMPEG_USER_AGENT,
             )
         )
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
         poll_timer = worker._active_streams[stream_key]
         poll_deadline = worker._stream_deadlines[stream_key]
 
@@ -385,7 +439,7 @@ def test_server_worker_segment_touches_never_shorten_a_poll_deadline(
         # shorter, so the poll deadline stands
         await tracked(
             FakeRequest(
-                "/live/octane/HLS_octane_256k_v3/octane_256k_2.aac",
+                "/api/channels/octane/live/octane/HLS_octane_256k_v3/octane_256k_2.aac",
                 "127.0.0.1",
                 FFMPEG_USER_AGENT,
             )
@@ -424,11 +478,23 @@ def test_server_worker_logs_disconnect_after_a_missed_window(
     stream_key = ("127.0.0.1", CHROME_USER_AGENT, "octane")
 
     async def scenario():
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
         await asyncio.wait_for(worker._active_streams[stream_key], timeout=1)
         # a fetch after the disconnect starts a fresh session
-        await tracked(FakeRequest("/live/seg2.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg2.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
 
     asyncio.run(scenario())
 
@@ -459,10 +525,24 @@ def test_server_worker_keeps_clients_sharing_an_ip_distinct(
     tracked = worker._wrap_with_stream_tracking(handler)
 
     async def fetches():
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/nitro.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
-        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest("/api/channels/nitro/live.m3u8", "127.0.0.1", FFMPEG_USER_AGENT)
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg1.aac", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
 
     asyncio.run(fetches())
 
@@ -479,6 +559,66 @@ def test_server_worker_keeps_clients_sharing_an_ip_distinct(
         ("127.0.0.1", CHROME_USER_AGENT, "octane"),
         ("127.0.0.1", FFMPEG_USER_AGENT, "nitro"),
     }
+
+
+def test_server_worker_continuous_streams_log_start_and_stop(
+    runtime, monkeypatch, caplog
+):
+    # a live.aac request is one continuous stream: its own request
+    # lifetime brackets the start/stop log pair and no inactivity timer
+    # applies
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+    served = []
+
+    async def handler(request):
+        served.append(request.path)
+        return web.Response(body=b"")
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+
+    async def fetches():
+        await tracked(
+            FakeRequest("/api/channels/octane/live.aac", "127.0.0.1", FFMPEG_USER_AGENT)
+        )
+
+    asyncio.run(fetches())
+
+    assert caplog.text.count("started streaming") == 1
+    assert caplog.text.count("stopped streaming") == 1
+    assert "channel octane (ffmpeg 58.76.100)" in caplog.text
+    # a continuous listen needs no inactivity timer
+    assert worker._active_streams == {}
+    assert len(served) == 1
+
+
+def test_server_worker_ignores_unrouted_paths(runtime, monkeypatch, caplog):
+    # paths outside the routed API (canonicalized redirects, 404s that
+    # slipped through, unknown routes) touch neither the tracker nor the
+    # disconnect timers
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.INFO)
+    served = []
+
+    async def handler(request):
+        served.append(request.path)
+        return web.Response(body=b"")
+
+    tracked = worker._wrap_with_stream_tracking(handler)
+
+    async def fetches():
+        await tracked(FakeRequest("/", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8/", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+
+    asyncio.run(fetches())
+
+    assert "started streaming" not in caplog.text
+    assert worker._active_streams == {}
+    assert len(served) == 2
 
 
 def test_server_worker_attributes_live_segments_from_their_path(
@@ -498,17 +638,19 @@ def test_server_worker_attributes_live_segments_from_their_path(
     async def fetches():
         # the client tunes nitro first; the octane segment still attributes to
         # octane because the channel comes from the segment path
-        await tracked(FakeRequest("/nitro.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(
+            FakeRequest("/api/channels/nitro/live.m3u8", "127.0.0.1", FFMPEG_USER_AGENT)
+        )
         await tracked(
             FakeRequest(
-                "/live/octane/HLS_octane_256k_v3/octane_256k_1.aac",
+                "/api/channels/octane/live/octane/HLS_octane_256k_v3/octane_256k_1.aac",
                 "127.0.0.1",
                 FFMPEG_USER_AGENT,
             )
         )
         await tracked(
             FakeRequest(
-                "/live/nitro/HLS_nitro_256k_v3/nitro_256k_1.aac",
+                "/api/channels/nitro/live/nitro/HLS_nitro_256k_v3/nitro_256k_1.aac",
                 "127.0.0.1",
                 FFMPEG_USER_AGENT,
             )
@@ -549,7 +691,7 @@ def test_server_worker_resolves_guid_segment_paths_to_catalog_ids(
     async def fetches():
         await tracked(
             FakeRequest(
-                "/live/0fed9647-cc82-24d7-526d-98762e8a52cd/"
+                "/api/channels/octane/live/0fed9647-cc82-24d7-526d-98762e8a52cd/"
                 "HLS_octane_256k_v3/octane_256k_1.aac",
                 "127.0.0.1",
                 FFMPEG_USER_AGENT,
@@ -585,7 +727,7 @@ def test_server_worker_playlist_polls_renew_guid_attributed_segment_stream(
     async def fetches():
         await tracked(
             FakeRequest(
-                "/live/0fed9647-cc82-24d7-526d-98762e8a52cd/"
+                "/api/channels/octane/live/0fed9647-cc82-24d7-526d-98762e8a52cd/"
                 "HLS_octane_256k_v3/octane_256k_1.aac",
                 "127.0.0.1",
                 FFMPEG_USER_AGENT,
@@ -593,7 +735,11 @@ def test_server_worker_playlist_polls_renew_guid_attributed_segment_stream(
         )
         segment_timer = worker._active_streams[stream_key]
 
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
         poll_timer = worker._active_streams[stream_key]
         await asyncio.sleep(0)
 
@@ -620,8 +766,8 @@ def test_server_worker_attributes_live_segments_from_playlist_contents(
     caplog.set_level(logging.INFO)
 
     playlist_bodies = {
-        "/octane.m3u8": OCTANE_LIVE_PLAYLIST,
-        "/nitro.m3u8": NITRO_LIVE_PLAYLIST,
+        "/api/channels/octane/live.m3u8": OCTANE_LIVE_PLAYLIST,
+        "/api/channels/nitro/live.m3u8": NITRO_LIVE_PLAYLIST,
     }
 
     async def handler(request):
@@ -632,16 +778,26 @@ def test_server_worker_attributes_live_segments_from_playlist_contents(
     tracked = worker._wrap_with_stream_tracking(handler)
 
     async def fetches():
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
-        await tracked(FakeRequest("/nitro.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
         await tracked(
             FakeRequest(
-                "/v1/token-nitro/256k/nitro_seg1.aac", "127.0.0.1", FFMPEG_USER_AGENT
+                "/api/channels/octane/live.m3u8", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest("/api/channels/nitro/live.m3u8", "127.0.0.1", FFMPEG_USER_AGENT)
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/nitro/v1/token-nitro/256k/nitro_seg1.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
             )
         )
         await tracked(
             FakeRequest(
-                "/v1/token-octane/256k/octane_seg1.aac", "127.0.0.1", FFMPEG_USER_AGENT
+                "/api/channels/octane/v1/token-octane/256k/octane_seg1.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
             )
         )
 
@@ -669,8 +825,8 @@ def test_server_worker_attributes_xtra_segments_from_playlist_contents(
     caplog.set_level(logging.INFO)
 
     playlist_bodies = {
-        "/octane.m3u8": OCTANE_XTRA_PLAYLIST,
-        "/nitro.m3u8": NITRO_XTRA_PLAYLIST,
+        "/api/channels/octane/live.m3u8": OCTANE_XTRA_PLAYLIST,
+        "/api/channels/nitro/live.m3u8": NITRO_XTRA_PLAYLIST,
     }
 
     async def handler(request):
@@ -681,16 +837,26 @@ def test_server_worker_attributes_xtra_segments_from_playlist_contents(
     tracked = worker._wrap_with_stream_tracking(handler)
 
     async def fetches():
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
-        await tracked(FakeRequest("/nitro.m3u8", "127.0.0.1", FFMPEG_USER_AGENT))
         await tracked(
             FakeRequest(
-                "/xtra/octane-stream/octane_clip1.aac", "127.0.0.1", FFMPEG_USER_AGENT
+                "/api/channels/octane/live.m3u8", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest("/api/channels/nitro/live.m3u8", "127.0.0.1", FFMPEG_USER_AGENT)
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/xtra/octane-stream/octane_clip1.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
             )
         )
         await tracked(
             FakeRequest(
-                "/xtra/nitro-stream/nitro_clip1.aac", "127.0.0.1", FFMPEG_USER_AGENT
+                "/api/channels/nitro/xtra/nitro-stream/nitro_clip1.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
             )
         )
 
@@ -835,8 +1001,16 @@ def test_server_worker_xtra_streams_disconnect_on_xtra_windows(
     stream_key = ("127.0.0.1", CHROME_USER_AGENT, "bleeps")
 
     async def scenario():
-        await tracked(FakeRequest("/bleeps.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/xtra/clip/seg.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/bleeps/live.m3u8", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/bleeps/xtra/clip/seg.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
         await asyncio.wait_for(worker._active_streams[stream_key], timeout=1)
 
     asyncio.run(scenario())
@@ -871,7 +1045,7 @@ def test_server_worker_update_hook_ships_playlist_metadata(runtime, monkeypatch)
 
 def test_server_worker_publishes_channel_list(runtime, monkeypatch):
     # send_channel_list ships the startup lineup with the extra channels
-    # included, matching what the proxy serves at /channels/
+    # included, matching what the proxy serves at /api/channels/
     worker, sxm = _build_server_worker(runtime, monkeypatch)
     channels = [
         {
@@ -1094,8 +1268,16 @@ def test_server_worker_cleanup_context_cancels_stream_timers(
         ctx = worker._sxm_client_ctx(web.Application())
         await ctx.__anext__()
         tracked = worker._wrap_with_stream_tracking(handler)
-        await tracked(FakeRequest("/octane.m3u8", "127.0.0.1", CHROME_USER_AGENT))
-        await tracked(FakeRequest("/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT))
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live/seg1.aac", "127.0.0.1", CHROME_USER_AGENT
+            )
+        )
         timer = next(iter(worker._active_streams.values()))
         await ctx.aclose()
         return timer

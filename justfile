@@ -69,7 +69,7 @@ ffmpeg CHANNEL="octane" FORMAT="hls" *ARGS:
         *) echo "unknown FORMAT '{{ FORMAT }}' (expected 'hls' or 'aac')" >&2; exit 1 ;;
     esac
     mkdir -p streams
-    ffmpeg -nostdin -y -i http://127.0.0.1:9999/{{ CHANNEL }}.$src_ext $opts streams/{{ CHANNEL }}.$out_ext {{ ARGS }}
+    ffmpeg -nostdin -y -i http://127.0.0.1:9999/api/channels/{{ CHANNEL }}/live.$src_ext $opts streams/{{ CHANNEL }}.$out_ext {{ ARGS }}
 
 # Serve the docs site with live reload (extra args pass through: `just docs --port 8000`)
 # zensical and the API-reference toolchain need py3.11+, so they run in an

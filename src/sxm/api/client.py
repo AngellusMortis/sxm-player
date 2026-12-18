@@ -8,9 +8,11 @@ from typing import (
     AsyncGenerator,
     Callable,
     Dict,
+    Iterable,
     Iterator,
     List,
     Optional,
+    Set,
     Union,
 )
 
@@ -21,7 +23,7 @@ from tenacity import retry, stop_after_attempt, wait_exponential, wait_fixed
 from sxm.models import ChannelType, QualitySize, XMChannel
 from sxm.utils import ensure_event_loop
 
-from . import catalog, linear, now_playing, playback, xtra
+from . import cache, catalog, linear, now_playing, playback, xtra
 from .catalog import ChannelSortFilter, ChannelTypeFilter
 from .linear import LinearPlaybackState
 from .session import SXMSession
@@ -77,6 +79,10 @@ class SXMClientAsync:
     update_handler : Optional[Callable[[dict], None]]
         Callback to be called whenever a playlist updates and new
         Live Channel data is retrieved. Defaults to `None`.
+    channel_cache : bool
+        Persist the channel lineup to an on-disk cache at
+        `$XDG_CACHE_HOME/sxm/channels.json` and serve it back, day-old at
+        most, instead of walking the paged catalog. Defaults to `False`.
 
     Attributes
     ----------
@@ -120,6 +126,7 @@ class SXMClientAsync:
         user_agent: Optional[str] = None,
         update_handler: Optional[Callable[[dict], None]] = None,
         *,
+        channel_cache: bool = False,
         _metronome: bool = True,
     ):
         ensure_event_loop()
@@ -137,6 +144,11 @@ class SXMClientAsync:
         self._playback_keys = {}
 
         self.stream_quality = quality
+
+        # when set, `get_channels` serves the lineup from the on-disk
+        # cache and keeps the file fresh, so quick lookups (the CLI's
+        # `sxm channels` commands) do not walk the paged catalog
+        self._channel_cache = channel_cache
 
         # lineup map of channel guid -> XMChannel, insertion-ordered
         # by channel number, built once after the catalog first loads
@@ -199,14 +211,8 @@ class SXMClientAsync:
 
         # the catalog only says which channels are favorites when it is
         # asked for the account's library
-        library = await self.get_channels(
-            xtra_channels=True, channel_type=ChannelType.IN_LIBRARY
-        )
-        favorites = {channel["entity"].get("id") for channel in library}
-
         parsed = [XMChannel.from_dict(channel) for channel in channels]
-        for channel in parsed:
-            channel.is_favorite = channel.guid in favorites
+        await self._mark_favorites(parsed)
         parsed.sort(key=lambda x: int(x.channel_number))
 
         # keyed by guid: guids identify a channel across lineup
@@ -229,6 +235,23 @@ class SXMClientAsync:
             for guid, channel in (await self._load_channels()).items()
             if channel.is_favorite
         }
+
+    async def _mark_favorites(self, channels: Iterable[XMChannel]) -> None:
+        """
+        Sets `is_favorite` from the account's library
+
+        the catalog only says which channels are favorites when it is
+        asked for the account's library, so the lineup load marks them
+        here; favorites always come from that live request, whether the
+        catalog itself came from SXM or the on-disk cache
+        """
+
+        library = await self.get_channels(
+            xtra_channels=True, channel_type=ChannelType.IN_LIBRARY
+        )
+        favorites: Set[str] = {channel["entity"].get("id") for channel in library}
+        for channel in channels:
+            channel.is_favorite = channel.guid in favorites
 
     @property
     def primary(self) -> bool:
@@ -411,6 +434,12 @@ class SXMClientAsync:
         Session-expired responses are re-authenticated and retried instead
         of surfacing as an empty lineup
 
+        With `channel_cache` set, an unfiltered, unsorted call is served
+        from the on-disk lineup cache while it is under a day old, and an
+        XTRA-inclusive fetch refreshes that file (see
+        `sxm.api.cache`). Favorites are not part of the cache: they come
+        from the account's library either way
+
         See `iter_channels` to consume the lineup without pulling the whole
         list into memory
 
@@ -433,12 +462,31 @@ class SXMClientAsync:
 
         """
 
-        return [
+        # a filtered or sorted view is not cacheable: the file holds the
+        # full catalog exactly as SXM serves it
+        cacheable = self._channel_cache and channel_type is None and sort is None
+
+        if cacheable:
+            cached = cache.load_channels_cache()
+            if cached is not None:
+                if xtra_channels:
+                    return cached
+                return [c for c in cached if not catalog.is_xtra(c)]
+
+        channels = [
             channel
             async for channel in self.iter_channels(
                 max_attempts, xtra_channels, channel_type, sort
             )
         ]
+
+        # the cache keeps the full lineup including XTRA, so only an
+        # XTRA-inclusive fetch writes it; an empty catalog is never stored
+        # so a failed or degenerate fetch cannot poison the file
+        if cacheable and xtra_channels and len(channels) > 0:
+            cache.store_channels_cache(channels)
+
+        return channels
 
     async def get_xtra_channels(
         self,
@@ -498,12 +546,19 @@ class SXMClientAsync:
 
         """
 
-        async for channel in catalog.iter_channels(
+        iterator = catalog.iter_channels(
             self._session, max_attempts, channel_type, sort
-        ):
-            if catalog.is_xtra(channel) and not xtra_channels:
-                continue
-            yield channel
+        )
+        try:
+            async for channel in iterator:
+                if catalog.is_xtra(channel) and not xtra_channels:
+                    continue
+                yield channel
+        finally:
+            # close the inner generator explicitly: leaving it suspended
+            # hands its aclose() to the event loop's asyncgen hook, which
+            # schedules a task that dies with the loop if never run
+            await iterator.aclose()
 
     async def iter_xtra_channels(
         self,
@@ -523,12 +578,17 @@ class SXMClientAsync:
 
         """
 
-        async for channel in catalog.iter_channels(
+        iterator = catalog.iter_channels(
             self._session, max_attempts, channel_type, sort
-        ):
-            if not catalog.is_xtra(channel):
-                continue
-            yield channel
+        )
+        try:
+            async for channel in iterator:
+                if not catalog.is_xtra(channel):
+                    continue
+                yield channel
+        finally:
+            # see `iter_channels`: close the inner generator explicitly
+            await iterator.aclose()
 
     async def get_channel(self, name: str) -> Union[XMChannel, None]:
         """
@@ -713,6 +773,10 @@ class SXMClient:
     update_handler : Optional[Callable[[dict], None]]
         Callback to be called whenever a playlist updates and new
         Live Channel data is retrieved. Defaults to `None`.
+    channel_cache : bool
+        Persist the channel lineup to an on-disk cache at
+        `$XDG_CACHE_HOME/sxm/channels.json` and serve it back, day-old at
+        most, instead of walking the paged catalog. Defaults to `False`.
 
     Attributes
     ----------
@@ -741,8 +805,9 @@ class SXMClient:
         quality: QualitySize = QualitySize.LARGE_256k,
         user_agent: Optional[str] = None,
         update_handler: Optional[Callable[[dict], None]] = None,
+        *,
+        channel_cache: bool = False,
     ):
-
         ensure_event_loop()
 
         self.async_client = SXMClientAsync(
@@ -751,6 +816,7 @@ class SXMClient:
             quality=quality,
             user_agent=user_agent,
             update_handler=update_handler,
+            channel_cache=channel_cache,
             _metronome=False,
         )
 

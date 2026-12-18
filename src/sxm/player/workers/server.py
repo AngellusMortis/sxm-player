@@ -9,6 +9,8 @@ from aiohttp import web
 from ua_parser import user_agent_parser
 
 from sxm import QualitySize, SXMClient, XMChannel, make_http_handler
+from sxm.api.http import proxy_match
+from sxm.api.routing import trailing_slash_middleware
 from sxm.api.session import METRONOME_INTERVAL
 
 from ..queue import EventMessage, EventTypes
@@ -190,7 +192,7 @@ class ServerWorker(InterruptableWorker):
         return update_handler
 
     async def send_channel_list(self) -> None:
-        # xtra_channels=True matches what the proxy serves at /channels/,
+        # xtra_channels=True matches what the proxy serves at /api/channels/,
         # so the startup lineup and the status worker's refreshes agree
         channels = await self.sxm.async_client.get_channels(xtra_channels=True)
         self._index_channels(channels)
@@ -466,27 +468,34 @@ class ServerWorker(InterruptableWorker):
         """
         Wraps the proxy handler with streaming-client lifecycle logging.
 
-        Only playlist and segment requests are examined. Segment fetches
-        attribute to the channel embedded in the segment path, the playlist
-        body that carried the segment, or the client's tuned channel, in
-        that order. A stream is keyed by the client's IP, user agent and
-        channel; each segment fetch and playlist poll extends that
-        stream's disconnect deadline. A running stream stays quiet in the
-        logs and clients behind one IP stay distinct.
+        Only the unified `/api/channels/` API's stream routes are examined,
+        classified through the proxy's own route table (see
+        `proxy_match`). Segment fetches attribute to the channel embedded
+        in the segment path, the playlist body that carried the segment,
+        or the client's tuned channel, in that order. A stream is keyed by
+        the client's IP, user agent and channel; each segment fetch and
+        playlist poll extends that stream's disconnect deadline. A running
+        stream stays quiet in the logs and clients behind one IP stay
+        distinct.
 
-        A top-level .aac request is instead a continuous stream: one request
-        spans the whole listen, so its own lifetime brackets the start/stop
-        log pair and no inactivity timer applies.
+        A `live.aac` request is instead a continuous stream: one
+        request spans the whole listen, so its own lifetime brackets the
+        start/stop log pair and no inactivity timer applies. Redirects,
+        metadata and directory routes do not touch the tracker at all.
         """
 
         async def tracked_handler(request: web.Request) -> web.StreamResponse:
-            remote = request.remote
-            user_agent = request.headers.get("User-Agent", "")
+            route = proxy_match(request.path)
+            kind = route.kind if route is not None else ""
+            channel_id = route.params.get("channel_id", "") if route else ""
+            tail = route.params.get("tail", "") if route else ""
 
-            if request.path.endswith(".aac") and "/" not in request.path[1:]:
+            if kind == "aac":
                 # continuous streams never renew a timer: the single request
                 # is the whole listen, so log around it directly
-                channel = self._canonical_channel(request.path[1:-4])
+                remote = request.remote
+                user_agent = request.headers.get("User-Agent", "")
+                channel = self._canonical_channel(channel_id)
                 description = _describe_user_agent(user_agent)
                 self._log.info(
                     f"client {remote} started streaming channel {channel} "
@@ -501,17 +510,17 @@ class ServerWorker(InterruptableWorker):
                     )
 
             response = await handler(request)
-            if remote is None:
-                return response
 
-            if request.path.endswith(".m3u8"):
-                channel_id = self._canonical_channel(
-                    request.path.rsplit("/", 1)[1][:-5]
+            if kind == "playlist" and request.remote is not None:
+                channel_id = self._canonical_channel(channel_id)
+                self._note_playlist_request(
+                    request.remote, request.headers.get("User-Agent", ""), channel_id
                 )
-                self._note_playlist_request(remote, user_agent, channel_id)
                 self._note_playlist_segments(channel_id, response)
-            elif request.path.endswith(".aac"):
-                self._note_segment_request(remote, user_agent, request.path[1:])
+            elif kind == "segment" and request.remote is not None:
+                self._note_segment_request(
+                    request.remote, request.headers.get("User-Agent", ""), tail
+                )
 
             return response
 
@@ -533,7 +542,7 @@ class ServerWorker(InterruptableWorker):
         request_logger._info = request_logger.info  # type: ignore[ty:missing-attribute]
         request_logger.info = request_logger.debug
 
-        app = web.Application()
+        app = web.Application(middlewares=[trailing_slash_middleware])
         app.cleanup_ctx.append(self._sxm_client_ctx)
         app.router.add_get(
             "/{_:.*}",

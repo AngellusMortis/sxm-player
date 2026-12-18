@@ -73,7 +73,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
     ):
         super().__init__(*args, **kwargs)
 
-        self.stream_url = f"http://{ip}:{port}/{channel_id}.m3u8"
+        self.stream_url = f"http://{ip}:{port}/api/channels/{channel_id}/live.m3u8"
         self.channel_id = channel_id
 
         # several scoped recorders share one proxy port, so each gets its

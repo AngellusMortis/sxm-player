@@ -34,12 +34,14 @@ Designed for personal use only (see README.md).
 ## Layout
 
 - `src/sxm/`: client package. `cli.py` is the base `sxm` typer CLI
-  (`list-channels`, `now-playing`; it registers `player`/`server` from
-  `sxm.player.cli` when the player extra is installed). `models.py` pydantic
-  models; `utils.py`; `__main__.py` builds the CLI.
+  (`channels` command group: lineup, single channel, `now-playing`; it
+  registers `player`/`server` from `sxm.player.cli` when the player extra is
+  installed). `models.py` pydantic models; `utils.py`; `__main__.py` builds the
+  CLI.
 - `src/sxm/api/`: SXM API machinery — `client.py` (sync/async clients),
-  `session.py`, `playback.py`, `now_playing.py`, `xtra.py`, `http.py`
-  (proxy handler/server).
+  `session.py`, `playback.py`, `now_playing.py`, `xtra.py`, `payloads.py`
+  (shared CLI/HTTP JSON builders), `routing.py` (route decorator, trailing-slash
+  middleware, `BaseRequestHandler`), `http.py` (proxy handler/server).
 - `src/sxm/player/`: the player app. `cli.py` is the `sxm player`/`sxm server`
   commands and `__main__.py` the `python -m sxm.player` alias; `command.py`
   custom click command; `runner.py` spawns and supervises worker processes;
@@ -78,6 +80,12 @@ Designed for personal use only (see README.md).
   (`unused-type-ignore-comment`).
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org):
   `feat:`, `fix:`, `docs:`, `chore:`, etc.
+- The CLI and HTTP API stay in sync: `sxm channels`, `sxm channels {id}` and
+  `sxm channels now-playing {id}` serve the same JSON as their
+  `/api/channels/…` counterparts, built from the shared `sxm.api.payloads`
+  helpers (all mapped to pydantic models). The `/key/{key_id}/` route is the
+  one exception — it stays unprefixed because generated playlists embed
+  absolute `/key/<id>` URIs.
 - Packaging is hatch/hatchling (PEP 621 `[project]` metadata); the version
   comes from git tags via `hatch-vcs` — release by tagging `vX.Y.Z`. There is
   no `__version__` in the package.
