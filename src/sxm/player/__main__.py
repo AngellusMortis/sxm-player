@@ -1,16 +1,14 @@
-import typer
+"""Module entrypoint for sxm.player; an alias of the `sxm player` command."""
 
-from sxm.player.cli import main
-from sxm.player.command import ConfigCommandClass
+import sys
+
+from sxm.cli import main
 
 
-def start():
-    app = typer.Typer()
-    app.command(
-        cls=ConfigCommandClass,
-        context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
-    )(main)
-    app()
+def start() -> None:
+    """Runs the `sxm player` command with this module's argv."""
+
+    main(args=["player", *sys.argv[1:]])
 
 
 if __name__ == "__main__":

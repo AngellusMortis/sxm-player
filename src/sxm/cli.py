@@ -4,7 +4,7 @@ import json
 import logging
 import sys
 from enum import Enum
-from typing import NoReturn, Union
+from typing import List, NoReturn, Optional, Union
 
 import typer
 from rich.console import Console
@@ -15,7 +15,6 @@ from sxm import (
     SXMClient,
     XMLiveChannel,
     XMSong,
-    run_http_server,
 )
 
 app = typer.Typer()
@@ -41,34 +40,21 @@ OPTION_PASSWORD = typer.Option(
     hide_input=True,
     envvar="SXM_PASSWORD",
 )
-OPTION_PORT = typer.Option(
-    9999, "--port", "-p", help="Port to run SXM server on", envvar="SXM_PORT"
-)
-OPTION_HOST = typer.Option(
-    "127.0.0.1", "--host", "-h", help="IP to bind SXM server to", envvar="SXM_HOST"
-)
 OPTION_VERBOSE = typer.Option(
     False, "--verbose", "-v", help="Enable debug logging", envvar="SXM_DEBUG"
 )
 OPTION_QUIET = typer.Option(
     False,
     "--quiet",
-    "-Q",
+    "-q",
     help="Reduce logging verbosity (ERROR level)",
     envvar="SXM_QUIET",
 )
 OPTION_QUALITY = typer.Option(
     QualitySize.LARGE_256k,
     "--quality",
-    "-q",
     help="Sets stream quality.",
     envvar="SXM_QUALITY",
-)
-OPTION_PRECACHE = typer.Option(
-    True,
-    "--precache/--no-precache",
-    help="Enable or disable precaching AAC chunks",
-    envvar="SXM_PRECACHE",
 )
 OPTION_OUTPUT = typer.Option(
     OutputChoice.AUTO,
@@ -111,25 +97,6 @@ def _fail(message: str, output: OutputChoice) -> NoReturn:
     else:
         typer.echo(message, err=True)
     raise typer.Exit(code=1)
-
-
-@app.command()
-def server(
-    username: str = OPTION_USERNAME,
-    password: str = OPTION_PASSWORD,
-    port: int = OPTION_PORT,
-    host: str = OPTION_HOST,
-    verbose: bool = OPTION_VERBOSE,
-    quiet: bool = OPTION_QUIET,
-    quality: QualitySize = OPTION_QUALITY,
-    precache: bool = OPTION_PRECACHE,
-) -> int:
-    """SXM proxy command line application."""
-
-    _setup_logging(verbose, quiet)
-    sxm = SXMClient(username, password, quality=quality)
-    run_http_server(sxm, port, ip=host, precache=precache)
-    return 0
 
 
 @app.command()
@@ -232,10 +199,43 @@ def now_playing(
     return 0
 
 
-def main():
-    """Entrypoint for the SXM CLI."""
+def main(args: Optional[List[str]] = None) -> None:
+    """
+    Entrypoint for the SXM CLI; `args` defaults to sys.argv[1:], so callers
+    (the sxm.player module alias) can dispatch into a subcommand directly.
+    """
 
-    app()
+    app(args=args)
+
+
+def _player_unavailable() -> None:
+    """Stands in for the player commands without the player extra installed."""
+
+    typer.echo(
+        "the player and server commands need the 'player' extra: "
+        "pip install 'sxm[player]'",
+        err=True,
+    )
+    raise typer.Exit(code=1)
+
+
+# the player commands live in sxm.player, whose dependencies ship as the
+# 'player' extra; without them the `sxm` CLI still works and the commands
+# explain how to enable them
+try:
+    from sxm.player.cli import main as player_main
+    from sxm.player.cli import server as server_main
+    from sxm.player.command import ConfigCommandClass
+except ImportError:
+    app.command(name="player")(_player_unavailable)
+    app.command(name="server")(_player_unavailable)
+else:
+    app.command(
+        name="player",
+        cls=ConfigCommandClass,
+        context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+    )(player_main)
+    app.command()(server_main)
 
 
 if __name__ == "__main__":

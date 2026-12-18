@@ -1,4 +1,4 @@
-"""Console script for sxm.player."""
+"""CLI commands for the sxm player app (`sxm player` and `sxm server`)."""
 
 import os
 import sys
@@ -49,7 +49,7 @@ OPTION_PORT = typer.Option(
     "-p",
     help=(
         "Port to run SXM server on; 0 auto-selects a free port so "
-        "multiple sxm-player instances can coexist"
+        "multiple sxm instances can coexist"
     ),
     envvar="SXM_PORT",
 )
@@ -187,9 +187,12 @@ OPTION_REBASE_PATHS = typer.Option(
     ),
 )
 ARG_PLAYER_CLASS = typer.Argument(
-    None,
+    "CLIPlayer",
     callback=validate_player,
-    help="Optional Player Class to use",
+    help=(
+        "Optional Player Class to use. Bare class names resolve inside "
+        "sxm.player.players; pass a full dotted path for anything else"
+    ),
     envvar="SXM_PLAYER_CLASS",
 )
 
@@ -281,7 +284,7 @@ def main(
     stream_reset_time: str = OPTION_STREAM_RESET_TIME,
     player_class: Optional[str] = ARG_PLAYER_CLASS,
 ):
-    """Command line interface for sxm-player"""
+    """Runs the SXM player: HLS proxy, archive pipeline, and player."""
 
     # the mp workers and queues assume a spawn start method; forked
     # children inherit signal handlers and locks in states that break them.
@@ -294,19 +297,99 @@ def main(
     if ctx.args:
         typer.echo(f"Ignoring unrecognized arguments: {' '.join(ctx.args)}", err=True)
 
-    stream_reset_at = _parse_stream_reset_time(stream_reset_time)
+    console_handler, file_handler_choice = _resolve_log_destinations(
+        log_file, quiet, log_handler, log_file_handler
+    )
+    console_verbose, file_verbose = _resolve_log_levels(verbose, log_file_verbose)
 
-    klass: Optional[Type[BasePlayer]] = None
-    if player_class is not None:
-        # typer validates the class string into a BasePlayer downstream
-        klass = player_class  # type: ignore[ty:invalid-assignment]
+    return _supervise(
+        log_file=log_file,
+        console_verbose=console_verbose,
+        console_handler=console_handler,
+        file_handler_choice=file_handler_choice,
+        file_verbose=file_verbose,
+        verbose=verbose,
+        host=host,
+        port=port,
+        username=username,
+        password=password,
+        quality=quality,
+        precache=precache,
+        # the typer callback has already resolved the class string
+        klass=player_class,  # type: ignore[ty:invalid-argument-type]
+        output_folder=output_folder,
+        reset_songs=reset_songs,
+        export_mp3=export_mp3,
+        rebase_paths=rebase_paths,
+        stream_reset_at=_parse_stream_reset_time(stream_reset_time),
+    )
 
-    auto_ports = port == 0
+
+def server(
+    log_file: Optional[Path] = OPTION_LOG_FILE,
+    log_handler: LogHandlerChoice = OPTION_LOG_HANDLER,
+    log_file_handler: LogFileHandlerChoice = OPTION_LOG_FILE_HANDLER,
+    verbose: bool = OPTION_VERBOSE,
+    log_file_verbose: Optional[bool] = OPTION_LOG_FILE_VERBOSE,
+    quiet: bool = OPTION_QUIET,
+    username: str = OPTION_USERNAME,
+    password: str = OPTION_PASSWORD,
+    quality: QualitySize = OPTION_QUALITY,
+    port: int = OPTION_PORT,
+    host: str = OPTION_HOST,
+    precache: bool = OPTION_PRECACHE,
+) -> int:
+    """Runs the local SXM HLS proxy server (no player or archiver)."""
+
+    set_start_method("spawn", force=True)
 
     console_handler, file_handler_choice = _resolve_log_destinations(
         log_file, quiet, log_handler, log_file_handler
     )
     console_verbose, file_verbose = _resolve_log_levels(verbose, log_file_verbose)
+
+    return _supervise(
+        log_file=log_file,
+        console_verbose=console_verbose,
+        console_handler=console_handler,
+        file_handler_choice=file_handler_choice,
+        file_verbose=file_verbose,
+        verbose=verbose,
+        host=host,
+        port=port,
+        username=username,
+        password=password,
+        quality=quality,
+        precache=precache,
+    )
+
+
+def _supervise(
+    log_file: Optional[Path],
+    console_verbose: bool,
+    console_handler: Optional[LogHandlerChoice],
+    file_handler_choice: LogFileHandlerChoice,
+    file_verbose: bool,
+    verbose: bool,
+    host: str,
+    port: int,
+    username: str,
+    password: str,
+    quality: QualitySize,
+    precache: bool,
+    klass: Optional[Type[BasePlayer]] = None,
+    output_folder: Optional[Path] = None,
+    reset_songs: bool = False,
+    export_mp3: bool = False,
+    rebase_paths: Optional[str] = None,
+    stream_reset_at: Tuple[int, int] = DEFAULT_STREAM_RESET_TIME,
+) -> int:
+    """
+    Runs the SXM proxy (plus the requested player and archive pipeline)
+    until shutdown, then returns the process exit code.
+    """
+
+    auto_ports = port == 0
 
     with Runner(
         log_file,
@@ -339,15 +422,16 @@ def main(
             # pointing at --port 0 beats guessing what is holding it
             runner.log.warning(
                 f"Port {host}:{port} is already in use — another "
-                "sxm-player running? Use --port 0 to auto-select a free port"
+                "sxm instance running? Use --port 0 to auto-select a free port"
             )
 
         runner.log.info(
             f"SXM client setup: quality {quality.name}, precache {precache}"
         )
+        reset_hour, reset_minute = stream_reset_at
         runner.log.info(
-            f"Stream buffer reset: daily at {stream_reset_time} local time "
-            "when the buffer is over 12 hours long"
+            f"Stream buffer reset: daily at {reset_hour:02d}:{reset_minute:02d} "
+            "local time when the buffer is over 12 hours long"
         )
         if output_folder is not None:
             runner.log.info(f"output folder: {path_uri(output_folder)}")
@@ -371,7 +455,7 @@ def main(
                 runner.create_worker(worker_class, name, **params)
                 runner.log.info(f"Player {klass.__name__} running as worker {name}")
         else:
-            runner.log.info("No player class selected, only serving the HLS proxy")
+            runner.log.info("Serving the HLS proxy only")
 
         while not runner.shutdown_event.is_set():
             event_loop(**locals())

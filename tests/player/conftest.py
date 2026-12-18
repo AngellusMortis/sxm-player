@@ -69,7 +69,9 @@ def app(monkeypatch):
     # wide width so panels render without wrapping.
     monkeypatch.setenv("COLUMNS", "200")
 
-    # mirrors what `typer.run` builds inside `sxm.player.__main__.start`
+    # mirrors the `sxm player` command registration in sxm.cli (the extra
+    # standalone app keeps these tests independent of the root CLI's
+    # import-time player wiring)
     typer_app = typer.Typer()
     typer_app.command(
         cls=ConfigCommandClass,

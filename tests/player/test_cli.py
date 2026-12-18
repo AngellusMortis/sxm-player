@@ -228,8 +228,9 @@ def test_log_handler_invalid_choice(app, monkeypatch):
 
 def test_main_entry_point(monkeypatch):
     # importing the module must register the console entry point without
-    # executing the server; the `sxm-player` command dispatches through this wiring
-    monkeypatch.setattr("sys.argv", ["sxm-player", "--help"])
+    # executing the server; the `sxm player` command (which the module
+    # entrypoint dispatches into) must be wired through this path
+    monkeypatch.setattr("sys.argv", ["sxm.player", "--help"])
 
     with pytest.raises(SystemExit) as excinfo:
         sxm_player_main.start()
@@ -238,7 +239,7 @@ def test_main_entry_point(monkeypatch):
 
 
 def test_player_help(app, monkeypatch):
-    # a PLAYER_CLASS contributes its own CLI options; `sxm-player
+    # a PLAYER_CLASS contributes its own CLI options; `sxm player
     # sxm.player.players.CLIPlayer --help` must show them
     _set_credentials(monkeypatch)
 
@@ -445,7 +446,15 @@ def test_rebase_paths_migrates_the_database_and_exits(app, monkeypatch, tmp_path
     session.close()
 
     result = runner.invoke(
-        app, ["--output-folder", str(output), "--rebase-paths", str(old_root)]
+        app,
+        [
+            "--channel-id",
+            "octane",
+            "--output-folder",
+            str(output),
+            "--rebase-paths",
+            str(old_root),
+        ],
     )
 
     assert result.exit_code == 0
@@ -462,7 +471,9 @@ def test_rebase_paths_requires_output_folder(app, monkeypatch):
     # it without one is a usage error
     _set_credentials(monkeypatch)
 
-    result = runner.invoke(app, ["--rebase-paths", "/old/processed"])
+    result = runner.invoke(
+        app, ["--channel-id", "octane", "--rebase-paths", "/old/processed"]
+    )
 
     assert result.exit_code == 2
     assert "--rebase-paths requires --output-folder" in _flat(result.output)

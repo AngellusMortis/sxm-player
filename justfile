@@ -48,11 +48,11 @@ test *ARGS:
 build *ARGS:
     uv build {{ ARGS }}
 
-# Run the sxm-player proxy server; prompts for credentials unless
-# SXM_USERNAME/SXM_PASSWORD are set (extra args pass through:
+# Run the sxm player app (prompts for credentials unless
+# SXM_USERNAME/SXM_PASSWORD are set; extra args pass through:
 # `just player --port 8888`)
 player *ARGS:
-    uv run --no-sync sxm-player {{ ARGS }}
+    uv run --no-sync sxm player {{ ARGS }}
 
 # Record a channel through the running proxy (`just player`) keeping
 # the source AAC audio: hls splices the segmented playlist into

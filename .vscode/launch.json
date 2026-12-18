@@ -8,27 +8,29 @@
             "name": "SXM Player: Debug Player",
             "type": "python",
             "request": "launch",
-            "module": "sxm.player",
+            "module": "sxm",
             "args": [
+                "player",
                 "-c",
                 "${workspaceFolder}/.env.yml",
-                "DebugPlayer"
+                "DebugPlayer",
             ],
             "console": "integratedTerminal",
-            "subProcess": true
+            "subProcess": true,
         },
         {
             "name": "SXM Player: CLI Player",
             "type": "python",
             "request": "launch",
-            "module": "sxm.player",
+            "module": "sxm",
             "args": [
+                "player",
                 "-c",
                 "${workspaceFolder}/.env.yml",
                 "CLIPlayer",
             ],
             "console": "integratedTerminal",
-            "subProcess": true
+            "subProcess": true,
         },
         {
             "name": "Debug Tests",
@@ -36,8 +38,8 @@
             "request": "test",
             "console": "integratedTerminal",
             "env": {
-                "PYTEST_ADDOPTS": "--no-cov"
-            }
-        }
-    ]
+                "PYTEST_ADDOPTS": "--no-cov",
+            },
+        },
+    ],
 }

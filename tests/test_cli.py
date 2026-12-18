@@ -26,6 +26,10 @@ def clean_sxm_env(monkeypatch):
         "SXM_QUALITY",
         "SXM_PRECACHE",
         "SXM_OUTPUT",
+        "SXM_PLAYER_CLASS",
+        "SXM_OUTPUT_FOLDER",
+        "SXM_CLI_CHANNEL_ID",
+        "SXM_CLI_FILENAME",
     ]:
         monkeypatch.delenv(var, raising=False)
 
@@ -65,6 +69,7 @@ def test_help(app):
     result = runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
+    assert "player" in result.output
     assert "server" in result.output
     assert "list-channels" in result.output
     assert "now-playing" in result.output
@@ -204,11 +209,20 @@ def test_list_channels_defaults_to_json_when_piped(app, xm_channels, monkeypatch
     assert {"id", "number", "name"} == set(lineup[0].keys())
 
 
-def test_run_server(app, monkeypatch):
-    client_cls = MagicMock()
-    run_server = MagicMock()
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
-    monkeypatch.setattr("sxm.cli.run_http_server", run_server)
+def test_player_help_registers_default_cli_player(app):
+    # the player command registers CLIPlayer by default, so its options
+    # appear without passing a player class
+    result = runner.invoke(app, ["player", "--help"])
+
+    assert result.exit_code == 0
+    assert "--channel-id" in result.output
+
+
+def test_server_invokes_supervisor(app, monkeypatch):
+    # `sxm server` delegates to the player app's supervision entrypoint
+    # with no player or archiver configured
+    supervise = MagicMock(return_value=0)
+    monkeypatch.setattr("sxm.player.cli._supervise", supervise)
 
     result = runner.invoke(
         app,
@@ -226,16 +240,21 @@ def test_run_server(app, monkeypatch):
     )
 
     assert result.exit_code == 0
-    run_server.assert_called_once_with(
-        client_cls.return_value, 1234, ip="10.0.0.1", precache=True
-    )
+    kwargs = supervise.call_args.kwargs
+    assert kwargs["port"] == 1234
+    assert kwargs["host"] == "10.0.0.1"
+    assert kwargs["username"] == "u"
+    assert kwargs["password"] == "p"
+    assert kwargs["quality"] == QualitySize.LARGE_256k
+    assert kwargs["precache"] is True
+    # no player, no archiver: the supervision defaults stay unset
+    assert "klass" not in kwargs
+    assert "output_folder" not in kwargs
 
 
-def test_run_server_options(app, monkeypatch):
-    client_cls = MagicMock()
-    run_server = MagicMock()
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
-    monkeypatch.setattr("sxm.cli.run_http_server", run_server)
+def test_server_options(app, monkeypatch):
+    supervise = MagicMock(return_value=0)
+    monkeypatch.setattr("sxm.player.cli._supervise", supervise)
 
     result = runner.invoke(
         app,
@@ -249,32 +268,18 @@ def test_run_server_options(app, monkeypatch):
             "9998",
             "-h",
             "0.0.0.0",
-            "-q",
+            "--quality",
             "SMALL",
             "--no-precache",
         ],
     )
 
     assert result.exit_code == 0
-    client_cls.assert_called_once_with("user", "pass", quality=QualitySize.SMALL_64k)
-    run_server.assert_called_once_with(
-        client_cls.return_value, 9998, ip="0.0.0.0", precache=False
-    )
-
-
-def test_run_server_precache_flag(app, monkeypatch):
-    # --precache is the explicit positive form of the default
-    client_cls = MagicMock()
-    run_server = MagicMock()
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
-    monkeypatch.setattr("sxm.cli.run_http_server", run_server)
-
-    result = runner.invoke(app, ["server", "-U", "u", "-P", "p", "--precache"])
-
-    assert result.exit_code == 0
-    run_server.assert_called_once_with(
-        client_cls.return_value, 9999, ip="127.0.0.1", precache=True
-    )
+    kwargs = supervise.call_args.kwargs
+    assert kwargs["port"] == 9998
+    assert kwargs["host"] == "0.0.0.0"
+    assert kwargs["quality"] == QualitySize.SMALL_64k
+    assert kwargs["precache"] is False
 
 
 def test_now_playing(app, live_update_response, monkeypatch):

@@ -45,8 +45,18 @@ Homepage = "https://github.com/AngellusMortis/sxm-player"
 
 [project.scripts]
 sxm = "sxm.__main__:main"
-# interim: dropped when the player CLI moves to `sxm player`
-sxm-player = "sxm.player.__main__:start"
+
+[project.optional-dependencies]
+# the player half of the package needs deps beyond the client; mirror of the
+# `player` dependency group (uv dev-only) so pip users can install the extra
+player = [
+    "ipython",
+    "psutil",
+    "sqlalchemy",
+    "structlog",
+    "tomli; python_version < '3.11'",
+    "ua-parser",
+]
 
 [dependency-groups]
 player = [
