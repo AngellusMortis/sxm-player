@@ -17,6 +17,7 @@
 - Adds the `rich` dependency
 - `sxm channels now-playing` on an XTRA channel fails with a specific error — XTRA content is streamed on demand and has no live timeline — instead of the generic "could not get live channel data" one, and the proxy's `/api/channels/{id}/now-playing/` route answers `422` with a JSON error body
 - httpx request logs only appear with `--verbose`
+- Adds an architecture section to the docs: `docs/http-server.md` documents the proxy's routes and audio-streaming paths (inputs/outputs with a flow diagram), and `docs/player/architecture/` gives every worker class and player class its own page — overview plus a mermaid flow diagram of its inputs and outputs, cross-linked across the pipeline
 - Moves every SXM request onto the edge-gateway API the SXM web player uses; the legacy `player.siriusxm.com` API is no longer contacted
 - Live channels tune the way the web player does, which brings back channels the legacy API could no longer tune (SiriusXM Turbo, for example)
 - Live playlists are a sliding window over the newest 30 segments, with segments listed under `live/<channel guid>/<stream>/` and keys named `/key/<key-id>`

@@ -95,6 +95,9 @@ with `--no-precache` if the extra upstream requests are a concern.
     library: `run_http_server` serves the same routes with no supervision,
     for embedding in your own application — see
     [Bare HTTP Proxy Server](#bare-http-proxy-server) under the Python API.
+    How the proxy works internally — its routes, decryption path, and how
+    each route serves its clients — is documented in
+    [HTTP Server](http-server.md).
 
 ### Streams
 

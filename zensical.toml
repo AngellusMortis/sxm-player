@@ -17,6 +17,7 @@ nav = [
     { "Home" = "index.md" },
     { "Installation" = "installation.md" },
     { "Usage" = "usage.md" },
+    { "HTTP Server" = "http-server.md" },
     { "API Reference" = "api.md" },
     { "Contributing" = "contributing.md" },
     { "History" = "history.md" },
@@ -25,6 +26,21 @@ nav = [
         { "Overview" = "player/index.md" },
         { "Installation" = "player/installation.md" },
         { "Usage" = "player/usage.md" },
+        { "Architecture" = [
+            { "Overview" = "player/architecture/index.md" },
+            { "Players" = [
+                { "Base Player" = "player/architecture/base-player.md" },
+                { "CLI Player" = "player/architecture/cli-player.md" },
+            ] },
+            { "Workers" = [
+                { "Server Worker" = "player/architecture/server-worker.md" },
+                { "Status Worker" = "player/architecture/status-worker.md" },
+                { "HLS Worker" = "player/architecture/hls-worker.md" },
+                { "Archiver Worker" = "player/architecture/archiver-worker.md" },
+                { "Processor Worker" = "player/architecture/processor-worker.md" },
+                { "CLI Player Worker" = "player/architecture/cli-player-worker.md" },
+            ] },
+        ] },
         { "API Reference" = "player/api.md" },
     ] },
 ]

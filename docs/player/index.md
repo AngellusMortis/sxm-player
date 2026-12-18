@@ -30,7 +30,10 @@ session and the HLS proxy, while archiver, processor, and player workers react
 to the events it publishes. That makes the proxy far more resilient to network
 interruptions and SXM playback errors than the bare client — if the stream
 hiccups, `sxm player` tears the client down, cools off, and reconnects
-automatically.
+automatically. Each worker, player, and the proxy itself is documented in
+detail, with flow diagrams, under
+[Architecture](architecture/index.md); the proxy routes are also covered on
+their own [HTTP Server](../http-server.md) page.
 
 Beyond the proxy, player classes plug into the CLI as an argument
 (`sxm player MyPlayer`) to add their own command-line options and worker.

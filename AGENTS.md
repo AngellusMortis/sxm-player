@@ -57,7 +57,9 @@ Designed for personal use only (see README.md).
   in `tests/conftest.py`); `tests/player/` is the player suite.
 - `docs/`: markdown docs built with zensical (`zensical.toml`) and published
   to GitHub Pages by `.github/workflows/docs.yml`. `docs/` covers the client
-  and `docs/player/` the player app; the API references render via
+  (including `docs/http-server.md`, the proxy's internals), `docs/player/`
+  the player app, and `docs/player/architecture/` a page per worker/player
+  class; the API references render via
   mkdocstrings. Zensical needs py3.11+, so it runs in an isolated uvx
   py3.13 environment, outside the frozen py3.9 toolchain. Root
   README/CONTRIBUTING/HISTORY/AUTHORS.md are pulled in with snippet includes.
@@ -96,6 +98,12 @@ Designed for personal use only (see README.md).
   as prose instead. A test in `tests/test_http.py` pins the schema to the
   handler's route table, so any route change must update the schema and
   `docs/usage.md` with it.
+- Every worker class and player class gets a docs page under
+  `docs/player/architecture/` (overview plus a mermaid flow diagram of its
+  inputs/outputs, cross-linked to the pages it interacts with), and the HTTP
+  server's routes/streaming behavior is documented in
+  `docs/http-server.md`. Changes to a worker/player's behavior, events, or
+  file/stream handling must update its page in the same change.
 - Packaging is hatch/hatchling (PEP 621 `[project]` metadata); the version
   comes from git tags via `hatch-vcs` — release by tagging `vX.Y.Z`. There is
   no `__version__` in the package.
