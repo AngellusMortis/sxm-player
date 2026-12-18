@@ -931,6 +931,24 @@ def test_hls_worker_starts_stream_lazily(runtime, queues, monkeypatch):
     assert event.msg == ("octane", "udp://127.0.0.1:10000")
 
 
+def test_hls_worker_logs_stderr_when_ffmpeg_dies(runtime, queues, caplog):
+    # ffmpeg's exit reason lives in stderr, and the death-detecting pass
+    # is the last one that can still read it: without the drain the log
+    # shows only a mystery death, with it the failure is spelled out
+    worker = _build_hls_worker(runtime, queues)
+    worker._state.sxm_running = True
+    worker.command = DIE_WITH_STDERR
+    worker.loop()  # first pass: lazily start the recorder
+    worker.process.wait(timeout=5)  # let it die so the pipe reaches EOF
+
+    with caplog.at_level(logging.WARNING):
+        worker.loop()  # detects the dead process and drains stderr
+
+    assert runtime.local_shutdown_event.is_set()
+    assert "fatal one" in caplog.text
+    assert "fatal two" in caplog.text
+
+
 def test_hls_worker_cleanup_pushes_kill_only_for_shared_recorder(runtime, queues):
     # the shared recorder's cleanup announces its own kill so the legacy
     # trio comes down on a clean exit; a scoped recorder stays silent:
@@ -1019,7 +1037,7 @@ def test_hls_worker_stream_file_options_follow_export_flag(runtime, queues, tmp_
 
     assert not stale.exists()
     assert default.stream_file == str(stream_folder / "octane.aac")
-    assert default.command.endswith(f"-c:a copy file:/{stream_folder / 'octane.aac'} ")
+    assert default.command.endswith(f"-c:a copy file://{stream_folder / 'octane.aac'} ")
     assert "-bsf:a" not in default.command
     assert "libmp3lame" not in default.command
 
@@ -1225,6 +1243,37 @@ def test_hls_worker_scheduled_reset_skips_shared_recorder(
 
     assert lifecycle == []
     assert stream_file.exists()
+
+
+def test_hls_worker_scheduled_reset_skips_empty_buffer(
+    runtime, queues, tmp_path, monkeypatch
+):
+    # a recorder that just started writes no media for a beat: probing its
+    # empty buffer would only log an unreadable-duration warning, so the
+    # reset pass waits for actual content — and does not spend the day's
+    # probe doing it, so the reset still fires once content arrives
+    probes = []
+
+    def fake_probe(path):
+        probes.append(path)
+        return 13 * 60 * 60.0
+
+    monkeypatch.setattr("sxm_player.workers.hls.probe_duration", fake_probe)
+    worker, stream_file, lifecycle = _drive_reset_worker(
+        runtime, queues, monkeypatch, tmp_path
+    )
+    stream_file.write_bytes(b"")
+
+    worker.loop()
+
+    assert probes == []
+    assert lifecycle == []
+
+    stream_file.write_bytes(b"data")
+    worker.loop()
+
+    assert probes == [str(stream_file)]
+    assert lifecycle == ["stop", "start"]
 
 
 def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, export_mp3):

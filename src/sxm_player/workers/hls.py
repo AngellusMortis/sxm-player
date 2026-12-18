@@ -103,7 +103,9 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
 
             output_options = (
                 f"{output_options} {ffmpeg_audio_options(self.stream_file)} "
-                f"file:/{shlex.quote(self.stream_file)}"
+                # stream_file is absolute, so the doubled slash completes a
+                # canonical file:///authority-free URI
+                f"file://{shlex.quote(self.stream_file)}"
             )
 
         self._stream_reset_at = stream_reset_at
@@ -173,6 +175,14 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             self.local_shutdown_event.set()
             return
         if not self.check_process():
+            # drain stderr before shutting down: the exit reason is the
+            # one thing that explains why the recorder died, and this is
+            # the last loop pass that can still read the pipe
+            lines = self.read_errors()
+            if lines:
+                self._log.warning(
+                    "ffmpeg exited with stderr:\n" + "".join(lines).rstrip("\n")
+                )
             self._log.info(f"ffmpeg process is not active, stopping {self.name}")
             self.local_shutdown_event.set()
             return
@@ -227,6 +237,14 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
 
         reset_hour, reset_minute = self._stream_reset_at
         if (local.hour, local.minute) < (reset_hour, reset_minute):
+            return False
+
+        # probing a still-empty buffer only yields an unreadable-duration
+        # warning (a recorder that just started writes no media for a
+        # beat), so wait until it actually holds something; the stat is
+        # cheap enough to redo on later loop passes
+        stream_path = pathlib.Path(self.stream_file)
+        if not stream_path.exists() or stream_path.stat().st_size == 0:
             return False
 
         # the moment the reset time passes, one probe decides for the day;

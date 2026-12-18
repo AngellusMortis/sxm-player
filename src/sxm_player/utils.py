@@ -709,13 +709,19 @@ class FFmpeg:
             self._stderr_poll.register(self.process.stderr, select.POLLIN)
 
     def check_process(self) -> bool:
+        """
+        Returns whether this worker's ffmpeg child is still alive.
+
+        ``Popen.poll`` decides instead of a psutil status snapshot: the
+        kernel answer for one's own child cannot misread a live process
+        as dead (the psutil status allow-list misses exotic states), and
+        it reaps a just-exited child so no zombie lingers.
+        """
+
         if self.process is None:
             return False
 
-        process = psutil.Process(self.process.pid)
-        status = process.status()
-
-        return status in ACTIVE_PROCESS_STATUSES
+        return self.process.poll() is None
 
     def stop_ffmpeg(self) -> None:
         if self.process is None:
