@@ -62,7 +62,13 @@ class BaseWorker:
 
     def init_signals(self):
         self._log.debug("Entering init_signals")
-        return init_signals(self.shutdown_event, self.int_handler, self.term_handler)
+        # a worker's own SIGINT/SIGTERM stops only this worker: the shared
+        # shutdown flag is the runner's to set. Passing it here let a
+        # scoped terminate (e.g. the supervisor escalating a stuck
+        # full_stop) tear down every worker at once.
+        return init_signals(
+            self.local_shutdown_event, self.int_handler, self.term_handler
+        )
 
     def start(self):
         self.init_signals()

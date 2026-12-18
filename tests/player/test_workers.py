@@ -183,6 +183,25 @@ def test_base_worker_start_runs_and_flags_startup(runtime):
     assert runtime.shutdown_event.is_set()
 
 
+def test_base_worker_signals_stop_only_that_worker(runtime, monkeypatch):
+    # a worker's own SIGINT/SIGTERM must set its local shutdown flag, never
+    # the shared one: the supervisor escalates a stuck stop() to terminate(),
+    # and a scoped SIGTERM setting the shared flag shut down every worker in
+    # the runner at once
+    calls = []
+
+    def capture(shutdown_event, int_handler, term_handler):
+        calls.append(shutdown_event)
+
+    monkeypatch.setattr(worker_base, "init_signals", capture)
+    worker = runtime.build(BaseWorker)
+
+    worker.init_signals()
+
+    assert calls == [worker.local_shutdown_event]
+    assert not worker.shutdown_event.is_set()
+
+
 def test_base_worker_pushes_events_to_shared_queue(runtime):
     worker = runtime.build(BaseWorker)
 

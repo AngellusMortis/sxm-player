@@ -91,7 +91,8 @@ custom worker composes from:
 - `LoopedWorker` adds a timed `setup`/`loop`/`cleanup` loop; `EventedWorker`
   extends it to also drain event queues every iteration.
 - `InterruptableWorker` swaps the default signal handlers for ones that
-  raise on SIGINT/SIGTERM instead of just setting the shutdown event.
+  raise on SIGINT/SIGTERM instead of just setting the worker's local
+  shutdown event.
 - `SXMStatusSubscriber` and `HLSStatusSubscriber` are mixins that give a
   worker its own runner-fed status queue.
 - `SXMLoopedWorker`, `HLSLoopedWorker`, and `ComboLoopedWorker` combine the
