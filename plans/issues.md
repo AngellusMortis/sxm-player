@@ -39,11 +39,6 @@ Working list of open issues. Items are removed once fixed; the fix history lives
 - **Evidence:** `9` resets across `siriusxm-turbo`, `ozzys-boneyard`, `maximum-metallica` (07:14, 11:08, 18:35), each preceded by the ffmpeg sequence jump; `octane` and `liquid-metal` survived the same jump.
 - **Fix:** decide whether to lengthen/threshold the stall check (upstream trigger, not an app defect).
 
-### 6. [Low] Worker/shutdown error noise and misleading classifications
-
-- **Where:** `src/sxm/player/runner.py:433-435` (`check_dead_workers` logs `Worker hls_* died unexpectedly (exitcode 0)` as `error` for intentional `SXM Client is dead` stops — `48` events in the log); `src/sxm/player/runner.py:200-202` (`ignored SIGTERM, escalating to SIGKILL`, `5` times during shutdown); `src/sxm/player/queue.py:112-114` (`queue drain wedged on a partial event frame`, `2` times); `src/sxm/api/linear.py:222-227` (`Error getting playlist ...:` prints an empty exception string because httpx errors have no message, `3` times); `1,519` debug `Ignoring metadata update without live channel data` lines from XTRA tune/peek payloads.
-- **Fix:** treat expected worker stops as info (or mark the worker as intentionally stopped), include the exception type/repr in the playlist error log, and drop or lower the benign XTRA metadata debug line.
-
 ## Verified Fixed (from the same log analysis)
 
 - Scoped worker kill cascading to full app shutdown — fixed by `48b516f` (`src/sxm/player/workers/base.py`); the 18:35:08 triple archiver reset under the new code did not cascade.

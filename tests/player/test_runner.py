@@ -1,3 +1,4 @@
+import logging
 import signal
 import time
 
@@ -331,6 +332,68 @@ def test_check_dead_workers_releases_subscriber_queues():
     # the dead worker's queue is closed and untracked so events stop
     # flowing to a reader that no longer exists
     assert queue not in runner.queues
+
+    assert runner.stop_queues() >= 0
+
+
+def _worker_records(caplog, name):
+    return [
+        (record.levelname, record.getMessage())
+        for record in caplog.records
+        if name in record.getMessage()
+    ]
+
+
+def test_check_dead_workers_logs_intentional_stop_as_info(caplog):
+    # a worker that stops itself (e.g. the HLS worker after the SXM client
+    # dies) is an expected stop, not an error; exitcode 0 alone cannot
+    # tell the difference because EventedWorker exits 0 after a crash too
+    runner = Runner(None, False)
+    worker = runner.create_worker(QuietStreamWorker, QuietStreamWorker.NAME)
+
+    assert _wait_until_dead(worker.process)
+    with caplog.at_level(logging.INFO, logger="sxm.player"):
+        dead = runner.check_dead_workers()
+
+    assert dead.keys() == {QuietStreamWorker.NAME}
+    assert _worker_records(caplog, QuietStreamWorker.NAME) == [
+        ("INFO", f"Worker {QuietStreamWorker.NAME} stopped (exitcode 0)")
+    ]
+
+    assert runner.stop_queues() >= 0
+
+
+def test_check_dead_workers_logs_global_shutdown_stop_as_info(caplog):
+    # a worker that exits because the runner is shutting down never sets
+    # its own local flag; the shared shutdown flag still marks it deliberate
+    runner = Runner(None, False)
+    worker = runner.create_worker(SleepyWorker, SleepyWorker.NAME)
+
+    runner.shutdown_event.set()
+    assert _wait_until_dead(worker.process)
+    with caplog.at_level(logging.INFO, logger="sxm.player"):
+        dead = runner.check_dead_workers()
+
+    assert dead.keys() == {SleepyWorker.NAME}
+    assert _worker_records(caplog, SleepyWorker.NAME) == [
+        ("INFO", f"Worker {SleepyWorker.NAME} stopped (exitcode 0)")
+    ]
+
+    assert runner.stop_queues() >= 0
+
+
+def test_check_dead_workers_logs_crash_as_error(caplog):
+    runner = Runner(None, False)
+    worker = runner.create_worker(CrashingWorker, CrashingWorker.NAME)
+
+    assert _wait_until_dead(worker.process)
+    with caplog.at_level(logging.ERROR, logger="sxm.player"):
+        dead = runner.check_dead_workers()
+
+    assert dead.keys() == {CrashingWorker.NAME}
+    assert _worker_records(caplog, CrashingWorker.NAME) == [
+        ("ERROR", f"Worker {CrashingWorker.NAME} died unexpectedly (exitcode 1)")
+    ]
 
     assert runner.stop_queues() >= 0
 

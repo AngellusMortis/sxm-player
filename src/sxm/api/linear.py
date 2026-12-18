@@ -220,7 +220,7 @@ async def _fetch_stream(
         res = await session.get(url)
     except httpx.RequestError as ex:
         _LOGGER.error(
-            "Error getting playlist for channel %s from %s: %s",
+            "Error getting playlist for channel %s from %s: %r",
             channel.pretty_name,
             redact_url(url),
             ex,
@@ -264,7 +264,7 @@ async def _get_variant_url(
         res = await session.get(url)
     except httpx.RequestError as ex:
         _LOGGER.error(
-            "Error retrieving playlist variant url from %s: %s", redact_url(url), ex
+            "Error retrieving playlist variant url from %s: %r", redact_url(url), ex
         )
         return None
 

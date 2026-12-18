@@ -430,9 +430,14 @@ class Runner:
 
             # the process is dead; joining only reaps the zombie
             worker.process.join()
-            self.log.error(
-                f"Worker {name} died unexpectedly (exitcode {worker.process.exitcode})"
-            )
+            exitcode = worker.process.exitcode
+            # `exitcode == 0` cannot be trusted as "intentional":
+            # `EventedWorker.run` catches exceptions and still exits 0, so
+            # only the shutdown flags mark a deliberate stop
+            if self.shutdown_event.is_set() or worker.local_shutdown_event.is_set():
+                self.log.info(f"Worker {name} stopped (exitcode {exitcode})")
+            else:
+                self.log.error(f"Worker {name} died unexpectedly (exitcode {exitcode})")
 
             # its subscriber queues are now unread; close and untrack them
             # so events stop being delivered to a ghost reader

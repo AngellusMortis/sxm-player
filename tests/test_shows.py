@@ -590,6 +590,23 @@ def test_get_playlist_returns_none_when_playlist_unavailable():
     )
 
 
+def test_playlist_fetch_error_logs_exception_repr(caplog):
+    # httpx errors can carry an empty message; the repr keeps the exception
+    # type in the log line instead of printing a blank failure
+    def failing(url):
+        raise httpx.ConnectError("")
+
+    session = fake_session(get_response=failing)
+
+    with caplog.at_level("ERROR", logger="sxm.api.episode"):
+        assert (
+            asyncio.run(episode._fetch_text(session, "https://cdn.test/master.m3u8"))
+            is None
+        )
+
+    assert "ConnectError('')" in caplog.text
+
+
 def test_get_segment_requires_a_resolved_directory_and_rejects_traversal():
     session = fake_session(get_response=httpx.Response(200, content=b"seg"))
     state = EpisodePlaybackState()

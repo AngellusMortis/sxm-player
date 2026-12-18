@@ -397,7 +397,6 @@ def handle_update_metadata_event(
     if live_channel_data is None:
         # XTRA channels push raw tune/peek payloads (a different shape with
         # no linear timeline); they have no now-playing metadata to track
-        runner.log.debug("Ignoring metadata update without live channel data")
         return
 
     # the edge payload identifies the channel by guid, but stream files
