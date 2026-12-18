@@ -478,9 +478,9 @@ class ServerWorker(InterruptableWorker):
         stream stays quiet in the logs and clients behind one IP stay
         distinct.
 
-        A `live.aac` request is instead a continuous stream: one
-        request spans the whole listen, so its own lifetime brackets the
-        start/stop log pair and no inactivity timer applies. Redirects,
+        A `live.aac` or `live.mp3` request is instead a continuous stream:
+        one request spans the whole listen, so its own lifetime brackets
+        the start/stop log pair and no inactivity timer applies. Redirects,
         metadata and directory routes do not touch the tracker at all.
         """
 
@@ -490,7 +490,7 @@ class ServerWorker(InterruptableWorker):
             channel_id = route.params.get("channel_id", "") if route else ""
             tail = route.params.get("tail", "") if route else ""
 
-            if kind == "aac":
+            if kind in ("aac", "mp3"):
                 # continuous streams never renew a timer: the single request
                 # is the whole listen, so log around it directly
                 remote = request.remote

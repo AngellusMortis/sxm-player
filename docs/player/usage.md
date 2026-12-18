@@ -117,7 +117,11 @@ there are no cut markers for the processor to splice songs from.
 Besides the segmented HLS playlist, each channel also serves a continuous
 ADTS AAC stream at `/api/channels/<channel>/live.aac` — an endless,
 icecast-style byte stream of the decrypted audio, suitable for players that
-handle AAC natively instead of HLS.
+handle AAC natively instead of HLS. Both streams can also carry icecast ICY
+metadata (send an `Icy-MetaData: 1` request header), and a transcoded
+`live.mp3` variant exists for players that speak neither HLS nor AAC — the
+route catalog and the ffmpeg requirement for MP3 live in the
+[bare-proxy docs](../usage.md#streams).
 
 Verify the proxy is working with `ffmpeg`:
 

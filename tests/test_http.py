@@ -1,6 +1,7 @@
 """Tests for the unified `/api/channels/` HTTP proxy API."""
 
 import asyncio
+import contextlib
 import json
 from asyncio.exceptions import CancelledError
 from http import HTTPStatus
@@ -13,6 +14,7 @@ from aiohttp import web
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from sxm.api.http import (
+    ICY_METAINT,
     STREAM_JOIN_SEGMENTS,
     _find_adts,
     _hls_decrypt,
@@ -22,19 +24,21 @@ from sxm.api.http import (
     run_http_server,
 )
 from sxm.api.routing import ProxyMatch, trailing_slash_middleware
+from sxm.models import QualitySize
 
 
 class StubSXM:
     """Async-client stand-in; only the members `make_http_handler` touches"""
 
     def __init__(self):
-        self.get_channel = AsyncMock(return_value=object())
+        self.get_channel = AsyncMock(return_value=FakeChannel())
         self.get_playlist = AsyncMock()
         self.get_segment = AsyncMock()
         self.get_channels = AsyncMock()
         self.get_playback_key = AsyncMock()
         self.get_now_playing = AsyncMock()
         self.segment_air_time = MagicMock(return_value=None)
+        self.stream_quality = QualitySize.LARGE_256k
 
 
 class FakeChannel:
@@ -322,6 +326,7 @@ def test_parse_stream_playlist_defaults_iv_to_none():
         ("/api/channels/octane/live.m3u8", "playlist", {"channel_id": "octane"}),
         ("/key/stream-key/", "key", {"key_id": "stream-key"}),
         ("/api/channels/octane/live.aac", "aac", {"channel_id": "octane"}),
+        ("/api/channels/octane/live.mp3", "mp3", {"channel_id": "octane"}),
         (
             "/api/channels/octane/live/guid/primary/0001.aac",
             "segment",
@@ -342,6 +347,7 @@ def test_proxy_match_unknown_path():
     [
         "/api/channels/octane/live.m3u8/",
         "/api/channels/octane/live.aac/",
+        "/api/channels/octane/live.mp3/",
         "/api/channels/octane/live/guid/primary/0001.aac/",
     ],
 )
@@ -416,6 +422,7 @@ def test_middleware_passes_canonical_paths_through(path):
     [
         "/api/channels/octane/live.m3u8",
         "/api/channels/octane/live.aac",
+        "/api/channels/octane/live.mp3",
         "/api/channels/octane/live/guid/primary/0001.aac",
         "/api/channels/octane/v1/token/256k/seg1.aac",
     ],
@@ -433,6 +440,7 @@ def test_middleware_passes_file_paths_through(path):
     [
         "/api/channels/octane/live.m3u8/",
         "/api/channels/octane/live.aac/",
+        "/api/channels/octane/live.mp3/",
         "/api/channels/octane/live/guid/primary/0001.aac/",
     ],
 )
@@ -647,6 +655,299 @@ def test_stream_disconnect_stops_writing(handler, stub_sxm):
     )
 
     assert len(response.chunks) == 2
+
+
+# ----------------------------------------------------------------------
+# ICY metadata, shared by the aac and mp3 streams
+# ----------------------------------------------------------------------
+
+
+ICY_HEADERS = {"Icy-MetaData": "1"}
+
+
+def expected_icy_block(stream_title: str) -> bytes:
+    # one length byte counting 16-byte units, then the padded title
+    meta = f"StreamTitle='{stream_title}';".encode()
+    units = (len(meta) + 15) // 16
+    return bytes([units]) + meta.ljust(units * 16, b"\x00")
+
+
+def test_stream_without_icy_header_carries_no_metadata(handler, stub_sxm):
+    # 18000 bytes, past one metadata boundary, but a plain listener asked
+    # for none: the audio stays one piece and SXM is not polled
+    payload = adts_frames(45)
+    serve_segments(stub_sxm, [payload])
+
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=1)
+
+    assert "icy-metaint" not in response.headers
+    assert response.chunks == [payload]
+    stub_sxm.get_now_playing.assert_not_awaited()
+
+
+def test_stream_interleaves_icy_blocks_on_boundaries(handler, stub_sxm):
+    # XTRA channels and SXM failures fall back to the channel's name
+    stub_sxm.get_now_playing.return_value = None
+    payload = adts_frames(45)
+    serve_segments(stub_sxm, [payload])
+
+    response = run_stream(
+        handler, "/api/channels/octane/live.aac", sleeps=1, headers=ICY_HEADERS
+    )
+
+    assert response.headers["icy-metaint"] == str(ICY_METAINT)
+    assert response.headers["icy-name"] == "Octane"
+    assert response.chunks == [
+        payload[:ICY_METAINT],
+        expected_icy_block("Octane"),
+        payload[ICY_METAINT:],
+    ]
+
+
+def test_stream_icy_title_comes_from_now_playing(handler, stub_sxm):
+    payload = adts_frames(45)
+    serve_segments(stub_sxm, [payload])
+
+    with patch(
+        "sxm.api.http.now_playing_payload",
+        return_value={"artist": "Artist", "title": "Song"},
+    ):
+        response = run_stream(
+            handler, "/api/channels/octane/live.aac", sleeps=1, headers=ICY_HEADERS
+        )
+
+    assert expected_icy_block("Artist - Song") in response.chunks
+
+
+def test_stream_icy_title_is_fetched_once_within_ttl(handler, stub_sxm):
+    # 33200 bytes crosses two boundaries, but one title serves both blocks
+    stub_sxm.get_now_playing.return_value = None
+    payload = adts_frames(83)
+    serve_segments(stub_sxm, [payload])
+
+    response = run_stream(
+        handler, "/api/channels/octane/live.aac", sleeps=1, headers=ICY_HEADERS
+    )
+
+    assert response.chunks == [
+        payload[:ICY_METAINT],
+        expected_icy_block("Octane"),
+        payload[ICY_METAINT : ICY_METAINT * 2],
+        expected_icy_block("Octane"),
+        payload[ICY_METAINT * 2 :],
+    ]
+    stub_sxm.get_now_playing.assert_awaited_once()
+
+
+# ----------------------------------------------------------------------
+# continuous mp3 stream
+# ----------------------------------------------------------------------
+
+
+class FakeStdin:
+    # stands in for the transcoder's stdin, recording what is piped in
+
+    def __init__(self):
+        self.written: List[bytes] = []
+        self.closed = False
+        self.broken = False
+
+    def write(self, data):
+        if self.broken:
+            raise BrokenPipeError
+        self.written.append(data)
+
+    async def drain(self):
+        if self.broken:
+            raise BrokenPipeError
+
+    def close(self):
+        self.closed = True
+
+
+class FakeReader:
+    # stands in for a process pipe, handing out its chunks then EOF
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    async def read(self, _size=-1):
+        return self.chunks.pop(0) if self.chunks else b""
+
+
+class FakeTranscoder:
+    # stands in for the ffmpeg process a live.mp3 request spawns
+
+    def __init__(self, chunks=()):
+        self.stdin = FakeStdin()
+        self.stdout = FakeReader(chunks)
+        self.stderr = FakeReader([])
+        self.pid = 1234
+        self.returncode = None
+        self.terminated = False
+        self.killed = False
+
+    def terminate(self):
+        self.terminated = True
+        # a polite transcoder exits on SIGTERM
+        self.returncode = 0
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+    async def wait(self):
+        return self.returncode
+
+
+@contextlib.contextmanager
+def ffmpeg_installed():
+    # tests fake an installed ffmpeg; only the no-ffmpeg test opts out
+    with patch("sxm.api.http.shutil.which", return_value="/usr/bin/ffmpeg"):
+        yield
+
+
+def patch_transcoder(proc):
+    # wires a fake transcoder in place of a real ffmpeg spawn
+    return patch("sxm.api.http._spawn_transcoder", AsyncMock(return_value=proc))
+
+
+def test_mp3_stream_unknown_channel_404(handler, stub_sxm):
+    stub_sxm.get_channel.return_value = None
+
+    response = fetch(handler, "/api/channels/bogus/live.mp3")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+    stub_sxm.get_playlist.assert_not_awaited()
+
+
+def test_mp3_stream_without_ffmpeg_404(handler, stub_sxm, caplog):
+    serve_segments(stub_sxm, [adts_frames(1)])
+
+    with patch("sxm.api.http.shutil.which", return_value=None):
+        response = fetch(handler, "/api/channels/octane/live.mp3")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+    assert "ffmpeg" in response.text
+    # the console warning tells the operator how to enable the endpoint
+    assert "install ffmpeg" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("quality", "bitrate"),
+    [
+        (QualitySize.SMALL_64k, "64k"),
+        (QualitySize.MEDIUM_128k, "128k"),
+        (QualitySize.LARGE_256k, "256k"),
+    ],
+)
+def test_mp3_stream_transcodes_the_configured_quality(
+    handler, stub_sxm, quality, bitrate
+):
+    serve_segments(stub_sxm, [adts_frames(2)])
+    stub_sxm.stream_quality = quality
+    proc = FakeTranscoder(chunks=[b"mp3-a", b"mp3-b"])
+    spawn = AsyncMock(return_value=proc)
+
+    with ffmpeg_installed(), patch("sxm.api.http._spawn_transcoder", spawn):
+        response = run_stream(handler, "/api/channels/octane/live.mp3")
+
+    assert response.headers["Content-Type"] == "audio/mpeg"
+    assert response.headers["icy-name"] == "Octane"
+    assert response.chunks == [b"mp3-a", b"mp3-b"]
+    # one transcoder per listener: decrypted aac in, mp3 out, no file io
+    spawn.assert_awaited_once_with(
+        "ffmpeg",
+        "-loglevel",
+        "error",
+        "-f",
+        "aac",
+        "-i",
+        "pipe:0",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        bitrate,
+        "-f",
+        "mp3",
+        "pipe:1",
+    )
+    # a healthy transcoder is asked to terminate politely
+    assert proc.terminated
+    assert not proc.killed
+
+
+def test_mp3_stream_interleaves_icy_blocks(handler, stub_sxm):
+    stub_sxm.get_now_playing.return_value = None
+    serve_segments(stub_sxm, [adts_frames(2)])
+    audio = b"M" * (ICY_METAINT + 4000)
+    proc = FakeTranscoder(chunks=[audio])
+
+    with ffmpeg_installed(), patch_transcoder(proc):
+        response = run_stream(
+            handler, "/api/channels/octane/live.mp3", headers=ICY_HEADERS
+        )
+
+    assert response.headers["icy-metaint"] == str(ICY_METAINT)
+    assert response.chunks == [
+        audio[:ICY_METAINT],
+        expected_icy_block("Octane"),
+        audio[ICY_METAINT:],
+    ]
+
+
+def test_mp3_stream_dead_transcoder_503(handler, stub_sxm):
+    # a transcoder that exits before producing any audio is a service
+    # failure, not a missing channel
+    serve_segments(stub_sxm, [adts_frames(2)])
+    proc = FakeTranscoder(chunks=[])
+
+    with ffmpeg_installed(), patch_transcoder(proc):
+        response = fetch(handler, "/api/channels/octane/live.mp3")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+    assert proc.terminated
+
+
+# ----------------------------------------------------------------------
+# transcoder plumbing
+# ----------------------------------------------------------------------
+
+
+class StopFeed(Exception):
+    # raised by a patched sleep to end the feeder's infinite loop
+    pass
+
+
+async def stop_sleep(_delay: float):
+    raise StopFeed
+
+
+def test_feed_transcoder_pipes_decrypted_audio(handler, stub_sxm):
+    payloads = [adts_frames(2), adts_frames(3)]
+    serve_segments(stub_sxm, payloads)
+    proc = FakeTranscoder()
+
+    async def scenario():
+        with patch("sxm.api.http.sleep", stop_sleep), pytest.raises(StopFeed):
+            await handler._feed_transcoder(proc, "octane")
+
+    asyncio.run(scenario())
+
+    assert proc.stdin.written == payloads
+    assert proc.stdin.closed
+
+
+def test_feed_transcoder_ignores_a_dead_transcoder(handler, stub_sxm):
+    # a transcoder whose pipe broke must not take the request down; the
+    # read side reports the death instead
+    serve_segments(stub_sxm, [adts_frames(2)])
+    proc = FakeTranscoder()
+    proc.stdin.broken = True
+
+    asyncio.run(handler._feed_transcoder(proc, "octane"))
+
+    assert proc.stdin.closed
 
 
 # ----------------------------------------------------------------------

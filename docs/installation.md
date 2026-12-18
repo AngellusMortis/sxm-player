@@ -27,7 +27,10 @@ uv tool install 'sxm[player]'
 
 The core package needs no external binaries. `ffmpeg` is only required by
 the `player` extra, for playing and archiving streams; the proxy (HLS
-playlists, the continuous AAC stream, metadata) works without it.
+playlists, the continuous AAC stream, metadata) works without it. The one
+exception on the proxy is `/api/channels/<channel>/live.mp3`, which needs
+`ffmpeg` on the server to transcode AAC to MP3 — without it that route
+answers `404` (see [Streams](usage.md#streams)).
 
 Releases are built and uploaded to PyPI automatically by the
 [release workflow](https://github.com/AngellusMortis/sxm-player/actions/workflows/release.yml)

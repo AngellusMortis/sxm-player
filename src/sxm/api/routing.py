@@ -25,7 +25,7 @@ __all__ = [
 
 # the file routes never take a trailing slash; every other path is a
 # directory or document and canonicalizes with one
-FILE_ENDPOINT_RE = re.compile(r"\.(?:aac|m3u8)$")
+FILE_ENDPOINT_RE = re.compile(r"\.(?:aac|m3u8|mp3)$")
 
 
 # a route path parameter: `{name}` matches one path element and
@@ -214,7 +214,7 @@ async def trailing_slash_middleware(
     Directory and document routes (anything whose path does not end in a
     file extension) are canonical with a trailing slash, so a missing one
     gets a permanent redirect carrying the query string along. File
-    routes never take a trailing slash: a `.aac` or `.m3u8` path
+    routes never take a trailing slash: a `.aac`, `.m3u8` or `.mp3` path
     spelled with one is a plain miss, not a redirect.
     """
 

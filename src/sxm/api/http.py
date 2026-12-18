@@ -4,8 +4,18 @@ import contextlib
 import json
 import logging
 import re
+import shutil
 import sys
-from asyncio import Task, get_event_loop, sleep
+from asyncio import (
+    StreamReader,
+    StreamWriter,
+    Task,
+    create_subprocess_exec,
+    get_event_loop,
+    sleep,
+    wait_for,
+)
+from asyncio import subprocess as async_subprocess
 from collections import deque
 from http import HTTPStatus
 from time import monotonic
@@ -17,6 +27,8 @@ from typing import (
     List,
     NamedTuple,
     Optional,
+    Tuple,
+    cast,
 )
 
 # ty's stubs miss asyncio's CancelledError re-export; import it from the
@@ -26,8 +38,14 @@ try:
 except ImportError:
     from concurrent.futures import CancelledError
 
+# ty's stubs miss asyncio's TimeoutError re-export; concurrent.futures is
+# where asyncio aliased it from on every supported python
+from concurrent.futures import TimeoutError as AsyncTimeoutError
+
 from aiohttp import web
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+from sxm.models import QualitySize, XMChannel
 
 from .client import SXMClient, SXMClientAsync
 from .payloads import channel_payload, channels_payload, now_playing_payload
@@ -57,8 +75,50 @@ STREAM_REMEMBERED_SEGMENTS = 60
 # how far into a decrypted segment to look for the first adts frame
 ADTS_SYNC_SCAN_LIMIT = 1024
 
-KEY_ID_RE = re.compile(r'URI="/key/([^\"]+)"')
+# bytes of audio between two ICY metadata blocks; icecast clients read
+# this back from the `icy-metaint` response header
+ICY_METAINT = 16000
+# how long a fetched now-playing title stays fresh, so every metadata
+# block does not cost another SXM request
+ICY_TITLE_TTL = 30.0
+
+# how long a finished transcoder has to exit gracefully before it is killed
+TRANSCODER_STOP_TIMEOUT = 5.0
+# how much transcoder output to move per read
+TRANSCODER_CHUNK = 4096
+
+# libmp3lame bitrate for each stream quality the proxy can serve
+MP3_BITRATES: Dict[QualitySize, str] = {
+    QualitySize.SMALL_64k: "64k",
+    QualitySize.MEDIUM_128k: "128k",
+    QualitySize.LARGE_256k: "256k",
+}
+
+KEY_ID_RE = re.compile(r'URI="/key/([^"]+)"')
 KEY_IV_RE = re.compile(r"IV=0x([0-9A-Fa-f]+)")
+
+
+def _wants_icy(request: web.Request) -> bool:
+    """Tells whether the listener asked for ICY metadata (``Icy-MetaData: 1``)"""
+
+    headers = getattr(request, "headers", None)
+    return headers is not None and bool(headers.get("Icy-MetaData"))
+
+
+async def _spawn_transcoder(*args: str) -> async_subprocess.Process:
+    """
+    Starts one ffmpeg transcoder, isolated here so tests can fake it
+
+    The transcoder reads decrypted ADTS audio on stdin and writes MP3 on
+    stdout; stderr is piped so a failed startup can be diagnosed.
+    """
+
+    return await create_subprocess_exec(
+        *args,
+        stdin=async_subprocess.PIPE,
+        stdout=async_subprocess.PIPE,
+        stderr=async_subprocess.PIPE,
+    )
 
 
 class _StreamSegment(NamedTuple):
@@ -151,10 +211,11 @@ class SXMRequestHandler(BaseRequestHandler):
     channel's catalog entry at `/api/channels/{id}/`, live data at
     `/api/channels/{id}/now-playing/`, the HLS playlist at
     `/api/channels/{id}/live.m3u8`, continuous decrypted audio at
-    `/api/channels/{id}/live.aac`, and any raw segment path under
-    `/api/channels/{id}/{segment}`. AES-128 keys stay unprefixed at
-    `/key/{id}/` because generated playlists embed that absolute URI in
-    their `#EXT-X-KEY` lines.
+    `/api/channels/{id}/live.aac`, a transcoded copy of it at
+    `/api/channels/{id}/live.mp3` (ffmpeg required), and any raw segment
+    path under `/api/channels/{id}/{segment}`. AES-128 keys stay
+    unprefixed at `/key/{id}/` because generated playlists embed that
+    absolute URI in their `#EXT-X-KEY` lines.
 
     Directories and documents keep a trailing slash; audio files do not.
     The trailing slash rule is enforced by `trailing_slash_middleware`,
@@ -181,6 +242,8 @@ class SXMRequestHandler(BaseRequestHandler):
         self._playlist_cache: Dict[str, str] = {}
         self._active_channel_id: Optional[str] = None
         self._cache_task: Optional[Task[None]] = None
+        # last fetched ICY title per channel: monotonic stamp + title
+        self._icy_titles: Dict[str, Tuple[float, str]] = {}
 
     async def cleanup(self) -> None:
         """Stops the precache loop and drops the cached data"""
@@ -388,6 +451,99 @@ class SXMRequestHandler(BaseRequestHandler):
     # continuous audio streams
     # ------------------------------------------------------------------
 
+    def _stream_headers(
+        self, request: web.Request, channel: XMChannel, content_type: str
+    ) -> Dict[str, str]:
+        """
+        Builds the headers a continuous stream answers with
+
+        The ICY announcement (`icy-name`, `icy-genre`, `icy-pub`) ships
+        always; `icy-metaint` only when the listener asked for metadata,
+        because a client that does not know to skip the metadata blocks
+        would hear them as noise.
+        """
+
+        headers = {
+            "Content-Type": content_type,
+            "icy-name": channel.name,
+            "icy-pub": "0",
+        }
+        if channel.genre:
+            headers["icy-genre"] = channel.genre
+        if _wants_icy(request):
+            headers["icy-metaint"] = str(ICY_METAINT)
+        return headers
+
+    async def _icy_stream_title(self, channel: XMChannel) -> str:
+        """
+        Latest ICY `StreamTitle` for a channel, refreshed at most every
+        `ICY_TITLE_TTL` seconds
+
+        The cut on air comes from the same shared payload the CLI and
+        `now-playing` route serve. XTRA channels (no live timeline) and
+        SXM failures fall back to the channel's name: metadata is
+        best-effort and must never interrupt audio.
+        """
+
+        now = monotonic()
+        cached = self._icy_titles.get(channel.id)
+        if cached is not None and now - cached[0] < ICY_TITLE_TTL:
+            return cached[1]
+
+        title = ""
+        try:
+            data = await self._sxm.get_now_playing(channel)
+            if data is not None:
+                payload = now_playing_payload(channel, data)
+                if payload is not None:
+                    artist = payload.get("artist") or ""
+                    cut_title = payload.get("title") or ""
+                    title = f"{artist} - {cut_title}".strip(" -")
+        except Exception:
+            # a malformed SXM payload must not take the stream down
+            title = ""
+
+        if not title:
+            title = channel.name
+        self._icy_titles[channel.id] = (now, title)
+        return title
+
+    async def _icy_block(self, channel: XMChannel) -> bytes:
+        """
+        Builds one ICY metadata block: a length byte counting 16-byte
+        units, then `StreamTitle='…';` padded to that many units
+        """
+
+        meta = f"StreamTitle='{await self._icy_stream_title(channel)}';".encode()
+        units = (len(meta) + 15) // 16
+        if units > 255:
+            units = 255
+            meta = meta[: units * 16]
+        return bytes([units]) + meta.ljust(units * 16, b"\x00")
+
+    async def _iter_icy(
+        self, channel: XMChannel, audio: AsyncIterator[bytes]
+    ) -> AsyncIterator[bytes]:
+        """
+        Inserts ICY metadata blocks into an audio stream
+
+        Audio passes through unchanged apart from being split so a block
+        lands exactly on every `ICY_METAINT` byte boundary.
+        """
+
+        since = 0
+        async for chunk in audio:
+            pos = 0
+            while pos < len(chunk):
+                part = chunk[pos : pos + ICY_METAINT - since]
+                pos += len(part)
+                since += len(part)
+                if part:
+                    yield part
+                if since >= ICY_METAINT:
+                    yield await self._icy_block(channel)
+                    since = 0
+
     async def _iter_audio(self, channel_id: str) -> AsyncIterator[bytes]:
         """
         Yields a channel's decrypted audio, segment by segment
@@ -486,18 +642,165 @@ class SXMRequestHandler(BaseRequestHandler):
         # a continuous adts stream, not segments: decrypted media spliced
         # end to end for players with no HLS support (mpd, moode, plain
         # ffplay)
-        response = web.StreamResponse(headers={"Content-Type": "audio/aac"})
+        response = web.StreamResponse(
+            headers=self._stream_headers(request, channel, "audio/aac")
+        )
         response.enable_chunked_encoding()
         await response.prepare(request)
 
+        audio: AsyncIterator[bytes] = self._iter_audio(channel_id)
+        if _wants_icy(request):
+            audio = self._iter_icy(channel, audio)
         try:
-            async for raw_chunk in self._iter_audio(channel_id):
+            async for raw_chunk in audio:
                 await response.write(raw_chunk)
         except (ConnectionResetError, ConnectionAbortedError, CancelledError):
             # the listener hung up or the server is shutting down
             pass
 
         return response
+
+    @route("GET", "/api/channels/{channel_id}/live.mp3", kind="mp3")
+    async def _mp3_stream(
+        self, request: web.Request, channel_id: str
+    ) -> web.StreamResponse:
+        channel = await self._sxm.get_channel(channel_id)
+        if channel is None:
+            # an unknown channel is a permanent miss, not a service failure
+            return web.Response(status=HTTPStatus.NOT_FOUND)
+
+        if shutil.which("ffmpeg") is None:
+            log.warning(
+                "%s's MP3 stream was requested, but ffmpeg is not installed; "
+                "install ffmpeg to enable MP3 transcoding (the AAC stream "
+                "at live.aac works without it)",
+                channel_id,
+            )
+            return web.Response(
+                status=HTTPStatus.NOT_FOUND,
+                text=(
+                    "MP3 transcoding requires ffmpeg, which is not "
+                    "installed on the server"
+                ),
+            )
+
+        # one transcoder per listener: the decrypted ADTS audio goes in on
+        # stdin and MP3 comes out on stdout
+        bitrate = MP3_BITRATES.get(getattr(self._sxm, "stream_quality", None), "128k")
+        process = await _spawn_transcoder(
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "aac",
+            "-i",
+            "pipe:0",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            bitrate,
+            "-f",
+            "mp3",
+            "pipe:1",
+        )
+
+        feeder = get_event_loop().create_task(
+            self._feed_transcoder(process, channel_id)
+        )
+        drainer = get_event_loop().create_task(self._drain_transcoder_stderr(process))
+
+        # a finished stream falls back to this until real audio proved
+        # the transcoder works; EOF before audio means it exited right
+        # away (bad channel, missing libmp3lame)
+        response: web.StreamResponse = web.Response(
+            status=HTTPStatus.SERVICE_UNAVAILABLE,
+            text="MP3 transcoder failed to produce audio",
+        )
+
+        try:
+            # PIPE-backed, so present whenever the transcoder spawned
+            stdout = cast(StreamReader, process.stdout)
+            first = await stdout.read(TRANSCODER_CHUNK)
+            if not first:
+                return response
+
+            response = web.StreamResponse(
+                headers=self._stream_headers(request, channel, "audio/mpeg")
+            )
+            response.enable_chunked_encoding()
+            await response.prepare(request)
+
+            audio: AsyncIterator[bytes] = self._iter_transcoded(process, first)
+            if _wants_icy(request):
+                audio = self._iter_icy(channel, audio)
+            async for mp3_chunk in audio:
+                await response.write(mp3_chunk)
+        except (ConnectionResetError, ConnectionAbortedError, CancelledError):
+            # the listener hung up or the server is shutting down
+            pass
+        finally:
+            await self._stop_transcoder(process, feeder, drainer)
+
+        return response
+
+    async def _iter_transcoded(
+        self, process: async_subprocess.Process, first: bytes
+    ) -> AsyncIterator[bytes]:
+        """Yields a running transcoder's MP3 output as it is produced"""
+
+        stdout = cast(StreamReader, process.stdout)
+        yield first
+        while True:
+            chunk = await stdout.read(TRANSCODER_CHUNK)
+            if not chunk:
+                return
+            yield chunk
+
+    async def _feed_transcoder(
+        self, process: async_subprocess.Process, channel_id: str
+    ) -> None:
+        """Pipes a channel's decrypted audio into the transcoder's stdin"""
+
+        stdin = cast(StreamWriter, process.stdin)
+        try:
+            async for chunk in self._iter_audio(channel_id):
+                stdin.write(chunk)
+                await stdin.drain()
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            # the transcoder died; the read side notices and reports it
+            pass
+        finally:
+            stdin.close()
+
+    async def _drain_transcoder_stderr(self, process: async_subprocess.Process) -> None:
+        """Keeps the transcoder's stderr empty so it cannot deadlock"""
+
+        stderr = process.stderr
+        if stderr is None:
+            return
+        data = await stderr.read()
+        if data:
+            log.warning("MP3 transcoder stderr: %s", data.decode("utf-8", "replace"))
+
+    async def _stop_transcoder(
+        self, process: async_subprocess.Process, *helpers: Task[None]
+    ) -> None:
+        """Cancels a transcoder's helper tasks and ends the transcoder itself"""
+
+        for task in helpers:
+            task.cancel()
+            with contextlib.suppress(CancelledError):
+                await task
+
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                process.terminate()
+                try:
+                    await wait_for(process.wait(), TRANSCODER_STOP_TIMEOUT)
+                except AsyncTimeoutError:
+                    process.kill()
+                    with contextlib.suppress(ProcessLookupError):
+                        await process.wait()
 
     # the route table's catch-all: defined last so the greedy `{tail}`
     # cannot swallow the named routes above it. The tail must not end in a
@@ -566,9 +869,10 @@ def proxy_match(path: str) -> Optional[ProxyMatch]:
     Matches a request path against the proxy's route table
 
     Returns the route's kind and captured path params without a handler
+    Matches a request path against the proxy's route table without a handler
     instance, which is what lets other components (like the player's
     server worker) classify a request from its path alone. `kind` is one
-    of `channels`, `channel`, `now-playing`, `playlist`, `aac`,
+    of `channels`, `channel`, `now-playing`, `playlist`, `aac`, `mp3`,
     `segment` or `key`; `None` means the path names nothing the proxy
     serves.
     """

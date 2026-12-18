@@ -115,6 +115,7 @@ Every stream, metadata, and segment route lives under one unified
 | `/api/channels/{channel}/now-playing/`   | JSON metadata for the cut currently airing                  | `application/json`      |
 | `/api/channels/{channel}/live.m3u8`      | HLS playlist for the channel                                | `application/x-mpegURL` |
 | `/api/channels/{channel}/live.aac`       | Continuous decrypted AAC stream for the channel             | `audio/aac`             |
+| `/api/channels/{channel}/live.mp3`       | Live-transcoded MP3 stream for the channel (needs ffmpeg)   | `audio/mpeg`            |
 | `/api/channels/{channel}/{segment-path}` | Raw AAC audio segment (`live/` and `xtra/` paths)           | `audio/x-aac`           |
 | `/key/{key-id}/`                         | AES-128 decryption key a playlist's `#EXT-X-KEY` line names | `text/plain`            |
 
@@ -123,7 +124,7 @@ trailing slash and audio files do not: a directory or document path missing
 its slash (`/api/channels`, `/api/channels/{channel}`,
 `/api/channels/{channel}/now-playing`)
 answers with a `308 Permanent Redirect` to the canonical URL, while the file
-routes (`live.m3u8`, `live.aac`, and segments) never take a
+routes (`live.m3u8`, `live.aac`, `live.mp3`, and segments) never take a
 trailing slash — a slashed file URL is a plain `404`. The redirect is handled
 by `trailing_slash_middleware`, which every app serving the proxy installs.
 The key route stays outside the `/api/` prefix because generated playlists
@@ -134,8 +135,19 @@ the channel's segments and writes them out as one continuous ADTS stream, so
 any player that speaks ordinary audio URLs — MPD, moOde, `ffplay`, an
 icecast-style client — can listen without HLS or AES-128 support. A new
 listener joins a few segments behind the live edge and follows it from
-there. The server does not rewrite anything, so serving the playlist is
-byte-identical to what SXM produces.
+there. Both `live.aac` and `live.mp3` also support icecast-style ICY
+metadata: send an `Icy-MetaData: 1` request header and the stream gains an
+`icy-metaint` response header plus `StreamTitle` blocks every 16000 bytes,
+carrying the current song's artist and title. The server does not rewrite
+anything, so serving the playlist is byte-identical to what SXM produces.
+
+A `live.mp3` request spawns one `ffmpeg` process per listener to transcode
+the channel's decrypted AAC stream to MP3 — handy for players that speak
+neither HLS nor AAC. The bitrate follows the configured stream quality
+(`128k` for `MEDIUM_128k`, and so on). This is the only proxy feature that
+needs ffmpeg: when it is not installed the route answers `404` and the
+proxy's log explains how to enable it (the AAC stream at `live.aac`
+works without ffmpeg).
 
 An unknown channel id returns `404`; failed playlist, segment, key, and
 channel-list lookups return `503`. While a channel is active, the proxy
