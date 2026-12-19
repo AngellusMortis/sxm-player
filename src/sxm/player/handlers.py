@@ -15,10 +15,15 @@ from sxm.player.workers import (
     ServerWorker,
 )
 
-# an HLS 503 means SXM is refusing segments; reset only on the bare HTTP
-# status, never on "503" inside a larger number (ffmpeg timestamp
-# offsets routinely contain it, e.g. "new offset= 1369350341")
-SXM_503_RE = re.compile(r"(?<!\d)503(?!\d)")
+# an HLS 503 means SXM is refusing segments; reset only on the HTTP-status
+# wording ffmpeg prints ("HTTP error 503 Service Unavailable",
+# "Server returned 503"), never on a bare 503 such as an HLS segment index
+# ("Failed to open segment 503 of playlist 0") or a timestamp offset
+# ("new offset= 1369350341")
+SXM_503_RE = re.compile(
+    r"(?:HTTP error|Server returned|HTTP)\s+503(?!\d)"
+    r"|(?<!\d)503\s+Service Unavailable"
+)
 
 
 def hls_start_event(runner: Runner, stream_data: tuple, src: Optional[str] = None):

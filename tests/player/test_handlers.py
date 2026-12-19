@@ -135,13 +135,55 @@ def test_hls_stderr_resets_sxm_on_a_real_503(monkeypatch):
     _seed_active_stream(state)
 
     handle_hls_stderror_lines_event(
-        _stderr(["[hls @ 0x1] HTTP error 503 Service Unavailable"]),
+        _stderr(["[http @ 0x5646e6d86e40] HTTP error 503 Service Unavailable"]),
         runner,
         state,
     )
 
     assert ServerWorker.NAME not in runner.workers
     assert state.sxm_running is False
+
+
+def test_hls_stderr_resets_sxm_on_server_returned_503(monkeypatch):
+    monkeypatch.setattr(FakeWorker, "terminate", lambda self: True)
+
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    runner.workers[ServerWorker.NAME] = FakeWorker(ServerWorker.NAME)
+    _seed_active_stream(state)
+
+    handle_hls_stderror_lines_event(
+        _stderr(["Server returned 503 Service Unavailable"]), runner, state
+    )
+
+    assert ServerWorker.NAME not in runner.workers
+    assert state.sxm_running is False
+
+
+def test_hls_stderr_ignores_503_segment_index(monkeypatch):
+    # real ffmpeg HLS segment-failure lines: the number is the segment
+    # index, not an HTTP status, so the SXM client must stay untouched
+    state = PlayerState()
+    runner, _ = _make_runner(monkeypatch)
+    runner.workers[ServerWorker.NAME] = FakeWorker(ServerWorker.NAME)
+    _seed_active_stream(state)
+
+    handle_hls_stderror_lines_event(
+        _stderr(
+            [
+                "[in#0 @ 0x5646e6d77f00] Failed to open segment 503 of playlist 0",
+                (
+                    "[in#0 @ 0x5646e6d77f00] Segment 503 of playlist 0 "
+                    "failed too many times, skipping"
+                ),
+            ]
+        ),
+        runner,
+        state,
+    )
+
+    assert ServerWorker.NAME in runner.workers
+    assert state.sxm_running is True
 
 
 def test_hls_stderr_ignores_503_inside_a_larger_number(monkeypatch):
