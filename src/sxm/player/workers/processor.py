@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import pathlib
 from datetime import datetime, timedelta, timezone
@@ -222,18 +223,22 @@ class ProcessorWorker(HLSLoopedWorker):
         return self._known_splice_failures
 
     def _record_splice_failure(
-        self, cut: Union[XMCutMarker, XMEpisodeMarker], reason: str
+        self,
+        cut: Union[XMCutMarker, XMEpisodeMarker],
+        reason: str,
+        level: int = logging.WARNING,
     ) -> None:
         """
-        Marks a cut as permanently unsplicable: warns once, then persists
-        the guid so later passes skip it instead of re-warning."""
+        Marks a cut as permanently unsplicable: logs once at `level`, then
+        persists the guid so later passes skip it instead of re-logging."""
 
         failures = self._splice_failures()
         if failures is None or cut.guid in failures:
             return
 
-        self._log.warning(
-            f"{self._channel}: {reason} for {cut.guid}, cannot splice; will not retry"
+        self._log.log(
+            level,
+            f"{self._channel}: {reason} for {cut.guid}, cannot splice; will not retry",
         )
         failures[cut.guid] = datetime.now(timezone.utc).timestamp()
 
@@ -334,9 +339,11 @@ class ProcessorWorker(HLSLoopedWorker):
 
         if selected[0][0] > start:
             # the archive begins inside the padded span: the cut's head is
-            # not on disk and no later chunk can ever backfill it
+            # not on disk and no later chunk can ever backfill it. Expected
+            # for every cut that aired around recorder start, so not a
+            # warning
             self._record_splice_failure(
-                cut, "archive begins after the start of the cut"
+                cut, "archive begins after the start of the cut", logging.INFO
             )
             return None
 

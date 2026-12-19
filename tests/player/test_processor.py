@@ -1101,7 +1101,11 @@ def test_loop_records_headless_splice_failure_once(
     assert splice_calls == []
     state = json.loads(_splice_failures_path(tmp_path).read_text())
     assert cut.guid in state
-    assert f"{cut.guid}, cannot splice; will not retry" in caplog.text
+    records = [
+        r for r in caplog.records if f"{cut.guid}, cannot splice" in r.getMessage()
+    ]
+    # expected around recorder start, so logged at info, not warning
+    assert [r.levelname for r in records] == ["INFO"]
 
     caplog.clear()
     worker.loop()

@@ -49,7 +49,9 @@ one not already in the database:
    GUID is recorded in
    `processed/<channel>/.splice_failures.json` — bounded and TTL'd —
    so later passes skip it instead of re-warning, keeping the log for
-   real issues only.
+   real issues only. A headless cut is expected for anything that aired
+   around recorder start, so it is logged at info; a repeated too-small
+   splice is still a warning.
 
 ```mermaid
 flowchart TD
