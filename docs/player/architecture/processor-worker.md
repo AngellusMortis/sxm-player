@@ -57,6 +57,19 @@ one not already in the database:
    real issues only. A headless cut is expected for anything that aired
    around recorder start, so it is logged at info; a repeated too-small
    splice is still a warning.
+5. **Probes episode exposure.** After a live show (an episode marker) is
+   spliced, the worker GETs the running proxy's existing
+   `GET /api/episodes/` search route with `q=<show name>` (the proxy owns
+   the SXM client and the search route never tunes anything), and looks
+   for an episode with the cut's title and show name aired within a day
+   of the cut (the API assigns an episode its own GUID, and a rebroadcast
+   reuses the original airing's entry). The log records whether it is
+   exposed, not listed yet (with how long after air the check ran), or
+   that the check failed. This is research instrumentation for deciding
+   whether shows can be ripped from the API instead of spliced from the
+   live stream; a failed probe is logged and never interrupts the loop,
+   and without a proxy address the check is skipped. No SXM credentials
+   enter this worker.
 
 ```mermaid
 flowchart TD
@@ -68,6 +81,7 @@ flowchart TD
         CUT["splice with ffmpeg, concatenate windows"]
         ROW["insert database rows<br />(paths relative to the DB)"]
         FAIL["record unrecoverable cut<br />in .splice_failures.json<br />(includes repeats of too-small splices)"]
+        PROBE["GET the local proxy's<br />/api/episodes/?q=show name route<br />(search, never tunes)"]
     end
 
     LIVE[/"live markers<br />song cuts + episode markers<br />from UPDATE_METADATA"/]
@@ -77,6 +91,8 @@ flowchart TD
     FAILF[(".splice_failures.json<br />bounded, TTL'd")]
     OUT[("processed/channel-id/songs|shows/<br />Artist/Album/Title.guid.m4a")]
     DB[("processed/songs.db")]
+    API[/"local HTTP proxy<br />/api/episodes/?q=show name"]
+    LOGS[("(player log)<br />exposed / not listed / check failed")]
 
     LIVE --> L
     ANC --> SRC
@@ -89,6 +105,9 @@ flowchart TD
     CHK -->|"head predates the oldest media"| FAIL --> FAILF
     CUT --> OUT
     CUT --> ROW --> DB
+    CUT -->|"episode marker"| PROBE
+    PROBE --> API
+    PROBE --> LOGS
     DB -->|"already-spliced guids"| L
 ```
 

@@ -1309,3 +1309,388 @@ def test_resolve_splice_skips_overlapping_duplicate_chunks(
     windows, _ = splice
     assert len(windows) == 1
     assert windows[0][0] == str(first)
+
+
+def _patch_probe_http(monkeypatch, payload=None, status_code=200, error=None):
+    """Replaces the exposure probe's localhost GET with a fake recording
+    `(url, kwargs)` calls; answers `payload` with `status_code`, raises
+    `error` from the request when set, and raises a JSON decoding error
+    when `payload` is an exception."""
+
+    calls = []
+
+    class FakeResponse:
+        def __init__(self):
+            self.status_code = status_code
+
+        def json(self):
+            if isinstance(payload, Exception):
+                raise payload
+            return payload
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        if error is not None:
+            raise error
+        return FakeResponse()
+
+    monkeypatch.setattr("sxm.player.workers.processor.httpx.get", fake_get)
+    return calls
+
+
+def _probe_url(host: str = "127.0.0.1") -> str:
+    return f"http://{host}:9999/api/episodes/"
+
+
+def _show_query(episode: XMEpisodeMarker) -> str:
+    return episode.episode.show.title or episode.episode.title
+
+
+def _listed(episode: XMEpisodeMarker) -> List[dict]:
+    # the API assigns an episode its own guid, unrelated to the live
+    # marker's, and reports the original airing's time for rebroadcasts
+    return [
+        {
+            "guid": "api-episode-guid",
+            "title": episode.episode.title,
+            "show": episode.episode.show.title,
+            "aired_at_ms": int((episode.time - timedelta(hours=3)).timestamp() * 1000),
+        }
+    ]
+
+
+def _splice_episode_archive(tmp_path: Path, episode: XMEpisodeMarker) -> None:
+    _write_archive(
+        tmp_path,
+        episode.time - WINDOW_PAD,
+        episode.time + episode.duration + WINDOW_PAD,
+    )
+
+
+def test_loop_logs_episode_exposure_when_listed(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    calls = _patch_probe_http(monkeypatch, payload=_listed(episode))
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="127.0.0.1",
+        port=9999,
+    )
+    _splice_episode_archive(tmp_path, episode)
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    # the episode search route runs once per spliced episode, over localhost
+    assert calls == [
+        (
+            _probe_url(),
+            {
+                "params": {"q": _show_query(episode)},
+                "timeout": processor.EXPOSURE_TIMEOUT,
+            },
+        )
+    ]
+    lines = [
+        r.getMessage() for r in caplog.records if "shows API exposure" in r.getMessage()
+    ]
+    assert len(lines) == 1
+    assert "exposed" in lines[0]
+    assert episode.guid in lines[0]
+    assert episode.episode.title in lines[0]
+
+
+def test_loop_logs_unlisted_episode_with_same_title_but_other_show(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    payload = _listed(episode)
+    payload[0]["show"] = f"{episode.episode.show.title} Late Edition"
+    _patch_probe_http(monkeypatch, payload=payload)
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="127.0.0.1",
+        port=9999,
+    )
+    _splice_episode_archive(tmp_path, episode)
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    lines = [
+        r.getMessage() for r in caplog.records if "shows API exposure" in r.getMessage()
+    ]
+    assert len(lines) == 1
+    assert "not listed yet" in lines[0]
+
+
+def test_loop_logs_unlisted_episode_outside_air_window(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    payload = _listed(episode)
+    old_aired = episode.time - processor.EXPOSURE_AIR_WINDOW - timedelta(minutes=1)
+    payload[0]["aired_at_ms"] = int(old_aired.timestamp() * 1000)
+    _patch_probe_http(monkeypatch, payload=payload)
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="127.0.0.1",
+        port=9999,
+    )
+    _splice_episode_archive(tmp_path, episode)
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    lines = [
+        r.getMessage() for r in caplog.records if "shows API exposure" in r.getMessage()
+    ]
+    assert len(lines) == 1
+    assert "not listed yet" in lines[0]
+
+
+def test_loop_logs_unlisted_episode_without_air_time(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    payload = _listed(episode)
+    del payload[0]["aired_at_ms"]
+    _patch_probe_http(monkeypatch, payload=payload)
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="127.0.0.1",
+        port=9999,
+    )
+    _splice_episode_archive(tmp_path, episode)
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    lines = [
+        r.getMessage() for r in caplog.records if "shows API exposure" in r.getMessage()
+    ]
+    assert len(lines) == 1
+    assert "not listed yet" in lines[0]
+
+
+def test_loop_maps_wildcard_proxy_host_to_localhost(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    calls = _patch_probe_http(monkeypatch, payload=_listed(episode))
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="0.0.0.0",
+        port=9999,
+    )
+    _splice_episode_archive(tmp_path, episode)
+
+    worker.loop()
+
+    assert len(calls) == 1
+    assert calls[0][0] == _probe_url()
+
+
+def test_loop_skips_exposure_check_without_proxy_address(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    calls = _patch_probe_http(monkeypatch, payload=_listed(episode))
+    worker, _ = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    _splice_episode_archive(tmp_path, episode)
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    # the splice still succeeds; only the probe is skipped
+    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
+    assert row is not None
+    assert calls == []
+    assert "shows API exposure" not in caplog.text
+
+
+def test_loop_logs_unlisted_episode_with_delay(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    _patch_probe_http(
+        monkeypatch, payload=[{"guid": "another-episode", "title": "other"}]
+    )
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="127.0.0.1",
+        port=9999,
+    )
+    _splice_episode_archive(tmp_path, episode)
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    lines = [
+        r.getMessage() for r in caplog.records if "shows API exposure" in r.getMessage()
+    ]
+    assert len(lines) == 1
+    assert "not listed yet" in lines[0]
+    assert "aired " in lines[0]
+    assert "HTTP " not in lines[0]
+    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
+    assert row is not None
+
+
+def test_loop_logs_failed_exposure_check_as_warning(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    _patch_probe_http(monkeypatch, payload={"error": "upstream"}, status_code=500)
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="127.0.0.1",
+        port=9999,
+    )
+    _splice_episode_archive(tmp_path, episode)
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    warnings = [
+        r.getMessage()
+        for r in caplog.records
+        if "shows API exposure" in r.getMessage() and r.levelname == "WARNING"
+    ]
+    assert len(warnings) == 1
+    assert "check failed" in warnings[0]
+    assert "HTTP 500" in warnings[0]
+    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
+    assert row is not None
+
+
+def test_loop_logs_unparseable_exposure_response_as_warning(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    _patch_probe_http(monkeypatch, payload=ValueError("bad json"), status_code=200)
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="127.0.0.1",
+        port=9999,
+    )
+    _splice_episode_archive(tmp_path, episode)
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    warnings = [
+        r.getMessage()
+        for r in caplog.records
+        if "shows API exposure: check failed" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "HTTP 200" in warnings[0]
+    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
+    assert row is not None
+
+
+def test_loop_logs_non_list_exposure_response_as_warning(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    _patch_probe_http(monkeypatch, payload={"error": "bad request"}, status_code=200)
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="127.0.0.1",
+        port=9999,
+    )
+    _splice_episode_archive(tmp_path, episode)
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    warnings = [
+        r.getMessage()
+        for r in caplog.records
+        if "shows API exposure: check failed" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "HTTP 200" in warnings[0]
+
+
+def test_loop_swallows_exposure_probe_errors(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    _patch_probe_http(monkeypatch, error=RuntimeError("network down"))
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="127.0.0.1",
+        port=9999,
+    )
+    _splice_episode_archive(tmp_path, episode)
+    caplog.set_level("INFO")
+
+    worker.loop()
+
+    warnings = [
+        r.getMessage()
+        for r in caplog.records
+        if "exposure check failed" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "network down" not in warnings[0]
+    row = _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).first()
+    assert row is not None
+
+
+def test_loop_does_not_probe_song_cuts(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    episode = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
+    calls = _patch_probe_http(monkeypatch, payload=_listed(episode))
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        host="127.0.0.1",
+        port=9999,
+    )
+    cut = XMLiveChannel.from_dict(xm_live_channel).song_cuts[0]
+    _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+
+    worker.loop()
+
+    assert calls == []
