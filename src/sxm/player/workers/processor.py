@@ -40,6 +40,10 @@ CONTINUITY_TOLERANCE = timedelta(seconds=1)
 # its retry, and the file stays small on its own
 SPLICE_FAILURE_TTL = timedelta(hours=24)
 SPLICE_FAILURE_MAX = 1000
+# a cut whose tail is missing from an archive that has no newer chunks is
+# only given up on once it ended this long ago: the recorder may just be
+# lagging or stalled and still deliver the tail
+TAIL_GRACE = timedelta(hours=1)
 # a splice that comes out too small gets this many retries before it is
 # recorded as a permanent failure: a transient bad probe can heal on the
 # next pass, but a cut that comes out tiny twice would otherwise retry
@@ -357,7 +361,10 @@ class ProcessorWorker(HLSLoopedWorker):
             )
             return None
 
-        return self._archive_windows(selected, start, end, cut, lead)
+        # a chunk starting at/after the padded span's end proves the recorder
+        # moved on, so nothing can backfill a hole or tail inside the span
+        has_later = any(chunk[0] >= end for chunk in chunks)
+        return self._archive_windows(selected, start, end, cut, lead, has_later)
 
     def _archive_windows(
         self,
@@ -366,8 +373,14 @@ class ProcessorWorker(HLSLoopedWorker):
         end: datetime,
         cut: Union[XMCutMarker, XMEpisodeMarker],
         lead: timedelta,
+        has_later: bool = False,
     ) -> Optional[tuple]:
-        """Maps the selected chunks onto their slices of a padded span."""
+        """
+        Maps the selected chunks onto their slices of a padded span.
+
+        `has_later` says a chunk newer than the span exists, which makes a
+        missing tail permanent rather than a retry-next-pass.
+        """
 
         windows: List[tuple] = []
         out_ext: Optional[str] = None
@@ -395,11 +408,11 @@ class ProcessorWorker(HLSLoopedWorker):
                 and named_start - prev_effective_end > CONTINUITY_TOLERANCE
             ):
                 # a real gap: stitching would eat part of the cut, so skip it
-                # whole. The processor retries every pass, so a transient
-                # ordering hiccup heals itself
-                self._log.warning(
-                    f"{self._channel}: found a gap in the archive before "
-                    f"{path_uri(archive_file)}, cannot splice {cut.guid}"
+                # whole. A chunk after the hole already exists and chunks
+                # are written in order, so it can never be backfilled:
+                # record it instead of re-warning every pass
+                self._record_splice_failure(
+                    cut, f"gap in the archive before {path_uri(archive_file)}"
                 )
                 return None
             if (
@@ -456,10 +469,14 @@ class ProcessorWorker(HLSLoopedWorker):
                 self._log.debug(
                     f"{self._channel}: tail of {cut.guid} is not in the archive yet"
                 )
+            elif has_later or now - cut_end > TAIL_GRACE:
+                # newer media exists (or the recorder is long overdue), so
+                # the tail will never arrive: stop retrying this cut
+                self._record_splice_failure(cut, "archive ends before the cut does")
             else:
-                self._log.warning(
-                    f"{self._channel}: archive ends before {cut.guid} "
-                    "does, cannot splice"
+                self._log.debug(
+                    f"{self._channel}: archive ends before {cut.guid} does, "
+                    "retrying later"
                 )
             return None
 

@@ -47,7 +47,9 @@ one not already in the database:
    the whole output folder stays movable.
 4. **Remembers unrecoverable failures.** A cut whose head predates the
    oldest media on disk (the archive begins after the song started)
-   can never be spliced. So can a cut that repeatedly splices to a
+   can never be spliced. So can a cut whose span crosses a hole in the
+   archive, or whose tail is missing once newer media exists (or the cut
+   ended over an hour ago), and a cut that repeatedly splices to a
    too-small file — tried once more, then treated the same way. Its
    GUID is recorded in
    `processed/<channel>/.splice_failures.json` — bounded and TTL'd —

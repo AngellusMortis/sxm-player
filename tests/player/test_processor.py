@@ -1007,6 +1007,54 @@ def test_resolve_splice_refuses_to_join_across_a_recording_gap(
     assert worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut) is None
 
 
+def test_resolve_splice_records_a_gap_once_a_newer_chunk_exists(
+    tmp_path, monkeypatch, caplog, xm_channels_response, xm_live_channel
+):
+    # a hole followed by a chunk newer than the cut can never be backfilled:
+    # record it so later passes skip it quietly
+    cut = _stream_cut()
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    t = cut.time
+    chunk_a = _write_archive(
+        tmp_path, t - timedelta(minutes=10), t + timedelta(seconds=90)
+    )
+    chunk_b = _write_archive(
+        tmp_path, t + timedelta(seconds=120), t + timedelta(minutes=20)
+    )
+    caplog.set_level("INFO")
+
+    archives = _archives_for(chunk_a, chunk_b)
+    assert worker._resolve_splice(archives, cut) is None
+    assert worker._resolve_splice(archives, cut) is None
+
+    state = json.loads(_splice_failures_path(tmp_path).read_text())
+    assert cut.guid in state
+    messages = [r for r in caplog.records if "cannot splice" in r.getMessage()]
+    assert len(messages) == 1
+
+
+def test_resolve_splice_records_a_missing_tail_when_it_cannot_arrive(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # the archive ends before the cut does, but a newer chunk exists past
+    # the span (a hole the recorder skipped): the tail will never arrive
+    cut = _stream_cut()
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    t = cut.time
+    chunk_a = _write_archive(
+        tmp_path, t - timedelta(minutes=10), t + timedelta(seconds=90)
+    )
+    chunk_b = _write_archive(tmp_path, t + timedelta(hours=2), t + timedelta(hours=3))
+
+    assert worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut) is None
+    state = json.loads(_splice_failures_path(tmp_path).read_text())
+    assert cut.guid in state
+
+
 def test_resolve_splice_refuses_to_join_mixed_containers(
     tmp_path, monkeypatch, xm_channels_response, xm_live_channel
 ):
