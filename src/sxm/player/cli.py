@@ -606,11 +606,13 @@ def check_workers(runner: Runner, state: PlayerState, **kwargs):
 
     Recovery policy per pruned worker: the server worker's reset is
     synthesized (the event_loop's own connect/cooldown machinery owns
-    respawning it); the HLS worker's teardown is synthesized so the
+    respawning it); the shared HLS worker's teardown is synthesized so the
     archiver/processor come down and the next player trigger rebuilds the
-    stream; a dead player worker is left pruned so `check_player` sees a
-    clean "Player has stopped" shutdown; anything else is restarted from
-    its spawn spec.
+    stream; a per-channel HLS worker (`hls_<channel_id>`) has its channel's
+    archiver/processor torn down and is restarted from its spawn spec,
+    unless the SXM client is down, where the reconnect respawns it; a dead
+    player worker is left pruned so `check_player` sees a clean "Player has
+    stopped" shutdown; anything else is restarted from its spawn spec.
     """
 
     for name, spec in runner.check_dead_workers().items():

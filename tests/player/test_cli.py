@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List
+from unittest.mock import MagicMock, patch
 
 import psutil
 import pytest
@@ -334,6 +335,48 @@ def test_config_file_feeds_options(app, monkeypatch, tmp_path):
 
     assert result.exit_code == 2
     assert "--quality" in result.output
+
+
+@patch("sxm.player.cli._supervise", return_value=0)
+def test_config_file_keys_are_option_names(
+    supervise: MagicMock,
+    app: typer.Typer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test main with config file keys named after their options."""
+
+    _set_credentials(monkeypatch)
+    config_file = tmp_path / "sxm-player.toml"
+    config_file.write_text(
+        'channel_id = ["octane"]\nformat = "mp3"\nno_precache = true\n'
+    )
+
+    result = runner.invoke(app, ["-c", str(config_file)])
+
+    assert result.exit_code == 0
+    kwargs = supervise.call_args.kwargs
+    assert kwargs["audio_format"].value == "mp3"
+    assert kwargs["precache"] is False
+
+
+@patch("sxm.player.cli._supervise", return_value=0)
+def test_config_file_option_name_key_yields_to_command_line(
+    supervise: MagicMock,
+    app: typer.Typer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test main with an option on the command line and in the config file."""
+
+    _set_credentials(monkeypatch)
+    config_file = tmp_path / "sxm-player.toml"
+    config_file.write_text('channel_id = ["octane"]\nformat = "mp3"\n')
+
+    result = runner.invoke(app, ["-c", str(config_file), "--format", "aac"])
+
+    assert result.exit_code == 0
+    assert supervise.call_args.kwargs["audio_format"].value == "aac"
 
 
 def test_config_file_missing_is_usage_error(app, monkeypatch, tmp_path):

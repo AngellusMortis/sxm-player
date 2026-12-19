@@ -1,68 +1,46 @@
 # Installation
 
-`sxm` runs on Python 3.7 or newer, on Linux, macOS, or inside a container
-(e.g. Docker). Windows is not supported.
+`sxm` runs on Python 3.7 or newer, on Linux, macOS, or inside a container (e.g. Docker). Windows is not supported.
 
-## Stable release
+## Requirements
 
-Install from [PyPI](https://pypi.org/project/sxm/) with `pip`:
+- A SiriusXM account with access to online streaming, not only a car-radio account.
+- [ffmpeg](https://ffmpeg.org/download.html) on the `PATH`, for the features in this table. Everything else works without it.
+
+| Feature                                                          | Without `ffmpeg`                                                |
+| ---------------------------------------------------------------- | --------------------------------------------------------------- |
+| `sxm player`                                                     | Nothing is recorded, archived or spliced                        |
+| The `live.m4a`, `live.mp3`, `stream.m4a` and `stream.mp3` routes | The route answers `404`                                         |
+| `sxm episodes download` as `m4a` or `mp3`                        | The download fails, and a download with no `--format` saves AAC |
+
+## Install
+
+Install from [PyPI](https://pypi.org/project/sxm/):
 
 ```bash
 pip install sxm
 ```
 
-The player application — the supervised `sxm player` and `sxm server`
-commands — needs the `player` extra:
+That installs the Python clients, the proxy as a library, and the `sxm channels`, `sxm shows` and `sxm episodes` commands. `sxm server` and `sxm player` need the `player` extra:
 
 ```bash
 pip install 'sxm[player]'
 ```
 
-To use the `sxm` command line application without installing it into a
-specific project, use `uv tool` or `pipx`:
+To get the `sxm` command without installing it into a project, use `uv tool` or `pipx`:
 
 ```bash
 uv tool install 'sxm[player]'
 ```
 
-The core package needs no external binaries. `ffmpeg` is only required by
-the `player` extra, for playing and archiving streams; the proxy (HLS
-playlists, the continuous AAC stream, metadata) works without it. The one
-exception on the proxy is `/api/channels/<channel>/live.mp3` and
-`live.m4a` (and the episode `stream.m4a`/`stream.mp3` routes), which need
-`ffmpeg` on the server for the MP3 transcode and the M4A remux — without
-it those routes answer `404` (see [Streams](usage.md#streams)). The plain
-`live.aac` stream works without `ffmpeg`.
-
-Releases are built and uploaded to PyPI automatically by the
-[release workflow](https://github.com/AngellusMortis/sxm-player/actions/workflows/release.yml)
-whenever a GitHub release is published; see
-[Contributing](contributing.md) for the release process.
-
-## From sources
-
-The sources for `sxm` can be downloaded from the
-[GitHub repo](https://github.com/AngellusMortis/sxm-player).
-
-Clone the public repository:
+## From Source
 
 ```bash
 git clone https://github.com/AngellusMortis/sxm-player.git
 cd sxm-player
-```
-
-Then install the package from the checkout:
-
-```bash
 pip install '.[player]'
 ```
 
-Or, for a development setup with the test and lint tooling included:
+For a development setup, see [Contributing](contributing.md).
 
-```bash
-uv sync --all-groups
-```
-
-Builds from a git checkout derive their version from git tags via
-[hatch-vcs](https://github.com/ofek/hatch-vcs); release versions come from
-tagging `vX.Y.Z` in the repository.
+Continue to [Usage](usage.md).

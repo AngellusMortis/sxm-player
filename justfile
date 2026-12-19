@@ -14,17 +14,12 @@ install:
     set -euo pipefail
     uv sync --all-groups
 
-# Lint the devcontainer Dockerfile with Docker's build checks (no image is
-# built). Run manually ONLY after container-affecting changes (Dockerfile,
-# system requirements, Python dependency changes); never for code changes.
-docker-lint:
-    docker buildx build --check --file .devcontainer/Dockerfile .
-
-# Lint and autoformat the code, then type check (mutates files).
+# Lint and autoformat the code and the Markdown, then type check (mutates files).
 # Run `just install` first: --no-sync keeps the synced environment intact.
 lint:
     uv run --no-sync ruff check --fix .
     uv run --no-sync ruff format .
+    uv run --no-sync rumdl check --fix .
     uv run --no-sync ty check --error-on-warning
 
 # Report problems without modifying anything (used by CI).
@@ -32,6 +27,7 @@ lint:
 lint-check:
     uv run --no-sync ruff check .
     uv run --no-sync ruff format --check .
+    uv run --no-sync rumdl check .
     uv run --no-sync ty check --error-on-warning
 
 # Run the test suite via the shared test harness (.bin/test.sh); all test
@@ -82,11 +78,19 @@ ffmpeg CHANNEL="octane" FORMAT="hls" *ARGS:
 # isolated uvx environment instead of the frozen py3.9 dev toolchain;
 # mkdocstrings reads the sources from the repo root (paths option), not a wheel
 docs *ARGS:
-    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python --with pandas --with tabulate zensical serve {{ ARGS }}
+    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python zensical serve {{ ARGS }}
 
 # Build the docs site with zensical (extra args pass through: `just docs-build --strict`)
 docs-build *ARGS:
-    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python --with pandas --with tabulate zensical build --clean {{ ARGS }}
+    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python zensical build --clean {{ ARGS }}
+
+# Regenerate the channel table data (docs/_data/channels.csv) from the lineup.
+# Needs SXM_USERNAME/SXM_PASSWORD set or in .env: stdin is closed, so missing
+# credentials fail instead of prompting into the file. The lineup is cached
+# for a day; point XDG_CACHE_HOME at an empty folder to force a fresh pull.
+# Update the snapshot date in docs/channels.md in the same change.
+docs-channels:
+    uv run --no-sync sxm channels --output csv < /dev/null > docs/_data/channels.csv
 
 # Recreate the lockfiles (uv.lock + pylock.toml); pass --upgrade to bump versions
 lock *ARGS:

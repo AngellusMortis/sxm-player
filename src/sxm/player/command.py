@@ -4,6 +4,7 @@ import pathlib
 import sys
 from typing import List, Optional, Type, Union
 
+import click
 import typer
 from typer.core import TyperCommand
 
@@ -49,8 +50,46 @@ class ConfigCommandClass(TyperCommand):
             self.params = self.params + player_params
             extra_args = [p.name for p in player_params if p.name]
 
+        self.map_config_keys(ctx)
         super().parse_args(ctx, args)
         self.map_extra_args(ctx, extra_args)
+
+    def map_config_keys(self, context: click.Context) -> None:
+        """
+        Rename config file keys from option names to parameter names.
+
+        A config file key is the long name of its option (`format` for
+        `--format`), while click reads its defaults by parameter name
+        (`audio_format`).
+
+        Parameters
+        ----------
+        context : click.Context
+            The context whose default map holds the loaded config file.
+
+        """
+
+        config = context.default_map
+        if not config:
+            return
+
+        names = {param.name for param in self.params}
+        for param in self.params:
+            if not isinstance(param, click.Option) or param.name is None:
+                continue
+
+            for opt in param.opts:
+                key = opt[2:].replace("-", "_")
+                # a parameter's own name is a key click already reads
+                if not opt.startswith("--") or key in names or key not in config:
+                    continue
+
+                value = config.pop(key)
+                if param.is_bool_flag:
+                    # the key says the flag is passed, which turns an off
+                    # switch like `--no-precache` into `False`
+                    value = param.flag_value if value else not param.flag_value
+                config[param.name] = value
 
     def map_extra_args(self, context, extra_args: List[str]):
         for arg in extra_args:

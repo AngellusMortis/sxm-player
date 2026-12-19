@@ -1,13 +1,15 @@
+import csv
 import io
 import json
 import logging
 import pathlib
 import threading
-from typing import Optional
+from typing import List, Optional
 from unittest.mock import MagicMock
 
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from typer import Typer
 from typer.testing import CliRunner
 
 from sxm import __main__ as sxm_main
@@ -274,6 +276,88 @@ def test_channels_lineup_defaults_to_json_when_piped(
 
     assert result.exit_code == 0
     assert json.loads(result.output) == channels_response
+
+
+def test_channels_lineup_csv(
+    app: Typer, channels_response: List[dict], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test channels lineup as csv."""
+
+    client = MagicMock()
+    client.get_channels.return_value = channels_response
+    monkeypatch.setattr("sxm.cli.SXMClient", MagicMock(return_value=client))
+
+    result = runner.invoke(
+        app, ["channels", "--username", "u", "--password", "p", "--output", "csv"]
+    )
+
+    assert result.exit_code == 0
+    client.get_channels.assert_called_once_with(
+        xtra_channels=True, channel_type=None, sort=None
+    )
+    assert result.output.splitlines()[0] == "channel_number,name,channel_id,type"
+    rows = list(csv.DictReader(io.StringIO(result.output)))
+    # one row per channel, in lineup order
+    assert [row["channel_id"] for row in rows] == [
+        "siriusxm-hits-1",
+        "octane",
+        "siriusxm-turbo",
+        "howard-100",
+        "whsq-new-york",
+        "octane-top-hits",
+        "nitro",
+    ]
+    assert rows[1] == {
+        "channel_number": "37",
+        "name": "Octane",
+        "channel_id": "octane",
+        "type": "satellite",
+    }
+    types = {row["channel_id"]: row["type"] for row in rows}
+    assert types["whsq-new-york"] == "streaming"
+    assert types["nitro"] == "xtra"
+
+
+def test_channels_single_csv(app: Typer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test channels single channel as csv."""
+
+    client_cls = MagicMock()
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(
+        app, ["channels", "-U", "u", "-P", "p", "--output", "csv", "octane"]
+    )
+
+    assert result.exit_code == 1
+    assert "csv output is only available for the channel lineup" in result.output
+    # turned down before a client is built
+    client_cls.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["channels", "now-playing", "octane"],
+        ["shows", "show-id"],
+        ["shows", "search", "howard"],
+        ["episodes", "episode-id"],
+        ["episodes", "search", "howard"],
+        ["episodes", "download", "episode-id"],
+    ],
+)
+def test_csv_output_outside_lineup(
+    app: Typer, monkeypatch: pytest.MonkeyPatch, args: List[str]
+) -> None:
+    """Test csv output on commands other than the channels lineup."""
+
+    client_cls = MagicMock()
+    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+
+    result = runner.invoke(app, [*args, "-U", "u", "-P", "p", "--output", "csv"])
+
+    # click turns the choice down as a usage error before the command runs
+    assert result.exit_code == 2
+    client_cls.assert_not_called()
 
 
 def test_channels_single(app, octane_channel, monkeypatch):

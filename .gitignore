@@ -36,8 +36,9 @@ site/
 .venv
 venv/
 
-# ruff / ty
+# ruff / rumdl / ty
 .ruff_cache/
+.rumdl_cache/
 .ty_cache/
 
 # agent scratch space

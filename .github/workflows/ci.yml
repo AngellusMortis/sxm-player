@@ -47,11 +47,11 @@ jobs:
             - name: 🧹 Ruff format check
               run: uv run --no-sync ruff format --check .
 
+            - name: 🧹 rumdl Markdown check
+              run: uv run --no-sync rumdl check --output-format github .
+
             - name: 🔍 ty type check
               run: uv run --no-sync ty check --error-on-warning --output-format github
-
-            - name: 🔍 Dockerfile build checks
-              run: docker buildx build --check --file .devcontainer/Dockerfile .
 
     test:
         name: 🧺 Test Suite

@@ -81,7 +81,11 @@ test = [
     "pytest-socket",
     "pytest-timeout>=2.4.0",
 ]
-dev = ["ruff>=0.8; python_version >= '3.9'", "ty>=1.0; python_version >= '3.9'"]
+dev = [
+    "ruff>=0.8; python_version >= '3.9'",
+    "rumdl>=0.4; python_version >= '3.9'",
+    "ty>=1.0; python_version >= '3.9'",
+]
 # the dev tools themselves only run on the 3.9 dev toolchain; the package
 # still supports >=3.7 until the dependency freeze lifts
 
@@ -225,6 +229,42 @@ include = ["src/sxm", "tests"]
 # pinned py3.9-era deps ship imprecise stubs on modern local interpreters;
 # resolve again when the dependency freeze lifts
 import-not-found = "ignore"
+
+[tool.rumdl]
+# reads admonitions, `:::` blocks, snippet includes and 4-space nested lists
+# the way the docs site does
+flavor = "mkdocs"
+exclude = [
+    "HISTORY.md", # TODO: Remove once the changelog is cleaned up for a release
+    "LICENSE.md", # legal text stays byte for byte
+]
+disable = [
+    "MD026", # its fix drops the trailing `!` from a heading
+    "MD033", # `docs/authors.md` embeds the contributors image as HTML
+    "MD034", # its fix puts angle brackets around a bare URL
+    "MD040", # its fix adds a language to a bare code fence
+    "MD041", # the snippet-include pages and the issue template have no top heading
+]
+
+[tool.rumdl.MD013]
+# one line per paragraph and per list item, whatever its length
+line-length = 0
+reflow = true
+reflow-mode = "normalize"
+# also joins a paragraph that has a link on a line of its own
+strict = true
+
+[tool.rumdl.MD049]
+style = "underscore"
+
+[tool.rumdl.MD060]
+enabled = true
+style = "aligned"
+
+[tool.rumdl.MD063]
+enabled = true
+# names that stay lowercase in a Title Case heading
+ignore-words = ["ffmpeg", "sxm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -17,6 +17,7 @@ nav = [
     { "Home" = "index.md" },
     { "Installation" = "installation.md" },
     { "Usage" = "usage.md" },
+    { "Channels" = "channels.md" },
     { "HTTP Server" = "http-server.md" },
     { "API Reference" = "api.md" },
     { "Contributing" = "contributing.md" },
@@ -24,7 +25,6 @@ nav = [
     { "Credits" = "authors.md" },
     { "Player" = [
         { "Overview" = "player/index.md" },
-        { "Installation" = "player/installation.md" },
         { "Usage" = "player/usage.md" },
         { "Architecture" = [
             { "Overview" = "player/architecture/index.md" },
@@ -107,7 +107,7 @@ pymdownx.mark = {}
 pymdownx.quotes.callouts = true
 pymdownx.smartsymbols = {}
 # snippet includes resolve from the project root: docs pages pull in the
-# root README/HISTORY markdown and the generated channel table
+# root CONTRIBUTING/HISTORY/AUTHORS markdown
 pymdownx.snippets.base_path = ""
 pymdownx.superfences.custom_fences = [
     { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
@@ -122,11 +122,6 @@ pymdownx.tilde = {}
 
 # zoomable images
 [project.plugins.glightbox]
-
-# renders the `{{ read_csv(...) }}` tag in usage.md; needs pandas + tabulate
-# in the build environment
-[project.plugins.table-reader]
-data_path = "docs/_data"
 
 # Jinja macros defined in docs/macros.py serve both the root and the
 # player pages (the plugin takes a single module name)
@@ -152,3 +147,7 @@ docstring_style = "numpy"
 members_order = "source"
 separate_signature = true
 show_signature_annotations = true
+# each `:::` object gets a heading with its name, one level below the page
+# section that holds it
+show_root_heading = true
+heading_level = 3

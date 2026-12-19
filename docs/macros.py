@@ -18,3 +18,18 @@ def define_env(env):
     def stream_url(channel, host="127.0.0.1", port=9999):
         """Return the HLS playlist URL for a channel id, name, number, or GUID."""
         return f"http://{host}:{port}/api/channels/{channel}/live.m3u8"
+
+    @env.macro
+    def channel_table(channel_type: str) -> str:
+        """Return one type's channels as a Markdown table, by channel number."""
+
+        rows = sorted(
+            (row for row in channels if row["type"] == channel_type),
+            key=lambda row: int(row["channel_number"]),
+        )
+        lines = ["| Number | Name | ID |", "| ------ | ---- | -- |"]
+        for row in rows:
+            # a pipe in a name would end its cell early
+            name = row["name"].replace("|", "\\|")
+            lines.append(f"| {row['channel_number']} | {name} | `{row['channel_id']}` |")
+        return "\n".join(lines)

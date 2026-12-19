@@ -1,138 +1,80 @@
 # Contributing
 
-Contributions are welcome, and they are greatly appreciated! Every little bit
-helps, and credit will always be given.
+Bug reports, fixes, features and docs are all welcome. Report a bug or propose a feature in the [issue tracker](https://github.com/AngellusMortis/sxm-player/issues).
 
-You can contribute in many ways:
+## Set Up
 
-## Types of Contributions
+You need [uv](https://docs.astral.sh/uv/), [just](https://just.systems/) and `ffmpeg`, which `sxm player` runs. The dev tools run on Python 3.9 (`.python-version`), and uv downloads it when it is missing.
 
-### Report Bugs
-
-Report bugs at https://github.com/AngellusMortis/sxm-player/issues.
-
-If you are reporting a bug, please include:
-
-- Your operating system name and version.
-- Any details about your local setup that might be helpful in troubleshooting.
-- Detailed steps to reproduce the bug.
-
-### Fix Bugs
-
-Look through the GitHub issues for bugs. Anything tagged with "bug" and "help
-wanted" is open to whoever wants to implement it.
-
-### Implement Features
-
-Look through the GitHub issues for features. Anything tagged with
-"enhancement" and "help wanted" is open to whoever wants to implement it.
-
-### Write Documentation
-
-sxm could always use more documentation, whether as part of the
-official sxm docs, in docstrings, or even on the web in blog posts,
-articles, and such.
-
-### Submit Feedback
-
-The best way to send feedback is to file an issue at
-https://github.com/AngellusMortis/sxm-player/issues.
-
-If you are proposing a feature:
-
-- Explain in detail how it would work.
-- Keep the scope as narrow as possible, to make it easier to implement.
-- Remember that this is a volunteer-driven project, and that contributions
-  are welcome :)
-
-## Get Started!
-
-Ready to contribute? Here's how to set up `sxm` for local development.
-
-1. Fork the `sxm-player` repo on GitHub.
-
-2. Clone your fork locally:
-
-    ```shell
-    git clone git@github.com:your_name_here/sxm-player.git
-    ```
-
-3. Install your local copy into a virtualenv:
-
-    ```shell
-    python -m venv .venv
-    source .venv/bin/activate
-    just install
-    ```
-
-4. Create a branch for local development:
-
-    ```shell
-    git checkout -b name-of-your-bugfix-or-feature
-    ```
-
-    Now you can make your changes locally.
-
-5. When you're done making changes, check that your changes pass lint and the
-   tests:
-
-    ```shell
-    just lint-check
-    just test
-    ```
-
-    If you need the lint tools, they are installed by `just install`; `just
-lint` will also autoformat the code for you.
-
-6. Commit your changes and push your branch to GitHub. Commit messages follow
-   [Conventional Commits](https://www.conventionalcommits.org) — prefix them
-   with a type like `feat:`, `fix:`, `docs:`, or `chore:`:
-
-    ```shell
-    git add .
-    git commit -m "fix: your concise description of your changes."
-    git push origin name-of-your-bugfix-or-feature
-    ```
-
-7. Submit a pull request through the GitHub website.
-
-## Pull Request Guidelines
-
-Before you submit a pull request, check that it meets these guidelines:
-
-1. The pull request should include tests.
-2. If the pull request adds functionality, the docs should be updated. Put
-   your new functionality into a function with a docstring, and add the
-   feature to the list in README.md.
-3. The pull request should work for Python 3.7 and above.
-
-## Tips
-
-To run a subset of tests:
+Fork the repo, clone your fork and install it:
 
 ```shell
-just test path/to/test.py
+git clone git@github.com:your_name_here/sxm-player.git
+cd sxm-player
+just install
 ```
 
-## Deploying
+`just install` creates `.venv` and installs the project with every dependency group. The other recipes do not sync the environment, so run it again after pulling a dependency change.
 
-A reminder for the maintainers on how to deploy.
+## Develop
 
-Make sure all your changes are committed (including an entry in HISTORY.md).
-The version comes from git tags (hatch-vcs); there is no `__version__` to
-bump — the new version is whatever `vX.Y.Z` you tag. Then run:
+| Recipe                        | Does                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| `just lint`                   | Fixes and formats the code with ruff and the Markdown with rumdl, then type checks with ty |
+| `just lint-check`             | Runs the same checks without changing a file                                               |
+| `just test`                   | Runs the test suite                                                                        |
+| `just test tests/test_cli.py` | Runs one test file                                                                         |
+| `just player`                 | Runs `sxm player` from the checkout, with any options you add                              |
+| `just server`                 | Runs `sxm server` from the checkout, with any options you add                              |
+| `just docs`                   | Serves the docs site with live reload                                                      |
+| `just docs-build --strict`    | Builds the docs site into `site/`, as CI does                                              |
 
-```shell
-git push
-git tag vX.Y.Z && git push --tags
-```
+`just --list` prints every recipe.
 
-Finally, publish a GitHub release for the tag. The
-[release workflow](.github/workflows/release.yml) builds the package and
-publishes it to PyPI using [trusted publishing]
-(https://docs.pypi.org/trusted-publishers/) (OIDC) — no PyPI API token is
-involved. This requires a one-time trusted publisher registration on PyPI
-(owner `AngellusMortis`, repository `sxm-player`, workflow `release.yml`,
-environment `pypi`) and a matching `pypi` environment in the repo settings.
-If the release workflow fails with a trusted publishing error, check that
-both sides still agree on those four values.
+CI runs the lint checks (`ruff check`, `ruff format --check`, `rumdl check` and `ty check --error-on-warning`), the test suite and a package build on every pull request.
+
+## Tests
+
+Every test run goes through `./.bin/test.sh`, and `just test` passes its arguments to it. New harness behavior goes in that script.
+
+- The suite runs with network access blocked, and a test that takes longer than 10 seconds fails.
+- The live tests are the exception. They log in to SXM, and they run only when `SXM_USERNAME` and `SXM_PASSWORD` are set in the environment. `just test --no-sxm-creds` skips them.
+- `just test --e2e` adds the live end-to-end pipeline tests, which take about 15 seconds each.
+- pytest's own options go after `--`: `just test -- -k lineup`.
+
+## Docs
+
+The docs site is built from the Markdown under `docs/` with zensical (`zensical.toml`). `just lint` formats the Markdown with rumdl: one line per paragraph and per list item, Title Case headings, `_emphasis_` and aligned tables.
+
+- The API reference pages render the docstrings of the public names, so a docstring there is reference text.
+- `CONTRIBUTING.md`, `AUTHORS.md` and `HISTORY.md` are included into the site from the repo root, so a link in them is an absolute URL.
+- `docs/channels.md` builds its tables from `docs/_data/channels.csv`. `just docs-channels` regenerates that file from the lineup and needs `SXM_USERNAME` and `SXM_PASSWORD` set or in `.env`. Update the snapshot date on the page in the same change.
+
+## Pull Requests
+
+A pull request needs:
+
+- **Tests** for the change, with `just lint-check` and `just test` passing.
+- **Docs in the same change.** Update the page under `docs/` that covers the command, option or behavior, and:
+    - for an HTTP route, the OpenAPI schema in `src/sxm/api/openapi.py` and the route tables in `docs/usage.md` and `docs/http-server.md`. A test fails when the schema and the routes disagree.
+    - for a worker or player class, its page under `docs/player/architecture/`.
+- **The CLI and the HTTP API in sync.** `sxm channels`, `sxm shows` and `sxm episodes` build their JSON with the same helpers as the `/api/` routes (`src/sxm/api/payloads.py`), so a payload change lands in both.
+- **[Conventional Commits](https://www.conventionalcommits.org) messages**: `feat:`, `fix:`, `docs:`, `chore:` and so on.
+- **Code that works on Python 3.7 and above.**
+
+## Releasing
+
+For maintainers. The version comes from git tags through hatch-vcs: there is no `__version__` to bump, and the new version is whatever `vX.Y.Z` you tag.
+
+1. Make sure all your changes are committed (including an entry in HISTORY.md).
+
+2. Push and tag:
+
+    ```shell
+    git push
+    git tag vX.Y.Z && git push --tags
+    ```
+
+3. Publish a GitHub release for the tag. The [release workflow](https://github.com/AngellusMortis/sxm-player/blob/master/.github/workflows/release.yml) builds the package and publishes it to PyPI.
+
+The workflow uses [trusted publishing](https://docs.pypi.org/trusted-publishers/) (OIDC), so no PyPI API token is involved. It depends on a trusted publisher registered on PyPI (owner `AngellusMortis`, repository `sxm-player`, workflow `release.yml`, environment `pypi`) and a matching `pypi` environment in the repo settings. If the workflow fails with a trusted publishing error, check that both sides still agree on those four values.

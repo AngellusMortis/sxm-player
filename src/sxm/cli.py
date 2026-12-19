@@ -1,5 +1,7 @@
 """Console script for sxm."""
 
+import csv
+import io
 import json
 import logging
 import pathlib
@@ -48,6 +50,8 @@ from sxm.api import (
     show_payload,
 )
 
+ERROR_CSV_LINEUP_ONLY = "csv output is only available for the channel lineup"
+
 app = typer.Typer()
 
 
@@ -57,6 +61,15 @@ class OutputChoice(str, Enum):
     AUTO = "auto"
     RICH = "rich"
     JSON = "json"
+
+
+class ChannelsOutputChoice(str, Enum):
+    """Format `sxm channels` results are printed in."""
+
+    AUTO = "auto"
+    RICH = "rich"
+    JSON = "json"
+    CSV = "csv"
 
 
 class DownloadFormat(str, Enum):
@@ -122,6 +135,18 @@ OPTION_OUTPUT = typer.Option(
     ),
     envvar="SXM_OUTPUT",
 )
+# only the lineup has a csv form, so the `channels` group takes its own
+# choices and click rejects csv on every other command
+OPTION_CHANNELS_OUTPUT = typer.Option(
+    ChannelsOutputChoice.AUTO,
+    "--output",
+    "-o",
+    help=(
+        "Command output format: rich, json, or auto (rich when attached to a "
+        "terminal, json otherwise); csv prints the lineup as CSV"
+    ),
+    envvar="SXM_OUTPUT",
+)
 ARGUMENT_CHANNEL = typer.Argument(..., help="SXM channel to check")
 OPTION_DOWNLOAD_FORMAT = typer.Option(
     None,
@@ -153,6 +178,26 @@ def _wants_json(output: OutputChoice) -> bool:
 
 def _emit_json(payload: Union[dict, list]) -> None:
     typer.echo(json.dumps(payload, indent=2))
+
+
+def _emit_lineup_csv(raw_channels: List[dict]) -> None:
+    """Print the lineup as CSV, one channel per row in lineup order."""
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(("channel_number", "name", "channel_id", "type"))
+    for raw_channel in raw_channels:
+        channel = XMChannel.from_dict(raw_channel)
+        if channel.is_xtra:
+            channel_type = "xtra"
+        elif channel.ip_only:
+            channel_type = "streaming"
+        else:
+            channel_type = "satellite"
+        writer.writerow(
+            (channel.channel_number, channel.name, channel.id, channel_type)
+        )
+    typer.echo(buffer.getvalue(), nl=False)
 
 
 def _fail(message: str, output: OutputChoice) -> NoReturn:
@@ -346,7 +391,7 @@ def channels(
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
-    output: OutputChoice = OPTION_OUTPUT,
+    output: ChannelsOutputChoice = OPTION_CHANNELS_OUTPUT,
 ) -> None:
     """Lists the SXM channel lineup, or shows one channel"""
 
@@ -356,16 +401,22 @@ def channels(
         return
 
     _setup_logging(verbose, quiet)
+    as_csv = output == ChannelsOutputChoice.CSV
+    # errors and the single-channel view only come as rich or json
+    plain_output = OutputChoice.RICH if as_csv else OutputChoice(output.value)
+    if as_csv and channel_id is not None:
+        _fail(ERROR_CSV_LINEUP_ONLY, plain_output)
+
     username, password = _resolve_credentials(username, password)
     sxm = SXMClient(username, password, quality=quality, channel_cache=True)
 
     if channel_id is not None:
         channel = sxm.get_channel(channel_id)
         if channel is None:
-            _fail(f"No channel found for '{channel_id}'", output)
+            _fail(f"No channel found for '{channel_id}'", plain_output)
 
         payload = channel_payload(channel)
-        if _wants_json(output):
+        if _wants_json(plain_output):
             _emit_json(payload)
         else:
             console = Console(highlight=False)
@@ -379,7 +430,10 @@ def channels(
     raw_channels = sxm.get_channels(
         xtra_channels=True, channel_type=channel_type, sort=sort
     )
-    if _wants_json(output):
+    if as_csv:
+        _emit_lineup_csv(raw_channels)
+        return
+    if _wants_json(plain_output):
         _emit_json(channels_payload(raw_channels))
         return
 

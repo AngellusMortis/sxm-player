@@ -1,10 +1,6 @@
 # Player Architecture
 
-`sxm player` is a supervisor over a set of cooperating worker
-_processes_: one owns the SXM connection and the proxy, and the rest
-react to the events it publishes. This section documents that machinery
-— the supervision model shared by every player, then each worker and
-player class:
+`sxm player` is a supervisor over a set of cooperating worker _processes_: one owns the SXM connection and the proxy, and the rest react to the events it publishes. This section documents that machinery — the supervision model shared by every player, then each worker and player class:
 
 - [Server Worker](server-worker.md) — owns the SXM session and the HTTP proxy
 - [Status Worker](status-worker.md) — watchdog polling the proxy for liveness
@@ -15,31 +11,21 @@ player class:
 - [Base Player](base-player.md) — the plugin contract every player follows
 - [CLI Player](cli-player.md) — the built-in player putting it all together
 
-## Supervision model
+## Supervision Model
 
-The `Runner` (`sxm.player.runner`) spawns each worker as its own
-process, tracks it by name, and reaps the dead ones. The main process
-never talks to SXM itself: it only shuttles `EventMessage`s between
-workers and reacts to them through the handlers in
-`sxm.player.handlers`.
+The `Runner` (`sxm.player.runner`) spawns each worker as its own process, tracks it by name, and reaps the dead ones. The main process never talks to SXM itself: it only shuttles `EventMessage`s between workers and reacts to them through the handlers in `sxm.player.handlers`.
 
-Each worker process signals readiness to the parent before the parent
-considers it started (`STARTUP_TIMEOUT` only bounds a hung startup),
-keeps a private `PlayerState` shaped by the events it receives, and can
-flag its own local shutdown when it can no longer do its job — or when it
-alone is sent SIGINT/SIGTERM (the shared shutdown flag is the runner's
-only to set); the parent then decides what to rebuild. Workers whose setup
-runs long (the server worker's authentication and catalog pull) override
-the timeout.
+Each worker process signals readiness to the parent before the parent considers it started (`STARTUP_TIMEOUT` only bounds a hung startup), keeps a private `PlayerState` shaped by the events it receives, and can flag its own local shutdown when it can no longer do its job — or when it alone is sent SIGINT/SIGTERM (the shared shutdown flag is the runner's only to set); the parent then decides what to rebuild. Workers whose setup runs long (the server worker's authentication and catalog pull) override the timeout.
 
-Dead workers are recovered by policy (`check_workers` in
-`sxm.player.cli`): the server worker's respawn belongs to the
-connect-and-cooldown machinery, a dead HLS recorder's teardown is
-synthesized so its archiver/processor come down and the next player
-trigger rebuilds the pipeline, a dead player worker is left pruned so
-`check_player` shuts the run down cleanly, and anything else restarts
-from its spawn spec. The SXM connection itself retries on an exponential
-backoff ladder that tops out at 10 minutes.
+Dead workers are recovered by policy (`check_workers` in `sxm.player.cli`):
+
+- **Server worker** — its respawn belongs to the connect-and-cooldown machinery.
+- **Shared HLS recorder** (`hls`) — its teardown is synthesized so its archiver/processor come down, and the next player trigger rebuilds the pipeline.
+- **Per-channel HLS recorder** (`hls_<channel_id>`) — its channel's archiver and processor are torn down and the recorder restarts from its spawn spec, which brings them back once its stream starts. While SXM is down it stays down: the reconnect starts every per-channel recorder again.
+- **Player worker** — left pruned so `check_player` shuts the run down cleanly.
+- **Anything else** — restarts from its spawn spec.
+
+The SXM connection itself retries on an exponential backoff ladder that tops out at 10 minutes.
 
 ```mermaid
 flowchart TD
@@ -66,10 +52,7 @@ flowchart TD
 
 ## Events
 
-Every cross-process signal is an `EventMessage` pushed onto one of a
-worker's queues (`sxm.player.queue`). Two subscription traits decide
-who receives what: an **SXM status subscriber** cares about connection
-health, an **HLS status subscriber** cares about the recorded stream.
+Every cross-process signal is an `EventMessage` pushed onto one of a worker's queues (`sxm.player.queue`). Two subscription traits decide who receives what: an **SXM status subscriber** cares about connection health, an **HLS status subscriber** cares about the recorded stream.
 
 | Event                                      | Emitted by                     | Meaning                                                    |
 | ------------------------------------------ | ------------------------------ | ---------------------------------------------------------- |
@@ -85,10 +68,9 @@ health, an **HLS status subscriber** cares about the recorded stream.
 | `RESET_SXM`                                | Status worker                  | The proxy is unhealthy — restart the server worker         |
 | `DEBUG_START_PLAYER` / `DEBUG_STOP_PLAYER` | Debug tooling                  | Only handled with `--verbose`                              |
 
-## Worker base classes
+## Worker Base Classes
 
-`sxm.player.workers.base` layers the loop styles every worker picks
-from:
+`sxm.player.workers.base` layers the loop styles every worker picks from:
 
 | Class                                         | Behavior                                                                                                                                |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -101,20 +83,8 @@ from:
 | `HLSLoopedWorker`                             | `EventedWorker` receiving HLS status (and with it, stream data and channels)                                                            |
 | `ComboLoopedWorker`                           | `EventedWorker` receiving both                                                                                                          |
 
-An `EventedWorker` always runs `cleanup()` on exit — including after a
-SIGINT/SIGTERM interrupt mid-loop — and then flushes its event queue
-with a bounded wait, abandoning unsent events rather than letting a
-wedged feeder thread hang the process (and the runner's shutdown).
+An `EventedWorker` always runs `cleanup()` on exit — including after a SIGINT/SIGTERM interrupt mid-loop — and then flushes its event queue with a bounded wait, abandoning unsent events rather than letting a wedged feeder thread hang the process (and the runner's shutdown).
 
-Two more pieces cut across workers: the `FFmpeg` mixin
-(`sxm.player.utils`) spawns, health-checks and drains the stderr of
-ffmpeg processes, and the shared `PlayerState` holds everything the
-workers need to agree on — channel catalog, live data, the metronome
-offset, stream anchors and the song database.
+Two more pieces cut across workers: the `FFmpeg` mixin (`sxm.player.utils`) spawns, health-checks and drains the stderr of ffmpeg processes, and the shared `PlayerState` holds everything the workers need to agree on — channel catalog, live data, the metronome offset, stream anchors and the song database.
 
-Scoped workers repeat one pattern everywhere: a per-channel worker is
-named `<base>_<channel_id>` (say `hls_octane`), owns exactly that
-channel's files, and the parent's handlers spawn and tear down the
-whole per-channel pipeline together — while the un-scoped legacy
-workers (`hls`, `archiver`, `processor`) follow whatever channel the
-shared state names.
+Scoped workers repeat one pattern everywhere: a per-channel worker is named `<base>_<channel_id>` (say `hls_octane`), owns exactly that channel's files, and the parent's handlers spawn and tear down the whole per-channel pipeline together — while the un-scoped legacy workers (`hls`, `archiver`, `processor`) follow whatever channel the shared state names.
