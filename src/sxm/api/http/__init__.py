@@ -63,7 +63,7 @@ HANDLER_PREFIXES: Dict[str, str] = {
 def make_apis(
     sxm: SXMClientAsync,
     precache: bool = True,
-    on_segment: Optional[Callable[[str, float], None]] = None,
+    on_segment: Optional[Callable[[str, float, str], None]] = None,
 ) -> Dict[str, BaseRequestHandler]:
     """
     Creates the HTTP API handlers sharing one `SXMClientAsync`
@@ -78,9 +78,9 @@ def make_apis(
     precache : bool
         Keep a background loop caching the segments of the active
         channel's playlist. Defaults to `True`
-    on_segment : Optional[Callable[[str, float], None]]
-        Callback invoked with `(segment path, wall-clock air time)` each
-        time a playlist segment is served. Defaults to `None`
+    on_segment : Optional[Callable[[str, float, str], None]]
+        Callback invoked with `(segment path, wall-clock air time, channel
+        id)` each time a playlist segment is served. Defaults to `None`
 
     """
 
@@ -136,7 +136,7 @@ def make_http_dispatcher(
 def make_http_application(
     sxm: SXMClientAsync,
     precache: bool = True,
-    on_segment: Optional[Callable[[str, float], None]] = None,
+    on_segment: Optional[Callable[[str, float, str], None]] = None,
 ) -> web.Application:
     """
     Creates and returns the aiohttp application serving the full proxy API

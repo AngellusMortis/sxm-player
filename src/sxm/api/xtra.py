@@ -146,11 +146,17 @@ class XtraPlaybackState:
 
 
 def segment_url(
-    states: Dict[str, XtraPlaybackState], path: str
+    states: Dict[str, XtraPlaybackState],
+    path: str,
+    channel: Optional[str] = None,
 ) -> Tuple[Optional[XtraPlaybackState], Optional[str]]:
     """
     Resolves an `xtra/` segment path from a playlist to the state of the
     channel it belongs to and the url SXM serves it at
+
+    `channel` is the requesting channel's guid. Clip paths are shared
+    across channels, so that state is tried first when given; without it
+    the first state holding the clip's base url wins.
     """
 
     # xtra/<clip id>/<path under the clip's variant playlist>
@@ -158,7 +164,15 @@ def segment_url(
     if len(parts) != 3:
         return None, None
 
+    preferred = states.get(channel) if channel is not None else None
+    if preferred is not None:
+        base = preferred.bases.get(parts[1])
+        if base is not None:
+            return preferred, f"{base}/{parts[2]}"
+
     for state in states.values():
+        if state is preferred:
+            continue
         base = state.bases.get(parts[1])
         if base is not None:
             return state, f"{base}/{parts[2]}"

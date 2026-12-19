@@ -887,6 +887,23 @@ def test_server_worker_ships_anchors_for_live_segment_paths(runtime, monkeypatch
     assert event.msg == ("octane", 1000.0, 100.0)
 
 
+def test_server_worker_prefers_requesting_channel_for_xtra_anchors(
+    runtime, monkeypatch
+):
+    # xtra paths are shared across channels, so the requesting URL channel
+    # wins over the playlist-content attribution when no path embeds one
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    monkeypatch.setattr("sxm.player.workers.server.monotonic", lambda: 100.0)
+    worker._note_playlist_segments("octane", SimpleNamespace(body=OCTANE_XTRA_PLAYLIST))
+
+    worker._on_segment_air("xtra/octane-stream/octane_clip1.aac", 1000.0, "nitro")
+
+    event = runtime.event_queue.safe_get(timeout=5)
+    assert event is not None
+    assert event.msg_type == EventTypes.UPDATE_STREAM_ANCHOR
+    assert event.msg == ("nitro", 1000.0, 100.0)
+
+
 def test_server_worker_ships_anchors_for_xtra_segments_from_playlist_contents(
     runtime, monkeypatch
 ):

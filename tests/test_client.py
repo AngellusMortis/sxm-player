@@ -73,6 +73,7 @@ EDGE_TOKEN_EXPIRY = "2099-01-01T00:00:00Z"
 
 OCTANE_GUID = "0fed9647-cc82-24d7-526d-98762e8a52cd"
 NITRO_GUID = "0e96d823-844f-3ab7-fdd7-5d74de02e8a7"
+OCTANE_TOP_HITS_GUID = "54bb62a4-c098-0866-12db-bb2f4e149a3d"
 # the sample catalog lists its linear channels first, then the XTRA ones,
 # and the fake server hands it out three channels to a page
 LINEAR_CHANNELS = 5
@@ -1984,6 +1985,45 @@ def test_xtra_segment_air_time_follows_the_clip_timeline(fake_sxm, clock):
     assert first_air == pytest.approx(epoch)
     assert later_air == pytest.approx(epoch + 40)
     assert unknown is None
+
+
+def test_xtra_segment_air_time_disambiguates_the_requesting_channel(fake_sxm):
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        # load the lineup so channel names/guids resolve to guids
+        await client.channels
+
+        shared = "xtra/clip-0000/shared.aac"
+        octane = XtraPlaybackState()
+        octane.bases = {"clip-0000": "https://clips.test/clips/clip-0000/256k"}
+        octane.segment_starts[shared] = 0.0
+        octane.epoch_wall = 1000.0
+        nitro = XtraPlaybackState()
+        nitro.bases = {"clip-0000": "https://clips.test/clips/clip-0000/256k"}
+        nitro.segment_starts[shared] = 40.0
+        nitro.epoch_wall = 2000.0
+        client._xtra_states[OCTANE_TOP_HITS_GUID] = octane
+        client._xtra_states[NITRO_GUID] = nitro
+
+        result = (
+            client.segment_air_time(shared, channel="nitro"),
+            client.segment_air_time(shared, channel="octane-top-hits"),
+            client.segment_air_time(shared, channel=NITRO_GUID),
+            client.segment_air_time(shared),
+        )
+        await client.close_session()
+        return result
+
+    nitro_air, octane_air, by_guid_air, unscoped_air = run(scenario())
+
+    # the same xtra path exists in both channels' timelines; the requesting
+    # channel picks its own state
+    assert nitro_air == pytest.approx(2040.0)
+    assert octane_air == pytest.approx(1000.0)
+    assert by_guid_air == pytest.approx(2040.0)
+    # without a requesting channel the first state listing the path wins
+    assert unscoped_air == pytest.approx(1000.0)
 
 
 def test_linear_segment_air_time_follows_the_playlist_clock(fake_sxm):

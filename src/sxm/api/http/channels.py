@@ -53,7 +53,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         self,
         sxm: SXMClientAsync,
         precache: bool = True,
-        on_segment: Optional[Callable[[str, float], None]] = None,
+        on_segment: Optional[Callable[[str, float, str], None]] = None,
     ):
         super().__init__()
 
@@ -104,7 +104,9 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
                 self._cache_playlist(channel_id, initial_playlist.split("\n"))
             )
 
-    async def _cache_playlist_chunks(self, end: float, playlist: List[str]) -> None:
+    async def _cache_playlist_chunks(
+        self, channel_id: str, end: float, playlist: List[str]
+    ) -> None:
         for item in playlist:
             if monotonic() >= end:
                 return
@@ -115,7 +117,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             if not item.startswith(("live/", "xtra/")):
                 continue
 
-            data = await self._fetch_segment(item)
+            data = await self._fetch_segment(item, channel_id)
             if data is not None:
                 self._aac_cache[item] = data
             await sleep(1)
@@ -124,7 +126,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         start = monotonic() - 3
 
         while self._active_channel_id == channel_id:
-            await self._cache_playlist_chunks(start + 5, playlist)
+            await self._cache_playlist_chunks(channel_id, start + 5, playlist)
 
             new_playlist: Optional[str] = None
             while new_playlist is None and self._active_channel_id == channel_id:
@@ -140,22 +142,26 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             playlist = new_playlist.split("\n")
             start = monotonic()
 
-    async def _fetch_segment(self, segment_path: str) -> Optional[bytes]:
+    async def _fetch_segment(
+        self, segment_path: str, channel_id: str
+    ) -> Optional[bytes]:
         """Fetches a segment, treating lapsed stream urls as a missing one"""
 
         try:
-            return await self._sxm.get_segment(segment_path)
+            return await self._sxm.get_segment(segment_path, channel=channel_id)
         except SegmentRetrievalException:
             # the channel's next playlist tunes fresh urls, so the listener
             # skips this segment like any other missing one
             return None
 
-    async def _get_playlist_chunk(self, segment_path: str) -> Optional[bytes]:
+    async def _get_playlist_chunk(
+        self, segment_path: str, channel_id: str
+    ) -> Optional[bytes]:
         if segment_path in self._aac_cache:
             data = self._aac_cache[segment_path]
             del self._aac_cache[segment_path]
         else:
-            data = await self._fetch_segment(segment_path)
+            data = await self._fetch_segment(segment_path, channel_id)
 
         return data
 
@@ -337,7 +343,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
                 if segment.key_id is None:
                     continue
 
-                data = await self._get_playlist_chunk(segment.uri)
+                data = await self._get_playlist_chunk(segment.uri, channel_id)
                 if not data:
                     # a dead segment is remembered so it cannot
                     # stall every later poll
@@ -430,17 +436,18 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
     async def _segment(
         self, request: web.Request, channel_id: str, tail: str
     ) -> web.Response:
-        # the channel id in the URL is cosmetic; the rest of the path is
-        # the raw SXM segment path, whatever channel it names
-        data = await self._get_playlist_chunk(tail)
+        # the channel id in the URL names the channel requesting the
+        # segment; the tail is the raw SXM segment path. XTRA paths are
+        # shared across channels, so the channel id disambiguates them
+        data = await self._get_playlist_chunk(tail, channel_id)
 
         if not data:
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
 
         if self._on_segment is not None:
-            air = self._sxm.segment_air_time(tail)
+            air = self._sxm.segment_air_time(tail, channel=channel_id)
             if air is not None:
-                self._on_segment(tail, air)
+                self._on_segment(tail, air, channel_id)
 
         return web.Response(
             status=HTTPStatus.OK,

@@ -422,7 +422,9 @@ class SXMClientAsync:
         wait=wait_fixed(1),
         stop=stop_after_attempt(5),
     )
-    async def get_segment(self, path: str) -> Union[bytes, None]:
+    async def get_segment(
+        self, path: str, channel: Optional[str] = None
+    ) -> Union[bytes, None]:
         """
         Gets raw HLS segment for given path
 
@@ -437,6 +439,11 @@ class SXMClientAsync:
         ----------
         path : str
             Segment path as listed in a playlist from `get_playlist`
+        channel : Optional[str]
+            Requesting channel (name, id, guid or number). XTRA segment
+            paths are shared across channels, so passing it resolves the
+            segment against that channel's clip urls first. Defaults to
+            `None`
 
         Raises
         ------
@@ -450,7 +457,9 @@ class SXMClientAsync:
         url: Optional[str] = None
         state: Optional[Union[LinearPlaybackState, XtraPlaybackState]] = None
         if path.startswith("xtra/"):
-            state, url = xtra.segment_url(self._xtra_states, path)
+            state, url = xtra.segment_url(
+                self._xtra_states, path, self._channel_guid(channel)
+            )
         elif path.startswith("live/"):
             state, url = linear.segment_url(self._linear_states, path)
 
@@ -472,7 +481,9 @@ class SXMClientAsync:
 
         return None
 
-    def segment_air_time(self, path: str) -> Optional[float]:
+    def segment_air_time(
+        self, path: str, channel: Optional[str] = None
+    ) -> Optional[float]:
         """
         Gets the wall-clock epoch a playlist segment airs at
 
@@ -485,10 +496,24 @@ class SXMClientAsync:
         ----------
         path : str
             Segment path as listed in a playlist from `get_playlist`
+        channel : Optional[str]
+            Requesting channel (name, id, guid or number). XTRA segment
+            paths are shared across channels, so passing it resolves the
+            air time from that channel's timeline first; without it the
+            first state listing the path wins. Defaults to `None`
 
         """
 
         if path.startswith("xtra/"):
+            # stitched xtra paths can appear in several channels'
+            # playlists, so prefer the requesting channel's timeline and
+            # fall back to the first state listing the path
+            preferred = self._xtra_states.get(self._channel_guid(channel) or "")
+            if preferred is not None and path in preferred.segment_starts:
+                if preferred.epoch_wall is None:
+                    return None
+                return preferred.epoch_wall + preferred.segment_starts[path]
+
             for state in self._xtra_states.values():
                 start = state.segment_starts.get(path)
                 if start is not None:
@@ -675,6 +700,31 @@ class SXMClientAsync:
             # see `iter_channels`: close the inner generator explicitly
             await iterator.aclose()
 
+    def _channel_guid(self, name: Optional[str]) -> Optional[str]:
+        """
+        Resolves a channel name, id, guid or number to its guid
+
+        Pure state lookup over the cached lineup: returns None until the
+        lineup has loaded or for an unknown name.
+        """
+
+        if name is None or self._channels is None:
+            return None
+
+        # the lookup maps every normalized name to a channel guid, and the
+        # guid then resolves through the current lineup, so the cache can
+        # never hold a stale channel object; it is built lazily (not in
+        # `_load_channels`) so it also works for clients whose channel
+        # list was seeded some other way
+        if self._channel_lookup is None:
+            self._channel_lookup = {}
+            for channel in self._channels.values():
+                for key in channel.normalized_names:
+                    # first channel in lineup order wins a colliding key
+                    self._channel_lookup.setdefault(key, channel.guid)
+
+        return self._channel_lookup.get(name.lower())
+
     async def get_channel(self, name: str) -> Union[XMChannel, None]:
         """
         Retrieves a specific channel from `self.channels`
@@ -690,20 +740,7 @@ class SXMClientAsync:
         """
 
         channels = await self.channels
-
-        # the lookup maps every normalized name to a channel guid, and the
-        # guid then resolves through the current lineup, so the cache can
-        # never hold a stale channel object; it is built lazily (not in
-        # `_load_channels`) so it also works for clients whose channel
-        # list was seeded some other way
-        if self._channel_lookup is None:
-            self._channel_lookup = {}
-            for channel in channels.values():
-                for key in channel.normalized_names:
-                    # first channel in lineup order wins a colliding key
-                    self._channel_lookup.setdefault(key, channel.guid)
-
-        guid = self._channel_lookup.get(name.lower())
+        guid = self._channel_guid(name)
         if guid is None:
             return None
         return channels.get(guid)
@@ -1110,12 +1147,16 @@ class SXMClient:
             self.async_client.get_playlist(channel_id=channel_id, use_cache=use_cache)
         )
 
-    def get_segment(self, path: str) -> Union[bytes, None]:
-        return self._run(self.async_client.get_segment(path=path))
+    def get_segment(
+        self, path: str, channel: Optional[str] = None
+    ) -> Union[bytes, None]:
+        return self._run(self.async_client.get_segment(path=path, channel=channel))
 
-    def segment_air_time(self, path: str) -> Optional[float]:
+    def segment_air_time(
+        self, path: str, channel: Optional[str] = None
+    ) -> Optional[float]:
         # pure state lookup, no I/O: no event loop needed
-        return self.async_client.segment_air_time(path=path)
+        return self.async_client.segment_air_time(path=path, channel=channel)
 
     def get_offset(self) -> Optional[datetime.timedelta]:
         """Sync counterpart of `SXMClientAsync.get_offset`; see there"""

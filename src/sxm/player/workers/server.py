@@ -343,7 +343,9 @@ class ServerWorker(InterruptableWorker):
             self._stream_disconnect_timer(stream, disconnect_after)
         )
 
-    def _on_segment_air(self, segment_path: str, radio_epoch: float) -> None:
+    def _on_segment_air(
+        self, segment_path: str, radio_epoch: float, channel_id: Optional[str] = None
+    ) -> None:
         """
         Ships a stream-file anchor for a served segment when it moved.
 
@@ -353,10 +355,16 @@ class ServerWorker(InterruptableWorker):
         only an anchor whose implied drift exceeds a second is broadcast;
         that catches a re-tune or upstream resync without flooding the
         state on every served segment.
+
+        The channel comes from the segment path when it embeds one, then
+        from the requesting URL channel, then from the playlist-content
+        attribution.
         """
 
-        raw = _channel_from_segment_path(segment_path) or self._segment_channel(
-            segment_path
+        raw = (
+            _channel_from_segment_path(segment_path)
+            or channel_id
+            or self._segment_channel(segment_path)
         )
         if raw is None:
             return

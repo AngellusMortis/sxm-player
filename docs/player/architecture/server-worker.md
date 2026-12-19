@@ -29,6 +29,8 @@ handler:
 - Playlist requests record which channel a client tuned; segment
   requests are attributed from the segment path, the playlist body
   that carried the segment, or the tuned channel — in that order.
+  The URL's channel id also disambiguates XTRA segments, whose paths
+  are shared across channels.
 - Each `(client, channel)` pair gets a disconnect timer, extended by
   every fetch and renewed by playlist polls. The timer only fires
   once a client stops fetching entirely, producing the
@@ -38,7 +40,9 @@ handler:
   worker ships that as `UPDATE_STREAM_ANCHOR` when it drifts more
   than a second from the last broadcast anchor — that is how the
   [processor](processor-worker.md) learns to splice against the
-  continuous stream file.
+  continuous stream file. The anchor is attributed from the segment
+  path, the requesting URL channel, or the playlist body that carried
+  the segment — in that order.
 
 ## Events published
 

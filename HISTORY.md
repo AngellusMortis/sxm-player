@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixes XTRA channel streams resolving shared `xtra/` segment paths against the wrong channel's timeline: the requesting channel's id is threaded from the segment route through segment fetching and air-time resolution, so `get_segment` and `segment_air_time` accept an optional `channel` and the served-segment callback receives it too
 - Merges the [sxm-player](https://github.com/AngellusMortis/sxm-player) application into this package: `sxm player` runs the supervised player (the built-in `CLIPlayer` by default) and `sxm server` runs the supervised HLS proxy without a player. Both need the `player` extra: `pip install 'sxm[player]'`
 - Retires the separate `sxm-player` distribution and its `sxm-player` CLI; the archiver-related options (`--output-folder`, `--reset-songs`, `--rebase-paths`, `--export-mp3`, `--stream-reset-time`, …) only exist on `sxm player`
 - Brings over the unreleased sxm-player work: recording several channels at once, stream archiving with a SQLite song database (paths stored relative to the database, with a `--rebase-paths` adoption migration), source-quality M4A recordings with an optional `--export-mp3` transcode, splicing songs/shows out of archive chunks with padding, supervised-worker restarts with exponential backoff, coexistence support for concurrent instances (`--port 0` auto-selection, unix-socket playback), per-client stream logging, and rich/JSON/plain logging handlers with optional dual console-plus-file logging

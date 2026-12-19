@@ -119,7 +119,7 @@ def playlist_calls(stub, channel_id):
 
 
 def by_path(mapping):
-    def lookup(key):
+    def lookup(key, **_kwargs):
         return mapping[key]
 
     return lookup
@@ -652,11 +652,15 @@ def test_stream_rotates_keys(handler, stub_sxm):
     second_encryptor = Cipher(
         algorithms.AES(second_key), modes.CBC(STREAM_IV)
     ).encryptor()
-    stub_sxm.get_segment.side_effect = {
-        first_uri: encrypt_segment(first),
-        second_uri: second_encryptor.update(second + bytes([second_pad]) * second_pad)
-        + second_encryptor.finalize(),
-    }.get
+    stub_sxm.get_segment.side_effect = by_path(
+        {
+            first_uri: encrypt_segment(first),
+            second_uri: second_encryptor.update(
+                second + bytes([second_pad]) * second_pad
+            )
+            + second_encryptor.finalize(),
+        }
+    )
     stub_sxm.get_playback_key.side_effect = {
         "first": STREAM_KEY,
         "second": second_key,
@@ -712,10 +716,12 @@ def test_stream_drops_undecryptable_segment(handler, stub_sxm):
     stub_sxm.get_playlist.return_value = stream_playlist(
         [good_uri, bad_uri], iv_hex=STREAM_IV.hex()
     )
-    stub_sxm.get_segment.side_effect = {
-        good_uri: encrypt_segment(payload),
-        bad_uri: b"not-aligned",
-    }.get
+    stub_sxm.get_segment.side_effect = by_path(
+        {
+            good_uri: encrypt_segment(payload),
+            bad_uri: b"not-aligned",
+        }
+    )
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
     response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=0)
@@ -732,7 +738,7 @@ def test_stream_skips_refused_segment(handler, stub_sxm):
         [first_uri, second_uri], iv_hex=STREAM_IV.hex()
     )
 
-    def get_segment(uri):
+    def get_segment(uri, **_kwargs):
         if uri == first_uri:
             raise SegmentRetrievalException("Segment refused, stream urls lapsed")
         return encrypt_segment(payload)
@@ -756,10 +762,12 @@ def test_stream_sends_unseen_segment_after_sequence_rewind(handler, stub_sxm):
         stream_playlist([second_uri], iv_hex=STREAM_IV.hex(), media_sequence=100),
     ]
     stub_sxm.get_playlist.side_effect = playlists
-    stub_sxm.get_segment.side_effect = {
-        first_uri: encrypt_segment(first),
-        second_uri: encrypt_segment(second),
-    }.get
+    stub_sxm.get_segment.side_effect = by_path(
+        {
+            first_uri: encrypt_segment(first),
+            second_uri: encrypt_segment(second),
+        }
+    )
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
     response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=1)
@@ -1382,9 +1390,11 @@ def test_segment(handler, stub_sxm):
     assert response.status == HTTPStatus.OK
     assert response.body == b"audio-bytes"
     assert response.headers["Content-Type"] == "audio/x-aac"
-    # the channel id in the url is cosmetic; the rest of the path is the
-    # raw SXM segment path handed to the client unchanged
-    stub_sxm.get_segment.assert_awaited_once_with("live/octane-guid/primary/0001.aac")
+    # the tail is the raw SXM segment path; the url's channel id names the
+    # requesting channel so shared xtra paths resolve against it
+    stub_sxm.get_segment.assert_awaited_once_with(
+        "live/octane-guid/primary/0001.aac", channel="octane"
+    )
 
 
 def test_segment_service_unavailable(handler, stub_sxm):
