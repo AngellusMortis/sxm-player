@@ -2,4 +2,4 @@
 
 ## Development Lead
 
-- Christopher Bailey <cbailey@mort.is>
+- [AngellusMortis](https://github.com/AngellusMortis)
