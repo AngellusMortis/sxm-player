@@ -101,6 +101,11 @@ from:
 | `HLSLoopedWorker`                             | `EventedWorker` receiving HLS status (and with it, stream data and channels)                                                            |
 | `ComboLoopedWorker`                           | `EventedWorker` receiving both                                                                                                          |
 
+An `EventedWorker` always runs `cleanup()` on exit — including after a
+SIGINT/SIGTERM interrupt mid-loop — and then flushes its event queue
+with a bounded wait, abandoning unsent events rather than letting a
+wedged feeder thread hang the process (and the runner's shutdown).
+
 Two more pieces cut across workers: the `FFmpeg` mixin
 (`sxm.player.utils`) spawns, health-checks and drains the stderr of
 ffmpeg processes, and the shared `PlayerState` holds everything the

@@ -7,6 +7,7 @@ from ..models import PlayerState
 from ..queue import EventMessage, EventTypes, Queue
 from ..signals import (
     SharedFlag,
+    TerminateInterrupt,
     default_signal_handler,
     init_signals,
     interrupt_signal_handler,
@@ -144,28 +145,57 @@ class EventedWorker(LoopedWorker):
         self.setup()
 
         try:
-            while (
-                not self.shutdown_event.is_set()
-                and not self.local_shutdown_event.is_set()
-            ):
-                for queue in self._event_queues:
-                    event = queue.safe_get()
+            try:
+                while (
+                    not self.shutdown_event.is_set()
+                    and not self.local_shutdown_event.is_set()
+                ):
+                    for queue in self._event_queues:
+                        event = queue.safe_get()
 
-                    if event:
-                        self._log.debug(
-                            f"Received event: {event.msg_src}, {event.msg_type.name}"
-                        )
-                        self._handle_event(event)
+                        if event:
+                            self._log.debug(
+                                f"Received event: {event.msg_src}, "
+                                f"{event.msg_type.name}"
+                            )
+                            self._handle_event(event)
 
-                if self._next_loop is None or time.monotonic() >= self._next_loop:
-                    self.loop()
-                    self._next_loop = time.monotonic() + self._delay
-        except Exception:
-            # the supervisor in cli.py restarts this worker; the traceback
-            # says why it died
-            self._log.exception(f"Exception occurred in {self.name}")
+                    if self._next_loop is None or time.monotonic() >= self._next_loop:
+                        self.loop()
+                        self._next_loop = time.monotonic() + self._delay
+            except (KeyboardInterrupt, TerminateInterrupt):
+                # a deliberate stop signalled mid-loop: not an error
+                self._log.debug(f"{self.name} interrupted, stopping")
+            except Exception:
+                # the supervisor in cli.py restarts this worker; the
+                # traceback says why it died
+                self._log.exception(f"Exception occurred in {self.name}")
+            finally:
+                # an interrupt must not skip cleanup (it stops ffmpeg)
+                self.cleanup()
+        except (KeyboardInterrupt, TerminateInterrupt):
+            # the stop signal repeated while cleaning up: nothing left to
+            # do but release the queue below
+            self._log.debug(f"{self.name} interrupted during cleanup")
+        finally:
+            self._release_event_queue()
 
-        self.cleanup()
+    def _release_event_queue(self) -> None:
+        """
+        Flushes and detaches this worker's write end of the event queue.
+
+        Left to multiprocessing's exit hook, a feeder thread blocked writing
+        to a pipe the parent no longer drains is joined without a timeout,
+        in C code where signal handlers cannot run: the process then
+        ignores SIGTERM and wedges the runner's shutdown. Bounding the
+        flush abandons the unsent events instead."""
+
+        try:
+            self.event_queue.close()
+            self.event_queue.safe_join_thread()
+        except (OSError, ValueError):
+            # already closed
+            pass
 
     def _handle_event(self, event: EventMessage):
         raise NotImplementedError("_handle_event method not implemented")

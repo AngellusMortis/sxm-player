@@ -296,6 +296,33 @@ def test_evented_worker_contains_exceptions(runtime, clock, queues, caplog):
     assert any(record.exc_info for record in caplog.records)
 
 
+def test_evented_worker_cleans_up_and_releases_queue_on_interrupt(
+    runtime, queues, monkeypatch
+):
+    # a Ctrl-C/SIGTERM exception mid-loop must still run cleanup and
+    # release the event queue's feeder (a wedged one ignores SIGTERM)
+    class InterruptedWorker(EventedWorker):
+        def __init__(self, *args, **kwargs):
+            self.cleaned_up = False
+            super().__init__(*args, **kwargs)
+            self._event_queues = []
+
+        def loop(self):
+            raise KeyboardInterrupt
+
+        def cleanup(self):
+            self.cleaned_up = True
+
+    worker = runtime.build(InterruptedWorker)
+    released = []
+    monkeypatch.setattr(worker, "_release_event_queue", lambda: released.append(1))
+
+    worker.start()
+
+    assert worker.cleaned_up
+    assert released == [1]
+
+
 def test_evented_worker_first_loop_ignores_clock_epoch(runtime, queues, monkeypatch):
     # `time.monotonic()` has no defined epoch: on a freshly-booted (or
     # VM-restored) machine it can still be seconds away from zero, and a
