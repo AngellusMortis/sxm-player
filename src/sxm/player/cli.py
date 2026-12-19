@@ -565,7 +565,14 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
     except RuntimeError:
         # a failed spawn (e.g. missing ffmpeg) must not take down the
         # main loop with it; log and keep serving events
-        runner.log.exception(f"Error while handling {event.msg_type.name} event")
+        if runner.shutdown_event.is_set():
+            # children killed by the same Ctrl-C die during startup: an
+            # expected part of a deliberate shutdown, not an error
+            runner.log.info(
+                f"Ignoring failure handling {event.msg_type.name} event during shutdown"
+            )
+        else:
+            runner.log.exception(f"Error while handling {event.msg_type.name} event")
 
     if was_connected is False and state.is_connected:
         runner.log.info(f"SXM Client started. {len(state.channels)} channels available")

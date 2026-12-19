@@ -845,6 +845,30 @@ def test_event_loop_survives_failed_worker_spawn(
     assert "Error while handling TRIGGER_HLS_STREAM event" in caplog.text
 
 
+def test_event_loop_does_not_error_on_spawn_failure_during_shutdown(
+    supervisor, monkeypatch, xm_channels_response, caplog
+):
+    # Ctrl-C kills children mid-startup; that failure is expected noise
+    fake_runner, state, _, _ = supervisor
+
+    def fail_hls_spawn(worker_class, name, *args, **kwargs):
+        raise RuntimeError("died during startup (exitcode -2)")
+
+    monkeypatch.setattr(fake_runner, "create_worker", fail_hls_spawn)
+    state.update_channels(xm_channels_response)
+    fake_runner.shutdown_event.set()
+    fake_runner.event_queue.safe_put(
+        EventMessage("test", EventTypes.TRIGGER_HLS_STREAM, ("octane", "udp"))
+    )
+
+    caplog.set_level("INFO")
+    event_loop(fake_runner, state, **_event_loop_kwargs())
+
+    assert "Error while handling" not in caplog.text
+    assert "during shutdown" in caplog.text
+    assert all(r.levelname != "ERROR" for r in caplog.records)
+
+
 def test_check_player_shuts_down_when_player_missing(supervisor, caplog):
     # a pruned player entry means the player process is gone; the loop
     # observes a clean stop and shuts the runner down
