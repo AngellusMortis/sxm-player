@@ -25,7 +25,13 @@ from typing import (
 import anyio
 import httpx
 from anyio.from_thread import BlockingPortal
-from tenacity import retry, stop_after_attempt, wait_exponential, wait_fixed
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+    wait_fixed,
+)
 
 from sxm.models import ChannelType, QualitySize, XMChannel
 from sxm.utils import ensure_event_loop
@@ -411,15 +417,21 @@ class SXMClientAsync:
 
         return await self._get_linear_playlist(channel, use_cache)
 
-    @retry(wait=wait_fixed(1), stop=stop_after_attempt(5))
+    @retry(
+        retry=retry_if_exception_type(httpx.RequestError),
+        wait=wait_fixed(1),
+        stop=stop_after_attempt(5),
+    )
     async def get_segment(self, path: str) -> Union[bytes, None]:
         """
         Gets raw HLS segment for given path
 
         Returns None for a path no playlist listed and for a segment SXM
-        does not have. A dropped connection or a refused segment is tried
-        again, up to 5 attempts a second apart, before a
-        `tenacity.RetryError` wrapping the last failure is raised.
+        does not have. A dropped connection is tried again, up to 5
+        attempts a second apart, before a `tenacity.RetryError` wrapping
+        the last failure is raised. A refused stream url raises
+        `SegmentRetrievalException` right away, and the channel's next
+        playlist tunes fresh urls.
 
         Parameters
         ----------
@@ -436,9 +448,9 @@ class SXMClientAsync:
         """
 
         url: Optional[str] = None
-        state: Optional[LinearPlaybackState] = None
+        state: Optional[Union[LinearPlaybackState, XtraPlaybackState]] = None
         if path.startswith("xtra/"):
-            url = xtra.segment_url(self._xtra_states, path)
+            state, url = xtra.segment_url(self._xtra_states, path)
         elif path.startswith("live/"):
             state, url = linear.segment_url(self._linear_states, path)
 
@@ -451,11 +463,11 @@ class SXMClientAsync:
         if not res.is_error:
             return res.content
 
-        self._log.warning(f"Received status code {res.status_code} on segment")
+        self._log.warning(f"Received status code {res.status_code} on segment {path}")
         if res.status_code in {HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN}:
             if state is not None:
-                # makes the channel's next playlist tune it again
-                state.valid_until = 0.0
+                # makes the channel's next playlist tune fresh stream urls
+                state.invalidate()
             raise SegmentRetrievalException("Segment refused, stream urls lapsed")
 
         return None

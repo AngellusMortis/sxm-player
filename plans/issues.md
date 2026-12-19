@@ -18,13 +18,6 @@ Working list of open issues. Items are removed once fixed; the fix history lives
 - **Evidence:** `1,347` `could not probe duration of` warnings on `117` distinct archive `.m4a` files; `65` of them were simultaneously logged as successfully spliced by the app. Downstream: `437` `archive ends before <guid> does, cannot splice` and `172` `found a gap in the archive`. Introduced by `e027e0c` (2026-12-17); unit test (`tests/player/test_utils.py:814`) mocks `subprocess.run`, so never caught.
 - **Fix:** drop `-nostdin` from the ffprobe argv (keep for ffmpeg), use `stdin=subprocess.DEVNULL` if needed; make the test assert the exact argv or exercise real ffprobe.
 
-### 3. [Medium] XTRA segment 403s retry an expired URL 5x, return HTTP 500, and never re-tune
-
-- **Where:** `src/sxm/api/client.py:346-393` (`get_segment`), `src/sxm/api/xtra.py:183-257` (`get_playlist`).
-- **Problem:** `get_segment` is wrapped in `@retry(wait=wait_fixed(1), stop=stop_after_attempt(5))`. For `xtra/` paths `state` stays `None`, so the `if state is not None: state.valid_until = 0.0` invalidation never runs (linear-only). `XtraPlaybackState` has no `valid_until`, and `xtra.get_playlist` only tunes while `state.tuned` is false, so a lapsed clip URL is retried 5x against SXM and then `tenacity.RetryError` escapes the aiohttp handler (HTTP 500 to ffmpeg).
-- **Evidence:** `630` `Received status code 403 on segment` = `126 × 5` retries (1 s apart, e.g. 19:48:06–19:48:10), followed by `126` `Error handling request from 127.0.0.1`. The upstream 403s are SXM-side; the app's retry/invalidation/response behavior is app code. The warning omits the segment path and channel.
-- **Fix:** on 401/403 for `xtra/`, reset the affected XTRA state (clear `bases` / set `tuned = False` so the next playlist re-tunes), do not retry 4xx, and log the segment path.
-
 ## Verified Fixed (from the same log analysis)
 
 - Scoped worker kill cascading to full app shutdown — fixed by `48b516f` (`src/sxm/player/workers/base.py`); the 18:35:08 triple archiver reset under the new code did not cascade.

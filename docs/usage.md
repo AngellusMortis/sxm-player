@@ -560,8 +560,10 @@ served instead of erroring out.
 `get_segment()` returns `None` for a segment SXM does not have, and retries a
 dropped connection for a few seconds before giving up. A segment SXM refuses
 with a `401` or `403` means the channel's stream URLs lapsed: the call raises
-a `tenacity.RetryError` wrapping `SegmentRetrievalException` once its retries
-run out, and the next `get_playlist()` call tunes the channel again.
+`SegmentRetrievalException` right away, and the next `get_playlist()` call
+tunes the channel again (for XTRA channels its clip URLs are dropped and a
+fresh tune repopulates them). The HTTP proxy answers `503` for such a segment
+instead of leaking the error.
 
 ### Async Client
 

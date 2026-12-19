@@ -61,6 +61,10 @@ class LinearPlaybackState:
             or time.monotonic() - self.last_tune >= RETUNE_COOLDOWN
         )
 
+    def invalidate(self) -> None:
+        """Lapses the tuned urls so the next playlist tunes the channel again"""
+        self.valid_until = 0.0
+
 
 def segment_url(
     states: Dict[str, LinearPlaybackState], path: str

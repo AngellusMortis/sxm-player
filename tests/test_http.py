@@ -14,6 +14,7 @@ import pytest
 from aiohttp import web
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from sxm.api import SegmentRetrievalException
 from sxm.api import shows as shows_api
 from sxm.api.audio import estimate_m4a_size, estimate_mp3_size
 from sxm.api.hls import (
@@ -722,6 +723,28 @@ def test_stream_drops_undecryptable_segment(handler, stub_sxm):
     assert response.chunks == [payload]
 
 
+def test_stream_skips_refused_segment(handler, stub_sxm):
+    # a segment whose stream urls lapsed is skipped like any other missing
+    # one instead of tearing the stream down
+    first_uri, second_uri = "live/guid/primary/0.aac", "live/guid/primary/1.aac"
+    payload = adts_frames(2)
+    stub_sxm.get_playlist.return_value = stream_playlist(
+        [first_uri, second_uri], iv_hex=STREAM_IV.hex()
+    )
+
+    def get_segment(uri):
+        if uri == first_uri:
+            raise SegmentRetrievalException("Segment refused, stream urls lapsed")
+        return encrypt_segment(payload)
+
+    stub_sxm.get_segment.side_effect = get_segment
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    response = run_stream(handler, "/api/channels/octane/live.aac", sleeps=0)
+
+    assert response.chunks == [payload]
+
+
 def test_stream_sends_unseen_segment_after_sequence_rewind(handler, stub_sxm):
     # a playlist restart rewinds its sequence numbers; segments the stream
     # has not played are still picked up
@@ -1368,6 +1391,17 @@ def test_segment_service_unavailable(handler, stub_sxm):
     stub_sxm.get_segment.return_value = None
 
     response = fetch(handler, "/api/channels/octane/live/octane-guid/primary/0001.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_segment_refused_service_unavailable(handler, stub_sxm):
+    # lapsed stream urls are a missing segment, not an unhandled error
+    stub_sxm.get_segment.side_effect = SegmentRetrievalException(
+        "Segment refused, stream urls lapsed"
+    )
+
+    response = fetch(handler, "/api/channels/octane/xtra/clip-a/0.aac")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 

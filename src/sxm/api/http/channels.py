@@ -20,7 +20,7 @@ from aiohttp import web
 
 from sxm.models import XMChannel
 
-from ..client import SXMClientAsync
+from ..client import SegmentRetrievalException, SXMClientAsync
 from ..hls import decrypt_segment, parse_stream_playlist
 from ..payloads import channel_payload, channels_payload, now_playing_payload
 from ..routing import BaseRequestHandler, route
@@ -115,7 +115,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             if not item.startswith(("live/", "xtra/")):
                 continue
 
-            data = await self._sxm.get_segment(item)
+            data = await self._fetch_segment(item)
             if data is not None:
                 self._aac_cache[item] = data
             await sleep(1)
@@ -140,12 +140,22 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             playlist = new_playlist.split("\n")
             start = monotonic()
 
+    async def _fetch_segment(self, segment_path: str) -> Optional[bytes]:
+        """Fetches a segment, treating lapsed stream urls as a missing one"""
+
+        try:
+            return await self._sxm.get_segment(segment_path)
+        except SegmentRetrievalException:
+            # the channel's next playlist tunes fresh urls, so the listener
+            # skips this segment like any other missing one
+            return None
+
     async def _get_playlist_chunk(self, segment_path: str) -> Optional[bytes]:
         if segment_path in self._aac_cache:
             data = self._aac_cache[segment_path]
             del self._aac_cache[segment_path]
         else:
-            data = await self._sxm.get_segment(segment_path)
+            data = await self._fetch_segment(segment_path)
 
         return data
 

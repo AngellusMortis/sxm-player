@@ -28,6 +28,7 @@ from sxm import (
     ChannelType,
     MusicChannelType,
     QualitySize,
+    SegmentRetrievalException,
     SXMClient,
     SXMClientAsync,
     XMLiveChannel,
@@ -710,6 +711,8 @@ class FakeSXM:
             lines.append("#EXT-X-ENDLIST")
             return httpx.Response(200, content="\n".join(lines).encode())
 
+        if self.segment_status != 200:
+            return httpx.Response(self.segment_status)
         return httpx.Response(200, content=b"clip-segment-" + parts[-1].encode())
 
 
@@ -1889,6 +1892,19 @@ def test_xtra_ingest_dedupes_only_in_flight_clips(clock):
     assert [stream["id"] for stream in state.pending] == ["clip-a"]
 
 
+def test_xtra_invalidate_drops_clip_urls_and_queue():
+    state = XtraPlaybackState()
+    state.tuned = True
+    state.bases = {"clip-a": "https://clips.test/clips/clip-a/256k"}
+    state.pending.append({"id": "clip-a"})
+
+    state.invalidate()
+
+    assert state.tuned is False
+    assert state.bases == {}
+    assert not state.pending
+
+
 def test_xtra_segment_retrieval(fake_sxm):
     async def scenario():
         client = make_async_client(fake_sxm)
@@ -3039,8 +3055,8 @@ def test_segment_unreachable_retries(fake_sxm, monkeypatch):
 
 
 def test_segment_refused_raises_and_retunes(fake_sxm, clock, monkeypatch):
-    # a refused segment means the stream urls lapsed: it raises once the
-    # retries run out, and the channel's next playlist tunes it again
+    # a refused segment means the stream urls lapsed: it raises right away
+    # instead of retrying, and the channel's next playlist tunes it again
     sleeps = []
 
     async def record_sleep(delay):
@@ -3059,20 +3075,99 @@ def test_segment_refused_raises_and_retunes(fake_sxm, clock, monkeypatch):
         try:
             await client.get_segment(path)
             raised = False
-        except RetryError:
+        except SegmentRetrievalException:
             raised = True
+        refused_requests = sum(url.endswith(".aac") for url in fake_sxm.urls)
 
         fake_sxm.segment_status = 200
         clock.elapsed += 30
         await client.get_playlist("octane")
         segment = await client.get_segment(path)
         await client.close_session()
-        return raised, segment
+        return raised, refused_requests, segment
 
-    assert run(scenario()) == (True, SEGMENT_BODY)
-    assert sleeps == [1.0] * 4
+    raised, refused_requests, segment = run(scenario())
+
+    assert raised is True
+    assert refused_requests == 1
+    assert sleeps == []
+    assert segment == SEGMENT_BODY
     assert fake_sxm.count(EDGE_TUNE_PATH) == 2
     assert fake_sxm.urls[-1].startswith(f"{LIVE_URL}/v1/sig-0002/")
+
+
+def test_xtra_segment_refused_raises_and_retunes(fake_sxm, clock, monkeypatch):
+    # a refused clip segment lapses the clip urls: it raises right away
+    # instead of retrying, the old paths stop resolving, and the channel's
+    # next playlist tunes fresh clips
+    sleeps = []
+
+    async def record_sleep(delay):
+        sleeps.append(float(delay))
+
+    # tenacity attaches the retry controller as a dynamic `.retry` attribute
+    retrying = SXMClientAsync.get_segment.retry  # type: ignore[ty:missing-attribute]
+    monkeypatch.setattr(retrying, "sleep", record_sleep)
+
+    async def scenario():
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        playlist = await client.get_playlist("nitro")
+        path = next(
+            line
+            for line in playlist.split("\n")
+            if line.startswith("xtra/clip-0000/") and line.endswith(".aac")
+        )
+
+        fake_sxm.segment_status = 403
+        try:
+            await client.get_segment(path)
+            raised = False
+        except SegmentRetrievalException:
+            raised = True
+        refused_requests = sum(url.endswith(".aac") for url in fake_sxm.urls)
+
+        # the lapsed clip urls are forgotten, so the old path no longer
+        # resolves and no more upstream requests are made for it
+        forgotten = await client.get_segment(path)
+        requests_after_forgotten = sum(url.endswith(".aac") for url in fake_sxm.urls)
+
+        fake_sxm.segment_status = 200
+        clock.elapsed += 130
+        third = await client.get_playlist("nitro")
+        fresh_path = next(
+            line
+            for line in third.split("\n")
+            if line.startswith("xtra/clip-0003/") and line.endswith(".aac")
+        )
+        segment = await client.get_segment(fresh_path)
+        await client.close_session()
+        return (
+            raised,
+            refused_requests,
+            forgotten,
+            requests_after_forgotten,
+            fresh_path,
+            segment,
+        )
+
+    (
+        raised,
+        refused_requests,
+        forgotten,
+        requests_after_forgotten,
+        fresh_path,
+        segment,
+    ) = run(scenario())
+
+    assert raised is True
+    assert refused_requests == 1
+    assert forgotten is None
+    assert requests_after_forgotten == refused_requests
+    assert segment == b"clip-segment-" + fresh_path.rsplit("/", 1)[1].encode()
+    assert sleeps == []
+    # the initial tune, then a fresh tune once the clip urls lapsed
+    assert fake_sxm.count(EDGE_TUNE_PATH) == 2
 
 
 def test_reset_session_clears_credentials(fake_sxm):

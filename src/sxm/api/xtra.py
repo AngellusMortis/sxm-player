@@ -5,7 +5,7 @@ import logging
 import re
 import time
 from collections import deque
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from sxm.models import QualitySize, XMChannel
 from sxm.utils import format_time
@@ -73,6 +73,20 @@ class XtraPlaybackState:
     def total_duration(self) -> float:
         return self.ends[-1] if self.ends else 0.0
 
+    def invalidate(self) -> None:
+        """
+        Drops the stored clip urls so the channel's next playlist tunes again
+
+        The stitched timeline stays intact; its segments resolve to nothing
+        until a fresh tune repopulates the clip bases
+        """
+
+        self.bases.clear()
+        # queued clips carry the lapsed url too, and their ids would
+        # otherwise dedupe the fresh versions out of the retune
+        self.pending.clear()
+        self.tuned = False
+
     def _active_stream_ids(self) -> set:
         """
         Ids of clips still queued or whose stitched segment has not played out
@@ -131,19 +145,24 @@ class XtraPlaybackState:
         )
 
 
-def segment_url(states: Dict[str, XtraPlaybackState], path: str) -> Optional[str]:
-    """Resolves an `xtra/` segment path from a playlist to the url SXM serves it at"""
+def segment_url(
+    states: Dict[str, XtraPlaybackState], path: str
+) -> Tuple[Optional[XtraPlaybackState], Optional[str]]:
+    """
+    Resolves an `xtra/` segment path from a playlist to the state of the
+    channel it belongs to and the url SXM serves it at
+    """
 
     # xtra/<clip id>/<path under the clip's variant playlist>
     parts = path.split("/", 2)
     if len(parts) != 3:
-        return None
+        return None, None
 
     for state in states.values():
         base = state.bases.get(parts[1])
         if base is not None:
-            return f"{base}/{parts[2]}"
-    return None
+            return state, f"{base}/{parts[2]}"
+    return None, None
 
 
 def _track_item(stream: dict) -> Optional[dict]:
