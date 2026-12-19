@@ -38,9 +38,10 @@ from sxm.player.workers.status import StatusWorker
 
 # CLIPlayerWorker mixes in the ffmpeg process manager. These commands stand
 # in for a real ffmpeg invocation: one writes to stderr and dies immediately,
-# the other runs until killed
+# the other runs until killed with a child that holds stderr open after the
+# shell itself dies (reproducing dash's fork behavior on any shell)
 DIE_WITH_STDERR = "sh -c 'echo fatal one >&2; echo fatal two >&2'"
-HANG_UNTIL_KILLED = "sh -c 'sleep 30'"
+HANG_UNTIL_KILLED = "sh -c 'sleep 30 & wait'"
 
 
 class FakeClock:

@@ -41,6 +41,10 @@ a 30-second grace window. Any of them sets the worker's local shutdown
 event, and the parent's recovery policy tears the pipeline down and
 lets the next player trigger rebuild it.
 
+ffmpeg runs in its own session and process group; stopping it signals
+the group with SIGTERM, waits 3 seconds for a clean shutdown (writing
+any final container atom), then escalates to SIGKILL.
+
 ffmpeg stderr lines ride to the main loop as `HLS_STDERROR_LINES`,
 where a served `503` among them is read as an upstream failure and
 forces a full SXM reset.

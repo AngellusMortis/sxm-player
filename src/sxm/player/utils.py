@@ -4,6 +4,7 @@ import os
 import select
 import shlex
 import shutil
+import signal
 import socket
 import subprocess  # nosec
 import sys
@@ -724,7 +725,12 @@ class FFmpeg:
         self._log.info(f"ffmpeg starting: {self.command}")
         ffmpeg_args = shlex.split(self.command)
 
-        self.process = subprocess.Popen(ffmpeg_args, stderr=subprocess.PIPE)  # nosec
+        # own process group so a stop signals the whole subtree: a child
+        # of a wrapper command would otherwise hold the stderr pipe open
+        # after the direct process is gone, stalling communicate()
+        self.process = subprocess.Popen(  # nosec
+            ffmpeg_args, stderr=subprocess.PIPE, start_new_session=True
+        )
 
         self._stderr_poll = select.poll()
 
@@ -746,6 +752,21 @@ class FFmpeg:
 
         return self.process.poll() is None
 
+    def _signal_ffmpeg(self, signal_num: int) -> None:
+        """
+        Signals the ffmpeg process group (ffmpeg is started as its own
+        session leader, so its pid is the group id).
+        """
+
+        if self.process is None:
+            return
+
+        try:
+            os.killpg(self.process.pid, signal_num)
+        except ProcessLookupError:
+            # the whole group already exited
+            pass
+
     def stop_ffmpeg(self) -> None:
         if self.process is None:
             return
@@ -762,7 +783,7 @@ class FFmpeg:
         # a graceful stop lets ffmpeg finalize its output (an mp4
         # container only writes its moov atom at a clean shutdown);
         # escalate to a hard kill if it does not exit within the window
-        self.process.terminate()
+        self._signal_ffmpeg(signal.SIGTERM)
         try:
             self.process.communicate(timeout=FFMPEG_STOP_TIMEOUT)
         except subprocess.TimeoutExpired:
@@ -770,8 +791,15 @@ class FFmpeg:
                 f"ffmpeg did not stop gracefully in {FFMPEG_STOP_TIMEOUT:g}s, "
                 f"killing (pid {self.process.pid})"
             )
-            self.process.kill()
-            self.process.communicate()
+            self._signal_ffmpeg(signal.SIGKILL)
+            try:
+                self.process.communicate(timeout=FFMPEG_STOP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                # a descendant that escaped the process group still holds
+                # the stderr pipe open; reap ffmpeg and stop waiting
+                self.process.wait()
+                if self.process.stderr is not None:
+                    self.process.stderr.close()
 
         self.process = None
 

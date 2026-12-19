@@ -25,7 +25,9 @@ while a `.mp3` filename transcodes — so `CLIPlayer` derives
 `player.<channel>.m4a` names by default and warns loudly when an
 explicit `--filename` fights the requested codec. Depending on the
 input URL the ffmpeg command reads HLS (`-f hls`) or the MPEG-TS
-playback stream (`-f mpegts`).
+playback stream (`-f mpegts`). ffmpeg runs in its own session and
+process group; stopping it signals the group with SIGTERM, waits 3
+seconds for a clean shutdown, then escalates to SIGKILL.
 
 ## Loop and events
 
