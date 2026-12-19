@@ -61,8 +61,8 @@ one not already in the database:
    spliced, the worker GETs the running proxy's existing
    `GET /api/episodes/` search route with `q=<show name>` (the proxy owns
    the SXM client and the search route never tunes anything), and looks
-   for an episode with the cut's title and show name aired within a day
-   of the cut (the API assigns an episode its own GUID, and a rebroadcast
+   for an episode with the cut's title and show name aired within an 8-hour
+   window of the cut (the API assigns an episode its own GUID, and a rebroadcast
    reuses the original airing's entry). The log records whether it is
    exposed, not listed yet (with how long after air the check ran), or
    that the check failed. This is research instrumentation for deciding

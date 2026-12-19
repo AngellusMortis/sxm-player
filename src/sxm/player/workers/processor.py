@@ -56,9 +56,9 @@ TOO_SMALL_RETRIES = 1
 # from stalling the splice loop
 EXPOSURE_TIMEOUT = 10.0
 # an API episode's air time is its original airing, so a rebroadcast can
-# surface the same episode hours later; a day's window matches the episode
-# while keeping same-titled segments from another week apart
-EXPOSURE_AIR_WINDOW = timedelta(hours=24)
+# surface the same episode hours later; an 8-hour window matches the episode
+# while keeping daily same-titled segments apart
+EXPOSURE_AIR_WINDOW = timedelta(hours=8)
 
 
 class ProcessorWorker(HLSLoopedWorker):
