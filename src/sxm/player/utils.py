@@ -381,7 +381,6 @@ def probe_duration(media_file: str) -> Union[float, None]:
 
     args = [
         "ffprobe",
-        "-nostdin",
         "-v",
         "error",
         "-show_entries",
@@ -393,7 +392,7 @@ def probe_duration(media_file: str) -> Union[float, None]:
 
     try:
         result = subprocess.run(  # nosec
-            args, capture_output=True, check=True
+            args, stdin=subprocess.DEVNULL, capture_output=True, check=True
         ).stdout.strip()
         return float(result)
     except (ValueError, subprocess.CalledProcessError, OSError):

@@ -812,17 +812,30 @@ def test_splice_file_passes_a_quoted_path_as_one_argument(monkeypatch, tmp_path)
 
 
 def test_probe_duration_passes_a_quoted_path_as_one_argument(monkeypatch, tmp_path):
+    # ffprobe has no `-nostdin` (that is an ffmpeg option); stdin is detached
+    # instead, and paths with quotes travel as a single argv entry
     calls = []
 
     class _Result:
         stdout = b"12.5\n"
 
     def fake_run(args, **kwargs):
-        calls.append(args)
+        calls.append((args, kwargs))
         return _Result()
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
     media = str(tmp_path / 'Turn Me On "Mr. Deadman".m4a')
 
     assert probe_duration(media) == 12.5
-    assert calls[0][-1] == media
+    args, kwargs = calls[0]
+    assert args == [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "csv=p=0",
+        media,
+    ]
+    assert kwargs["stdin"] is subprocess.DEVNULL
