@@ -22,7 +22,7 @@ catalog as the proof of life.
   main loop's handler terminates and respawns the server worker through
   its [cooldown ladder](server-worker.md#failure-and-recovery).
 
-A slow proxy is not a dead proxy: the timeout is 5 seconds because
+A slow proxy is not a dead proxy: the timeout is 15 seconds because
 `/api/channels/` refetches the whole paginated catalog from SXM
 upstream, which can take seconds under multi-channel archive load.
 

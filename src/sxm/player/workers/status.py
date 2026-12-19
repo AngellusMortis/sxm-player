@@ -8,10 +8,10 @@ __all__ = ["StatusWorker"]
 CHECK_INTERVAL = 30
 
 # /api/channels/ refetches the whole paginated catalog from SXM upstream, so
-# under multi-channel archive load a busy-but-alive proxy can take seconds
-# to answer; a timeout shorter than the historic httpx default (5s) declares
-# a healthy proxy dead and triggers a needless full SXM reset
-CHECK_TIMEOUT = 5.0
+# under multi-channel archive load a busy-but-alive proxy can take well over
+# five seconds to answer; a timeout that short declares a healthy proxy dead
+# (and a burst of them triggers a needless full SXM reset)
+CHECK_TIMEOUT = 15.0
 
 
 class StatusWorker(SXMLoopedWorker):
