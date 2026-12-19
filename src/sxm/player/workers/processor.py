@@ -302,6 +302,16 @@ class ProcessorWorker(HLSLoopedWorker):
                 # the cut's media is not on disk yet; try again next pass
                 return None
             else:
+                # the wall clock says the media is there, but a stalled
+                # recorder may have written less than that: trust the
+                # file's real length when it can be measured
+                written = probe_duration(stream_file)
+                if written is not None and p_end > written:
+                    self._log.debug(
+                        f"{self._channel}: stream file holds {written:.0f}s, "
+                        f"cut needs {p_end:.0f}s; trying again next pass"
+                    )
+                    return None
                 out_ext = self.audio_format.value
                 return ([(stream_file, int(p_start), int(p_end))], out_ext)
 

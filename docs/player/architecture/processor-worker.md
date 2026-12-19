@@ -22,7 +22,10 @@ one not already in the database:
 1. **Resolves the media source.** When the buffer's position 0 is
    [anchored](server-worker.md#stream-tracking) and the cut's audio
    already lies within it, the splice comes from the continuous stream
-   file — one unbroken timeline, no chunk seams. Otherwise the cut is
+   file — one unbroken timeline, no chunk seams. The file's measured
+   length must also reach the cut's end (a stalled recorder writes
+   less than the clock implies); until it does the cut waits for the
+   next pass. Otherwise the cut is
    resolved against the [archive chunks](archiver-worker.md): a cut
    longer than one chunk (a show) or straddling a chunk boundary
    becomes several windows, each on its own chunk's timeline. Chunks

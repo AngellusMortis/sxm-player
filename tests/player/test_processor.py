@@ -19,6 +19,7 @@ from sxm.player.utils import (
     create_fs_datetime,
     init_db,
 )
+from sxm.player.workers import processor
 from sxm.player.workers.processor import ProcessorWorker
 
 # slack around a cut inside its archive window; large enough for the cut
@@ -574,6 +575,30 @@ def test_resolve_splice_reads_the_anchored_stream_file(
     result = worker._resolve_splice({}, cut)
 
     assert result == ([(str(stream_file), 112, 372)], "m4a")
+
+
+def test_resolve_splice_waits_when_stream_file_is_shorter_than_the_clock(
+    tmp_path, monkeypatch, xm_channels_response, xm_live_channel
+):
+    # a stalled recorder writes less than wall-clock time implies: the
+    # window past the real end of the file must wait, not splice to nothing
+    stream_file = _write_stream_file(tmp_path)
+    worker, _splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        stream_folder=str(tmp_path / "streams"),
+    )
+    cut = _stream_cut()
+    phi = cut.time.timestamp() - 110
+    worker._state.set_stream_anchor(("octane", phi, monotonic() - 3600))
+
+    monkeypatch.setattr(processor, "probe_duration", lambda _path: 200.0)
+    assert worker._resolve_splice({}, cut) is None
+
+    monkeypatch.setattr(processor, "probe_duration", lambda _path: 400.0)
+    assert worker._resolve_splice({}, cut) == ([(str(stream_file), 112, 372)], "m4a")
 
 
 def test_resolve_splice_exports_mp3_when_requested(
