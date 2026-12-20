@@ -508,13 +508,13 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
 
         response = web.StreamResponse(status=status, headers=headers)
-        await response.prepare(request)
         try:
+            await response.prepare(request)
             if first_chunk:
                 await response.write(first_chunk)
             async for chunk in chunks:
                 await response.write(chunk)
-        except (ConnectionResetError, ConnectionAbortedError, CancelledError):
+        except (ConnectionError, CancelledError):
             # the listener hung up or the server is shutting down
             pass
         except _EpisodeMediaUnavailable:

@@ -20,6 +20,7 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    Type,
     TypeVar,
     Union,
     cast,
@@ -253,9 +254,11 @@ def serve_segments(
 
 class FakeStreamResponse:
     # stands in for aiohttp's StreamResponse, recording what the handler
-    # writes and dropping the connection after writes_limit writes
+    # writes and dropping the connection with drop_error after
+    # writes_limit writes, where 0 drops it before the response starts
 
     writes_limit: Optional[int] = None
+    drop_error: Type[Exception] = ConnectionResetError
 
     def __init__(
         self, *, status: int = 200, headers: Optional[Dict[str, str]] = None
@@ -268,12 +271,19 @@ class FakeStreamResponse:
         pass
 
     async def prepare(self, request: web.Request) -> None:
-        pass
+        if self.writes_limit == 0:
+            raise self.drop_error
 
     async def write(self, data: bytes) -> None:
         self.chunks.append(data)
         if self.writes_limit is not None and len(self.chunks) >= self.writes_limit:
-            raise ConnectionResetError
+            raise self.drop_error
+
+
+# what a write to a listener that hung up raises: the reset error when it
+# finds the connection closed, and the bare connection error when the
+# connection drops while it waits for the socket to drain
+DROP_ERRORS: List[Type[Exception]] = [ConnectionResetError, ConnectionError]
 
 
 class CancelingSleep:
@@ -299,10 +309,12 @@ def run_stream(
     headers: Optional[Dict[str, str]] = None,
     query: Optional[Dict[str, str]] = None,
     writes_limit: Optional[int] = None,
+    drop_error: Type[Exception] = ConnectionResetError,
 ) -> FakeStreamResponse:
     # runs one stream request until the sleep budget runs out, returning
     # the fake response the handler wrote to
     FakeStreamResponse.writes_limit = writes_limit
+    FakeStreamResponse.drop_error = drop_error
 
     async def scenario() -> FakeStreamResponse:
         with patch("sxm.api.http.web.StreamResponse", FakeStreamResponse):
@@ -316,6 +328,7 @@ def run_stream(
             return asyncio.run(scenario())
     finally:
         FakeStreamResponse.writes_limit = None
+        FakeStreamResponse.drop_error = ConnectionResetError
 
 
 def run_middleware(
@@ -940,8 +953,11 @@ def test_stream_sends_unseen_segment_after_sequence_rewind(
     assert response.chunks == [first, second]
 
 
+@pytest.mark.parametrize("drop_error", DROP_ERRORS)
 def test_stream_disconnect_stops_writing(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+    drop_error: Type[Exception],
 ) -> None:
     """Test the live AAC stream stopping its writes when the listener hangs up."""
 
@@ -950,10 +966,26 @@ def test_stream_disconnect_stops_writing(
 
     # the listener hangs up after the second write
     response = run_stream(
-        handler, "/api/channels/octane/live.aac", sleeps=5, writes_limit=2
+        handler,
+        "/api/channels/octane/live.aac",
+        sleeps=5,
+        writes_limit=2,
+        drop_error=drop_error,
     )
 
     assert len(response.chunks) == 2
+
+
+def test_stream_disconnect_before_the_response_starts(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+) -> None:
+    """Test the live AAC stream when the listener hangs up before it starts."""
+
+    serve_segments(stub_sxm, [adts_frames(1)])
+
+    response = run_stream(handler, "/api/channels/octane/live.aac", writes_limit=0)
+
+    assert response.chunks == []
 
 
 # ----------------------------------------------------------------------
@@ -1251,6 +1283,30 @@ def test_mp3_stream_dead_transcoder_503(
         response = fetch(handler, "/api/channels/octane/live.mp3")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+    assert proc.terminated
+
+
+@pytest.mark.parametrize("drop_error", DROP_ERRORS)
+def test_mp3_stream_disconnect_stops_the_transcoder(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+    drop_error: Type[Exception],
+) -> None:
+    """Test the live MP3 stream stopping its transcoder when the listener hangs up."""
+
+    serve_segments(stub_sxm, [adts_frames(2)])
+    proc = FakeTranscoder(chunks=[b"mp3-a", b"mp3-b", b"mp3-c"])
+
+    # the listener hangs up after the first write
+    with ffmpeg_installed(), patch_transcoder(proc):
+        response = run_stream(
+            handler,
+            "/api/channels/octane/live.mp3",
+            writes_limit=1,
+            drop_error=drop_error,
+        )
+
+    assert response.chunks == [b"mp3-a"]
     assert proc.terminated
 
 
@@ -2890,6 +2946,36 @@ def test_episode_aac_stream_reuses_plan(
     stub_sxm.get_episode_playlist.assert_not_awaited()
     stub_sxm.get_episode_segment_range.assert_not_awaited()
     assert stub_sxm.get_episode_segment.await_count == 1
+
+
+@pytest.mark.parametrize("drop_error", DROP_ERRORS)
+def test_episode_aac_stream_disconnect_stops_writing(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+    drop_error: Type[Exception],
+) -> None:
+    """Test the episode AAC stream stopping its writes when the listener hangs up."""
+
+    wire_episode_segments(stub_sxm, [adts_frames(1)] * 3)
+
+    # the listener hangs up after the first write
+    response = run_stream(
+        handler, "/api/episodes/ep1/stream.aac", writes_limit=1, drop_error=drop_error
+    )
+
+    assert len(response.chunks) == 1
+
+
+def test_episode_aac_stream_disconnect_before_the_response_starts(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+) -> None:
+    """Test the episode AAC stream when the listener hangs up before it starts."""
+
+    wire_episode_audio(stub_sxm, adts_frames(3))
+
+    response = run_stream(handler, "/api/episodes/ep1/stream.aac", writes_limit=0)
+
+    assert response.chunks == []
 
 
 def test_episode_m4a_stream_unknown_episode_404(

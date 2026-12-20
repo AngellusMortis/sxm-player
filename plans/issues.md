@@ -77,7 +77,7 @@ Working list of open issues. Items are removed once fixed; the fix history lives
 
 - **Where:** `src/sxm/player/utils.py:617-628` (`_json_formatter`), `utils.py:424-448` (`splice_file` runs ffmpeg at `-loglevel fatal` and does not capture its output).
 - **Problem:** the formatter's chain has no `structlog.processors.format_exc_info`, so `JSONRenderer` writes `exc_info` as the exception class, its `repr` and `<traceback object at 0x…>`. No stack trace reaches the log file, and a failed splice carries no reason from ffmpeg either.
-- **Evidence (`player.log`):** all 352 records with `exc_info` end in a traceback object's `repr`: 281 `failed to split file`, 70 `aiohttp.server` `Error handling request` and one `Error while handling HLS_STREAM_STARTED event`. The handler behind #8 is known only from the access log.
+- **Evidence (`player.log`):** all 352 records with `exc_info` end in a traceback object's `repr`: 281 `failed to split file`, 70 `aiohttp.server` `Error handling request` and one `Error while handling HLS_STREAM_STARTED event`. The handler behind an `Error handling request` record is known only from the access log.
 - **Fix:** add `structlog.processors.format_exc_info` (or `dict_tracebacks`) to the chain. Capture ffmpeg's stderr on a failed splice and log it.
 
 ### 6. [Low] Retention Re-Creates the Chunks It Deletes While the Stream File Is Older Than 24 Hours
@@ -94,10 +94,3 @@ Working list of open issues. Items are removed once fixed; the fix history lives
 - **Evidence (`player.log`, 2026-12-20, UTC):** `ffmpeg did not stop gracefully in 3s, killing` for 10 of the 16 recorders at the 08:00:03Z buffer reset and 8 of 16 at the 13:12:57Z shutdown, where the runner then logged `Terminating:` for four of them (octane-test-drive, octane-just-music, turbo-party, ozzys-boneyard).
 - **Notes / likely cause (unconfirmed):** ffmpeg acts on the signal between reads, and its HLS input can sleep for a playlist reload interval (about 10 s) before the next one.
 - **Fix:** kill at once when no output needs finalizing (a raw ADTS or MP3 stream file, UDP or socket playback), or raise the window above the reload interval.
-
-### 8. [Low] Listener Disconnect Mid-Write Is Logged as `Error handling request`
-
-- **Where:** `src/sxm/api/http/episodes.py:512-519` (`EpisodesRequestHandler._serve_episode_aac`), with the same `except` at `src/sxm/api/http/streaming.py:302-307` and `streaming.py:528` (`StreamingMixin`).
-- **Problem:** the stream handlers swallow `ConnectionResetError` and `ConnectionAbortedError` when a listener hangs up. When the connection drops while `response.write()` waits for the socket to drain, aiohttp 3.13.5 raises the base `ConnectionError("Connection lost")`, which that tuple does not cover, so the request ends as `Error handling request` at error level.
-- **Evidence (`player.log`, 2026-12-18, UTC):** two `aiohttp.server` errors with `ConnectionError('Connection lost')`, at 22:10:51Z and 22:43:49Z, each while a browser played `/api/episodes/<id>/stream.aac` (range requests answered 200 and 206 from 22:10:28Z and 22:43:08Z). The log has no traceback (#5), so the handler is inferred from the access log.
-- **Fix:** catch `ConnectionError` in the three handlers.

@@ -294,15 +294,15 @@ class StreamingMixin:
             headers=self._stream_headers(request, name, genre, content_type)
         )
         response.enable_chunked_encoding()
-        await response.prepare(request)
 
         audio: AsyncIterator[bytes] = audio_factory()
         if _wants_icy(request):
             audio = self._iter_icy(title_key, fetch_title, fallback_title, audio)
         try:
+            await response.prepare(request)
             async for raw_chunk in audio:
                 await response.write(raw_chunk)
-        except (ConnectionResetError, ConnectionAbortedError, CancelledError):
+        except (ConnectionError, CancelledError):
             # the listener hung up or the server is shutting down
             pass
 
@@ -525,7 +525,7 @@ class StreamingMixin:
             if content_length is not None and written < content_length:
                 for pad in _padding_bytes(content_length - written, box=pad_box):
                     await response.write(pad)
-        except (ConnectionResetError, ConnectionAbortedError, CancelledError):
+        except (ConnectionError, CancelledError):
             # the listener hung up or the server is shutting down
             pass
         finally:
