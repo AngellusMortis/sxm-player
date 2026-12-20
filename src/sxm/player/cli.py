@@ -128,7 +128,9 @@ OPTION_LOG_FILE = typer.Option(
     readable=True,
     help=(
         "Additional log file written alongside the console log; format via "
-        "--log-file-handler (json by default)"
+        "--log-file-handler (json by default). A file left by an earlier run "
+        "is renamed NAME.previous.EXT, and the file is rotated daily to "
+        "NAME.1.EXT through NAME.5.EXT"
     ),
 )
 OPTION_LOG_HANDLER = typer.Option(
@@ -548,6 +550,7 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
             runner.log.warning(f"Failed to start SXM worker: {e}")
 
     check_workers(runner, state, **kwargs)
+    runner.rotate_log_file()
 
     event = runner.event_queue.safe_get()
 

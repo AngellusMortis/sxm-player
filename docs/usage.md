@@ -51,7 +51,7 @@ It reconnects on its own when the SXM session or the network fails. The proxy as
 sxm server --port 8000 --host 0.0.0.0 --quality MEDIUM
 ```
 
-`--log-file` also writes the log to a file, `--quiet` turns the console log off, and `--no-precache` stops the proxy from downloading upcoming segments ahead of the player. `sxm server --help` lists every option. There is no region option: US and Canadian accounts use the same API, and only a US account has been tested.
+`--log-file` also writes the log to a file. A log file left by an earlier run is renamed first (`player.log` to `player.previous.log`), and the file is rotated every 24 hours to `player.1.log`, keeping the newest five. `--quiet` turns the console log off, and `--no-precache` stops the proxy from downloading upcoming segments ahead of the player. `sxm server --help` lists every option. There is no region option: US and Canadian accounts use the same API, and only a US account has been tested.
 
 When SXM rejects the password, `sxm server` and `sxm player` keep running on an anonymous session and log `Edge-gateway identity auth failed; using anonymous session`. The channel lineup still works, and nothing plays: `live.m3u8` answers `503`.
 

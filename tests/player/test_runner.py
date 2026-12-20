@@ -2,6 +2,7 @@ import logging
 import signal
 import time
 from multiprocessing import Process
+from pathlib import Path
 from typing import List, Tuple
 
 import pytest
@@ -505,3 +506,46 @@ def test_restart_worker_first_restart_ignores_clock_epoch(
     # the second restart is a real repeat and the cooldown still refuses it
     assert runner.restart_worker(SleepyWorker.NAME, (SleepyWorker, (), {})) is False
     assert created == [SleepyWorker.NAME]
+
+
+def test_runner_keeps_the_previous_log_file(tmp_path: Path) -> None:
+    """Test Runner renaming the log file an earlier run left."""
+
+    log_file = tmp_path / "player.log"
+    log_file.write_text("last run")
+
+    runner = Runner(log_file, False)
+    runner.stop_queues()
+
+    assert (tmp_path / "player.previous.log").read_text() == "last run"
+    assert not log_file.exists()
+
+
+def test_rotate_log_file_rotates_once_a_day(tmp_path: Path) -> None:
+    """Test Runner.rotate_log_file rotating only when a day has passed."""
+
+    log_file = tmp_path / "player.log"
+    runner = Runner(log_file, False)
+    runner.stop_queues()
+    log_file.write_text("day 1")
+
+    assert runner.rotate_log_file() is False
+    assert log_file.read_text() == "day 1"
+
+    runner._next_log_rotation = time.monotonic()
+    assert runner.rotate_log_file() is True
+    assert (tmp_path / "player.1.log").read_text() == "day 1"
+
+    log_file.write_text("day 2")
+    assert runner.rotate_log_file() is False
+    assert log_file.read_text() == "day 2"
+
+
+def test_rotate_log_file_does_nothing_without_a_log_file() -> None:
+    """Test Runner.rotate_log_file doing nothing when no log file is set."""
+
+    runner = Runner(None, False)
+    runner.stop_queues()
+    runner._next_log_rotation = time.monotonic()
+
+    assert runner.rotate_log_file() is False

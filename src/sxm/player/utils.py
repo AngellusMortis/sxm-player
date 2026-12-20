@@ -1,5 +1,6 @@
 import contextlib
 import logging
+import logging.handlers
 import os
 import select
 import shlex
@@ -565,6 +566,9 @@ def from_fs_datetime(dt_string):
 LOG_FORMAT = (
     "%(asctime)s %(processName)s %(name)s[%(process)d] %(levelname)s %(message)s"
 )
+# the log file is rotated this often, and this many rotated files are kept
+LOG_ROTATE_INTERVAL = timedelta(hours=24)
+LOG_ROTATE_KEEP = 5
 
 
 class LogHandlerChoice(str, Enum):
@@ -671,6 +675,35 @@ def _default_console_handler(level: str) -> logging.Handler:
     return _json_console_handler(level)
 
 
+def _log_sibling(log_file: Path, label: str) -> Path:
+    """Names a log file's sibling: `player.log` becomes `player.<label>.log`."""
+
+    return log_file.with_name(f"{log_file.stem}.{label}{log_file.suffix}")
+
+
+def keep_previous_log(log_file: Path) -> None:
+    """Moves the log file an earlier run left to `<base>.previous<.ext>`."""
+
+    if log_file.is_file():
+        os.replace(log_file, _log_sibling(log_file, "previous"))
+
+
+def rotate_log(log_file: Path) -> None:
+    """
+    Moves the log file to `<base>.1<.ext>` and every older one up a number.
+
+    The newest `LOG_ROTATE_KEEP` rotated files are kept. Processes writing
+    through `configure_root_logger` reopen the log file on their next record.
+    """
+
+    for number in range(LOG_ROTATE_KEEP - 1, 0, -1):
+        rotated = _log_sibling(log_file, str(number))
+        if rotated.is_file():
+            os.replace(rotated, _log_sibling(log_file, str(number + 1)))
+    if log_file.is_file():
+        os.replace(log_file, _log_sibling(log_file, "1"))
+
+
 def configure_root_logger(
     level: str,
     log_file: Optional[Path] = None,
@@ -703,7 +736,9 @@ def configure_root_logger(
         )
 
         if log_file is not None:
-            fh = logging.FileHandler(log_file)
+            # every worker process writes the file itself, so each one
+            # has to notice when the runner rotates it
+            fh = logging.handlers.WatchedFileHandler(log_file)
             fh.setLevel(file_level)
             if log_file_handler == LogFileHandlerChoice.JSON:
                 fh.setFormatter(_json_formatter())

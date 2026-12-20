@@ -14,9 +14,13 @@ from sxm.player.signals import (
     init_signals,
 )
 from sxm.player.utils import (
+    LOG_ROTATE_INTERVAL,
     LogFileHandlerChoice,
     LogHandlerChoice,
     configure_root_logger,
+    keep_previous_log,
+    path_uri,
+    rotate_log,
 )
 from sxm.player.workers import BaseWorker, HLSStatusSubscriber, SXMStatusSubscriber
 
@@ -272,6 +276,10 @@ class Runner:
         # generic MainProcess
         current_process().name = "runner"
 
+        if log_file is not None:
+            keep_previous_log(log_file)
+        self._next_log_rotation = time.monotonic() + LOG_ROTATE_INTERVAL.total_seconds()
+
         configure_root_logger(
             log_level, log_file, log_handler, log_file_handler, self.file_log_level
         )
@@ -410,6 +418,22 @@ class Runner:
         worker.channel_id = kwargs.get("channel_id")
         self.workers[name] = worker
         return worker
+
+    def rotate_log_file(self) -> bool:
+        """Rotates the log file once a day; returns whether it did."""
+
+        if self.log_file is None or time.monotonic() < self._next_log_rotation:
+            return False
+        self._next_log_rotation = time.monotonic() + LOG_ROTATE_INTERVAL.total_seconds()
+
+        try:
+            rotate_log(self.log_file)
+        except OSError:
+            self.log.exception("could not rotate the log file")
+            return False
+
+        self.log.info(f"rotated the log file: {path_uri(self.log_file)}")
+        return True
 
     def check_dead_workers(self) -> Dict[str, Optional[WorkerSpec]]:
         """

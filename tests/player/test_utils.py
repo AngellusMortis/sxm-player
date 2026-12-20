@@ -28,10 +28,12 @@ from sxm.player.utils import (
     find_free_port,
     init_db,
     is_port_in_use,
+    keep_previous_log,
     path_uri,
     prepare_db,
     probe_duration,
     rebase_db_paths,
+    rotate_log,
     splice_file,
     splice_files,
     unrelated_loggers,
@@ -210,6 +212,86 @@ def test_json_console_handler_renders_machine_readable_lines() -> None:
         assert isinstance(line["process"], int)
         assert "timestamp" in line
     finally:
+        root.handlers[:] = saved
+
+
+@pytest.mark.parametrize(
+    ("name", "previous"),
+    [
+        ("player.log", "player.previous.log"),
+        ("player", "player.previous"),
+        ("player.run.log", "player.run.previous.log"),
+    ],
+)
+def test_keep_previous_log_renames_the_earlier_log(
+    tmp_path: Path, name: str, previous: str
+) -> None:
+    """Test keep_previous_log renaming the log an earlier run left."""
+
+    log_file = tmp_path / name
+    log_file.write_text("last run")
+    (tmp_path / previous).write_text("the run before")
+
+    keep_previous_log(log_file)
+
+    assert not log_file.exists()
+    assert (tmp_path / previous).read_text() == "last run"
+
+
+def test_keep_previous_log_ignores_a_missing_log(tmp_path: Path) -> None:
+    """Test keep_previous_log doing nothing when there is no log file."""
+
+    keep_previous_log(tmp_path / "player.log")
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_rotate_log_numbers_the_files_and_keeps_five(tmp_path: Path) -> None:
+    """Test rotate_log numbering rotated files and keeping the newest five."""
+
+    log_file = tmp_path / "player.log"
+    for day in range(1, 8):
+        log_file.write_text(f"day {day}")
+        rotate_log(log_file)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        f"player.{number}.log" for number in range(1, 6)
+    ]
+    assert (tmp_path / "player.1.log").read_text() == "day 7"
+    assert (tmp_path / "player.5.log").read_text() == "day 3"
+
+
+def test_rotate_log_handles_a_name_without_an_extension(tmp_path: Path) -> None:
+    """Test rotate_log numbering a log file that has no extension."""
+
+    log_file = tmp_path / "player"
+    log_file.write_text("day 1")
+
+    rotate_log(log_file)
+
+    assert [path.name for path in tmp_path.iterdir()] == ["player.1"]
+
+
+def test_log_file_handler_follows_a_rotation(tmp_path: Path) -> None:
+    """Test configure_root_logger's file handler writing on after a rotation."""
+
+    # each process holds the file open itself, and only the runner rotates
+    root, saved = _isolated_root()
+    log_file = tmp_path / "player.log"
+
+    try:
+        configure_root_logger("INFO", log_file=log_file, log_handler=None)
+        logging.getLogger("sxm.player.sxm").info("before")
+        rotate_log(log_file)
+        logging.getLogger("sxm.player.sxm").info("after")
+
+        assert "before" in (tmp_path / "player.1.log").read_text()
+        current = log_file.read_text()
+        assert "after" in current
+        assert "before" not in current
+    finally:
+        for handler in root.handlers:
+            handler.close()
         root.handlers[:] = saved
 
 
