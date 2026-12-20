@@ -47,6 +47,11 @@ STREAM_RESET_MIN_DURATION = 12 * 60 * 60
 class HLSWorker(SXMLoopedWorker, FFmpeg):
     NAME = "hls"
 
+    # the relay and the raw stream buffer have no trailer to write, and
+    # ffmpeg only acts on SIGTERM at its next playlist reload, up to a
+    # segment length away
+    _finalize_output = False
+
     channel_id: str
     stream_file: Optional[str] = None
     stream_url: str

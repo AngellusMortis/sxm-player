@@ -717,6 +717,10 @@ class FFmpeg:
 
     _stderr_poll: Optional[select.poll] = None
 
+    # whether a stop waits for ffmpeg to finalize its output. A worker
+    # whose outputs carry no trailer turns it off
+    _finalize_output: bool = True
+
     # mixed into workers, which own the logger; declaring the attribute
     # here lets the ffmpeg lifecycle log through the worker's logger
     _log: logging.Logger
@@ -780,17 +784,22 @@ class FFmpeg:
             with contextlib.suppress(KeyError):
                 self._stderr_poll.unregister(self.process.stderr)
 
-        # a graceful stop lets ffmpeg finalize its output (an mp4
-        # container only writes its moov atom at a clean shutdown);
-        # escalate to a hard kill if it does not exit within the window
-        self._signal_ffmpeg(signal.SIGTERM)
-        try:
-            self.process.communicate(timeout=FFMPEG_STOP_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            self._log.warning(
-                f"ffmpeg did not stop gracefully in {FFMPEG_STOP_TIMEOUT:g}s, "
-                f"killing (pid {self.process.pid})"
-            )
+        stopped = False
+        if self._finalize_output:
+            # a graceful stop lets ffmpeg finalize its output (an mp4
+            # container only writes its moov atom at a clean shutdown);
+            # escalate to a hard kill if it does not exit within the window
+            self._signal_ffmpeg(signal.SIGTERM)
+            try:
+                self.process.communicate(timeout=FFMPEG_STOP_TIMEOUT)
+                stopped = True
+            except subprocess.TimeoutExpired:
+                self._log.warning(
+                    f"ffmpeg did not stop gracefully in {FFMPEG_STOP_TIMEOUT:g}s, "
+                    f"killing (pid {self.process.pid})"
+                )
+
+        if not stopped:
             self._signal_ffmpeg(signal.SIGKILL)
             try:
                 self.process.communicate(timeout=FFMPEG_STOP_TIMEOUT)

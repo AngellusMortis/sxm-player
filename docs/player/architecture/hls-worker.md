@@ -15,7 +15,7 @@ The command copies the source AAC untouched (`-c:a copy`) from the proxy's `live
 
 The stream starts lazily: a recorder spawned before the client finishes connecting waits until `sxm_running` turns true, then starts ffmpeg and announces `HLS_STREAM_STARTED` with its playback URL (the [player worker](cli-player-worker.md) in shared mode waits on exactly that event). Every loop pass then watches for three reasons to die — SXM going down, ffmpeg exiting (its stderr is drained first, so the exit reason lands in the log), or the stream file still missing after a 30-second grace window. Any of them sets the worker's local shutdown event, and the parent's [recovery policy](index.md#supervision-model) takes over. The shared recorder's pipeline is torn down and the next player trigger rebuilds it. A per-channel recorder has its archiver and processor torn down and restarts from its spawn spec, or with the reconnect when SXM is what went down.
 
-ffmpeg runs in its own session and process group; stopping it signals the group with SIGTERM, waits 3 seconds for a clean shutdown (writing any final container atom), then escalates to SIGKILL.
+ffmpeg runs in its own session and process group. Stopping it sends SIGKILL to the group at once: neither output has a trailer to write, and ffmpeg acts on SIGTERM only at its next playlist reload, up to a segment length away.
 
 ffmpeg stderr lines ride to the main loop as `HLS_STDERROR_LINES`, where a served `503` among them is read as an upstream failure and forces a full SXM reset.
 

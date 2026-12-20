@@ -1,6 +1,7 @@
 import logging
 import os
 import pathlib
+import signal
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -636,6 +637,55 @@ def test_ffmpeg_stop_kills_child_and_is_safe_twice(
     assert worker.process is None
     assert not worker.check_process()
     assert worker.read_errors() == []
+
+
+def _record_signals(
+    worker: Union[CLIPlayerWorker, HLSWorker], monkeypatch: pytest.MonkeyPatch
+) -> List[int]:
+    # records the signals a worker sends its ffmpeg while still sending them
+    signals: List[int] = []
+    send = worker._signal_ffmpeg
+
+    def recording_send(signal_num: int) -> None:
+        signals.append(signal_num)
+        send(signal_num)
+
+    monkeypatch.setattr(worker, "_signal_ffmpeg", recording_send)
+    return signals
+
+
+def test_ffmpeg_stop_asks_before_it_kills(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test stop_ffmpeg letting a recording finalize before any kill."""
+
+    worker = _build_cli_player_worker(runtime, queues)
+    signals = _record_signals(worker, monkeypatch)
+
+    worker.command = HANG_UNTIL_KILLED
+    worker.start_ffmpeg()
+    worker.stop_ffmpeg()
+
+    assert signals == [signal.SIGTERM]
+    assert worker.process is None
+
+
+def test_hls_worker_stop_kills_ffmpeg_at_once(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test HLSWorker stopping its ffmpeg without waiting on a graceful exit."""
+
+    # the recorder's outputs have nothing to finalize, and its ffmpeg only
+    # acts on SIGTERM at the next playlist reload
+    worker = _build_hls_worker(runtime, queues, name="hls_octane")
+    signals = _record_signals(worker, monkeypatch)
+
+    worker.command = HANG_UNTIL_KILLED
+    worker.start_ffmpeg()
+    worker.cleanup()
+
+    assert signals == [signal.SIGKILL]
+    assert worker.process is None
 
 
 def _build_direct_cli_player_worker(
