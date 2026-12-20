@@ -569,20 +569,20 @@ class ProcessorWorker(HLSLoopedWorker):
             )
 
         if path is None or pathlib.Path(path).stat().st_size < 1000:
+            reason = "splice failed"
             if path is not None:
                 pathlib.Path(path).unlink()
                 self._log.error(
                     f"spliced file too small, deleting {path_uri(path)}: "
                     f"{path_uri(windows[0][0])}"
                 )
-                attempts = self._splice_too_small.get(cut.guid, 0) + 1
-                self._splice_too_small[cut.guid] = attempts
-                if attempts > TOO_SMALL_RETRIES:
-                    # the resolved window was proven to exist, so a second
-                    # tiny splice is not transient: stop retrying the cut
-                    self._record_splice_failure(
-                        cut, f"spliced file came out too small {attempts} times"
-                    )
+                reason = "spliced file came out too small"
+            attempts = self._splice_too_small.get(cut.guid, 0) + 1
+            self._splice_too_small[cut.guid] = attempts
+            if attempts > TOO_SMALL_RETRIES:
+                # the resolved window was proven to exist, so a second
+                # failure is not transient: stop retrying the cut
+                self._record_splice_failure(cut, f"{reason} {attempts} times")
             return None
 
         is_song = False

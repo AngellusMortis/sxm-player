@@ -1624,6 +1624,7 @@ def _run_archiver_once(
         return output_file
 
     monkeypatch.setattr("sxm.player.workers.archiver.splice_file", fake_splice)
+    monkeypatch.setattr("sxm.player.workers.archiver.probe_duration", lambda _: None)
 
     stream_file = tmp_path / f"octane.{audio_format.stream_ext}"
     stream_file.write_bytes(b"x" * 4096)
@@ -1675,6 +1676,7 @@ def _run_archiver_capture(
         return output_file
 
     monkeypatch.setattr("sxm.player.workers.archiver.splice_file", fake_splice)
+    monkeypatch.setattr("sxm.player.workers.archiver.probe_duration", lambda _: None)
 
     stream_file = tmp_path / "octane.aac"
     stream_file.write_bytes(b"x" * 4096)

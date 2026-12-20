@@ -36,6 +36,8 @@ def _build_worker(
         return output_file
 
     monkeypatch.setattr("sxm.player.workers.archiver.splice_file", fake_splice)
+    # the fake stream file is not audio, so the clock alone sizes the grid
+    monkeypatch.setattr("sxm.player.workers.archiver.probe_duration", lambda _: None)
     # ClassVars would leak state between tests in the same process
     monkeypatch.setattr(ArchiveWorker, "last_size", {})
     monkeypatch.setattr(ArchiveWorker, "stalled_passes", {})
@@ -241,6 +243,23 @@ def test_recorder_restart_starts_a_fresh_grid(
     # 2 old-grid chunks + 1 new-grid chunk (~1200s of new audio)
     assert len(_archive_names(tmp_path)) == 3
     assert len(splice_calls) == 3
+
+
+def test_chunks_stop_where_the_stream_file_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test ArchiveWorker.loop splicing only the audio the stream file holds."""
+
+    # the clock says two chunks are complete, but the recorder fell behind
+    # and the file only holds enough audio for the first
+    worker, splice_calls = _build_worker(tmp_path, monkeypatch)
+    monkeypatch.setattr("sxm.player.workers.archiver.probe_duration", lambda _: 700.0)
+    _write_stream_file(tmp_path)
+    _anchor(worker, monotonic() - RECORDED)
+
+    worker.loop()
+
+    assert [(start, end) for _input, _output, start, end in splice_calls] == [(5, 605)]
 
 
 def test_chunks_past_retention_are_not_spliced_again(

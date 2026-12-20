@@ -787,6 +787,7 @@ def test_splice_file_options_follow_the_input_and_output_containers(
         calls.append(args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
+    monkeypatch.setattr("sxm.player.utils.probe_duration", lambda _path: 5.0)
     aac_input = tmp_path / "in.aac"
     aac_input.write_bytes(b"x")
     m4a_input = tmp_path / "in.m4a"
@@ -842,6 +843,7 @@ def test_splice_files_joins_pieces_with_the_concat_demuxer(
                 joins.append(handle.read().splitlines())
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
+    monkeypatch.setattr("sxm.player.utils.probe_duration", lambda _path: 5.0)
     chunk_one = tmp_path / "one.m4a"
     chunk_two = tmp_path / "two.m4a"
     chunk_one.write_bytes(b"x")
@@ -899,6 +901,7 @@ def test_splice_file_passes_a_quoted_path_as_one_argument(
         calls.append(args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
+    monkeypatch.setattr("sxm.player.utils.probe_duration", lambda _path: 5.0)
     source = tmp_path / "in.aac"
     source.write_bytes(b"x")
     output = str(tmp_path / 'Turn Me On "Mr. Deadman".m4a')
@@ -906,6 +909,27 @@ def test_splice_file_passes_a_quoted_path_as_one_argument(
     assert splice_file(str(source), output, 5, 10) == output
     assert output in calls[0]
     assert "-c:a" in calls[0]
+
+
+def test_splice_file_drops_an_output_with_no_media(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test splice_file deleting an output that holds no media."""
+
+    # ffmpeg exits 0 for a window past the end of its input and leaves
+    # a container with no audio in it
+    def empty_run(args: List[str], check: bool, stderr: int) -> None:
+        Path(args[-1]).write_bytes(b"x" * 258)
+
+    monkeypatch.setattr("sxm.player.utils.subprocess.run", empty_run)
+    monkeypatch.setattr("sxm.player.utils.probe_duration", lambda _path: None)
+    source = tmp_path / "in.aac"
+    source.write_bytes(b"x")
+    output = tmp_path / "out.m4a"
+
+    assert splice_file(str(source), str(output), 5000, 5600) is None
+    assert not output.exists()
+    assert "spliced file holds no media" in caplog.text
 
 
 def test_splice_file_logs_why_ffmpeg_failed(

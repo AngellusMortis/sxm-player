@@ -8,7 +8,7 @@ Working list of open issues. Items are removed once fixed; the fix history lives
 
 - **Where:** `src/sxm/api/xtra.py:466-471` (`_append_stream` takes each segment's length from `#EXTINF`) and `xtra.py:280` (`get_playlist` moves the window at wall-clock pace), `src/sxm/player/handlers.py:458` (`phi`), `src/sxm/player/workers/processor.py:314-343` (`ProcessorWorker._resolve_splice`), `src/sxm/player/workers/archiver.py:334-365` (`ArchiveWorker._process_stream_file`).
 
-- **Problem:** the stitched timeline counts each segment at its `#EXTINF` length and is served at wall-clock pace, and the processor and archiver read a stream file offset as wall-clock seconds since the recorder spawned (`cut time - phi`, `monotonic() - spawn`). XTRA segments hold less audio than their `#EXTINF` says, so the stream file gains less than a second of audio per second and falls further behind for the recorder's whole life. A cut is spliced from an offset later than where its clip sits, so the song file holds whatever plays there. The splice also waits until the file reaches that offset, and the archiver cuts chunks past the end of the audio (#4).
+- **Problem:** the stitched timeline counts each segment at its `#EXTINF` length and is served at wall-clock pace, and the processor and archiver read a stream file offset as wall-clock seconds since the recorder spawned (`cut time - phi`, `monotonic() - spawn`). XTRA segments hold less audio than their `#EXTINF` says, so the stream file gains less than a second of audio per second and falls further behind for the recorder's whole life. A cut is spliced from an offset later than where its clip sits, so the song file holds whatever plays there. The splice also waits until the file reaches that offset.
 
 - **Evidence (`player.log`, 2026-12-19 to 2026-12-20, UTC):** seconds since each recorder's ffmpeg started against the audio offset ffmpeg reports at its last clip boundary before the daily buffer reset at 08:00Z on 2026-12-20 (`timestamp discontinuity … new offset=`):
 
@@ -43,32 +43,6 @@ Working list of open issues. Items are removed once fixed; the fix history lives
 ### 3. [Medium] Unspliceable Cuts Are Retried on Every Pass Without Being Recorded
 
 - **Where:** `src/sxm/player/workers/processor.py:565-586` (`ProcessorWorker._splice_cut`), `processor.py:413-422` (`_archive_windows`), `processor.py:373-375` (`_resolve_archive_splice`).
-- **Problem:** two cases never reach `_record_splice_failure`, so the cut is tried again on every pass for as long as SXM's metadata lists it. When ffmpeg fails on a splice, `_splice_cut` returns without counting the attempt (only a too-small output counts), and `_archive_windows` assumes a chunk it cannot probe holds its whole named window, so a chunk with no media is picked again each pass and logs an error each time. When no archive chunk overlaps a cut that predates the stream file, `_resolve_archive_splice` returns `None` with nothing above debug, so a cut that aired in a recording hole is lost without a word.
-- **Evidence (`player.log`, 2026-12-19 to 2026-12-20, UTC):** after the daily buffer reset at 08:00Z on 2026-12-20 nine XTRA cuts failed on every pass from 08:01Z to the 13:12Z shutdown: 281 `failed to split file` errors (nitro 186, octane-deep-cuts 32, ozzys-boneyard-deep-cuts 32, turbo-deep-cuts 31) and 381 `could not probe duration` warnings, for example `CalledProcessError(234, ['ffmpeg', …, '-i', '…/nitro.20261220-062429+0000.20261220-063429+0000.m4a', …, '-ss', '347', '-to', '567', …])` on a 258-byte chunk (#4). 91 other cuts logged only `cut predates the stream file, falling back to the archive`, on 8 to 32 passes each (1,925 debug lines): 79 that aired before the run started, 11 that aired during the stall of #2 and one that aired four minutes before the reset.
-- **Fix:** count a failed splice like a too-small one and record the cut after the retry. Treat a chunk that still cannot be probed on a later pass as a hole. Record a cut that no chunk overlaps once a newer chunk exists or the cut is older than `TAIL_GRACE`.
-
-### 4. [Medium] `splice_file` Reports Success for an Output with No Media
-
-- **Where:** `src/sxm/player/utils.py:442-452` (`splice_file`), `src/sxm/player/workers/archiver.py:340-374` (`ArchiveWorker._process_stream_file`).
-
-- **Problem:** ffmpeg exits 0 when `-ss` lies past the end of its input and leaves a 258-byte file with no audio. `splice_file` logs `spliced file` and returns the path. The archiver sizes its chunk count from the wall clock without measuring the stream file, counts the empty chunk as archived, and its exists check skips that name on every later pass, so the chunk stays empty after the audio arrives.
-
-- **Evidence (`output/archive/` file names and sizes after the 2026-12-20 13:12Z shutdown):** 901 of the 1,914 chunks on the XTRA channels are 258 bytes and 150 more are short (under 15 MB, where a full chunk is 17 to 19 MB):
-
-    | Channel                  | Chunks | 258 Bytes | Short |
-    | ------------------------ | ------ | --------- | ----- |
-    | nitro                    | 174    | 113       | 7     |
-    | octane-deep-cuts         | 174    | 107       | 6     |
-    | octane-just-music        | 174    | 113       | 0     |
-    | octane-test-drive        | 174    | 113       | 3     |
-    | octane-top-hits          | 175    | 108       | 19    |
-    | octane-workout           | 175    | 113       | 1     |
-    | ozzys-boneyard-deep-cuts | 175    | 95        | 27    |
-    | turbo-deep-cuts          | 174    | 103       | 10    |
-    | turbo-workout            | 173    | 36        | 76    |
-    | turbo-party              | 173    | 0         | 0     |
-    | turbo-top-100            | 173    | 0         | 1     |
-
-    The five linear channels have none of either. On nitro every chunk named 2026-12-19 13:04Z to 2026-12-20 07:44Z is empty. Each was logged as `spliced file`, for example `nitro.20261220-062429+0000.20261220-063429+0000.m4a` at 06:37:49Z.
-
-- **Fix:** have `splice_file` check that the output holds media (probe its duration) and delete it and return `None` when it does not. Bound the archiver's chunk count by `probe_duration` of the stream file, as `ProcessorWorker._resolve_splice` does.
+- **Problem:** two cases never reach `_record_splice_failure` on their own, so the cut is tried again for as long as SXM's metadata lists it. `_archive_windows` assumes a chunk it cannot probe holds its whole named window, so a chunk with no media is picked for a splice that can only fail. When no archive chunk overlaps a cut that predates the stream file, `_resolve_archive_splice` returns `None` with nothing above debug, so a cut that aired in a recording hole is lost without a word.
+- **Evidence (`player.log`, 2026-12-19 to 2026-12-20, UTC):** after the daily buffer reset at 08:00Z on 2026-12-20 nine XTRA cuts failed on every pass from 08:01Z to the 13:12Z shutdown: 281 `failed to split file` errors (nitro 186, octane-deep-cuts 32, ozzys-boneyard-deep-cuts 32, turbo-deep-cuts 31) and 381 `could not probe duration` warnings, for example `CalledProcessError(234, ['ffmpeg', …, '-i', '…/nitro.20261220-062429+0000.20261220-063429+0000.m4a', …, '-ss', '347', '-to', '567', …])` on a 258-byte chunk with no audio. 91 other cuts logged only `cut predates the stream file, falling back to the archive`, on 8 to 32 passes each (1,925 debug lines): 79 that aired before the run started, 11 that aired during the stall of #2 and one that aired four minutes before the reset.
+- **Fix:** treat a chunk that still cannot be probed on a later pass as a hole. Record a cut that no chunk overlaps once a newer chunk exists or the cut is older than `TAIL_GRACE`.

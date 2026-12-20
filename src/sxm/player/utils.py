@@ -457,9 +457,17 @@ def splice_file(
         reason = _ffmpeg_reason(ex)
         logger.exception(f"failed to split file: {reason}")
         return None
-    else:
-        logger.info(f"spliced file: {path_uri(output_file)}")
-        return output_file
+
+    # ffmpeg exits 0 when the window lies past the end of the input and
+    # leaves a file with no audio
+    if not probe_duration(output_file):
+        logger.warning(f"spliced file holds no media: {path_uri(output_file)}")
+        if os.path.exists(output_file):
+            os.remove(output_file)
+        return None
+
+    logger.info(f"spliced file: {path_uri(output_file)}")
+    return output_file
 
 
 def splice_files(

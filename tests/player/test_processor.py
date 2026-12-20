@@ -1423,6 +1423,46 @@ def test_loop_retries_splice_failure_after_ttl_expires(
     assert state[cut.guid] > stale
 
 
+def test_loop_stops_retrying_after_repeated_failed_splices(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test ProcessorWorker.loop giving up after repeated failed splices."""
+
+    worker, splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    # ClassVar counters would leak between tests in the same process
+    monkeypatch.setattr(ProcessorWorker, "_splice_too_small", {})
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    cut = live.song_cuts[0]
+    _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+
+    def failed_splice(input_file: str, output_file: str, start: int, end: int) -> None:
+        splice_calls.append((input_file, output_file, start, end))
+
+    monkeypatch.setattr("sxm.player.workers.processor.splice_file", failed_splice)
+    caplog.set_level("INFO")
+
+    worker.loop()  # first attempt: retried next pass
+    state_path = _splice_failures_path(tmp_path)
+    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    assert cut.guid not in state
+
+    worker.loop()  # second attempt: recorded for good
+    assert f"splice failed 2 times for {cut.guid}" in caplog.text
+    assert cut.guid in json.loads(state_path.read_text())
+
+    splice_calls.clear()
+    worker.loop()  # later passes skip the cut
+    assert splice_calls == []
+
+
 def test_loop_stops_retrying_after_repeated_too_small_splices(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -15,6 +15,7 @@ from sxm.player.utils import (
     from_fs_datetime,
     get_files,
     path_uri,
+    probe_duration,
     splice_file,
 )
 from sxm.player.workers.base import HLSLoopedWorker
@@ -338,7 +339,11 @@ class ArchiveWorker(HLSLoopedWorker):
             datetime.fromtimestamp(phi + buffer_seconds, tz=timezone.utc),
         )
         recorded = monotonic() - spawn
-        span = recorded - 2 * buffer_seconds
+        # a recorder that fell behind has written less than the clock says,
+        # and a chunk spliced past the end of the file comes out short
+        written = probe_duration(abs_path)
+        available = recorded if written is None else min(recorded, written)
+        span = available - 2 * buffer_seconds
 
         chunks = int(span / chunk_seconds)
 
