@@ -68,7 +68,7 @@ streams
 - **Timing.** Songs and shows are spliced by a pass that first runs 90 seconds after the start and then every 10 minutes. Archive chunks are 10 minutes long, and the first one is written about 11 minutes in.
 - **Padding.** A song or show is cut with padding on both sides so that nothing is clipped: 20 seconds before and 60 seconds after on a live channel, and 5 seconds on each side on an XTRA channel.
 - **No tags.** The files carry no metadata tags, because the cuts are not an exact fit for where a song or show starts and ends. Do not use them in another music player as they are. Help with a tighter fit is welcome.
-- **Duplicates.** At most three copies of a song, matched by title and artist, are kept.
+- **Duplicates.** At most five copies of a song, matched by title and artist, are kept.
 - **Layout.** A song with no album has no `<Album>` folder. With `--format aac` or `--format mp3` every file is an `.aac` or `.mp3`.
 - **Retention.** An archive chunk is deleted after 24 hours, unless a show that is not spliced yet still needs it.
 - **Buffer reset.** The files in `streams` grow for as long as their recorder runs. At `--stream-reset-time` (`SXM_STREAM_RESET_TIME`, `03:00` local time by default) every buffer longer than 12 hours is deleted and started fresh. That disconnects the channel briefly, and the archive chunk being written loses its tail.

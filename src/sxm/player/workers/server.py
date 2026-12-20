@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import re
 from functools import lru_cache
 from time import monotonic
 from typing import (
@@ -43,9 +44,9 @@ except ImportError:
 __all__ = ["ServerWorker"]
 
 # SXM live HLS segments run ~9.75s each (#EXTINF:9.75, target duration 10);
-# XTRA stitched playlists target 10s. A streaming client fetches a segment
-# every nominal window, so a stream is declared stopped once slightly more
-# than one window passes without a fetch
+# XTRA stitched playlists run ~10s segments. A streaming client fetches a
+# segment every nominal window, so a stream is declared stopped once slightly
+# more than one window passes without a fetch
 LIVE_SEGMENT_SECONDS = 9.75
 XTRA_SEGMENT_SECONDS = 10.0
 DISCONNECT_AFTER_SEGMENTS = 1.1
@@ -55,7 +56,12 @@ DISCONNECT_AFTER_SEGMENTS = 1.1
 # disconnect timer: segment fetches land in bursts (one playlist rotation
 # can hand a client several at once) while only the poll cadence is steady,
 # so the poll window carries extra headroom for reload jitter
-PLAYLIST_POLL_DISCONNECT_SECONDS = max(LIVE_SEGMENT_SECONDS, XTRA_SEGMENT_SECONDS) * 1.5
+PLAYLIST_POLL_HEADROOM = 1.5
+# the poll window for a response that carries no playlist to size it from
+PLAYLIST_POLL_DISCONNECT_SECONDS = (
+    max(LIVE_SEGMENT_SECONDS, XTRA_SEGMENT_SECONDS) * PLAYLIST_POLL_HEADROOM
+)
+TARGET_DURATION_RE = re.compile(rb"^#EXT-X-TARGETDURATION:(\d+)", re.MULTILINE)
 
 # how long an xtra segment name fetched with a playlist is remembered for
 # attribution; a stitched playlist rotates its segments out well inside this
@@ -116,6 +122,25 @@ def _channel_from_segment_path(segment_path: str) -> Optional[str]:
     if len(parts) > 2 and parts[1]:
         return parts[1]
     return None
+
+
+def _poll_disconnect_seconds(response: Any) -> float:
+    """
+    Seconds a stream stays attached after a playlist poll.
+
+    A client waits up to one target duration before it reloads its
+    playlist: ffmpeg waits out the last listed segment, and a stitched
+    XTRA playlist lists the long final segment some clips end on (close
+    to 20s). The window therefore follows the target duration of the
+    playlist the poll was served, and falls back to the nominal window
+    for a response that is not a playlist.
+    """
+
+    body = getattr(response, "body", None)
+    match = TARGET_DURATION_RE.search(body) if isinstance(body, bytes) else None
+    if match is None:
+        return PLAYLIST_POLL_DISCONNECT_SECONDS
+    return int(match.group(1)) * PLAYLIST_POLL_HEADROOM
 
 
 class ServerWorker(InterruptableWorker):
@@ -237,7 +262,7 @@ class ServerWorker(InterruptableWorker):
         return self._channel_name_map.get(channel.lower(), channel)
 
     def _note_playlist_request(
-        self, remote: str, user_agent: str, channel_id: str
+        self, remote: str, user_agent: str, channel_id: str, response: Any
     ) -> None:
         # remember which channel a client tuned; playlist requests alone do
         # not mean the client is streaming
@@ -249,7 +274,7 @@ class ServerWorker(InterruptableWorker):
         # play
         stream = (remote, user_agent, channel_id)
         if stream in self._active_streams:
-            self._touch_stream(stream, PLAYLIST_POLL_DISCONNECT_SECONDS)
+            self._touch_stream(stream, _poll_disconnect_seconds(response))
 
     def _note_playlist_segments(self, channel_id: str, response: Any) -> None:
         # most segment paths carry no channel of their own (stitched xtra
@@ -538,7 +563,10 @@ class ServerWorker(InterruptableWorker):
             if kind == "playlist" and request.remote is not None:
                 channel_id = self._canonical_channel(channel_id)
                 self._note_playlist_request(
-                    request.remote, request.headers.get("User-Agent", ""), channel_id
+                    request.remote,
+                    request.headers.get("User-Agent", ""),
+                    channel_id,
+                    response,
                 )
                 self._note_playlist_segments(channel_id, response)
             elif kind == "segment" and request.remote is not None:

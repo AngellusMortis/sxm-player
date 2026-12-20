@@ -14,7 +14,7 @@ Because the proxy serves many concurrent clients, the worker wraps every request
 
 - Channel keys are normalized (guid, name or channel number all fold to the catalog id), so one physical stream logs one consistent channel name.
 - Playlist requests record which channel a client tuned; segment requests are attributed from the segment path, the playlist body that carried the segment, or the tuned channel — in that order. The URL's channel id also disambiguates XTRA segments, whose paths are shared across channels.
-- Each `(client, channel)` pair gets a disconnect timer, extended by every fetch and renewed by playlist polls. The timer only fires once a client stops fetching entirely, producing the `started streaming` / `stopped streaming` log pairs.
+- Each `(client, channel)` pair gets a disconnect timer, extended by every fetch and renewed by playlist polls. A segment fetch keeps the stream attached for 1.1 segment lengths, and a playlist poll for 1.5 times the target duration of the playlist it returned, which covers a client waiting out a long segment before its next poll. The timer only fires once a client stops fetching entirely, producing the `started streaming` / `stopped streaming` log pairs.
 - While serving segments, the segment's wall-clock air time implies where the recorded stream file's position 0 sits in radio time. The worker ships that as `UPDATE_STREAM_ANCHOR` when it drifts more than a second from the last broadcast anchor — that is how the [processor](processor-worker.md) learns to splice against the continuous stream file. The anchor is attributed from the segment path, the requesting URL channel, or the playlist body that carried the segment — in that order.
 
 ## Events Published

@@ -17,7 +17,7 @@ Post-process spliced song files so they contain only the song — no DJ talk-ove
 
 ## Strategy: Two Evidence Tiers
 
-The same song airs repeatedly, and the processor already keeps up to `MAX_DUPLICATE_COUNT = 3` captures per (title, artist) in `songs.db`. Multiple captures of the _same performance_ are the strongest evidence available — they need no model, no training, and produce exact sample offsets.
+The same song airs repeatedly, and the processor already keeps up to `MAX_DUPLICATE_COUNT = 5` captures per (title, artist) in `songs.db`. Multiple captures of the _same performance_ are the strongest evidence available — they need no model, no training, and produce exact sample offsets.
 
 ### Tier 1 — Cross-Capture Consensus Alignment (Primary, No ML)
 

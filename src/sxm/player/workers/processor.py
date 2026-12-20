@@ -30,7 +30,7 @@ from sxm.player.workers.base import HLSLoopedWorker
 
 __all__ = ["ProcessorWorker"]
 
-MAX_DUPLICATE_COUNT = 3
+MAX_DUPLICATE_COUNT = 5
 # consecutive archive chunks are expected to butt together exactly; anything
 # beyond this gap is a real hole in the recording (a recorder outage), and
 # splicing across it would silently eat part of the cut

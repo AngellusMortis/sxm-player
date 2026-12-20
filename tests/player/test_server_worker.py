@@ -29,6 +29,7 @@ from sxm.player.workers.server import (
     DISCONNECT_AFTER_SEGMENTS,
     LIVE_SEGMENT_SECONDS,
     PLAYLIST_POLL_DISCONNECT_SECONDS,
+    PLAYLIST_POLL_HEADROOM,
     SEGMENT_CHANNEL_TTL_SECONDS,
     XTRA_SEGMENT_SECONDS,
     _describe_user_agent,
@@ -189,6 +190,17 @@ NITRO_LIVE_PLAYLIST = (
     b"#EXTINF:9.75,\n"
     b"v1/token-nitro/256k/nitro_seg1.aac\n"
 )
+# some clips end on a segment about twice the usual length, and the
+# stitched playlist's target duration grows to cover it
+LONG_SEGMENT_TARGET_DURATION = 20
+OCTANE_LONG_SEGMENT_PLAYLIST = (
+    b"#EXTM3U\n"
+    b"#EXT-X-TARGETDURATION:%d\n"
+    b"#EXTINF:9.750,\n"
+    b"xtra/octane-stream/octane_clip1.aac\n"
+    b"#EXTINF:19.750,\n"
+    b"xtra/octane-stream/octane_clip2.aac\n"
+) % LONG_SEGMENT_TARGET_DURATION
 
 
 def test_describe_user_agent_summarizes_client_types() -> None:
@@ -386,7 +398,9 @@ def test_server_worker_playlist_polls_use_the_poll_window(
     """Test ServerWorker playlist polls renewing on the poll window."""
 
     # a poll renews the stream on the playlist poll window, sized for the
-    # steady poll cadence rather than the segment window
+    # steady poll cadence rather than the segment window; the response here
+    # carries no playlist to read a target duration from, so that is the
+    # nominal window
     worker, _ = _build_server_worker(runtime, monkeypatch)
     caplog.set_level(logging.INFO)
     sleeps = []
@@ -444,6 +458,72 @@ def test_server_worker_playlist_polls_use_the_poll_window(
     ]
     assert caplog.text.count("started streaming") == 1
     assert "stopped streaming" in caplog.text
+
+
+def test_server_worker_playlist_poll_window_follows_the_target_duration(
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test ServerWorker sizing the poll window from the target duration."""
+
+    # ffmpeg waits out the last listed segment before it reloads a playlist,
+    # which is 19.75s once a clip's long final segment is listed; the poll
+    # window follows the target duration of the playlist it served, so that
+    # wait does not read as a disconnect
+    worker, _ = _build_server_worker(runtime, monkeypatch)
+    sleeps = []
+    real_sleep = asyncio.sleep
+    # the release event must belong to the loop scenario() runs on, so it
+    # is created inside scenario and stashed here for gated_sleep
+    holder = {}
+
+    async def gated_sleep(seconds: float) -> None:
+        # record the window, then park so the poll can cancel the timer
+        # before it fires
+        sleeps.append(seconds)
+        await holder["release"].wait()
+
+    monkeypatch.setattr("sxm.player.workers.server.asyncio.sleep", gated_sleep)
+
+    async def handler(request: FakeRequest) -> web.Response:
+        if request.path.endswith("/live.m3u8"):
+            return web.Response(body=OCTANE_LONG_SEGMENT_PLAYLIST)
+        return web.Response(body=b"")
+
+    tracked = _track(worker, handler)
+    stream_key = ("127.0.0.1", FFMPEG_USER_AGENT, "octane")
+
+    async def scenario() -> None:
+        holder["release"] = asyncio.Event()
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/xtra/octane-stream/octane_clip1.aac",
+                "127.0.0.1",
+                FFMPEG_USER_AGENT,
+            )
+        )
+        # let the segment timer start and park
+        await real_sleep(0)
+        await tracked(
+            FakeRequest(
+                "/api/channels/octane/live.m3u8", "127.0.0.1", FFMPEG_USER_AGENT
+            )
+        )
+        # release the parked poll timer and let the stop land
+        holder["release"].set()
+        await asyncio.wait_for(worker._active_streams[stream_key], timeout=1)
+
+    asyncio.run(scenario())
+
+    # 30s, which outlasts the 19.75s the client waits before its next poll
+    assert sleeps == [
+        XTRA_SEGMENT_SECONDS * DISCONNECT_AFTER_SEGMENTS,
+        LONG_SEGMENT_TARGET_DURATION * PLAYLIST_POLL_HEADROOM,
+    ]
 
 
 def test_server_worker_segment_touches_never_shorten_a_poll_deadline(

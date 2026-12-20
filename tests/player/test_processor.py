@@ -313,7 +313,7 @@ def test_loop_caps_duplicate_songs(
     # seed the duplicate cap after construction: the constructor's DB init
     # prunes rows whose files are missing, which would undo the seeding
     session = _db_session(tmp_path)
-    for i in range(3):
+    for i in range(processor.MAX_DUPLICATE_COUNT):
         session.add(
             DBSong(
                 guid=f"seed-{i}",
@@ -332,7 +332,7 @@ def test_loop_caps_duplicate_songs(
     assert _db_session(tmp_path).query(DBSong).filter_by(guid=cut.guid).first() is None
     assert (
         _db_session(tmp_path).query(DBSong).filter_by(title="Coming Undone").count()
-        == 3
+        == processor.MAX_DUPLICATE_COUNT
     )
 
 
