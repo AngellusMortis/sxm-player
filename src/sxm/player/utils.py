@@ -404,6 +404,15 @@ def probe_duration(media_file: str) -> Union[float, None]:
         return None
 
 
+def _ffmpeg_reason(ex: Exception) -> str:
+    """Returns what ffmpeg printed before it failed, or the error itself."""
+
+    stderr = getattr(ex, "stderr", None)
+    if stderr:
+        return stderr.decode(errors="replace").strip()
+    return str(ex)
+
+
 def splice_file(
     input_file: str, output_file: str, start_time: int, end_time: int
 ) -> Union[str, None]:
@@ -426,7 +435,7 @@ def splice_file(
         "-nostdin",
         "-y",
         "-loglevel",
-        "fatal",
+        "error",
         "-i",
         input_file,
         *audio_options,
@@ -440,12 +449,13 @@ def splice_file(
     Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
 
     try:
-        subprocess.run(args, check=True)  # nosec
-    except (subprocess.CalledProcessError, OSError):
+        subprocess.run(args, check=True, stderr=subprocess.PIPE)  # nosec
+    except (subprocess.CalledProcessError, OSError) as ex:
         # CalledProcessError: ffmpeg rejected the input. OSError: ffmpeg is
         # not installed or could not be launched — skip this splice instead
         # of letting the failure kill the worker
-        logger.exception("failed to split file")
+        reason = _ffmpeg_reason(ex)
+        logger.exception(f"failed to split file: {reason}")
         return None
     else:
         logger.info(f"spliced file: {path_uri(output_file)}")
@@ -489,7 +499,7 @@ def splice_files(
             "-nostdin",
             "-y",
             "-loglevel",
-            "fatal",
+            "error",
             "-f",
             "concat",
             "-safe",
@@ -502,11 +512,12 @@ def splice_files(
         ]
 
         Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
-        subprocess.run(args, check=True)  # nosec
-    except (subprocess.CalledProcessError, OSError):
+        subprocess.run(args, check=True, stderr=subprocess.PIPE)  # nosec
+    except (subprocess.CalledProcessError, OSError) as ex:
         # CalledProcessError: ffmpeg rejected a piece or the join. OSError:
         # ffmpeg is not installed or could not be launched
-        logger.exception("failed to join spliced files")
+        reason = _ffmpeg_reason(ex)
+        logger.exception(f"failed to join spliced files: {reason}")
         return None
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -624,6 +635,8 @@ def _json_formatter() -> logging.Formatter:
             structlog.stdlib.add_logger_name,
             structlog.processors.TimeStamper(fmt="iso"),
             _add_process_metadata,
+            # without it the renderer writes the traceback object's repr
+            structlog.processors.format_exc_info,
         ],
     )
 

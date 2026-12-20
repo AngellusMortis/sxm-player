@@ -72,10 +72,3 @@ Working list of open issues. Items are removed once fixed; the fix history lives
     The five linear channels have none of either. On nitro every chunk named 2026-12-19 13:04Z to 2026-12-20 07:44Z is empty. Each was logged as `spliced file`, for example `nitro.20261220-062429+0000.20261220-063429+0000.m4a` at 06:37:49Z.
 
 - **Fix:** have `splice_file` check that the output holds media (probe its duration) and delete it and return `None` when it does not. Bound the archiver's chunk count by `probe_duration` of the stream file, as `ProcessorWorker._resolve_splice` does.
-
-### 5. [Medium] JSON Log Drops Every Traceback
-
-- **Where:** `src/sxm/player/utils.py:617-628` (`_json_formatter`), `utils.py:424-448` (`splice_file` runs ffmpeg at `-loglevel fatal` and does not capture its output).
-- **Problem:** the formatter's chain has no `structlog.processors.format_exc_info`, so `JSONRenderer` writes `exc_info` as the exception class, its `repr` and `<traceback object at 0x…>`. No stack trace reaches the log file, and a failed splice carries no reason from ffmpeg either.
-- **Evidence (`player.log`):** all 352 records with `exc_info` end in a traceback object's `repr`: 281 `failed to split file`, 70 `aiohttp.server` `Error handling request` and one `Error while handling HLS_STREAM_STARTED event`. The handler behind an `Error handling request` record is known only from the access log.
-- **Fix:** add `structlog.processors.format_exc_info` (or `dict_tracebacks`) to the chain. Capture ffmpeg's stderr on a failed splice and log it.

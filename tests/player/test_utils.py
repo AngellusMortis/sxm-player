@@ -213,6 +213,33 @@ def test_json_console_handler_renders_machine_readable_lines() -> None:
         root.handlers[:] = saved
 
 
+def test_json_log_line_carries_the_traceback() -> None:
+    """Test configure_root_logger rendering a traceback in a JSON line."""
+
+    root, saved = _isolated_root()
+
+    try:
+        configure_root_logger("INFO", log_handler=LogHandlerChoice.JSON)
+        console = root.handlers[-1]
+
+        try:
+            raise ValueError("boom")
+        except ValueError as ex:
+            exc_info = (type(ex), ex, ex.__traceback__)
+        record = logging.LogRecord(
+            "sxm.player.sxm", logging.ERROR, __file__, 1, "failed", None, exc_info
+        )
+        line = json.loads(console.format(record))
+
+        assert line["event"] == "failed"
+        assert "exc_info" not in line
+        assert line["exception"].startswith("Traceback (most recent call last):")
+        assert "test_json_log_line_carries_the_traceback" in line["exception"]
+        assert line["exception"].endswith("ValueError: boom")
+    finally:
+        root.handlers[:] = saved
+
+
 def test_log_file_gets_json_lines_alongside_any_console_handler(tmp_path: Path) -> None:
     """Test configure_root_logger writing a JSON log file beside the console."""
 
@@ -756,7 +783,7 @@ def test_splice_file_options_follow_the_input_and_output_containers(
     # ADTS unfiltered
     calls = []
 
-    def fake_run(args: List[str], check: bool) -> None:
+    def fake_run(args: List[str], check: bool, stderr: int) -> None:
         calls.append(args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
@@ -807,7 +834,7 @@ def test_splice_files_joins_pieces_with_the_concat_demuxer(
     calls = []
     joins = []
 
-    def fake_run(args: List[str], check: bool) -> None:
+    def fake_run(args: List[str], check: bool, stderr: int) -> None:
         calls.append(args)
         if "concat" in args:
             list_file = args[args.index("-i") + 1]
@@ -848,7 +875,7 @@ def test_splice_files_returns_none_when_a_piece_fails(
 
     # a failed piece or join surfaces as None, not an exception, and the
     # temp dir still gets cleaned up
-    def failing_run(args: List[str], check: bool) -> None:
+    def failing_run(args: List[str], check: bool, stderr: int) -> None:
         raise subprocess.CalledProcessError(1, args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", failing_run)
@@ -868,7 +895,7 @@ def test_splice_file_passes_a_quoted_path_as_one_argument(
     # the argv list carries the whole path as a single argument
     calls = []
 
-    def fake_run(args: List[str], check: bool) -> None:
+    def fake_run(args: List[str], check: bool, stderr: int) -> None:
         calls.append(args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
@@ -879,6 +906,41 @@ def test_splice_file_passes_a_quoted_path_as_one_argument(
     assert splice_file(str(source), output, 5, 10) == output
     assert output in calls[0]
     assert "-c:a" in calls[0]
+
+
+def test_splice_file_logs_why_ffmpeg_failed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test splice_file logging the reason ffmpeg gave for a failure."""
+
+    def failing_run(args: List[str], check: bool, stderr: int) -> None:
+        assert stderr == subprocess.PIPE
+        raise subprocess.CalledProcessError(
+            1, args, stderr=b"Error opening input: End of file\n"
+        )
+
+    monkeypatch.setattr("sxm.player.utils.subprocess.run", failing_run)
+    source = tmp_path / "in.aac"
+    source.write_bytes(b"x")
+
+    assert splice_file(str(source), str(tmp_path / "out.m4a"), 5, 10) is None
+    assert "failed to split file: Error opening input: End of file" in caplog.text
+
+
+def test_splice_file_logs_a_missing_ffmpeg(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test splice_file logging the launch error when ffmpeg is missing."""
+
+    def failing_run(args: List[str], check: bool, stderr: int) -> None:
+        raise FileNotFoundError(2, "No such file or directory", args[0])
+
+    monkeypatch.setattr("sxm.player.utils.subprocess.run", failing_run)
+    source = tmp_path / "in.aac"
+    source.write_bytes(b"x")
+
+    assert splice_file(str(source), str(tmp_path / "out.m4a"), 5, 10) is None
+    assert "failed to split file: [Errno 2] No such file or directory" in caplog.text
 
 
 def test_probe_duration_passes_a_quoted_path_as_one_argument(
