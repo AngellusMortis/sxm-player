@@ -7,6 +7,9 @@ from datetime import datetime, timedelta, timezone
 from multiprocessing import Event
 from pathlib import Path
 from time import monotonic
+from typing import List, Tuple
+
+import pytest
 
 from sxm.player.queue import EventTypes, Queue
 from sxm.player.utils import from_fs_datetime
@@ -21,7 +24,9 @@ PHI = datetime(2026, 12, 18, tzinfo=timezone.utc).timestamp()
 RECORDED = 1300.0
 
 
-def _build_worker(tmp_path, monkeypatch):
+def _build_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Tuple[ArchiveWorker, List[Tuple[str, str, int, int]]]:
     splice_calls = []
 
     def fake_splice(input_file: str, output_file: str, start: int, end: int) -> str:
@@ -69,14 +74,14 @@ def _anchor(worker: ArchiveWorker, spawn: float, phi: float = PHI) -> None:
     worker._state.set_stream_anchor(("octane", phi, spawn))
 
 
-def _archive_names(tmp_path: Path):
+def _archive_names(tmp_path: Path) -> List[str]:
     folder = tmp_path / "archive" / "octane"
     if not folder.exists():
         return []
     return sorted(path.name for path in folder.iterdir())
 
 
-def _windows(names) -> list:
+def _windows(names: List[str]) -> list:
     """Parsed `(start, end)` radio-time windows of archive chunk names."""
 
     parsed = []
@@ -86,7 +91,11 @@ def _windows(names) -> list:
     return sorted(parsed)
 
 
-def test_pass_without_an_anchor_writes_nothing(tmp_path, monkeypatch):
+def test_pass_without_an_anchor_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test ArchiveWorker.loop writing nothing without a stream anchor."""
+
     # position 0 has no radio-time mapping until the server serves a
     # segment: naming chunks now would guess, and guessed names never
     # match later passes
@@ -99,7 +108,11 @@ def test_pass_without_an_anchor_writes_nothing(tmp_path, monkeypatch):
     assert _archive_names(tmp_path) == []
 
 
-def test_stalled_buffer_resets_only_after_repeated_passes(tmp_path, monkeypatch):
+def test_stalled_buffer_resets_only_after_repeated_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test ArchiveWorker resetting a stalled channel only after repeated passes."""
+
     # an upstream playlist rewrite can stall the recorder for a while without
     # it being wedged, so one no-growth pass is tolerated; the channel is
     # reset only once the stall has lasted STALLED_PASSES_BEFORE_RESET passes
@@ -119,7 +132,11 @@ def test_stalled_buffer_resets_only_after_repeated_passes(tmp_path, monkeypatch)
     assert event.msg == "octane"
 
 
-def test_growing_buffer_clears_stall_count(tmp_path, monkeypatch):
+def test_growing_buffer_clears_stall_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test ArchiveWorker.loop clearing the stall count when the buffer grows."""
+
     # a pass with growth ends the stall episode: a later stall starts its
     # count over instead of resetting the channel on its first stalled pass
     worker, _splice_calls = _build_worker(tmp_path, monkeypatch)
@@ -144,7 +161,11 @@ def test_growing_buffer_clears_stall_count(tmp_path, monkeypatch):
     assert event.msg_type == EventTypes.KILL_HLS_STREAM
 
 
-def test_anchor_jitter_keeps_chunk_names_stable(tmp_path, monkeypatch):
+def test_anchor_jitter_keeps_chunk_names_stable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test ArchiveWorker.loop keeping chunk names stable under anchor jitter."""
+
     worker, splice_calls = _build_worker(tmp_path, monkeypatch)
     _write_stream_file(tmp_path)
     spawn = monotonic() - RECORDED
@@ -166,7 +187,11 @@ def test_anchor_jitter_keeps_chunk_names_stable(tmp_path, monkeypatch):
     assert len(splice_calls) == 2
 
 
-def test_sustained_anchor_movement_rebases_chunk_names(tmp_path, monkeypatch, caplog):
+def test_sustained_anchor_movement_rebases_chunk_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test ArchiveWorker.loop rebasing chunk names on a sustained anchor movement."""
+
     worker, _splice_calls = _build_worker(tmp_path, monkeypatch)
     _write_stream_file(tmp_path)
     spawn = monotonic() - RECORDED
@@ -190,7 +215,11 @@ def test_sustained_anchor_movement_rebases_chunk_names(tmp_path, monkeypatch, ca
         assert (start + shift, end + shift) in rebased
 
 
-def test_recorder_restart_starts_a_fresh_grid(tmp_path, monkeypatch):
+def test_recorder_restart_starts_a_fresh_grid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test ArchiveWorker.loop starting a fresh chunk grid after a recorder restart."""
+
     worker, splice_calls = _build_worker(tmp_path, monkeypatch)
     _write_stream_file(tmp_path)
     spawn = monotonic() - RECORDED
@@ -213,12 +242,16 @@ def test_recorder_restart_starts_a_fresh_grid(tmp_path, monkeypatch):
     assert len(splice_calls) == 3
 
 
-def test_failed_splice_leaves_no_partial_chunk_behind(tmp_path, monkeypatch):
+def test_failed_splice_leaves_no_partial_chunk_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test ArchiveWorker.loop leaving no partial chunk after a failed splice."""
+
     worker, splice_calls = _build_worker(tmp_path, monkeypatch)
 
     # ffmpeg dies partway: the output file exists, but the splice
     # "failed" (returned None)
-    def partial_splice(input_file: str, output_file: str, start: int, end: int):
+    def partial_splice(input_file: str, output_file: str, start: int, end: int) -> None:
         Path(output_file).write_bytes(b"a" * 512)
         splice_calls.append((input_file, output_file, start, end))
 

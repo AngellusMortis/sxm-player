@@ -74,8 +74,8 @@ pytestmark = [
 ]
 
 
-@pytest.fixture(autouse=True)
-def clean_sxm_env():
+@pytest.fixture(name="clean_sxm_env", autouse=True)
+def clean_sxm_env_fixture() -> None:
     # shadow the conftest scrub: the live pipeline needs real credentials
     # from the environment or the repo's `.env`
     return None
@@ -90,7 +90,7 @@ def _free_port() -> int:
 class _PlayerRun:
     """One running `sxm player` subprocess plus its combined log file."""
 
-    def __init__(self, args: list, output_folder: Path):
+    def __init__(self, args: list, output_folder: Path) -> None:
         creds = _find_credentials()
         assert creds is not None, "credentials vanished after module import"
 
@@ -152,7 +152,7 @@ def _player_run(args: list, output_folder: Path) -> Generator[_PlayerRun, None, 
         run.close()
 
 
-def _fail(run: _PlayerRun, message: str):
+def _fail(run: _PlayerRun, message: str) -> None:
     tail = "\n".join(run.tail(LOG_TAIL_LINES))
     raise AssertionError(f"{message}\n--- player log tail ---\n{tail}")
 
@@ -295,7 +295,9 @@ def _splice_catalog_song(output: Path, chunk: Path) -> Path:
     return song
 
 
-def test_live_record_stream_and_shut_down(tmp_path, socket_enabled):
+def test_live_record_stream_and_shut_down(tmp_path: Path, socket_enabled: None) -> None:
+    """Test sxm player recording a live channel and shutting down cleanly."""
+
     output = tmp_path / "output"
     port = _free_port()
     args = _record_args(output, port, ["octane"])
@@ -325,7 +327,11 @@ def test_live_record_stream_and_shut_down(tmp_path, socket_enabled):
     assert not _ffmpeg_leftovers(output, port)
 
 
-def test_live_auto_selects_free_proxy_port(tmp_path, socket_enabled):
+def test_live_auto_selects_free_proxy_port(
+    tmp_path: Path, socket_enabled: None
+) -> None:
+    """Test sxm player picking a free proxy port with --port 0."""
+
     # --port 0 coexistence: the instance picks its own proxy port (logged
     # at startup) and records through it like a fixed-port run
     output = tmp_path / "output"
@@ -360,7 +366,9 @@ def test_live_auto_selects_free_proxy_port(tmp_path, socket_enabled):
     assert not _ffmpeg_leftovers(output, port)
 
 
-def test_live_record_multiple_channels(tmp_path, socket_enabled):
+def test_live_record_multiple_channels(tmp_path: Path, socket_enabled: None) -> None:
+    """Test sxm player recording several live channels at once."""
+
     channels = ["octane", "nitro"]
     output = tmp_path / "output"
     port = _free_port()
@@ -390,7 +398,9 @@ def test_live_record_multiple_channels(tmp_path, socket_enabled):
     assert not _ffmpeg_leftovers(output, port)
 
 
-def test_live_mp3_format(tmp_path, socket_enabled):
+def test_live_mp3_format(tmp_path: Path, socket_enabled: None) -> None:
+    """Test sxm player recording a live channel with --format mp3."""
+
     output = tmp_path / "output"
     port = _free_port()
     args = _record_args(output, port, ["octane"], extra=("--format", "mp3"))
@@ -420,7 +430,9 @@ def test_live_mp3_format(tmp_path, socket_enabled):
     os.environ.get("SXM_E2E_FULL_PIPELINE") != "1",
     reason="opt-in: waits ~11 minutes for the first archive chunk",
 )
-def test_live_full_pipeline(tmp_path, socket_enabled):
+def test_live_full_pipeline(tmp_path: Path, socket_enabled: None) -> None:
+    """Test sxm player archiving a chunk the processor splices and catalogs."""
+
     output = tmp_path / "output"
     port = _free_port()
     args = _record_args(output, port, ["octane"])

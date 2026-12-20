@@ -3,16 +3,29 @@ import os
 import pathlib
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
+from multiprocessing import Event
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Tuple,
+    TypeVar,
+    Union,
+)
 
 import httpx
 import pytest
 
 import sxm.player.workers.base as worker_base
-from sxm.models import XMLiveChannel
+from sxm.models import XMEpisodeMarker, XMLiveChannel
 from sxm.player import TerminateInterrupt
 from sxm.player.models import DBEpisode
 from sxm.player.queue import EventMessage, EventTypes, Queue
+from sxm.player.signals import SharedFlag
 from sxm.player.utils import (
     MP3_BITRATE,
     AudioFormat,
@@ -47,34 +60,34 @@ HANG_UNTIL_KILLED = "sh -c 'sleep 30 & wait'"
 class FakeClock:
     # worker loops tick off time.monotonic()/time.sleep(); a fake module
     # lets the in-process tests run the loops instantly and deterministically
-    def __init__(self):
+    def __init__(self) -> None:
         self.now = 100.0
 
-    def monotonic(self):
+    def monotonic(self) -> float:
         value = self.now
         self.now += 1
         return value
 
-    def sleep(self, seconds):
+    def sleep(self, seconds: float) -> None:
         self.now += max(seconds, 1)
 
 
-@pytest.fixture
-def clock(monkeypatch):
+@pytest.fixture(name="clock")
+def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
     fake = FakeClock()
     monkeypatch.setattr(worker_base, "time", fake)
     return fake
 
 
-@pytest.fixture(autouse=True)
-def no_signal_installation(monkeypatch):
+@pytest.fixture(name="no_signal_installation", autouse=True)
+def no_signal_installation_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # BaseWorker.start() installs SIGINT/SIGTERM handlers; running workers
     # in-process must not take over the pytest process's signals
     monkeypatch.setattr(worker_base, "init_signals", lambda *args, **kwargs: None)
 
 
-@pytest.fixture
-def queues():
+@pytest.fixture(name="queues")
+def queues_fixture() -> Iterator[Callable[[], Queue]]:
     # mp.Queue leaks a semaphore + feeder thread if it is never closed;
     # every queue made through this factory gets torn down after the test.
     # safe_close() because a queue holding an event no one drained can
@@ -93,8 +106,8 @@ def queues():
         queue.safe_close()
 
 
-@pytest.fixture
-def eastern_tz():
+@pytest.fixture(name="eastern_tz")
+def eastern_tz_fixture() -> Iterator[None]:
     # pin the machine to a non-UTC zone so tests that compare local and
     # UTC timestamps fail deterministically everywhere, not just on hosts
     # that happen to run in a US timezone
@@ -109,46 +122,52 @@ def eastern_tz():
     time.tzset()
 
 
-@pytest.fixture
-def runtime():
-    # in-process stand-in for what `Runner` hands a spawned worker
-    from multiprocessing import Event
+WorkerType = TypeVar("WorkerType", bound=BaseWorker)
 
-    class Runtime:
-        def __init__(self):
-            self.startup_event = Event()
-            self.shutdown_event = Event()
-            self.local_shutdown_event = Event()
-            self.event_queue = Queue()
 
-        def build(self, worker_class, *lead_args, **kwargs):
-            # mirrors how Runner.worker_wrapper builds workers: lead args
-            # first, base-worker arguments as keywords so subscriber workers
-            # can declare their own parameters ahead of them
-            return worker_class(
-                *lead_args,
-                startup_event=self.startup_event,
-                shutdown_event=self.shutdown_event,
-                local_shutdown_event=self.local_shutdown_event,
-                event_queue=self.event_queue,
-                **kwargs,
-            )
+# in-process stand-in for what `Runner` hands a spawned worker
+class Runtime:
+    def __init__(self) -> None:
+        self.startup_event = Event()
+        self.shutdown_event = Event()
+        self.local_shutdown_event = Event()
+        self.event_queue = Queue()
 
+    def build(
+        self, worker_class: Callable[..., WorkerType], *lead_args: Any, **kwargs: Any
+    ) -> WorkerType:
+        # mirrors how Runner.worker_wrapper builds workers: lead args
+        # first, base-worker arguments as keywords so subscriber workers
+        # can declare their own parameters ahead of them
+        return worker_class(
+            *lead_args,
+            startup_event=self.startup_event,
+            shutdown_event=self.shutdown_event,
+            local_shutdown_event=self.local_shutdown_event,
+            event_queue=self.event_queue,
+            **kwargs,
+        )
+
+
+@pytest.fixture(name="runtime")
+def runtime_fixture() -> Iterator[Runtime]:
     rt = Runtime()
     yield rt
 
     rt.event_queue.safe_close()
 
 
-def _event(msg):
+def _event(msg: Union[bool, str]) -> EventMessage:
     return EventMessage("test-src", EventTypes.SXM_STATUS, msg)
 
 
-def _raise_terminate():
+def _raise_terminate() -> None:
     raise TerminateInterrupt
 
 
-def test_terminate_interrupt_is_not_an_exception():
+def test_terminate_interrupt_is_not_an_exception() -> None:
+    """Test TerminateInterrupt deriving from BaseException."""
+
     # shutdown cannot be swallowed: TerminateInterrupt derives from
     # BaseException so a worker's broad `except Exception` cannot catch it
     caught_as_exception = False
@@ -165,16 +184,20 @@ def test_terminate_interrupt_is_not_an_exception():
     assert not caught_as_exception
 
 
-def test_base_worker_run_is_abstract(runtime):
+def test_base_worker_run_is_abstract(runtime: Runtime) -> None:
+    """Test BaseWorker.run being abstract."""
+
     worker = runtime.build(BaseWorker)
 
     with pytest.raises(NotImplementedError):
         worker.run()
 
 
-def test_base_worker_start_runs_and_flags_startup(runtime):
+def test_base_worker_start_runs_and_flags_startup(runtime: Runtime) -> None:
+    """Test BaseWorker.start running the worker and flagging startup."""
+
     class RunningWorker(BaseWorker):
-        def run(self):
+        def run(self) -> None:
             self.ran = True
             self.shutdown_event.set()
 
@@ -186,14 +209,22 @@ def test_base_worker_start_runs_and_flags_startup(runtime):
     assert runtime.shutdown_event.is_set()
 
 
-def test_base_worker_signals_stop_only_that_worker(runtime, monkeypatch):
+def test_base_worker_signals_stop_only_that_worker(
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test BaseWorker signal handlers stopping only that worker."""
+
     # a worker's own SIGINT/SIGTERM must set its local shutdown flag, never
     # the shared one: the supervisor escalates a stuck stop() to terminate(),
     # and a scoped SIGTERM setting the shared flag shut down every worker in
     # the runner at once
     calls = []
 
-    def capture(shutdown_event, int_handler, term_handler):
+    def capture(
+        shutdown_event: SharedFlag,
+        int_handler: Callable[..., None],
+        term_handler: Callable[..., None],
+    ) -> None:
         calls.append(shutdown_event)
 
     monkeypatch.setattr(worker_base, "init_signals", capture)
@@ -205,7 +236,9 @@ def test_base_worker_signals_stop_only_that_worker(runtime, monkeypatch):
     assert not worker.shutdown_event.is_set()
 
 
-def test_base_worker_pushes_events_to_shared_queue(runtime):
+def test_base_worker_pushes_events_to_shared_queue(runtime: Runtime) -> None:
+    """Test BaseWorker.push_event pushing to the shared queue."""
+
     worker = runtime.build(BaseWorker)
 
     worker.push_event(EventMessage(worker.name, EventTypes.SXM_STATUS, "hello"))
@@ -215,21 +248,23 @@ def test_base_worker_pushes_events_to_shared_queue(runtime):
     assert received.msg == "hello"
 
 
-def test_looped_worker_lifecycle(runtime, clock):
+def test_looped_worker_lifecycle(runtime: Runtime, clock: FakeClock) -> None:
+    """Test LoopedWorker lifecycle."""
+
     class CountingWorker(LoopedWorker):
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             self.seen = []
             super().__init__(*args, **kwargs)
 
-        def setup(self):
+        def setup(self) -> None:
             self.seen.append("setup")
 
-        def loop(self):
+        def loop(self) -> None:
             self.seen.append("loop")
             if self.seen.count("loop") >= 3:
                 self.shutdown_event.set()
 
-        def cleanup(self):
+        def cleanup(self) -> None:
             self.seen.append("cleanup")
 
     worker = runtime.build(CountingWorker)
@@ -238,23 +273,27 @@ def test_looped_worker_lifecycle(runtime, clock):
     assert worker.seen == ["setup", "loop", "loop", "loop", "cleanup"]
 
 
-def test_evented_worker_dispatches_queued_events_in_order(runtime, clock, queues):
+def test_evented_worker_dispatches_queued_events_in_order(
+    runtime: Runtime, clock: FakeClock, queues: Callable[[], Queue]
+) -> None:
+    """Test EventedWorker dispatching queued events in order."""
+
     inbox = queues()
 
     class DispatchingWorker(EventedWorker):
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             self.handled = []
             super().__init__(*args, **kwargs)
             self._event_queues = [inbox]
 
-        def _handle_event(self, event):
+        def _handle_event(self, event: EventMessage) -> None:
             self.handled.append(event.msg)
             # the worker pulls one event per loop pass, so shut down once
             # the two seeded events have both been delivered
             if len(self.handled) >= 2:
                 self.local_shutdown_event.set()
 
-        def loop(self):
+        def loop(self) -> None:
             pass
 
     inbox.safe_put(_event("first"))
@@ -267,21 +306,28 @@ def test_evented_worker_dispatches_queued_events_in_order(runtime, clock, queues
     assert worker.handled == ["first", "second"]
 
 
-def test_evented_worker_contains_exceptions(runtime, clock, queues, caplog):
+def test_evented_worker_contains_exceptions(
+    runtime: Runtime,
+    clock: FakeClock,
+    queues: Callable[[], Queue],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test EventedWorker containing handler exceptions."""
+
     # a handler bug must not escape the worker: it logs the error, still
     # cleans up, and lets the supervisor see a clean exit
     inbox = queues()
 
     class ExplodingWorker(EventedWorker):
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             self.cleaned_up = False
             super().__init__(*args, **kwargs)
             self._event_queues = [inbox]
 
-        def _handle_event(self, event):
+        def _handle_event(self, event: EventMessage) -> None:
             raise ValueError("boom")
 
-        def cleanup(self):
+        def cleanup(self) -> None:
             self.cleaned_up = True
 
     inbox.safe_put(_event("trigger"))
@@ -298,20 +344,22 @@ def test_evented_worker_contains_exceptions(runtime, clock, queues, caplog):
 
 
 def test_evented_worker_cleans_up_and_releases_queue_on_interrupt(
-    runtime, queues, monkeypatch
-):
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test EventedWorker cleaning up and releasing its queue on interrupt."""
+
     # a Ctrl-C/SIGTERM exception mid-loop must still run cleanup and
     # release the event queue's feeder (a wedged one ignores SIGTERM)
     class InterruptedWorker(EventedWorker):
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             self.cleaned_up = False
             super().__init__(*args, **kwargs)
             self._event_queues = []
 
-        def loop(self):
+        def loop(self) -> None:
             raise KeyboardInterrupt
 
-        def cleanup(self):
+        def cleanup(self) -> None:
             self.cleaned_up = True
 
     worker = runtime.build(InterruptedWorker)
@@ -324,16 +372,20 @@ def test_evented_worker_cleans_up_and_releases_queue_on_interrupt(
     assert released == [1]
 
 
-def test_evented_worker_first_loop_ignores_clock_epoch(runtime, queues, monkeypatch):
+def test_evented_worker_first_loop_ignores_clock_epoch(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test EventedWorker first loop ignoring the clock epoch."""
+
     # `time.monotonic()` has no defined epoch: on a freshly-booted (or
     # VM-restored) machine it can still be seconds away from zero, and a
     # worker that never set a loop deadline must still run its first loop
     # on the first pass instead of waiting for the clock to pass its delay
     class FreshBootClock:
-        def monotonic(self):
+        def monotonic(self) -> float:
             return 5.0
 
-        def sleep(self, seconds):
+        def sleep(self, seconds: float) -> None:
             pass
 
     monkeypatch.setattr(worker_base, "time", FreshBootClock())
@@ -343,18 +395,18 @@ def test_evented_worker_first_loop_ignores_clock_epoch(runtime, queues, monkeypa
     class DelayedWorker(EventedWorker):
         _delay = 600
 
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             self.loops = 0
             super().__init__(*args, **kwargs)
             self._event_queues = [inbox]
 
-        def _handle_event(self, event):
+        def _handle_event(self, event: EventMessage) -> None:
             # a shutdown event queued before start guarantees the run loop
             # exits after its first pass, so a regression can fail this
             # test instead of hanging it
             self.local_shutdown_event.set()
 
-        def loop(self):
+        def loop(self) -> None:
             self.loops += 1
 
     inbox.safe_put(_event("shutdown"))
@@ -365,22 +417,29 @@ def test_evented_worker_first_loop_ignores_clock_epoch(runtime, queues, monkeypa
     assert worker.loops == 1
 
 
-def test_sxm_looped_worker_tracks_status(runtime, clock, queues, caplog):
+def test_sxm_looped_worker_tracks_status(
+    runtime: Runtime,
+    clock: FakeClock,
+    queues: Callable[[], Queue],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test SXMLoopedWorker tracking the SXM status."""
+
     status_queue = queues()
 
     class StatusWorker(SXMLoopedWorker):
-        def _handle_event(self, event):
+        def _handle_event(self, event: EventMessage) -> None:
             super()._handle_event(event)
             # the unsubscribed event is seeded last, so every subscribed
             # event has been delivered by the time the worker shuts down
             if event.msg_type != EventTypes.SXM_STATUS:
                 self.local_shutdown_event.set()
 
-        def loop(self):
+        def loop(self) -> None:
             pass
 
         @property
-        def sxm_status(self):
+        def sxm_status(self) -> bool:
             return self._state.sxm_running
 
     status_queue.safe_put(_event(False))
@@ -400,33 +459,40 @@ def test_sxm_looped_worker_tracks_status(runtime, clock, queues, caplog):
 
 
 def test_hls_looped_worker_reacts_to_stream_events(
-    runtime, clock, queues, caplog, xm_channels_response, xm_live_channel
-):
+    runtime: Runtime,
+    clock: FakeClock,
+    queues: Callable[[], Queue],
+    caplog: pytest.LogCaptureFixture,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test HLSLoopedWorker reacting to stream events."""
+
     stream_queue = queues()
 
     class StreamWorker(HLSLoopedWorker):
-        def _handle_event(self, event):
+        def _handle_event(self, event: EventMessage) -> None:
             super()._handle_event(event)
             # the KILL event is seeded last, so shutting down on it proves
             # every event before it was dispatched first
             if event.msg_type == EventTypes.KILL_HLS_STREAM:
                 self.local_shutdown_event.set()
 
-        def loop(self):
+        def loop(self) -> None:
             pass
 
         @property
-        def state_stream_data(self):
+        def state_stream_data(self) -> Tuple[Optional[str], Optional[str]]:
             return self._state.stream_data
 
         @property
-        def live_id(self):
+        def live_id(self) -> Optional[str]:
             if self._state.live is None:
                 return None
             return self._state.live.guid
 
         @property
-        def num_channels(self):
+        def num_channels(self) -> int:
             return len(self._state.channels)
 
     # UPDATE_METADATA carries the (start_time, offset, raw) tuple that
@@ -462,14 +528,18 @@ def test_hls_looped_worker_reacts_to_stream_events(
     assert runtime.local_shutdown_event.is_set()
 
 
-def test_combo_looped_worker_subscribes_to_both_feeds(runtime, clock, queues):
+def test_combo_looped_worker_subscribes_to_both_feeds(
+    runtime: Runtime, clock: FakeClock, queues: Callable[[], Queue]
+) -> None:
+    """Test ComboLoopedWorker subscribing to both feeds."""
+
     status_queue = queues()
     stream_queue = queues()
 
     class ComboWorker(ComboLoopedWorker):
         # ComboLoopedWorker leaves _handle_event abstract (real workers like
         # CLIPlayerWorker implement it), so a minimal dispatcher stands in
-        def _handle_event(self, event):
+        def _handle_event(self, event: EventMessage) -> None:
             if event.msg_type == EventTypes.SXM_STATUS:
                 self._state.sxm_running = event.msg
             elif event.msg_type == EventTypes.KILL_HLS_STREAM:
@@ -479,11 +549,11 @@ def test_combo_looped_worker_subscribes_to_both_feeds(runtime, clock, queues):
                     f"Unknown event received: {event.msg_src}, {event.msg_type}"
                 )
 
-        def loop(self):
+        def loop(self) -> None:
             pass
 
         @property
-        def sxm_status(self):
+        def sxm_status(self) -> bool:
             return self._state.sxm_running
 
     status_queue.safe_put(_event(False))
@@ -505,7 +575,9 @@ def test_combo_looped_worker_subscribes_to_both_feeds(runtime, clock, queues):
     assert runtime.local_shutdown_event.is_set()
 
 
-def _build_cli_player_worker(runtime, queues):
+def _build_cli_player_worker(
+    runtime: Runtime, queues: Callable[[], Queue]
+) -> CLIPlayerWorker:
     # an in-process CLI player worker for exercising the ffmpeg process
     # manager it mixes in; the loop is never started
     return runtime.build(
@@ -519,7 +591,11 @@ def _build_cli_player_worker(runtime, queues):
     )
 
 
-def test_ffmpeg_error_reader_drains_output_when_child_dies(runtime, queues):
+def test_ffmpeg_error_reader_drains_output_when_child_dies(
+    runtime: Runtime, queues: Callable[[], Queue]
+) -> None:
+    """Test the ffmpeg error reader draining output when the child dies."""
+
     # the stream workers read ffmpeg's stderr with a poll loop; once the
     # child dies, the closed pipe reports readable forever, so the reader
     # must drain what was written and then return instead of spinning on
@@ -543,7 +619,11 @@ def test_ffmpeg_error_reader_drains_output_when_child_dies(runtime, queues):
     assert worker.read_errors() == []
 
 
-def test_ffmpeg_stop_kills_child_and_is_safe_twice(runtime, queues):
+def test_ffmpeg_stop_kills_child_and_is_safe_twice(
+    runtime: Runtime, queues: Callable[[], Queue]
+) -> None:
+    """Test stop_ffmpeg killing the child and being safe to call twice."""
+
     worker = _build_cli_player_worker(runtime, queues)
 
     worker.command = HANG_UNTIL_KILLED
@@ -558,7 +638,9 @@ def test_ffmpeg_stop_kills_child_and_is_safe_twice(runtime, queues):
     assert worker.read_errors() == []
 
 
-def _build_direct_cli_player_worker(runtime, queues):
+def _build_direct_cli_player_worker(
+    runtime: Runtime, queues: Callable[[], Queue]
+) -> CLIPlayerWorker:
     # direct-proxy mode: seeded with the playlist URL instead of relying
     # on the shared single-channel HLS stream
     return runtime.build(
@@ -574,7 +656,11 @@ def _build_direct_cli_player_worker(runtime, queues):
     )
 
 
-def test_cli_player_shared_mode_requests_hls_stream(runtime, queues):
+def test_cli_player_shared_mode_requests_hls_stream(
+    runtime: Runtime, queues: Callable[[], Queue]
+) -> None:
+    """Test CLIPlayerWorker requesting the HLS stream in shared mode."""
+
     # without a direct playlist URL, the worker asks the runner to start
     # the shared HLS stream for its channel
     worker = _build_cli_player_worker(runtime, queues)
@@ -588,7 +674,11 @@ def test_cli_player_shared_mode_requests_hls_stream(runtime, queues):
     assert event.msg == ("octane", "udp")
 
 
-def test_cli_player_direct_mode_never_requests_hls_stream(runtime, queues):
+def test_cli_player_direct_mode_never_requests_hls_stream(
+    runtime: Runtime, queues: Callable[[], Queue]
+) -> None:
+    """Test CLIPlayerWorker never requesting the HLS stream in direct mode."""
+
     # a direct-mode worker reads its own proxy playlist, so a missing
     # shared stream is not a reason to trigger one
     worker = _build_direct_cli_player_worker(runtime, queues)
@@ -600,7 +690,11 @@ def test_cli_player_direct_mode_never_requests_hls_stream(runtime, queues):
     assert runtime.event_queue.safe_get() is None
 
 
-def test_cli_player_commands_follow_playback_url_format(runtime, queues, monkeypatch):
+def test_cli_player_commands_follow_playback_url_format(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test CLIPlayerWorker ffmpeg commands following the playback URL format."""
+
     # mpegts input framing only fits the shared HLS playback URL; a direct
     # proxy playlist (.m3u8) is fed to ffmpeg untyped
     monkeypatch.setattr("sxm.player.workers.cli.time.sleep", lambda secs: None)
@@ -638,7 +732,11 @@ def test_cli_player_commands_follow_playback_url_format(runtime, queues, monkeyp
     ]
 
 
-def test_cli_player_direct_mode_ignores_shared_stream_kill(runtime, queues):
+def test_cli_player_direct_mode_ignores_shared_stream_kill(
+    runtime: Runtime, queues: Callable[[], Queue]
+) -> None:
+    """Test CLIPlayerWorker ignoring a shared stream kill in direct mode."""
+
     # tearing down the shared HLS stream must not stop a direct recorder;
     # a shared-mode worker instead clears its stream data and stops ffmpeg
     direct = _build_direct_cli_player_worker(runtime, queues)
@@ -661,8 +759,13 @@ def test_cli_player_direct_mode_ignores_shared_stream_kill(runtime, queues):
 
 
 def test_archiver_removes_strays_only_from_streams_folder(
-    runtime, queues, tmp_path, monkeypatch
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test ArchiveWorker removing strays only from the streams folder."""
+
     # files in the streams folder that do not belong to the live channel
     # are culled — from the streams folder itself. A bare-basename unlink
     # would instead delete an identically-named innocent file in the
@@ -700,8 +803,13 @@ def test_archiver_removes_strays_only_from_streams_folder(
 
 
 def test_archiver_dropoff_ages_by_modification_time(
-    runtime, queues, tmp_path, eastern_tz
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    eastern_tz: None,
+) -> None:
+    """Test ArchiveWorker aging archives by modification time."""
+
     # archives are pruned by when the file was last written (mtime), not
     # when it was last read (atime), and the timestamp is interpreted in
     # UTC rather than local time stamped as UTC:
@@ -747,7 +855,12 @@ def test_archiver_dropoff_ages_by_modification_time(
     assert fresh.exists()
 
 
-def _retention_archiver(runtime, queues, tmp_path, live):
+def _retention_archiver(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    live: Dict[str, Any],
+) -> ArchiveWorker:
     """An archiver whose channel has an airing-but-unspliced show, with a
     20-minute-old stream file so a chunk gets made and pruning runs."""
 
@@ -770,7 +883,9 @@ def _retention_archiver(runtime, queues, tmp_path, live):
     )
 
 
-def _aged_chunk(channel_folder, name: str, hours_old: float = 26):
+def _aged_chunk(
+    channel_folder: pathlib.Path, name: str, hours_old: float = 26
+) -> pathlib.Path:
     """A chunk past the 24h drop-off, aged by modification time."""
 
     chunk = channel_folder / name
@@ -780,7 +895,7 @@ def _aged_chunk(channel_folder, name: str, hours_old: float = 26):
     return chunk
 
 
-def _show_chunk_name(marker) -> str:
+def _show_chunk_name(marker: XMEpisodeMarker) -> str:
     """A chunk name whose window covers the show's entire padded span."""
 
     return (
@@ -791,8 +906,13 @@ def _show_chunk_name(marker) -> str:
 
 
 def test_archiver_keeps_old_chunks_a_pending_show_needs(
-    runtime, queues, tmp_path, xm_live_channel
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test ArchiveWorker keeping old chunks a pending show needs."""
+
     # a chunk past the 24h drop-off is normally deleted, but a show that
     # aired and was never spliced still needs its chunks: they survive
     # cleanup until the processor catches up
@@ -808,8 +928,13 @@ def test_archiver_keeps_old_chunks_a_pending_show_needs(
 
 
 def test_archiver_deletes_old_chunks_once_a_show_is_processed(
-    runtime, queues, tmp_path, xm_live_channel
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test ArchiveWorker deleting old chunks once a show is processed."""
+
     # once every show the chunk covers is in the database it is no
     # longer needed, and the 24h prune takes it as usual. the other
     # fixture marker must be registered too: its pending window overlaps
@@ -842,8 +967,13 @@ def test_archiver_deletes_old_chunks_once_a_show_is_processed(
 
 
 def test_archiver_prunes_unparseable_old_files_even_with_pending_shows(
-    runtime, queues, tmp_path, xm_live_channel
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test ArchiveWorker pruning unparseable old files with shows pending."""
+
     # retention only shields files whose names carry a chunk window; a
     # stray file the parser cannot read is still pruned by age
     worker = _retention_archiver(runtime, queues, tmp_path, xm_live_channel)
@@ -857,15 +987,15 @@ def test_archiver_prunes_unparseable_old_files_even_with_pending_shows(
 
 
 class FakeResponse:
-    def __init__(self, is_error: bool, payload=None):
+    def __init__(self, is_error: bool, payload: Optional[List[dict]] = None) -> None:
         self.is_error = is_error
         self._payload = payload
 
-    def json(self):
+    def json(self) -> Optional[List[dict]]:
         return self._payload
 
 
-def _build_status_worker(runtime, queues):
+def _build_status_worker(runtime: Runtime, queues: Callable[[], Queue]) -> StatusWorker:
     return runtime.build(
         StatusWorker,
         59999,
@@ -875,11 +1005,15 @@ def _build_status_worker(runtime, queues):
     )
 
 
-def test_status_worker_survives_connection_errors(runtime, queues, monkeypatch):
+def test_status_worker_survives_connection_errors(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test StatusWorker.check_sxm surviving connection errors."""
+
     # regression (issues.md #7): a connection-level failure used to escape
     # check_sxm into the run loop's swallow-and-exit, permanently killing
     # the worker and its 503 failover
-    def refused(*args, **kwargs):
+    def refused(*args: object, **kwargs: object) -> None:
         raise httpx.ConnectError("Connection refused")
 
     monkeypatch.setattr("sxm.player.workers.status.httpx.get", refused)
@@ -894,11 +1028,13 @@ def test_status_worker_survives_connection_errors(runtime, queues, monkeypatch):
 
 
 def test_status_worker_resets_sxm_after_repeated_connection_errors(
-    runtime, queues, monkeypatch
-):
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test StatusWorker resetting SXM after repeated connection errors."""
+
     # the RESET_SXM failover must also fire for connection-level failures,
     # not just for error responses
-    def refused(*args, **kwargs):
+    def refused(*args: object, **kwargs: object) -> None:
         raise httpx.ConnectError("Connection refused")
 
     monkeypatch.setattr("sxm.player.workers.status.httpx.get", refused)
@@ -914,13 +1050,17 @@ def test_status_worker_resets_sxm_after_repeated_connection_errors(
     assert event.msg == "bad status check"
 
 
-def test_status_worker_recovery_resets_failure_counters(runtime, queues, monkeypatch):
+def test_status_worker_recovery_resets_failure_counters(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test StatusWorker recovery resetting the failure counters."""
+
     # a connection error followed by a healthy response shrinks the failure
     # count back to zero, restores the long delay and publishes the channel
     # refresh
     responses = [httpx.ConnectError("Connection refused"), FakeResponse(False, [])]
 
-    def flaky(*args, **kwargs):
+    def flaky(*args: object, **kwargs: object) -> FakeResponse:
         result = responses.pop(0)
         if isinstance(result, Exception):
             raise result
@@ -942,7 +1082,13 @@ def test_status_worker_recovery_resets_failure_counters(runtime, queues, monkeyp
     assert event.msg == []
 
 
-def _build_hls_worker(runtime, queues, name="hls", stream_folder=None, **kwargs):
+def _build_hls_worker(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    name: str = "hls",
+    stream_folder: Optional[pathlib.Path] = None,
+    **kwargs: Any,
+) -> HLSWorker:
     # an in-process HLS recorder; the ffmpeg launch is always patched out
     # so the loop can be driven by hand
     return runtime.build(
@@ -958,7 +1104,11 @@ def _build_hls_worker(runtime, queues, name="hls", stream_folder=None, **kwargs)
     )
 
 
-def test_hls_worker_starts_stream_lazily(runtime, queues, monkeypatch):
+def test_hls_worker_starts_stream_lazily(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test HLSWorker starting its stream lazily."""
+
     # the recorder spawns before the client finishes connecting and must
     # wait for the status event instead of launching ffmpeg into a dead
     # proxy; once started, it announces (channel, playback url)
@@ -980,7 +1130,11 @@ def test_hls_worker_starts_stream_lazily(runtime, queues, monkeypatch):
     assert event.msg == ("octane", "udp://127.0.0.1:10000")
 
 
-def test_hls_worker_logs_stderr_when_ffmpeg_dies(runtime, queues, caplog):
+def test_hls_worker_logs_stderr_when_ffmpeg_dies(
+    runtime: Runtime, queues: Callable[[], Queue], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test HLSWorker logging stderr when ffmpeg dies."""
+
     # ffmpeg's exit reason lives in stderr, and the death-detecting pass
     # is the last one that can still read it: without the drain the log
     # shows only a mystery death, with it the failure is spelled out
@@ -988,6 +1142,7 @@ def test_hls_worker_logs_stderr_when_ffmpeg_dies(runtime, queues, caplog):
     worker._state.sxm_running = True
     worker.command = DIE_WITH_STDERR
     worker.loop()  # first pass: lazily start the recorder
+    assert worker.process is not None
     worker.process.wait(timeout=5)  # let it die so the pipe reaches EOF
 
     with caplog.at_level(logging.WARNING):
@@ -998,7 +1153,11 @@ def test_hls_worker_logs_stderr_when_ffmpeg_dies(runtime, queues, caplog):
     assert "fatal two" in caplog.text
 
 
-def test_hls_worker_cleanup_pushes_kill_only_for_shared_recorder(runtime, queues):
+def test_hls_worker_cleanup_pushes_kill_only_for_shared_recorder(
+    runtime: Runtime, queues: Callable[[], Queue]
+) -> None:
+    """Test HLSWorker.cleanup pushing a kill only for the shared recorder."""
+
     # the shared recorder's cleanup announces its own kill so the legacy
     # trio comes down on a clean exit; a scoped recorder stays silent:
     # the supervisor synthesizes the per-channel teardown when it reaps
@@ -1017,7 +1176,11 @@ def test_hls_worker_cleanup_pushes_kill_only_for_shared_recorder(runtime, queues
     assert runtime.event_queue.safe_get() is None
 
 
-def test_scoped_archiver_ignores_other_channels_files(runtime, queues, tmp_path):
+def test_scoped_archiver_ignores_other_channels_files(
+    runtime: Runtime, queues: Callable[[], Queue], tmp_path: pathlib.Path
+) -> None:
+    """Test a scoped ArchiveWorker ignoring other channels' files."""
+
     # a scoped archiver owns exactly one stream file: other channels'
     # files — and even strays the shared archiver would cull — survive
     stream_folder = tmp_path / "streams"
@@ -1044,7 +1207,11 @@ def test_scoped_archiver_ignores_other_channels_files(runtime, queues, tmp_path)
         assert (stream_folder / survivor).exists()
 
 
-def test_scoped_archiver_kill_targets_own_channel(runtime, queues, tmp_path):
+def test_scoped_archiver_kill_targets_own_channel(
+    runtime: Runtime, queues: Callable[[], Queue], tmp_path: pathlib.Path
+) -> None:
+    """Test a scoped ArchiveWorker kill targeting its own channel."""
+
     # a stalled stream file resets only the scoped archiver's own channel,
     # not every pipeline the runner happens to be running — and only after
     # repeated stalled passes, not on a single paused one
@@ -1076,7 +1243,11 @@ def test_scoped_archiver_kill_targets_own_channel(runtime, queues, tmp_path):
     assert event.msg == "octane"
 
 
-def test_hls_worker_stream_file_options_follow_the_format(runtime, queues, tmp_path):
+def test_hls_worker_stream_file_options_follow_the_format(
+    runtime: Runtime, queues: Callable[[], Queue], tmp_path: pathlib.Path
+) -> None:
+    """Test HLSWorker stream file options following the format."""
+
     # the rolling buffer stays raw ADTS (a growing m4a is unreadable), so the
     # m4a and aac formats bit-exact copy; only --format mp3 transcodes
     stream_folder = tmp_path / "streams"
@@ -1121,8 +1292,10 @@ def test_hls_worker_stream_file_options_follow_the_format(runtime, queues, tmp_p
 
 
 def test_hls_worker_auto_playback_port_picks_a_free_udp_port(
-    runtime, queues, socket_enabled
-):
+    runtime: Runtime, queues: Callable[[], Queue], socket_enabled: None
+) -> None:
+    """Test HLSWorker auto playback port picking a free UDP port."""
+
     # --port 0 coexistence: playback_port=0 (auto mode) picks a concrete
     # free UDP port at spawn time instead of deriving proxy port + 1, so
     # a second instance's recorders do not collide with the first's
@@ -1135,7 +1308,11 @@ def test_hls_worker_auto_playback_port_picks_a_free_udp_port(
     assert port != 10000
 
 
-def test_hls_worker_unix_socket_is_keyed_to_the_instance(runtime, queues, tmp_path):
+def test_hls_worker_unix_socket_is_keyed_to_the_instance(
+    runtime: Runtime, queues: Callable[[], Queue], tmp_path: pathlib.Path
+) -> None:
+    """Test HLSWorker unix socket being keyed to the instance."""
+
     # coexisting instances recording the same channel over unix sockets
     # must not fight over one socket file: the proxy port keys it. With an
     # output folder the socket lands in its sockets subfolder; without one
@@ -1175,15 +1352,22 @@ class _FakeLocalTime(datetime):
     # demand regardless of when the test runs
     now_value = datetime(2026, 12, 17, 4, 0)
 
+    # returns the pinned plain `datetime` where `datetime.now` promises `Self`
     @classmethod
-    def now(cls, tz=None):
+    def now(cls, tz: Optional[tzinfo] = None) -> datetime:  # type: ignore[ty:incompatible-method-override]
         value = cls.now_value
         return value if tz is None else value.astimezone(tz)
 
 
 def _drive_reset_worker(
-    runtime, queues, monkeypatch, tmp_path, *, name="hls_octane", now=None
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    *,
+    name: str = "hls_octane",
+    now: Optional[datetime] = None,
+) -> Tuple[HLSWorker, pathlib.Path, List[str]]:
     # a started scoped recorder with an existing stream buffer; ffmpeg's
     # lifecycle is recorded instead of run so the reset can be observed
     stream_folder = tmp_path / "streams"
@@ -1195,6 +1379,7 @@ def _drive_reset_worker(
         stream_folder=stream_folder,
         stream_reset_at=(3, 0),
     )
+    assert worker.stream_file is not None
     stream_file = pathlib.Path(worker.stream_file)
     stream_file.write_bytes(b"junk")
 
@@ -1218,14 +1403,19 @@ def _drive_reset_worker(
 
 
 def test_hls_worker_scheduled_reset_restarts_overlong_buffer(
-    runtime, queues, tmp_path, monkeypatch
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test HLSWorker scheduled reset restarting an overlong buffer."""
+
     # a buffer older than 12 hours at the scheduled local time is stopped,
     # deleted and restarted, and the fresh start re-announces the stream so
     # the archive anchors re-base against the new file
     probes = []
 
-    def fake_probe(path):
+    def fake_probe(path: str) -> float:
         probes.append(path)
         return 13 * 60 * 60.0
 
@@ -1251,8 +1441,13 @@ def test_hls_worker_scheduled_reset_restarts_overlong_buffer(
 
 
 def test_hls_worker_scheduled_reset_keeps_short_buffer(
-    runtime, queues, tmp_path, monkeypatch
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test HLSWorker scheduled reset keeping a short buffer."""
+
     monkeypatch.setattr(
         "sxm.player.workers.hls.probe_duration", lambda path: 1 * 60 * 60.0
     )
@@ -1268,11 +1463,16 @@ def test_hls_worker_scheduled_reset_keeps_short_buffer(
 
 
 def test_hls_worker_scheduled_reset_waits_for_scheduled_time(
-    runtime, queues, tmp_path, monkeypatch
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test HLSWorker scheduled reset waiting for the scheduled time."""
+
     probes = []
 
-    def fake_probe(path):
+    def fake_probe(path: str) -> float:
         probes.append(path)
         return 13 * 60 * 60.0
 
@@ -1297,11 +1497,16 @@ def test_hls_worker_scheduled_reset_waits_for_scheduled_time(
 
 
 def test_hls_worker_scheduled_reset_skips_shared_recorder(
-    runtime, queues, tmp_path, monkeypatch
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test HLSWorker scheduled reset skipping the shared recorder."""
+
     # the shared recorder backs a live player; a scheduled restart would
     # kill playback, so it is never probed or restarted
-    def boom(path):
+    def boom(path: str) -> None:
         raise AssertionError("the shared recorder must not be probed")
 
     monkeypatch.setattr("sxm.player.workers.hls.probe_duration", boom)
@@ -1316,15 +1521,20 @@ def test_hls_worker_scheduled_reset_skips_shared_recorder(
 
 
 def test_hls_worker_scheduled_reset_skips_empty_buffer(
-    runtime, queues, tmp_path, monkeypatch
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test HLSWorker scheduled reset skipping an empty buffer."""
+
     # a recorder that just started writes no media for a beat: probing its
     # empty buffer would only log an unreadable-duration warning, so the
     # reset pass waits for actual content — and does not spend the day's
     # probe doing it, so the reset still fires once content arrives
     probes = []
 
-    def fake_probe(path):
+    def fake_probe(path: str) -> float:
         probes.append(path)
         return 13 * 60 * 60.0
 
@@ -1346,13 +1556,19 @@ def test_hls_worker_scheduled_reset_skips_empty_buffer(
     assert lifecycle == ["stop", "start"]
 
 
-def _run_archiver_once(runtime, queues, tmp_path, monkeypatch, audio_format):
+def _run_archiver_once(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    audio_format: AudioFormat,
+) -> List[str]:
     # drives one shared-archiver pass over a stream file old enough to
     # hold a full chunk, with the ffmpeg splice replaced by a byte writer
     # that records the chunk filename it was handed
     outputs = []
 
-    def fake_splice(input_file, output_file, start, end):
+    def fake_splice(input_file: str, output_file: str, start: int, end: int) -> str:
         pathlib.Path(output_file).write_bytes(b"x")
         outputs.append(output_file)
         return output_file
@@ -1389,21 +1605,21 @@ def _chunk_name(base: datetime, index: int, ext: str = "m4a") -> str:
 
 
 def _run_archiver_capture(
-    runtime,
-    queues,
-    tmp_path,
-    monkeypatch,
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
     *,
-    mtime_age=35 * 60,
-    anchor=None,
-    precreate=(),
-):
+    mtime_age: int = 35 * 60,
+    anchor: Optional[Tuple[float, float]] = None,
+    precreate: Tuple[int, ...] = (),
+) -> Tuple[List[Tuple[str, int, int]], float]:
     # drives one archiver pass, recording the (filename, start, end) of
     # every splice it requests; optional anchor and pre-created chunks
     # exercise the restarted-recorder and already-archived paths
     calls = []
 
-    def fake_splice(input_file, output_file, start, end):
+    def fake_splice(input_file: str, output_file: str, start: int, end: int) -> str:
         pathlib.Path(output_file).write_bytes(b"x")
         calls.append((output_file, start, end))
         return output_file
@@ -1440,7 +1656,14 @@ def _run_archiver_capture(
     return calls, mtime
 
 
-def test_archiver_splices_m4a_chunks_by_default(runtime, queues, tmp_path, monkeypatch):
+def test_archiver_splices_m4a_chunks_by_default(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test ArchiveWorker splicing m4a chunks by default."""
+
     # the default chunk keeps the source AAC in an m4a container
     outputs = _run_archiver_once(
         runtime, queues, tmp_path, monkeypatch, audio_format=AudioFormat.M4A
@@ -1451,8 +1674,13 @@ def test_archiver_splices_m4a_chunks_by_default(runtime, queues, tmp_path, monke
 
 
 def test_archiver_splices_mp3_chunks_when_requested(
-    runtime, queues, tmp_path, monkeypatch
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test ArchiveWorker splicing mp3 chunks when requested."""
+
     # --format mp3 swaps both the watched stream file and the chunk it
     # splices into the lossy MP3 pipeline
     outputs = _run_archiver_once(
@@ -1464,8 +1692,13 @@ def test_archiver_splices_mp3_chunks_when_requested(
 
 
 def test_archiver_splices_aac_chunks_when_requested(
-    runtime, queues, tmp_path, monkeypatch
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test ArchiveWorker splicing aac chunks when requested."""
+
     # --format aac keeps the raw ADTS stream all the way through the chunks
     outputs = _run_archiver_once(
         runtime, queues, tmp_path, monkeypatch, audio_format=AudioFormat.AAC
@@ -1476,8 +1709,13 @@ def test_archiver_splices_aac_chunks_when_requested(
 
 
 def test_archiver_catches_up_one_chunk_per_window(
-    runtime, queues, tmp_path, monkeypatch
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test ArchiveWorker catching up one chunk per window."""
+
     # a stream file that has been recording for 35 minutes yields three
     # consecutive 10-minute chunks, each named for its own radio window
     # rather than one file spanning the whole run
@@ -1499,7 +1737,14 @@ def test_archiver_catches_up_one_chunk_per_window(
     assert all(pathlib.Path(path).parent == archive_dir for path, _, _ in calls)
 
 
-def test_archiver_skips_existing_chunks(runtime, queues, tmp_path, monkeypatch):
+def test_archiver_skips_existing_chunks(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test ArchiveWorker skipping existing chunks."""
+
     # re-running a pass over the same stream file only splices the chunks
     # that are not already archived
     calls, _ = _run_archiver_capture(
@@ -1510,8 +1755,13 @@ def test_archiver_skips_existing_chunks(runtime, queues, tmp_path, monkeypatch):
 
 
 def test_archiver_anchor_names_chunks_from_radio_time(
-    runtime, queues, tmp_path, monkeypatch
-):
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test ArchiveWorker naming chunks from the anchored radio time."""
+
     # a recorder that restarted 1250s ago has two chunks in its fresh
     # stream file; their names follow the radio clock from position 0 of
     # that recording, not the channel's first live update or the file mtime

@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+from typing import Any, Dict, List
 
 # typer's rich rendering enables terminal mode when CI env vars such as
 # GITHUB_ACTIONS are set, which injects ANSI escapes into CliRunner-captured
@@ -18,8 +19,8 @@ BASE_DIR = pathlib.Path(__file__).parent.absolute()
 SAMPLE_DIR = BASE_DIR / "sample_data"
 
 
-@pytest.fixture(autouse=True)
-def clean_sxm_env(monkeypatch):
+@pytest.fixture(name="clean_sxm_env", autouse=True)
+def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # the CLI options read SXM_* env vars; never let the developer's shell
     # leak credentials or config into the tests
     for var in [
@@ -42,26 +43,26 @@ def clean_sxm_env(monkeypatch):
         monkeypatch.delenv(var, raising=False)
 
 
-@pytest.fixture
-def xm_channels_response():
+@pytest.fixture(name="xm_channels_response")
+def xm_channels_response_fixture() -> List[dict]:
     with open(SAMPLE_DIR / "xm_channels.json") as json_file:
         return json.load(json_file)
 
 
-@pytest.fixture
-def xm_live_channel_response():
+@pytest.fixture(name="xm_live_channel_response")
+def xm_live_channel_response_fixture() -> Dict[str, Any]:
     with open(SAMPLE_DIR / "xm_live_channel.json") as json_file:
         return json.load(json_file)
 
 
-@pytest.fixture
-def xm_live_channel(xm_live_channel_response):
+@pytest.fixture(name="xm_live_channel")
+def xm_live_channel_fixture(xm_live_channel_response: Dict[str, Any]) -> Dict[str, Any]:
     # the edge live update is a flat timeline, fed to update_live whole
     return xm_live_channel_response
 
 
-@pytest.fixture
-def app(monkeypatch):
+@pytest.fixture(name="app")
+def app_fixture(monkeypatch: pytest.MonkeyPatch) -> typer.Typer:
     # rich renders typer's help and error panels at the detected console
     # width; under pytest capture that is 80 columns, which truncates long
     # option names with an ellipsis (e.g. `--log-file-han…`) and wraps panel

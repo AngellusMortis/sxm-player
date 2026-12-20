@@ -16,7 +16,9 @@ from sxm.player.signals import (
 )
 
 
-def test_default_signal_handler_requests_shutdown_without_raising():
+def test_default_signal_handler_requests_shutdown_without_raising() -> None:
+    """Test default_signal_handler requesting shutdown without raising."""
+
     # a termination request sets the shutdown event and counts up toward a
     # forced raise; the first requests let the loop wind down cleanly
     shutdown_event = threading.Event()
@@ -29,7 +31,9 @@ def test_default_signal_handler_requests_shutdown_without_raising():
     assert shutdown_event.is_set()
 
 
-def test_default_signal_handler_raises_after_max_terminates():
+def test_default_signal_handler_raises_after_max_terminates() -> None:
+    """Test default_signal_handler raising once terminate requests hit the cap."""
+
     # once the request count reaches the cap, the handler forces the loop
     # to die with the terminate exception
     shutdown_event = threading.Event()
@@ -45,7 +49,9 @@ def test_default_signal_handler_raises_after_max_terminates():
     assert shutdown_event.is_set()
 
 
-def test_interrupt_signal_handler_raises_keyboard_interrupt():
+def test_interrupt_signal_handler_raises_keyboard_interrupt() -> None:
+    """Test interrupt_signal_handler raising KeyboardInterrupt."""
+
     # SIGINT always interrupts immediately with KeyboardInterrupt, like
     # Ctrl-C does
     shutdown_event = threading.Event()
@@ -55,7 +61,9 @@ def test_interrupt_signal_handler_raises_keyboard_interrupt():
         interrupt_signal_handler(sig, KeyboardInterrupt, signal.SIGINT, None)
 
 
-def test_init_signals_returns_tracker_for_shutdown_event():
+def test_init_signals_returns_tracker_for_shutdown_event() -> None:
+    """Test init_signals returning a tracker for the shutdown event."""
+
     # the installed handlers are process-global, so every install is paired
     # with a restore in a finally; this test only inspects the result
     shutdown_event = threading.Event()
@@ -78,7 +86,9 @@ def test_init_signals_returns_tracker_for_shutdown_event():
         signal.signal(signal.SIGTERM, original_term)
 
 
-def test_shared_flag_round_trips_through_spawned_process():
+def test_shared_flag_round_trips_through_spawned_process() -> None:
+    """Test SharedFlag round-tripping through a spawned process."""
+
     # SharedFlag replaces multiprocessing.Event for the shutdown/startup
     # flags, so it must pickle to a spawned worker process and stay
     # settable from there; multiprocessing.Event's semaphore is not
@@ -99,7 +109,9 @@ def test_shared_flag_round_trips_through_spawned_process():
     assert flag.wait(0)
 
 
-def test_shared_flag_wait_times_out():
+def test_shared_flag_wait_times_out() -> None:
+    """Test SharedFlag.wait timing out and a real SIGTERM reaching the handler."""
+
     flag = SharedFlag()
 
     started = time.monotonic()

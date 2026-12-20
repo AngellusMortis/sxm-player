@@ -1,3 +1,5 @@
+from typing import Any, List, Optional, Tuple, Type
+
 import click
 import pytest
 
@@ -5,14 +7,18 @@ from sxm.player.models import PlayerState
 from sxm.player.players import BasePlayer, CLIPlayer
 from sxm.player.runner import Runner
 from sxm.player.utils import AudioFormat
-from sxm.player.workers import CLIPlayerWorker
+from sxm.player.workers import BaseWorker, CLIPlayerWorker
 
 
-def test_base_player_has_no_params():
+def test_base_player_has_no_params() -> None:
+    """Test BasePlayer.get_params declaring no params."""
+
     assert BasePlayer.get_params() == []
 
 
-def test_base_player_has_no_worker_args():
+def test_base_player_has_no_worker_args() -> None:
+    """Test BasePlayer.get_worker_args returning None."""
+
     runner = Runner(None, False)
 
     try:
@@ -21,13 +27,17 @@ def test_base_player_has_no_worker_args():
         runner.stop_queues()
 
 
-def test_cli_player_params():
+def test_cli_player_params() -> None:
+    """Test CLIPlayer.get_params listing the channel id and filename options."""
+
     param_names = [param.name for param in CLIPlayer.get_params()]
 
     assert param_names == ["channel_id", "filename"]
 
 
-def _cli_player_specs(channel_id, filename, **kwargs):
+def _cli_player_specs(
+    channel_id: Tuple[str, ...], filename: Optional[str], **kwargs: Any
+) -> Tuple[Optional[List[Tuple[Type[BaseWorker], str, dict]]], PlayerState]:
     # builds the CLIPlayer specs for the given meta values the way the
     # command's `map_extra_args` would have stashed them
     state = PlayerState()
@@ -46,7 +56,9 @@ def _cli_player_specs(channel_id, filename, **kwargs):
     return specs, state
 
 
-def test_cli_player_worker_args():
+def test_cli_player_worker_args() -> None:
+    """Test CLIPlayer.get_worker_args building the worker spec for one channel."""
+
     # the runner hands `context.meta` values in when the player was selected
     # on the command line; `get_worker_args` turns them into worker kwargs
     specs, state = _cli_player_specs(("octane",), "out.m4a")
@@ -68,7 +80,9 @@ def test_cli_player_worker_args():
     assert state.archive_channels == []
 
 
-def test_cli_player_worker_args_default_filename():
+def test_cli_player_worker_args_default_filename() -> None:
+    """Test CLIPlayer.get_worker_args using the default filename."""
+
     # a single channel without --filename records into the default file,
     # which keeps the source AAC audio in an m4a container
     specs, _state = _cli_player_specs(("octane",), None)
@@ -79,7 +93,9 @@ def test_cli_player_worker_args_default_filename():
     assert specs[0][2]["filename"] == "player.m4a"
 
 
-def test_cli_player_worker_args_multiple_channels():
+def test_cli_player_worker_args_multiple_channels() -> None:
+    """Test CLIPlayer.get_worker_args building one worker spec per channel."""
+
     # each channel gets its own worker, proxy playlist, and per-channel
     # output file derived from the default filename
     specs, _state = _cli_player_specs(("octane", "nitro"), None)
@@ -101,7 +117,9 @@ def test_cli_player_worker_args_multiple_channels():
     assert specs[1][2]["channel_id"] == "nitro"
 
 
-def test_cli_player_worker_args_dedupes_channels():
+def test_cli_player_worker_args_dedupes_channels() -> None:
+    """Test CLIPlayer.get_worker_args collapsing a repeated channel."""
+
     # a duplicated channel would collide with the worker-name registry,
     # so repeats collapse into a single single-channel spec
     specs, _state = _cli_player_specs(("octane", "octane"), None)
@@ -122,14 +140,18 @@ def test_cli_player_worker_args_dedupes_channels():
     ]
 
 
-def test_cli_player_filename_requires_single_channel():
+def test_cli_player_filename_requires_single_channel() -> None:
+    """Test CLIPlayer.get_worker_args rejecting a filename for several channels."""
+
     # --filename selects the output for the one channel being recorded;
     # with several channels the per-channel files are derived instead
     with pytest.raises(click.UsageError, match="single --channel-id"):
         _cli_player_specs(("octane", "nitro"), "out.m4a")
 
 
-def test_cli_player_normalizes_config_file_string():
+def test_cli_player_normalizes_config_file_string() -> None:
+    """Test CLIPlayer.get_worker_args rejoining a channel id split into characters."""
+
     # click iterates a bare string feeding a multiple option, so a config
     # file's `channel_id = "octane"` arrives one character per item and is
     # rejoined into the original channel id
@@ -140,7 +162,9 @@ def test_cli_player_normalizes_config_file_string():
     assert specs[0][2]["channel_id"] == "octane"
 
 
-def test_cli_player_output_folder_defers_to_archive_pipeline():
+def test_cli_player_output_folder_defers_to_archive_pipeline() -> None:
+    """Test CLIPlayer.get_worker_args deferring to the archive pipeline."""
+
     # with an output folder and no --filename, the channels feed the
     # per-channel archiving pipeline: no player worker spawns and the
     # archive channel list carries them instead
@@ -152,7 +176,9 @@ def test_cli_player_output_folder_defers_to_archive_pipeline():
     assert state.archive_channels == ["octane", "nitro"]
 
 
-def test_cli_player_output_folder_with_filename_records_alongside():
+def test_cli_player_output_folder_with_filename_records_alongside() -> None:
+    """Test CLIPlayer.get_worker_args recording a file alongside the archive."""
+
     # --output-folder plus --filename archives the channel and also
     # records the named player file next to the archive
     specs, state = _cli_player_specs(
@@ -176,7 +202,9 @@ def test_cli_player_output_folder_with_filename_records_alongside():
     assert state.archive_channels == ["octane"]
 
 
-def test_cli_player_output_folder_filename_still_requires_single_channel():
+def test_cli_player_output_folder_filename_still_requires_single_channel() -> None:
+    """Test CLIPlayer.get_worker_args rejecting a filename for archived channels."""
+
     # --filename alongside several channels is a usage error whether or
     # not an output folder is in play
     with pytest.raises(click.UsageError, match="single --channel-id"):
@@ -186,7 +214,9 @@ def test_cli_player_output_folder_filename_still_requires_single_channel():
 BORDER = "!" * 78
 
 
-def test_cli_player_format_swaps_default_extensions():
+def test_cli_player_format_swaps_default_extensions() -> None:
+    """Test CLIPlayer.get_worker_args naming default files after audio_format."""
+
     # --format selects the recording container, including the per-channel
     # files derived from the default filename
     specs, _state = _cli_player_specs(("octane",), None, audio_format=AudioFormat.MP3)
@@ -210,7 +240,11 @@ def test_cli_player_format_swaps_default_extensions():
     ]
 
 
-def test_cli_player_warns_on_mp3_filename_with_m4a_format(capsys):
+def test_cli_player_warns_on_mp3_filename_with_m4a_format(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Test CLIPlayer.get_worker_args warning on an mp3 filename with m4a format."""
+
     # the extension decides what ffmpeg writes, so a .mp3 filename with the
     # default m4a format silently forces a lossy re-encode; the warning
     # banner makes that consequence unmissable
@@ -227,7 +261,11 @@ def test_cli_player_warns_on_mp3_filename_with_m4a_format(capsys):
     assert "m4a" in captured.err
 
 
-def test_cli_player_warns_on_m4a_filename_with_mp3_format(capsys):
+def test_cli_player_warns_on_m4a_filename_with_mp3_format(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Test CLIPlayer.get_worker_args warning on an m4a filename with mp3 format."""
+
     # --format mp3 cannot reach an .m4a filename: the extension keeps the
     # source AAC audio, contradicting the requested format
     _cli_player_specs(("octane",), "out.m4a", audio_format=AudioFormat.MP3)
@@ -238,7 +276,11 @@ def test_cli_player_warns_on_m4a_filename_with_mp3_format(capsys):
     assert "mp3" in captured.err
 
 
-def test_cli_player_silent_when_filename_matches_format(capsys):
+def test_cli_player_silent_when_filename_matches_format(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Test CLIPlayer.get_worker_args staying silent when filename matches format."""
+
     # the extension and the format agree: nothing to warn about
     _cli_player_specs(("octane",), "out.mp3", audio_format=AudioFormat.MP3)
     _cli_player_specs(("octane",), "out.m4a")
@@ -248,7 +290,11 @@ def test_cli_player_silent_when_filename_matches_format(capsys):
     assert captured.err == ""
 
 
-def test_cli_player_silent_for_unknown_extension(capsys):
+def test_cli_player_silent_for_unknown_extension(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Test CLIPlayer.get_worker_args staying silent for an unknown extension."""
+
     # an extension ffmpeg handles by inference (or a typo) is not one of
     # the known containers, so there is no codec consequence to warn about
     _cli_player_specs(("octane",), "out.wav")

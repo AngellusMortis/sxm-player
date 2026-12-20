@@ -1,9 +1,11 @@
 import base64
 import json
 from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List
 from unittest.mock import patch
 
 from sxm import (
+    SXMClient,
     XMChannel,
     XMCut,
     XMCutMarker,
@@ -20,8 +22,11 @@ TURBO_GUID = "f936a498-89c7-bc15-f158-19a015db0683"
 ON_AIR = datetime(2026, 12, 17, 0, 45, tzinfo=timezone.utc)
 
 
-def test_channel(sxm_client):
+def test_channel(sxm_client: SXMClient) -> None:
+    """Test XMChannel fields parsed from the lineup."""
+
     channel = sxm_client.get_channel("octane")
+    assert channel is not None
     assert channel.guid == OCTANE_GUID
     assert channel.id == "octane"
     assert channel.name == "Octane"
@@ -38,7 +43,9 @@ def test_channel(sxm_client):
     assert channel.genre == "Rock"
 
 
-def test_channels(sxm_client):
+def test_channels(sxm_client: SXMClient) -> None:
+    """Test SXMClient.channels keyed by guid and ordered by channel number."""
+
     channels = sxm_client.channels
 
     assert len(channels) == 7
@@ -68,9 +75,12 @@ def test_channels(sxm_client):
     assert channel.genre == "Pop"
 
 
-def test_normalized_names(sxm_client):
+def test_normalized_names(sxm_client: SXMClient) -> None:
+    """Test XMChannel.normalized_names listing every lookup form and caching it."""
+
     turbo = sxm_client.get_channel("siriusxm turbo")
 
+    assert turbo is not None
     names = turbo.normalized_names
 
     assert "siriusxm turbo" in names
@@ -83,7 +93,9 @@ def test_normalized_names(sxm_client):
     assert turbo.normalized_names is names
 
 
-def test_get_channel_name_variants(sxm_client):
+def test_get_channel_name_variants(sxm_client: SXMClient) -> None:
+    """Test SXMClient.get_channel resolving every lookup form to one channel."""
+
     # every normalized lookup form resolves to the same channel
     for lookup in (
         "siriusxm turbo",
@@ -99,7 +111,9 @@ def test_get_channel_name_variants(sxm_client):
         assert channel.guid == TURBO_GUID
 
 
-def test_live_channel(live_update_response):
+def test_live_channel(live_update_response: Dict[str, Any]) -> None:
+    """Test XMLiveChannel.from_dict parsing the latest cut and its song."""
+
     channel = XMLiveChannel.from_dict(live_update_response)
 
     assert channel.guid == OCTANE_GUID
@@ -129,7 +143,9 @@ def test_live_channel(live_update_response):
     assert (art.name, art.width, art.height) == ("tile_aspect_1x1", 450, 450)
 
 
-def test_live_channel_get_latest_song(live_update_response):
+def test_live_channel_get_latest_song(live_update_response: Dict[str, Any]) -> None:
+    """Test XMLiveChannel.get_latest_song across song and non-song cuts."""
+
     channel = XMLiveChannel.from_dict(live_update_response)
 
     assert len(channel.song_cuts) == 6
@@ -157,7 +173,11 @@ def test_live_channel_get_latest_song(live_update_response):
     assert channel.get_latest_song(now=first.time - timedelta(seconds=1)) is None
 
 
-def test_live_channel_song_without_album_name(live_update_response):
+def test_live_channel_song_without_album_name(
+    live_update_response: Dict[str, Any],
+) -> None:
+    """Test XMLiveChannel.from_dict on a song with art but no album name."""
+
     # a song SXM has no album name for still carries its art
     channel = XMLiveChannel.from_dict(live_update_response)
 
@@ -169,7 +189,9 @@ def test_live_channel_song_without_album_name(live_update_response):
     assert len(unnamed.album.arts) == 1
 
 
-def test_live_channel_markers(live_update_response):
+def test_live_channel_markers(live_update_response: Dict[str, Any]) -> None:
+    """Test XMLiveChannel markers sorted by time and picked relative to now."""
+
     channel = XMLiveChannel.from_dict(live_update_response)
 
     assert len(channel.episode_markers) == 2
@@ -193,7 +215,9 @@ def test_live_channel_markers(live_update_response):
     assert channel.get_latest_cut(now=cut_times[-1]) is channel.cut_markers[-2]
 
 
-def test_live_channel_episode(live_update_response):
+def test_live_channel_episode(live_update_response: Dict[str, Any]) -> None:
+    """Test XMLiveChannel.get_latest_episode returning the episode and its show."""
+
     channel = XMLiveChannel.from_dict(live_update_response)
 
     episode = channel.get_latest_episode(now=ON_AIR)
@@ -217,7 +241,9 @@ def test_live_channel_episode(live_update_response):
     assert earlier.show.title == "Big Uns Countdown with Caity Babs"
 
 
-def test_live_channel_skips_unusable_entries():
+def test_live_channel_skips_unusable_entries() -> None:
+    """Test XMLiveChannel.from_dict leaving out unusable entries and art."""
+
     # entries without an id or a readable time cannot be placed on the
     # timeline, and art without a url or (for image server keys) a size
     # cannot be fetched; both are left out instead of breaking the rest
@@ -285,7 +311,9 @@ def test_live_channel_skips_unusable_entries():
     assert [art.url for art in cut.cut.album.arts] == ["https://images.test/full.jpeg"]
 
 
-def test_live_channel_without_timeline():
+def test_live_channel_without_timeline() -> None:
+    """Test XMLiveChannel.from_dict without a usable timeline."""
+
     # live channel data can come with either list missing or malformed
     channel = XMLiveChannel.from_dict({"id": OCTANE_GUID, "items": "nothing"})
 
@@ -296,20 +324,30 @@ def test_live_channel_without_timeline():
     assert channel.get_latest_episode() is None
 
 
-def test_channel_ip_only(sxm_client):
+def test_channel_ip_only(sxm_client: SXMClient) -> None:
+    """Test XMChannel.ip_only on satellite, internet-only and XTRA channels."""
+
     # satellite channels say they are on both, internet-only ones do not
-    assert sxm_client.get_channel("octane").ip_only is False
-    assert sxm_client.get_channel("whsq new york").ip_only is True
+    octane = sxm_client.get_channel("octane")
+    assert octane is not None
+    assert octane.ip_only is False
+    whsq = sxm_client.get_channel("whsq new york")
+    assert whsq is not None
+    assert whsq.ip_only is True
 
     # XTRA channels do not say either way and are never on satellite
     nitro = sxm_client.get_channel("nitro")
+    assert nitro is not None
     assert nitro.is_xtra is True
     assert nitro.ip_only is True
 
 
-def test_channel_details(sxm_client):
+def test_channel_details(sxm_client: SXMClient) -> None:
+    """Test XMChannel pretty_name, images and genre."""
+
     channel = sxm_client.get_channel("octane")
 
+    assert channel is not None
     assert channel.pretty_name == "#37 Octane"
     # one image per kind and shape, however many variants SXM lists
     assert len(channel.images) == 17
@@ -319,10 +357,14 @@ def test_channel_details(sxm_client):
     assert logo.url.startswith(EDGE_IMAGE_BASE)
 
     # some channels come without a genre
-    assert sxm_client.get_channel("howard 100").genre is None
+    howard = sxm_client.get_channel("howard 100")
+    assert howard is not None
+    assert howard.genre is None
 
 
-def test_channel_flags(channels_response):
+def test_channel_flags(channels_response: List[dict]) -> None:
+    """Test XMChannel.from_dict reading is_available and is_favorite."""
+
     raw = channels_response[0]
     channel = XMChannel.from_dict(raw)
     assert channel.is_available is True
@@ -337,7 +379,9 @@ def test_channel_flags(channels_response):
     assert XMChannel.from_dict(raw).is_favorite is True
 
 
-def test_channel_missing_optional_fields():
+def test_channel_missing_optional_fields() -> None:
+    """Test XMChannel.from_dict without the optional fields."""
+
     channel = XMChannel.from_dict(
         {
             "entity": {
@@ -361,16 +405,26 @@ def test_channel_missing_optional_fields():
     assert channel.pretty_name == "#0 Bare Channel"
 
 
-def test_get_channel_miss(sxm_client):
+def test_get_channel_miss(sxm_client: SXMClient) -> None:
+    """Test SXMClient.get_channel returning None for an unknown channel."""
+
     assert sxm_client.get_channel("does-not-exist") is None
 
 
-def test_get_channel_by_id_case_insensitive(sxm_client):
-    assert sxm_client.get_channel("OCTANE").id == "octane"
-    assert sxm_client.get_channel("Octane").id == "octane"
+def test_get_channel_by_id_case_insensitive(sxm_client: SXMClient) -> None:
+    """Test SXMClient.get_channel matching an id in any case."""
+
+    channel = sxm_client.get_channel("OCTANE")
+    assert channel is not None
+    assert channel.id == "octane"
+    channel = sxm_client.get_channel("Octane")
+    assert channel is not None
+    assert channel.id == "octane"
 
 
-def test_get_channel_by_guid(sxm_client):
+def test_get_channel_by_guid(sxm_client: SXMClient) -> None:
+    """Test SXMClient.get_channel by guid in lower and upper case."""
+
     channel = sxm_client.get_channel(OCTANE_GUID)
     assert channel is not None
     assert channel.id == "octane"
@@ -380,7 +434,9 @@ def test_get_channel_by_guid(sxm_client):
     assert upper.id == "octane"
 
 
-def test_get_channel_by_number(sxm_client):
+def test_get_channel_by_number(sxm_client: SXMClient) -> None:
+    """Test SXMClient.get_channel by channel number."""
+
     # players tune channels by their number (37 = Octane)
     channel = sxm_client.get_channel("37")
     assert channel is not None
@@ -388,7 +444,9 @@ def test_get_channel_by_number(sxm_client):
     assert channel.channel_number == 37
 
 
-def test_episode_marker_from_dict():
+def test_episode_marker_from_dict() -> None:
+    """Test XMEpisodeMarker.from_dict."""
+
     marker = XMEpisodeMarker.from_dict(
         {
             "id": "ep-guid",
@@ -420,7 +478,9 @@ def test_episode_marker_from_dict():
     assert [art.url for art in marker.episode.show.arts] == ["https://img.example/1"]
 
 
-def test_cut_marker_non_song_cut():
+def test_cut_marker_non_song_cut() -> None:
+    """Test XMCutMarker.from_dict with a cut that is not a song."""
+
     marker = XMCutMarker.from_dict(
         {
             "id": "guid-1",
@@ -443,7 +503,9 @@ def test_cut_marker_non_song_cut():
     assert marker.cut.artists[0].name == "Octane"
 
 
-def test_song_cut_album():
+def test_song_cut_album() -> None:
+    """Test XMCutMarker.from_dict on a song with and without an album name."""
+
     raw = {
         "id": "guid-1",
         "name": "Song",
@@ -467,7 +529,9 @@ def test_song_cut_album():
     assert bare.cut.album is None
 
 
-def test_images():
+def test_images() -> None:
+    """Test XMImage.from_images with relative keys and full urls."""
+
     images = XMImage.from_images(
         {
             "logo": {

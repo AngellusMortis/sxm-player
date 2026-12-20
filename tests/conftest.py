@@ -1,6 +1,7 @@
 import asyncio
 import json
 import pathlib
+from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -13,8 +14,8 @@ SAMPLE_DIR = BASE_DIR / "sample_data"
 
 # asyncio.run() (used by the async client tests) clears the thread's current
 # loop, so hand each test a fresh one for late-GC'd clients' teardown.
-@pytest.fixture(autouse=True)
-def event_loop():
+@pytest.fixture(name="event_loop", autouse=True)
+def event_loop_fixture() -> None:
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     # deliberately not closed: clients GC'd after the test close their
@@ -23,27 +24,31 @@ def event_loop():
 
 # a few channels out of SXM's catalog, in lineup order
 # every one is marked as entitled so the sample mirrors no real account
-@pytest.fixture
-def channels_response():
+@pytest.fixture(name="channels_response")
+def channels_response_fixture() -> List[dict]:
     with open(SAMPLE_DIR / "channels.json") as json_file:
         return json.load(json_file)
 
 
-@pytest.fixture
-def live_update_response():
+@pytest.fixture(name="live_update_response")
+def live_update_response_fixture() -> Dict[str, Any]:
     with open(SAMPLE_DIR / "live_update.json") as json_file:
         return json.load(json_file)
 
 
-@pytest.fixture
-def sxm_client(channels_response, live_update_response):
+@pytest.fixture(name="sxm_client")
+def sxm_client_fixture(
+    channels_response: List[dict], live_update_response: Dict[str, Any]
+) -> SXMClient:
     sxm = SXMClient("user", "password")
     get_channels = MagicMock(return_value=channels_response)
 
     # asyncio.coroutine deprecated this pattern; the plain async wrapper keeps
     # the same await-callable mock behavior and accepts whatever the real
     # get_channels signature allows
-    async def get_channels_async(*_args, channel_type=None, **_kwargs):
+    async def get_channels_async(
+        *_args: object, channel_type: Optional[str] = None, **_kwargs: object
+    ) -> List[dict]:
         # a filtered lineup is the account's library, which is empty here
         return [] if channel_type is not None else get_channels()
 

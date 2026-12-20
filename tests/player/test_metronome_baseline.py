@@ -17,7 +17,7 @@ import asyncio
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import pytest
 
@@ -47,8 +47,8 @@ MAX_CHANNEL_PROBES = 100
 ENV_FILE = Path(__file__).parent.parent / ".env"
 
 
-@pytest.fixture(autouse=True)
-def clean_sxm_env():
+@pytest.fixture(name="clean_sxm_env", autouse=True)
+def clean_sxm_env_fixture() -> None:
     # shadow the conftest scrub: the live check needs real credentials
     # from the environment or the repo's `.env`
     return None
@@ -88,7 +88,9 @@ def _find_credentials() -> Optional[Tuple[str, str]]:
 HAS_SXM_CREDENTIALS = _find_credentials() is not None
 
 
-async def _probe_live_pair(username: str, password: str):
+async def _probe_live_pair(
+    username: str, password: str
+) -> Tuple[Optional[timedelta], Dict[str, Any], datetime, datetime]:
     """
     Measures the metronome offset and fetches live metadata in one burst,
     bracketing the fetch with wall-clock reads so the comparison window is
@@ -125,6 +127,8 @@ async def _probe_live_pair(username: str, password: str):
                 f"no channel returned live metadata within {probes} probes"
             )
 
+        assert utc_before is not None
+        assert utc_after is not None
         return offset, data, utc_before, utc_after
     finally:
         await client.close()
@@ -134,7 +138,9 @@ async def _probe_live_pair(username: str, password: str):
 @pytest.mark.skipif(
     not HAS_SXM_CREDENTIALS, reason="live check needs SXM credentials (env or .env)"
 )
-def test_metronome_clock_shares_base_with_live_metadata(socket_enabled):
+def test_metronome_clock_shares_base_with_live_metadata(socket_enabled: None) -> None:
+    """Test the metronome clock sharing its time base with live metadata."""
+
     creds = _find_credentials()
     assert creds is not None
     username, password = creds

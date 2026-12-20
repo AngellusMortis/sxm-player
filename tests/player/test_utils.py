@@ -7,11 +7,12 @@ import subprocess
 from datetime import datetime
 from multiprocessing import current_process
 from pathlib import Path
-from typing import cast
+from typing import Any, List, Tuple, cast
 
 import pytest
 import structlog
 from rich.logging import RichHandler
+from rich.text import Text
 from sqlalchemy import text
 
 from sxm.player.models import DBEpisode, DBSong
@@ -37,7 +38,9 @@ from sxm.player.utils import (
 )
 
 
-def test_path_uri_builds_an_absolute_linkable_uri():
+def test_path_uri_builds_an_absolute_linkable_uri() -> None:
+    """Test path_uri building an absolute, linkable URI."""
+
     # logged paths render as file:// URIs so terminals hyperlink them;
     # a bare name resolves against the cwd like the tools around it
     uri = path_uri(Path("tmp") / "out.aac")
@@ -51,7 +54,9 @@ def test_path_uri_builds_an_absolute_linkable_uri():
     assert path_uri("/tmp/chunk.+0000.m4a") == "file:///tmp/chunk.+0000.m4a"
 
 
-def test_find_free_port_returns_bindable_tcp_port(socket_enabled):
+def test_find_free_port_returns_bindable_tcp_port(socket_enabled: None) -> None:
+    """Test find_free_port returning a bindable TCP port."""
+
     # --port 0 coexistence: the probe returns a concrete port the proxy can
     # actually bind moments later
     port = find_free_port("127.0.0.1")
@@ -61,7 +66,9 @@ def test_find_free_port_returns_bindable_tcp_port(socket_enabled):
         sock.bind(("127.0.0.1", port))  # no OSError -> really free
 
 
-def test_find_free_port_udp_returns_bindable_port(socket_enabled):
+def test_find_free_port_udp_returns_bindable_port(socket_enabled: None) -> None:
+    """Test find_free_port returning a bindable UDP port."""
+
     port = find_free_port("127.0.0.1", udp=True)
 
     assert 0 < port < 65536
@@ -69,7 +76,9 @@ def test_find_free_port_udp_returns_bindable_port(socket_enabled):
         sock.bind(("127.0.0.1", port))
 
 
-def test_is_port_in_use_reports_a_live_listener(socket_enabled):
+def test_is_port_in_use_reports_a_live_listener(socket_enabled: None) -> None:
+    """Test is_port_in_use reporting a live listener."""
+
     # the preflight warns (instead of failing) when a fixed --port is held
     assert not is_port_in_use("127.0.0.1", find_free_port("127.0.0.1"))
 
@@ -119,7 +128,9 @@ def _media(tmp_path: Path) -> Path:
     return folder
 
 
-def test_configure_root_logger_caps_noisy_third_party_loggers():
+def test_configure_root_logger_caps_noisy_third_party_loggers() -> None:
+    """Test configure_root_logger capping noisy third-party loggers."""
+
     # httpx logs one line per HTTP request at INFO, so it is capped below the
     # root level; transport-level loggers keep only their warnings visible
     root = logging.getLogger()
@@ -138,7 +149,9 @@ def test_configure_root_logger_caps_noisy_third_party_loggers():
         root.handlers[:] = saved_handlers
 
 
-def test_log_format_carries_the_process_name():
+def test_log_format_carries_the_process_name() -> None:
+    """Test LOG_FORMAT carrying the process name."""
+
     # every log line names the speaking process -- the runner labels itself
     # "runner" and each worker process carries its worker name -- instead of
     # the machine's hostname, so lines from parallel workers are
@@ -158,14 +171,14 @@ def test_log_format_carries_the_process_name():
 class _FakeStream:
     """Stand-in terminal/pipe for testing TTY detection."""
 
-    def __init__(self, tty: bool):
+    def __init__(self, tty: bool) -> None:
         self._tty = tty
 
     def isatty(self) -> bool:
         return self._tty
 
 
-def _isolated_root():
+def _isolated_root() -> Tuple[logging.Logger, List[logging.Handler]]:
     """Detaches the root logger's handlers so configure_root_logger installs its own."""
 
     root = logging.getLogger()
@@ -174,7 +187,9 @@ def _isolated_root():
     return root, saved
 
 
-def test_json_console_handler_renders_machine_readable_lines():
+def test_json_console_handler_renders_machine_readable_lines() -> None:
+    """Test configure_root_logger rendering JSON lines on the console."""
+
     # piped output goes to JSON so log tools can consume the lines; each
     # line carries the event, level, logger and which worker process spoke
     root, saved = _isolated_root()
@@ -198,7 +213,9 @@ def test_json_console_handler_renders_machine_readable_lines():
         root.handlers[:] = saved
 
 
-def test_log_file_gets_json_lines_alongside_any_console_handler(tmp_path):
+def test_log_file_gets_json_lines_alongside_any_console_handler(tmp_path: Path) -> None:
+    """Test configure_root_logger writing a JSON log file beside the console."""
+
     # --log-file writes an additional JSON-lines file next to whatever the
     # console emits, so a long-lived run's records stay machine-parseable
     # regardless of --log-handler
@@ -233,7 +250,9 @@ def test_log_file_gets_json_lines_alongside_any_console_handler(tmp_path):
         root.handlers[:] = saved
 
 
-def test_plain_console_handler_keeps_the_log_format():
+def test_plain_console_handler_keeps_the_log_format() -> None:
+    """Test configure_root_logger keeping LOG_FORMAT on the plain console."""
+
     # the plain handler keeps the classic log line, minus the color
     root, saved = _isolated_root()
 
@@ -257,7 +276,9 @@ def test_plain_console_handler_keeps_the_log_format():
         root.handlers[:] = saved
 
 
-def test_rich_console_handler_renders_worker_name_column():
+def test_rich_console_handler_renders_worker_name_column() -> None:
+    """Test configure_root_logger rendering the worker name on the rich console."""
+
     # rich's line shows the caller's file:line but not which worker
     # process logged, so the handler renders the process name as a
     # padded, styled column ahead of the message
@@ -273,6 +294,7 @@ def test_rich_console_handler_renders_worker_name_column():
         )
         rendered = console.render_message(record, "hi")
 
+        assert isinstance(rendered, Text)
         assert rendered.plain == f"{current_process().name:<{RICH_WORKER_WIDTH}} hi"
 
         worker_span = next(
@@ -285,7 +307,9 @@ def test_rich_console_handler_renders_worker_name_column():
         root.handlers[:] = saved
 
 
-def test_plain_log_file_handler_keeps_the_log_format(tmp_path):
+def test_plain_log_file_handler_keeps_the_log_format(tmp_path: Path) -> None:
+    """Test configure_root_logger keeping LOG_FORMAT in a plain log file."""
+
     # --log-file-handler plain writes the classic log line to the file while
     # the console renders whatever --log-handler picked
     root, saved = _isolated_root()
@@ -314,7 +338,9 @@ def test_plain_log_file_handler_keeps_the_log_format(tmp_path):
         root.handlers[:] = saved
 
 
-def test_quiet_suppresses_the_console_handler(tmp_path):
+def test_quiet_suppresses_the_console_handler(tmp_path: Path) -> None:
+    """Test configure_root_logger installing no console handler when quiet."""
+
     # --quiet with no --log-file installs nothing: nothing is emitted anywhere
     root, saved = _isolated_root()
 
@@ -326,7 +352,9 @@ def test_quiet_suppresses_the_console_handler(tmp_path):
         root.handlers[:] = saved
 
 
-def test_quiet_with_log_file_writes_only_the_file(tmp_path):
+def test_quiet_with_log_file_writes_only_the_file(tmp_path: Path) -> None:
+    """Test configure_root_logger writing only the log file when quiet."""
+
     # --quiet --log-file leaves the file as the only destination; the root
     # level follows it (not the suppressed console)
     root, saved = _isolated_root()
@@ -344,7 +372,9 @@ def test_quiet_with_log_file_writes_only_the_file(tmp_path):
         root.handlers[:] = saved
 
 
-def test_file_level_can_out_verbosity_the_console(tmp_path):
+def test_file_level_can_out_verbosity_the_console(tmp_path: Path) -> None:
+    """Test configure_root_logger with a log file more verbose than the console."""
+
     # --log-file-verbose gives the file DEBUG while the console stays at
     # INFO; only the existing destinations contribute to the root level
     root, saved = _isolated_root()
@@ -369,7 +399,9 @@ def test_file_level_can_out_verbosity_the_console(tmp_path):
         root.handlers[:] = saved
 
 
-def test_no_log_file_verbosity_leaves_console_only_at_debug(tmp_path):
+def test_no_log_file_verbosity_leaves_console_only_at_debug(tmp_path: Path) -> None:
+    """Test configure_root_logger with a console more verbose than the log file."""
+
     # --verbose --no-log-file-verbose gives an info file under a debug
     # console; the console's debug records never reach the quieter file
     root, saved = _isolated_root()
@@ -393,7 +425,9 @@ def test_no_log_file_verbosity_leaves_console_only_at_debug(tmp_path):
         root.handlers[:] = saved
 
 
-def test_auto_console_follows_the_terminal(monkeypatch):
+def test_auto_console_follows_the_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test configure_root_logger auto mode following the terminal."""
+
     # auto renders rich on a terminal and falls back to JSON when piped
     root, saved = _isolated_root()
 
@@ -412,7 +446,11 @@ def test_auto_console_follows_the_terminal(monkeypatch):
         root.handlers[:] = saved
 
 
-def test_init_db_reset_drops_existing_database(tmp_path, caplog, monkeypatch):
+def test_init_db_reset_drops_existing_database(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test init_db dropping an existing database on reset."""
+
     # reset=True discards an existing songs.db before rebuilding it, so the
     # processed-songs history starts from a clean slate; WAL mode leaves
     # companion -wal/-shm files that must come off with it
@@ -433,7 +471,7 @@ def test_init_db_reset_drops_existing_database(tmp_path, caplog, monkeypatch):
     unlinked: list = []
     real_unlink = Path.unlink
 
-    def _unlinked(self, missing_ok=False):
+    def _unlinked(self: Path, missing_ok: bool = False) -> None:
         unlinked.append(self.name)
         return real_unlink(self, missing_ok=missing_ok)
 
@@ -446,7 +484,9 @@ def test_init_db_reset_drops_existing_database(tmp_path, caplog, monkeypatch):
     second.close()
 
 
-def test_init_db_runs_in_wal_mode(tmp_path):
+def test_init_db_runs_in_wal_mode(tmp_path: Path) -> None:
+    """Test init_db running the database in WAL mode."""
+
     # every connection tunes sqlite the way Home Assistant does; WAL mode
     # is what lets a processor write while other processors keep reading
     session = init_db(str(tmp_path / "db"), cleanup=False)
@@ -463,7 +503,11 @@ def test_init_db_runs_in_wal_mode(tmp_path):
     session.close()
 
 
-def test_prepare_db_runs_housekeeping_and_closes(tmp_path, caplog):
+def test_prepare_db_runs_housekeeping_and_closes(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test prepare_db running the reset and cleanup housekeeping."""
+
     # the parent calls prepare_db once per run: it resets, prunes rows for
     # missing files, and disposes its engine so the spawned processors
     # open their own connections against the finished database
@@ -485,7 +529,11 @@ def test_prepare_db_runs_housekeeping_and_closes(tmp_path, caplog):
     reopened.close()
 
 
-def test_init_db_cleanup_prunes_rows_with_missing_files(tmp_path, caplog):
+def test_init_db_cleanup_prunes_rows_with_missing_files(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test init_db cleanup pruning rows whose files are missing."""
+
     # the startup cleanup prunes processed rows whose files no longer exist
     # so the database keeps tracking reality on disk
     caplog.set_level(logging.WARNING)
@@ -509,7 +557,11 @@ def test_init_db_cleanup_prunes_rows_with_missing_files(tmp_path, caplog):
     cleaned.close()
 
 
-def test_init_db_adds_columns_missing_from_an_older_database(tmp_path, caplog):
+def test_init_db_adds_columns_missing_from_an_older_database(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test init_db adding columns missing from an older database."""
+
     # a restored database predates columns the models gained later;
     # init_db adds them on connect so old rows stay readable without a
     # separate upgrade step
@@ -576,7 +628,9 @@ def test_init_db_adds_columns_missing_from_an_older_database(tmp_path, caplog):
     assert "added missing database column: episodes.image_url" in caplog.text
 
 
-def test_rebase_db_paths_rewrites_rows_under_the_old_root(tmp_path):
+def test_rebase_db_paths_rewrites_rows_under_the_old_root(tmp_path: Path) -> None:
+    """Test rebase_db_paths rewriting rows under the old root."""
+
     # a restored database points at the folder the previous run stored its
     # files in; rebase rewrites those rows relative to the song database so
     # the catalog resolves wherever the output tree now lives
@@ -682,7 +736,9 @@ def test_rebase_db_paths_rewrites_rows_under_the_old_root(tmp_path):
         ("out.wav", ""),
     ],
 )
-def test_ffmpeg_audio_options(filename, options):
+def test_ffmpeg_audio_options(filename: str, options: str) -> None:
+    """Test ffmpeg_audio_options by output extension."""
+
     # recordings keep SXM's raw ADTS AAC intact: .aac/.ts copy as-is, .m4a
     # repacks the framing for the mp4 container, and only .mp3 re-encodes;
     # an unknown extension leaves the choice to ffmpeg
@@ -690,15 +746,17 @@ def test_ffmpeg_audio_options(filename, options):
 
 
 def test_splice_file_options_follow_the_input_and_output_containers(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test splice_file options following the input and output containers."""
+
     # a splice always copies; repacking ADTS into an mp4-family output only
     # applies to raw .aac input, the same bitstream filter errors on the
     # already-repacked AAC inside an .m4a, and a raw .aac output must stay
     # ADTS unfiltered
     calls = []
 
-    def fake_run(args, check):
+    def fake_run(args: List[str], check: bool) -> None:
         calls.append(args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
@@ -736,7 +794,11 @@ def test_splice_file_options_follow_the_input_and_output_containers(
     assert "-bsf:a aac_adtstoasc" not in mp3_to_mp3
 
 
-def test_splice_files_joins_pieces_with_the_concat_demuxer(monkeypatch, tmp_path):
+def test_splice_files_joins_pieces_with_the_concat_demuxer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test splice_files joining pieces with the concat demuxer."""
+
     # one cut spanning several chunks: each window is spliced off its own
     # chunk, then the pieces are joined by a straight copy. The join carries
     # no aac_adtstoasc repack — each piece keeps the framing splice_file
@@ -745,7 +807,7 @@ def test_splice_files_joins_pieces_with_the_concat_demuxer(monkeypatch, tmp_path
     calls = []
     joins = []
 
-    def fake_run(args, check):
+    def fake_run(args: List[str], check: bool) -> None:
         calls.append(args)
         if "concat" in args:
             list_file = args[args.index("-i") + 1]
@@ -779,10 +841,14 @@ def test_splice_files_joins_pieces_with_the_concat_demuxer(monkeypatch, tmp_path
     assert not os.path.exists(os.path.dirname(pieces[0]))
 
 
-def test_splice_files_returns_none_when_a_piece_fails(monkeypatch, tmp_path):
+def test_splice_files_returns_none_when_a_piece_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test splice_files returning None when a piece fails."""
+
     # a failed piece or join surfaces as None, not an exception, and the
     # temp dir still gets cleaned up
-    def failing_run(args, check):
+    def failing_run(args: List[str], check: bool) -> None:
         raise subprocess.CalledProcessError(1, args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", failing_run)
@@ -793,12 +859,16 @@ def test_splice_files_returns_none_when_a_piece_fails(monkeypatch, tmp_path):
     assert splice_files([(str(chunk), 0, 90), (str(chunk), 0, 90)], output) is None
 
 
-def test_splice_file_passes_a_quoted_path_as_one_argument(monkeypatch, tmp_path):
+def test_splice_file_passes_a_quoted_path_as_one_argument(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test splice_file passing a quoted path as one argument."""
+
     # titles like `Turn Me On "Mr. Deadman"` put quotes in the output path;
     # the argv list carries the whole path as a single argument
     calls = []
 
-    def fake_run(args, check):
+    def fake_run(args: List[str], check: bool) -> None:
         calls.append(args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
@@ -811,7 +881,11 @@ def test_splice_file_passes_a_quoted_path_as_one_argument(monkeypatch, tmp_path)
     assert "-c:a" in calls[0]
 
 
-def test_probe_duration_passes_a_quoted_path_as_one_argument(monkeypatch, tmp_path):
+def test_probe_duration_passes_a_quoted_path_as_one_argument(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test probe_duration passing a quoted path as one argument."""
+
     # ffprobe has no `-nostdin` (that is an ffmpeg option); stdin is detached
     # instead, and paths with quotes travel as a single argv entry
     calls = []
@@ -819,7 +893,7 @@ def test_probe_duration_passes_a_quoted_path_as_one_argument(monkeypatch, tmp_pa
     class _Result:
         stdout = b"12.5\n"
 
-    def fake_run(args, **kwargs):
+    def fake_run(args: List[str], **kwargs: Any) -> _Result:
         calls.append((args, kwargs))
         return _Result()
 
