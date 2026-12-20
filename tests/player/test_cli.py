@@ -2,6 +2,7 @@ import logging
 import os
 import re
 import signal
+import sys
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +27,7 @@ from sxm.player.cli import (
     start_archive_streams,
 )
 from sxm.player.models import DBSong, PlayerState
+from sxm.player.players import BasePlayer
 from sxm.player.queue import EventMessage, EventTypes
 from sxm.player.runner import Runner, Worker
 from sxm.player.utils import (
@@ -43,6 +45,8 @@ from sxm.player.workers import (
 )
 
 runner = CliRunner()
+
+EXAMPLES_DIR = Path(__file__).parent.parent.parent / "docs" / "_examples"
 
 
 class FakeWorker(Worker):
@@ -416,6 +420,7 @@ def test_config_file_keys_are_option_names(
     result = runner.invoke(app, ["-c", str(config_file)])
 
     assert result.exit_code == 0
+    assert "Ignoring unrecognized" not in result.output
     kwargs = supervise.call_args.kwargs
     assert kwargs["audio_format"].value == "mp3"
     assert kwargs["precache"] is False
@@ -438,6 +443,26 @@ def test_config_file_option_name_key_yields_to_command_line(
 
     assert result.exit_code == 0
     assert supervise.call_args.kwargs["audio_format"].value == "aac"
+
+
+@patch("sxm.player.cli._supervise", return_value=0)
+def test_config_file_unknown_key_is_reported(
+    supervise: MagicMock,
+    app: typer.Typer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test main reporting a config file key that names no option."""
+
+    _set_credentials(monkeypatch)
+    config_file = tmp_path / "sxm-player.toml"
+    config_file.write_text('channel_id = ["octane"]\nformat = "mp3"\nformt = "aac"\n')
+
+    result = runner.invoke(app, ["-c", str(config_file)])
+
+    assert result.exit_code == 0
+    assert "Ignoring unrecognized config file keys: formt\n" in result.output
+    assert supervise.call_args.kwargs["audio_format"].value == "mp3"
 
 
 def test_config_file_missing_is_usage_error(
@@ -522,6 +547,50 @@ def test_player_class_from_config_file_registers_params(
     assert result.exit_code == 2
     assert "--quality" in _flat(result.output)
     assert "No such option" not in _flat(result.output)
+
+
+@pytest.fixture(name="docs_player_class")
+def docs_player_class_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    # the docs have the reader put the example's folder on the import path
+    monkeypatch.syspath_prepend(str(EXAMPLES_DIR))
+
+    yield "my_player.MyPlayer"
+
+    sys.modules.pop("my_player", None)
+
+
+@patch("sxm.player.cli._supervise")
+def test_docs_player_class_example(
+    supervise: MagicMock,
+    app: typer.Typer,
+    docs_player_class: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test main running the player class example from the docs."""
+
+    specs: List[Tuple[Type[BaseWorker], str, dict]] = []
+
+    def collect_specs(klass: Type[BasePlayer], **kwargs: Any) -> int:
+        # asks the player for its workers the way `_supervise` does, inside
+        # the command's click context, and starts none of them
+        worker_runner = Runner(None, False)
+        try:
+            player_specs = klass.get_worker_args(worker_runner, PlayerState(), **kwargs)
+        finally:
+            worker_runner.stop_queues()
+        specs.extend(player_specs or [])
+        return 0
+
+    supervise.side_effect = collect_specs
+    _set_credentials(monkeypatch)
+
+    result = runner.invoke(app, [docs_player_class, "--my-option", "value"])
+
+    assert result.exit_code == 0
+    [(worker_class, name, params)] = specs
+    assert issubclass(worker_class, BaseWorker)
+    assert name == "my_player"
+    assert params == {"my_option": "value", "sxm_status": False}
 
 
 @pytest.fixture(name="_restored_signals_and_root_logger")

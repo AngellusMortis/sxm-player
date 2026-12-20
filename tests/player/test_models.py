@@ -353,8 +353,7 @@ def test_update_live_without_payload_resets_clock(
     state.update_live(xm_live_channel)
     assert state.start_time is not None
 
-    # `update_live` handles `None`, which its `dict` annotation leaves out
-    state.update_live(None)  # type: ignore[ty:invalid-argument-type]
+    state.update_live(None)
 
     assert state.live is None
     assert state.start_time is None
@@ -384,8 +383,7 @@ def test_update_live_reset_returns_clean_tuple(
     state.update_offset(timedelta(seconds=12))
     state.update_live(xm_live_channel)
 
-    # `update_live` handles `None`, which its `dict` annotation leaves out
-    state.update_live(None)  # type: ignore[ty:invalid-argument-type]
+    state.update_live(None)
 
     assert state.get_raw_live() == (None, None, None, timedelta(seconds=12))
 
@@ -397,8 +395,7 @@ def test_update_live_reset_returns_clean_tuple_without_offset(
 
     state.update_live(xm_live_channel)
 
-    # `update_live` handles `None`, which its `dict` annotation leaves out
-    state.update_live(None)  # type: ignore[ty:invalid-argument-type]
+    state.update_live(None)
 
     assert state.get_raw_live() == (None, None, None, None)
 

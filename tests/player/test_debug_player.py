@@ -121,7 +121,8 @@ def _register_observer(runner: Runner, name: str) -> Tuple[FakeWorker, Queue, Qu
     return observer, hls_queue, status_queue
 
 
-def _get_msg(queue: Queue, msg_type: EventTypes) -> Optional[Any]:
+# an event's payload is whatever its sender put in it
+def _get_msg(queue: Queue, msg_type: EventTypes) -> Optional[Any]:  # noqa: ANN401
     """Drops unrelated relayed events and returns the payload of the
     first event matching `msg_type` (None when absent)."""
 

@@ -307,7 +307,7 @@ class PlayerState(BaseModel):
             now += self._server_offset
         return now
 
-    def update_live(self, value: dict) -> None:
+    def update_live(self, value: Optional[dict]) -> None:
         """Sets live key in internal `_raw_live`."""
 
         now = self._radio_now()

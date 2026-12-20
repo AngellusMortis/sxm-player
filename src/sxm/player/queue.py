@@ -58,7 +58,7 @@ class Queue(mpq.Queue):
         super().__init__(*args, **kwargs, ctx=ctx)
 
     def safe_get(
-        self, timeout: float = DEFAULT_POLLING_TIMEOUT
+        self, timeout: Optional[float] = DEFAULT_POLLING_TIMEOUT
     ) -> Optional[EventMessage]:
         try:
             if timeout is None:

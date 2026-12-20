@@ -450,12 +450,12 @@ def test_live_full_pipeline(tmp_path: Path, socket_enabled: None) -> None:
             GROWTH_TIMEOUT,
             "the octane stream buffer to grow",
         )
-        # the archiver announces a finished splice after the first
-        # ten-minute chunk exists; the m4a is only probeable once ffmpeg
-        # has closed it
+        # the archiver reports the chunks each pass spliced, none before
+        # the first ten-minute chunk exists; the m4a is only probeable
+        # once ffmpeg has closed it
         _wait_until(
             run,
-            lambda: f"archived file: {output / 'archive'}" in run.read_log(),
+            lambda: re.search(r"archived files: [1-9]", run.read_log()) is not None,
             FULL_PIPELINE_TIMEOUT,
             "the first ten-minute archive chunk to splice",
         )

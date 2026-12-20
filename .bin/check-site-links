@@ -1,0 +1,138 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["cyclopts", "rich"]
+# ///
+"""
+Check the internal links of the built docs site.
+
+Every `href` and `src` in a page has to lead to a file the build wrote, and
+its `#fragment` to an anchor in that file. Links to other sites are skipped.
+"""
+
+import tomllib
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from cyclopts import App
+from rich.console import Console
+
+ERROR_NO_SITE = "{site} is not a folder. Build the docs first: just docs-build"
+
+REPO = Path(__file__).resolve().parent.parent
+
+app = App()
+console = Console()
+
+
+class _Page(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.anchors: set[str] = set()
+        self.links: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for name, value in attrs:
+            if value is None:
+                continue
+            if name == "id" or (tag == "a" and name == "name"):
+                self.anchors.add(value)
+            elif name in {"href", "src"}:
+                self.links.append(value)
+
+
+def _read_page(path: Path) -> _Page:
+    page = _Page()
+    page.feed(path.read_text(encoding="utf-8"))
+    return page
+
+
+def _published_path() -> str:
+    with (REPO / "zensical.toml").open("rb") as config:
+        return urlsplit(tomllib.load(config)["project"]["site_url"]).path
+
+
+def _resolves(
+    link: str,
+    *,
+    source: Path,
+    site: Path,
+    published_path: str,
+    pages: dict[Path, _Page],
+) -> bool:
+    parts = urlsplit(link)
+    if parts.scheme or parts.netloc:
+        return True
+
+    path = unquote(parts.path)
+    if path.startswith("/"):
+        # an absolute link only works under the path the site is published at
+        if not path.startswith(published_path):
+            return False
+        target = site / path.removeprefix(published_path)
+    elif path:
+        target = source.parent / path
+    else:
+        target = source
+
+    target = target.resolve()
+    if target.is_dir():
+        target /= "index.html"
+    if not target.is_relative_to(site) or not target.is_file():
+        return False
+
+    fragment = unquote(parts.fragment)
+    if not fragment or target not in pages:
+        return True
+    return fragment in pages[target].anchors
+
+
+@app.default
+def check(site: Path = REPO / "site") -> None:
+    """
+    Check every internal link in the built docs site.
+
+    Parameters
+    ----------
+    site : Path
+        Folder the docs build wrote.
+
+    Raises
+    ------
+    SystemExit
+        If the folder is missing or a link is broken.
+    """
+
+    site = site.resolve()
+    if not site.is_dir():
+        raise SystemExit(ERROR_NO_SITE.format(site=site))
+
+    published_path = _published_path()
+    pages = {path: _read_page(path) for path in sorted(site.rglob("*.html"))}
+    broken = [
+        (source, link)
+        for source, page in pages.items()
+        for link in page.links
+        if not _resolves(
+            link,
+            source=source,
+            site=site,
+            published_path=published_path,
+            pages=pages,
+        )
+    ]
+
+    for source, link in broken:
+        console.print(
+            f"{source.relative_to(site)}: {link}", markup=False, highlight=False
+        )
+    links = sum(len(page.links) for page in pages.values())
+    if broken:
+        console.print(f"{len(broken)} of {links} links are broken", style="bold red")
+        raise SystemExit(1)
+    console.print(f"{links} links in {len(pages)} pages all resolve", style="green")
+
+
+if __name__ == "__main__":
+    app()

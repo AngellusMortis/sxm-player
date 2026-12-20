@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import pathlib
+import re
 from asyncio.exceptions import CancelledError
 from http import HTTPStatus
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from typing import (
     List,
     Optional,
     Sequence,
+    Set,
     Tuple,
     TypeVar,
     Union,
@@ -55,6 +57,9 @@ from sxm.api.routing import BaseRequestHandler, ProxyMatch, trailing_slash_middl
 from sxm.models import QualitySize, XMChannel
 
 T = TypeVar("T")
+
+DOCS_DIR = pathlib.Path(__file__).parent.parent / "docs"
+ROUTE_PARAM = re.compile(r"\{[^}]+\}")
 
 
 class StubSXM:
@@ -2028,6 +2033,50 @@ def test_openapi_spec_lists_every_documented_route(stub_sxm: StubSXM) -> None:
     assert documented == set(build_openapi_spec()["paths"])
 
 
+def _route_shape(path: str) -> str:
+    # the docs, the schema and the handlers each name a path parameter their
+    # own way, so only its position is compared
+    return ROUTE_PARAM.sub("{}", path)
+
+
+def _docs_route_table(page: str) -> Set[str]:
+    # the routes a docs page tables: the paths in backticks in the first cell
+    # of each table row
+    routes: Set[str] = set()
+    for line in (DOCS_DIR / page).read_text().splitlines():
+        if not line.startswith("|"):
+            continue
+        for span in re.findall(r"`([^`]+)`", line.split("|")[1]):
+            path = span.removeprefix("GET ")
+            if path.startswith("/"):
+                routes.add(_route_shape(path))
+    return routes
+
+
+def test_docs_usage_route_table_lists_the_openapi_paths() -> None:
+    """Test the docs/usage.md route table listing exactly the OpenAPI paths."""
+
+    documented = {_route_shape(path) for path in build_openapi_spec()["paths"]}
+
+    assert _docs_route_table("usage.md") == documented
+
+
+def test_docs_http_server_route_table_lists_every_route(stub_sxm: StubSXM) -> None:
+    """Test the docs/http-server.md route table listing every route served."""
+
+    apis = _make_apis(stub_sxm, precache=False)
+    handlers = {"docs": DocsRequestHandler(), **apis}
+    served = {
+        _route_shape(entry.path)
+        for name, handler in handlers.items()
+        for entry in handler.routes_for(HANDLER_PREFIXES[name])
+    }
+    # the dispatcher answers the two roots itself, with a redirect to the docs
+    served.update({"/", "/api/"})
+
+    assert _docs_route_table("http-server.md") == served
+
+
 def _collect_refs(node: object, refs: List[str]) -> None:
     if isinstance(node, dict):
         for key, value in node.items():
@@ -2074,7 +2123,8 @@ def test_openapi_components_match_the_payload_models() -> None:
 SAMPLE_DIR = pathlib.Path(__file__).parent / "sample_data"
 
 
-def sample_json(name: str) -> Any:
+# a sample holds the JSON SXM answered with, an object or a list
+def sample_json(name: str) -> Any:  # noqa: ANN401
     return json.loads((SAMPLE_DIR / name).read_text())
 
 

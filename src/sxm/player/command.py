@@ -53,6 +53,7 @@ class ConfigCommandClass(TyperCommand):
         self.map_config_keys(ctx)
         super().parse_args(ctx, args)
         self.map_extra_args(ctx, extra_args)
+        self.warn_unknown_config_keys(ctx)
 
     def map_config_keys(self, context: click.Context) -> None:
         """
@@ -90,6 +91,17 @@ class ConfigCommandClass(TyperCommand):
                     # switch like `--no-precache` into `False`
                     value = param.flag_value if value else not param.flag_value
                 config[param.name] = value
+
+    def warn_unknown_config_keys(self, context: click.Context) -> None:
+        """Report the config file keys that name no option of the command."""
+
+        names = {param.name for param in self.params}
+        unknown = [key for key in context.default_map or {} if key not in names]
+        if unknown:
+            typer.echo(
+                f"Ignoring unrecognized config file keys: {' '.join(unknown)}",
+                err=True,
+            )
 
     def map_extra_args(self, context, extra_args: List[str]):
         for arg in extra_args:

@@ -84,6 +84,10 @@ docs *ARGS:
 docs-build *ARGS:
     uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python zensical build --clean {{ ARGS }}
 
+# Check the internal links of the built docs site (run `just docs-build` first)
+docs-links:
+    uv run --script .bin/check-site-links
+
 # Regenerate the channel table data (docs/_data/channels.csv) from the lineup.
 # Needs SXM_USERNAME/SXM_PASSWORD set or in .env: stdin is closed, so missing
 # credentials fail instead of prompting into the file. The lineup is cached

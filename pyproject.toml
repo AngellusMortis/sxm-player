@@ -142,7 +142,6 @@ ignore = [
     "TD",
     "CPY001",
     # --- legacy codebase: frozen py3.7-era deps, revisit when the freeze lifts ---
-    "ANN",      # the codebase is largely unannotated; typing lands with the dep update
     "D",        # docstrings are sparse; documenting the codebase is a dedicated pass
     "A005",     # sxm/api/http.py and sxm/player/queue.py shadow stdlib modules; renaming is an API break
     "FA100",    # PEP 585/604 rewrites need the py3.9+ target or a future import
@@ -182,6 +181,10 @@ ignore = [
     "ASYNC110", # the AAC cache trim loop predates asyncio.Event; converting changes timing
 ]
 
+[tool.ruff.lint.flake8-annotations]
+# a wrapper or a test double passes its arguments through as they come
+allow-star-arg-any = true
+
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
 
@@ -196,6 +199,8 @@ known-first-party = ["sxm"]
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
+# The package is largely unannotated; typing lands with the dep update.
+"src/**/*.py" = ["ANN"]
 # The debug worker exists to drop into an interactive debugger.
 "src/sxm/player/debug/**" = ["T100"]
 "tests/conftest.py" = ["INP001"]

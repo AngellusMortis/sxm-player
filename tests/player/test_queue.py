@@ -86,8 +86,7 @@ def test_safe_get_without_timeout_returns_immediately(
     # timeout=None polls the queue without blocking
     queue = make_queue()
 
-    # `safe_get` handles `None`, which its `float` annotation leaves out
-    assert queue.safe_get(timeout=None) is None  # type: ignore[ty:invalid-argument-type]
+    assert queue.safe_get(timeout=None) is None
 
     queue.safe_put(_message())
     # mp.Queue's put is fed asynchronously, so give the feeder thread a
@@ -95,7 +94,7 @@ def test_safe_get_without_timeout_returns_immediately(
     deadline = time.monotonic() + 1
     message = None
     while message is None and time.monotonic() < deadline:
-        message = queue.safe_get(timeout=None)  # type: ignore[ty:invalid-argument-type]
+        message = queue.safe_get(timeout=None)
 
     assert message is not None
     assert message.msg == "hello"

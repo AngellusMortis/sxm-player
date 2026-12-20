@@ -83,7 +83,7 @@ def fake_session(
     get_response: Optional[
         Union[httpx.Response, Callable[[str], httpx.Response]]
     ] = None,
-) -> Any:
+) -> Any:  # noqa: ANN401
     # the SXM session helpers are annotated for SXMSession; Any lets the
     # stand-in flow through their signatures
     return FakeSession(request_response=request_response, get_response=get_response)

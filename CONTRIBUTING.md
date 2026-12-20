@@ -28,6 +28,7 @@ just install
 | `just server`                 | Runs `sxm server` from the checkout, with any options you add                              |
 | `just docs`                   | Serves the docs site with live reload                                                      |
 | `just docs-build --strict`    | Builds the docs site into `site/`, as CI does                                              |
+| `just docs-links`             | Checks the internal links of the built site, as CI does                                    |
 
 `just --list` prints every recipe.
 
@@ -38,17 +39,26 @@ CI runs the lint checks (`ruff check`, `ruff format --check`, `rumdl check` and 
 Every test run goes through `./.bin/test.sh`, and `just test` passes its arguments to it. New harness behavior goes in that script.
 
 - The suite runs with network access blocked, and a test that takes longer than 10 seconds fails.
-- The live tests are the exception. They log in to SXM, and they run only when `SXM_USERNAME` and `SXM_PASSWORD` are set in the environment. `just test --no-sxm-creds` skips them.
+- The live tests are the exception. They log in to SXM, and they run only when `SXM_USERNAME` and `SXM_PASSWORD` are set in the environment or in the repo's `.env`. `just test --no-sxm-creds` skips them.
 - `just test --e2e` adds the live end-to-end pipeline tests, which take about 15 seconds each.
 - pytest's own options go after `--`: `just test -- -k lineup`.
+
+The suite has one style:
+
+- A test is a module-level function, `test_<what>[_<case>]`, with annotated parameters, `-> None` and a one-line `"""Test <what>."""` docstring. There are no test classes.
+- A fixture is a `<name>_fixture` function registered with `@pytest.fixture(name="<name>")`.
+- Helpers and fixtures are annotated too. Annotations use the `typing` generics (`Optional`, `List`, `Dict`), because the tools run on Python 3.9.
+
+ruff checks the annotations, and `tests/test_style.py` checks the rest.
 
 ## Docs
 
 The docs site is built from the Markdown under `docs/` with zensical (`zensical.toml`). `just lint` formats the Markdown with rumdl: one line per paragraph and per list item, Title Case headings, `_emphasis_` and aligned tables.
 
 - The API reference pages render the docstrings of the public names, so a docstring there is reference text.
-- `CONTRIBUTING.md`, `AUTHORS.md` and `HISTORY.md` are included into the site from the repo root, so a link in them is an absolute URL.
+- `CONTRIBUTING.md`, `AUTHORS.md` and `HISTORY.md` are included into the site from the repo root, so a link in them is an absolute URL. `just docs-links` finds a relative one in the built site.
 - `docs/channels.md` builds its tables from `docs/_data/channels.csv`. `just docs-channels` regenerates that file from the lineup and needs `SXM_USERNAME` and `SXM_PASSWORD` set or in `.env`. Update the snapshot date on the page in the same change.
+- The proxy option defaults on the usage page come from `docs/_data/cli.json`, and the player class example on the player usage page is `docs/_examples/my_player.py`. Tests hold both to the code.
 
 ## Pull Requests
 
@@ -56,7 +66,7 @@ A pull request needs:
 
 - **Tests** for the change, with `just lint-check` and `just test` passing.
 - **Docs in the same change.** Update the page under `docs/` that covers the command, option or behavior, and:
-    - for an HTTP route, the OpenAPI schema in `src/sxm/api/openapi.py` and the route tables in `docs/usage.md` and `docs/http-server.md`. A test fails when the schema and the routes disagree.
+    - for an HTTP route, the OpenAPI schema in `src/sxm/api/openapi.py` and the route tables in `docs/usage.md` and `docs/http-server.md`. Tests fail when the routes, the schema and the two tables disagree.
     - for a worker or player class, its page under `docs/player/architecture/`.
 - **The CLI and the HTTP API in sync.** `sxm channels`, `sxm shows` and `sxm episodes` build their JSON with the same helpers as the `/api/` routes (`src/sxm/api/payloads.py`), so a payload change lands in both.
 - **[Conventional Commits](https://www.conventionalcommits.org) messages**: `feat:`, `fix:`, `docs:`, `chore:` and so on.

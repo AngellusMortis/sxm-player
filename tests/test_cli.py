@@ -2,14 +2,17 @@ import csv
 import io
 import json
 import logging
+import os
 import pathlib
 import threading
 from typing import Any, Dict, List, Optional
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
+import click
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from typer import Typer
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from sxm import __main__ as sxm_main
@@ -28,6 +31,8 @@ from sxm.cli import app as cli_app
 from sxm.models import QualitySize, XMChannel
 
 runner = CliRunner()
+
+DOCS_DATA_DIR = pathlib.Path(__file__).parent.parent / "docs" / "_data"
 
 
 @pytest.fixture(name="clean_sxm_env", autouse=True)
@@ -208,6 +213,41 @@ def test_main_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
         sxm_main.main()
 
     assert excinfo.value.code == 0
+
+
+@patch.dict(os.environ)
+def test_main_working_directory_dotenv(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """Test main loading the .env file in the working directory."""
+
+    (tmp_path / ".env").write_text("SXM_DOTENV_PROBE=working-directory\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["sxm", "--help"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        sxm_main.main()
+
+    assert excinfo.value.code == 0
+    assert os.environ["SXM_DOTENV_PROBE"] == "working-directory"
+
+
+@pytest.mark.parametrize("command_name", ["server", "player"])
+def test_docs_cli_defaults(app: Typer, command_name: str) -> None:
+    """Test docs/_data/cli.json holding the real defaults of the proxy options."""
+
+    documented = json.loads((DOCS_DATA_DIR / "cli.json").read_text())
+    group = get_command(app)
+    assert isinstance(group, click.Group)
+    command = group.commands[command_name]
+    # the quality default is a `str` enum, which equals its documented value
+    defaults = {
+        param.name: param.default
+        for param in command.params
+        if param.name in documented
+    }
+
+    assert defaults == documented
 
 
 def test_channels_lineup(

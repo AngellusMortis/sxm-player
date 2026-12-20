@@ -20,7 +20,7 @@ Every command needs your SXM username and password. `sxm` takes each one from th
 
 1. The `--username` (`-U`) and `--password` (`-P`) options.
 2. The `SXM_USERNAME` and `SXM_PASSWORD` environment variables.
-3. A `.env` file that sets those two variables. `sxm` reads the first `.env` it finds in the folder it is installed in or in a folder above it: the project folder when the virtual environment is `project/.venv`, and the repository root in a checkout. The working directory is not searched.
+3. A `.env` file that sets those two variables. `sxm` reads the first `.env` it finds in the working directory or in a folder above it. Without one there, it looks in the folder it is installed in and the folders above that: the project folder when the virtual environment is `project/.venv`, and the repository root in a checkout.
 4. A prompt.
 
 ```bash

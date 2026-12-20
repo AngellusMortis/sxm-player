@@ -44,7 +44,7 @@ MAX_CHANNEL_PROBES = 100
 
 # fixture values are echoed by pytest on failure, so the credentials are
 # deliberately kept out of fixtures; only presence, never values, is logged
-ENV_FILE = Path(__file__).parent.parent / ".env"
+ENV_FILE = Path(__file__).parent.parent.parent / ".env"
 
 
 @pytest.fixture(name="clean_sxm_env", autouse=True)
