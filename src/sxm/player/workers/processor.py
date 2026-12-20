@@ -370,8 +370,21 @@ class ProcessorWorker(HLSLoopedWorker):
         start = cut.time + lead - head_pad
         end = cut.time + lead + cut.duration + tail_pad
 
+        # a chunk starting at/after the padded span's end proves the recorder
+        # moved on, so nothing can backfill a hole or tail inside the span
+        has_later = any(chunk[0] >= end for chunk in chunks)
+
         selected = [chunk for chunk in chunks if chunk[1] > start and chunk[0] < end]
         if not selected:
+            if has_later or datetime.now(timezone.utc) - end > TAIL_GRACE:
+                # a cut from before the archive begins is expected after
+                # every start, a hole between chunks is not
+                has_earlier = any(chunk[1] <= start for chunk in chunks)
+                self._record_splice_failure(
+                    cut,
+                    "no archive chunk holds the cut",
+                    logging.WARNING if has_earlier and has_later else logging.INFO,
+                )
             return None
 
         if selected[0][0] > start:
@@ -384,9 +397,6 @@ class ProcessorWorker(HLSLoopedWorker):
             )
             return None
 
-        # a chunk starting at/after the padded span's end proves the recorder
-        # moved on, so nothing can backfill a hole or tail inside the span
-        has_later = any(chunk[0] >= end for chunk in chunks)
         return self._archive_windows(selected, start, end, cut, lead, has_later)
 
     def _archive_windows(

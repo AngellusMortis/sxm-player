@@ -1189,6 +1189,88 @@ def test_resolve_splice_records_a_gap_once_a_newer_chunk_exists(
     assert len(messages) == 1
 
 
+def test_resolve_splice_records_a_cut_in_a_recording_hole(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test _resolve_splice recording a cut that aired in a recording hole."""
+
+    # chunks exist on both sides of the cut and none holds any of it
+    cut = _stream_cut()
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    t = cut.time
+    chunk_a = _write_archive(tmp_path, t - timedelta(hours=2), t - timedelta(hours=1))
+    chunk_b = _write_archive(tmp_path, t + timedelta(hours=1), t + timedelta(hours=2))
+    caplog.set_level("INFO")
+
+    archives = _archives_for(chunk_a, chunk_b)
+    assert worker._resolve_splice(archives, cut) is None
+    assert worker._resolve_splice(archives, cut) is None
+
+    assert cut.guid in json.loads(_splice_failures_path(tmp_path).read_text())
+    messages = [r for r in caplog.records if "cannot splice" in r.getMessage()]
+    assert [r.levelname for r in messages] == ["WARNING"]
+    assert "no archive chunk holds the cut" in messages[0].getMessage()
+
+
+def test_resolve_splice_records_a_cut_from_before_the_archive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test _resolve_splice recording a cut that aired before the archive."""
+
+    # every chunk is newer than the cut: expected after a start, so info
+    cut = _stream_cut()
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    t = cut.time
+    chunk = _write_archive(tmp_path, t + timedelta(hours=1), t + timedelta(hours=2))
+    caplog.set_level("INFO")
+
+    assert worker._resolve_splice(_archives_for(chunk), cut) is None
+
+    assert cut.guid in json.loads(_splice_failures_path(tmp_path).read_text())
+    messages = [r for r in caplog.records if "cannot splice" in r.getMessage()]
+    assert [r.levelname for r in messages] == ["INFO"]
+
+
+def test_resolve_splice_waits_for_a_recent_cut_no_chunk_holds_yet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test _resolve_splice retrying a recent cut no chunk holds yet."""
+
+    # the archiver may still write the chunk, so nothing is recorded
+    when = datetime.now(timezone.utc) - timedelta(minutes=10)
+    cut = XMCutMarker(
+        guid="recent-cut-guid",
+        time=when,
+        time_seconds=int(when.timestamp()),
+        duration=timedelta(seconds=180),
+        cut=XMSong(title="Recent Song", artists=[XMArtist(name="Stream Artist")]),
+    )
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    chunk = _write_archive(
+        tmp_path, when - timedelta(hours=2), when - timedelta(hours=1)
+    )
+
+    assert worker._resolve_splice(_archives_for(chunk), cut) is None
+    assert not _splice_failures_path(tmp_path).exists()
+
+
 def test_resolve_splice_records_a_missing_tail_when_it_cannot_arrive(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
