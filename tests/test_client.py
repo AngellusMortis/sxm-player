@@ -51,6 +51,8 @@ from sxm.api.catalog import (
     BROWSE_ALL_CHANNELS_PAGE_ID,
     BROWSE_ALL_CHANNELS_SET_ID,
 )
+from sxm.api.hls import parse_stream_playlist
+from sxm.api.linear import LinearPlaybackState
 from sxm.api.session import FALLBACK_UA
 from sxm.api.xtra import XtraPlaybackState
 from sxm.models import EDGE_IMAGE_BASE, XMChannel
@@ -3060,9 +3062,100 @@ def test_playlist_fails_over_to_secondary_stream(fake_sxm: FakeSXM) -> None:
         "/octane_256k_1_00080039_v3.aac"
     ) in fake_sxm.urls
 
-    # the working stream took over, so the dead one is not tried again
-    assert client.primary is False
+    # the working stream took over for the channel, so the dead one is
+    # not tried again; the client's own choice of stream stands
+    assert client.primary is True
     assert fake_sxm.count("/v1/sig-0001/octane/enc/mv_long.m3u8") == 1
+
+
+def test_failover_moves_only_the_failing_channel(fake_sxm: FakeSXM) -> None:
+    """Test get_playlist failing over one channel and leaving the others."""
+
+    async def scenario() -> Tuple[Optional[str], Optional[str], Optional[str]]:
+        client = make_async_client(fake_sxm)
+        fake_sxm.stream_statuses = {"primary": 500}
+        failed_over = await client.get_playlist("octane")
+
+        fake_sxm.stream_statuses = {}
+        other = await client.get_playlist("siriusxm-turbo")
+        again = await client.get_playlist("octane")
+        await client.close_session()
+        return failed_over, other, again
+
+    failed_over, other, again = run(scenario())
+
+    assert all("/secondary/" in path for path in segment_paths(failed_over))
+    assert all("/primary/" in path for path in segment_paths(other))
+    # the channel that failed over stays where it is
+    assert all("/secondary/" in path for path in segment_paths(again))
+
+
+def _secondary_playlist(first_sequence: int, segments_ahead: int) -> bytes:
+    """A secondary-stream playlist with its own numbering, running
+    `segments_ahead` segments later than the fake primary stream."""
+
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        "#EXT-X-TARGETDURATION:10",
+        f"#EXT-X-MEDIA-SEQUENCE:{first_sequence}",
+        f'#EXT-X-KEY:METHOD=AES-128,URI="{EDGE_KEY_URL}{SECONDARY_KEY_ID}"',
+    ]
+    for index in range(LIVE_SEGMENTS):
+        starts_at = LIVE_START + LIVE_SEGMENT_SECONDS * (index + segments_ahead)
+        lines.append(f"#EXT-X-PROGRAM-DATE-TIME:{edge_time(starts_at, zulu=False)}")
+        lines.append(f"#EXTINF:{LIVE_SEGMENT_SECONDS},")
+        lines.append(f"octane_256k_1_{first_sequence + index:08d}_v3.aac")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def test_failover_keeps_the_media_sequence_continuous(fake_sxm: FakeSXM) -> None:
+    """Test get_playlist numbering segments continuously across a failover."""
+
+    # the streams number their segments independently; a player that saw
+    # the numbers jump would stall or replay the window
+    async def scenario() -> Tuple[Optional[str], Optional[str], Optional[str]]:
+        client = make_async_client(fake_sxm)
+        primary = await client.get_playlist("octane")
+
+        fake_sxm.stream_statuses = {"primary": 500}
+        fake_sxm.segment_playlist = _secondary_playlist(500, 2)
+        secondary = await client.get_playlist("octane")
+
+        fake_sxm.segment_playlist = _secondary_playlist(501, 3)
+        later = await client.get_playlist("octane")
+        await client.close_session()
+        return primary, secondary, later
+
+    primary, secondary, later = run(scenario())
+
+    assert primary is not None
+    assert "#EXT-X-MEDIA-SEQUENCE:80010" in primary
+    # the primary playlist ended on segment 80039; the secondary segment
+    # airing at the same time is its number 537, and it keeps that number
+    assert secondary is not None
+    assert "#EXT-X-MEDIA-SEQUENCE:80012" in secondary
+    served = parse_stream_playlist(secondary)
+    assert [segment.seq for segment in served] == list(range(80012, 80042))
+    assert served[27].uri.endswith("/secondary/octane_256k_1_00000537_v3.aac")
+    # each segment still decrypts with the number SXM gave it
+    assert [segment.iv for segment in served] == [
+        number.to_bytes(16, "big") for number in range(510, 540)
+    ]
+    # the numbering carries on while the channel stays on the stream
+    assert later is not None
+    assert "#EXT-X-MEDIA-SEQUENCE:80013" in later
+
+
+def test_stream_switch_without_air_times_continues_at_the_live_edge() -> None:
+    """Test continue_sequence lining up the live edges without air times."""
+
+    state = LinearPlaybackState()
+
+    assert state.continue_sequence("primary", 100, [None, None, None]) == 0
+    # the newest segment of each stream is taken as the same one
+    assert state.continue_sequence("secondary", 7, [None, None, None]) == 93
+    assert state.continue_sequence("secondary", 8, [None, None, None]) == 93
 
 
 def test_set_primary_switches_streams(fake_sxm: FakeSXM) -> None:

@@ -4,7 +4,7 @@ import logging
 import re
 import time
 import urllib.parse
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple, cast
 
 import httpx
 
@@ -52,6 +52,15 @@ class LinearPlaybackState:
         self.pdt: Dict[str, float] = {}
         # monotonic time live channel data was last refreshed
         self.last_update: Optional[float] = None
+        # whether a failover moved this channel off the client's stream
+        self.failed_over = False
+        # name of the stream the last playlist came from
+        self.stream: Optional[str] = None
+        # served media sequence and air time of that playlist's newest
+        # segment, which the other stream picks up from after a switch
+        self.edge: Optional[Tuple[int, Optional[float]]] = None
+        # what a served playlist's media sequence is ahead of SXM's by
+        self.sequence_offset = 0
 
     @property
     def can_retune(self) -> bool:
@@ -64,6 +73,53 @@ class LinearPlaybackState:
     def invalidate(self) -> None:
         """Lapses the tuned urls so the next playlist tunes the channel again"""
         self.valid_until = 0.0
+
+    def reset_stream(self) -> None:
+        """Returns the channel to the client's stream with SXM's numbering"""
+        self.failed_over = False
+        self.stream = None
+        self.edge = None
+        self.sequence_offset = 0
+
+    def continue_sequence(
+        self, name: str, first: int, clocks: List[Optional[float]]
+    ) -> int:
+        """
+        Gets what to add to a playlist's media sequence numbers
+
+        The two streams of a channel number their segments independently.
+        After a switch the new stream's segment airing where the last
+        served playlist ended takes the number that playlist ended on, so
+        a player carries on from where it was.
+
+        Parameters
+        ----------
+        name : str
+            Stream the playlist came from
+        first : int
+            SXM's media sequence number of the playlist's first segment
+        clocks : List[Optional[float]]
+            Wall-clock air time of each segment, in playlist order
+
+        Returns
+        -------
+        int
+
+        """
+
+        if self.edge is not None and self.stream != name:
+            edge_sequence, edge_clock = self.edge
+            index = len(clocks) - 1
+            if edge_clock is not None and None not in clocks:
+                index = min(
+                    range(len(clocks)),
+                    key=lambda i: abs(cast(float, clocks[i]) - edge_clock),
+                )
+            self.sequence_offset = edge_sequence - (first + index)
+
+        self.stream = name
+        self.edge = (first + len(clocks) - 1 + self.sequence_offset, clocks[-1])
+        return self.sequence_offset
 
 
 def segment_url(
@@ -241,7 +297,11 @@ async def _fetch_stream(
         return None
 
     try:
-        playlist, pdt = _trim_playlist(res.text, f"live/{channel.guid}/{name}")
+        playlist, pdt = _trim_playlist(
+            res.text,
+            f"live/{channel.guid}/{name}",
+            lambda first, clocks: state.continue_sequence(name, first, clocks),
+        )
     except ValueError:
         playlist, pdt = None, {}
     if playlist is None:
@@ -310,7 +370,17 @@ async def _get_variant_url(
     return urllib.parse.urljoin(urllib.parse.urljoin(url, "./"), variant)
 
 
-def _trim_playlist(text: str, prefix: str) -> Tuple[Optional[str], Dict[str, float]]:
+def _implicit_iv(key: str) -> bool:
+    """Whether a key line leaves the IV to the segment's media sequence"""
+
+    return "METHOD=NONE" not in key and "IV=" not in key
+
+
+def _trim_playlist(
+    text: str,
+    prefix: str,
+    sequence_offset: Optional[Callable[[int, List[Optional[float]]], int]] = None,
+) -> Tuple[Optional[str], Dict[str, float]]:
     """
     Cuts a linear playlist down to its live edge and points it at the proxy
 
@@ -318,6 +388,10 @@ def _trim_playlist(text: str, prefix: str) -> Tuple[Optional[str], Dict[str, flo
     under `prefix` and key uris rewritten to the `/key/<id>` route; returns
     the playlist (None when the text is not a playlist with segments) and
     the wall-clock air time of each kept segment keyed by its proxied path
+
+    `sequence_offset` is given the first kept segment's media sequence
+    number and every kept segment's air time, and returns what to add to
+    the numbers served
 
     Raises
     ------
@@ -375,7 +449,12 @@ def _trim_playlist(text: str, prefix: str) -> Tuple[Optional[str], Dict[str, flo
     dropped = segments[:-WINDOW_SEGMENTS]
     kept = segments[-WINDOW_SEGMENTS:]
 
-    lines = [*header, f"#EXT-X-MEDIA-SEQUENCE:{media_sequence + len(dropped)}"]
+    first_sequence = media_sequence + len(dropped)
+    offset = 0
+    if sequence_offset is not None:
+        offset = sequence_offset(first_sequence, [s["clock"] for s in kept])
+
+    lines = [*header, f"#EXT-X-MEDIA-SEQUENCE:{first_sequence + offset}"]
     # each discontinuity trimmed off the top moves the sequence along
     gone = sum("#EXT-X-DISCONTINUITY" in segment["tags"] for segment in dropped)
     if discontinuity_sequence is not None or gone:
@@ -392,9 +471,14 @@ def _trim_playlist(text: str, prefix: str) -> Tuple[Optional[str], Dict[str, flo
 
     key = None
     pdt: Dict[str, float] = {}
-    for segment in kept:
-        if segment["key"] != key:
-            key = segment["key"]
+    for sequence, segment in enumerate(kept, first_sequence):
+        segment_key = segment["key"]
+        if offset and segment_key is not None and _implicit_iv(segment_key):
+            # a player derives a missing IV from the media sequence number,
+            # and the one served is no longer the one SXM encrypted with
+            segment_key = f"{segment_key},IV=0x{sequence:032x}"
+        if segment_key != key:
+            key = segment_key
             lines.append(key)
         lines.extend(segment["tags"])
         uri = segment["uri"]

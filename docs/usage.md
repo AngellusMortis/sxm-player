@@ -262,7 +262,7 @@ segment = sxm.get_segment(paths[-1])
 - `get_playlist()` returns the HLS playlist text for a channel ID. A channel is tuned once and its stream URLs are reused until shortly before they expire, about a day later. `use_cache=False` tunes it again.
 - `get_segment()` returns the bytes of a segment the playlist lists, or `None` when SXM does not have it. It raises `SegmentRetrievalException` when the channel's stream URLs have lapsed: fetch the playlist again. A segment path only resolves on the client that built the playlist.
 - Segments are AES-128 encrypted. Each `#EXT-X-KEY` line of a playlist names its key as `/key/<key-id>`, and `get_playback_key('<key-id>')` returns the 16 key bytes.
-- Every live channel has a primary and a secondary stream. `set_primary(False)` selects the secondary one, and the client switches by itself when a playlist fetch fails on the selected stream and the other one answers.
+- Every live channel has a primary and a secondary stream. `set_primary(False)` selects the secondary one for every channel. When a channel's playlist fetch fails on its stream and the other one answers, that channel alone moves to the other stream and stays there until it fails in turn. The two streams number their segments independently, so the playlist keeps its media sequence continuous across the move and a player carries on where it was.
 
 ### Shows and Episodes
 

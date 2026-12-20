@@ -340,13 +340,15 @@ class SXMClientAsync:
         """
         Switches linear channels between their primary and secondary stream.
 
-        Buffered playlists are dropped unless `reset_playlists` is false,
-        which lets a failover cut over without losing them.
+        Every channel moves to the selected stream, including one a
+        failover moved off it. Buffered playlists are dropped unless
+        `reset_playlists` is false.
         """
 
         self._use_primary = value
-        if reset_playlists:
-            for state in self._linear_states.values():
+        for state in self._linear_states.values():
+            state.reset_stream()
+            if reset_playlists:
                 state.playlist = None
 
     async def login(self) -> bool:
@@ -948,7 +950,7 @@ class SXMClientAsync:
 
         state = self._linear_states.setdefault(channel.guid, LinearPlaybackState())
 
-        use_primary = self._use_primary
+        use_primary = self._use_primary != state.failed_over
         playlist, live, served_primary = await linear.get_playlist(
             self._session,
             state,
@@ -958,9 +960,8 @@ class SXMClientAsync:
             use_cache=use_cache,
         )
         if served_primary != use_primary:
-            # the working stream takes over; buffered playlists stay so
-            # a later outage can still degrade to them
-            self.set_primary(served_primary, reset_playlists=False)
+            # the working stream takes over for this channel alone
+            state.failed_over = not state.failed_over
 
         if playlist is None:
             if state.playlist is not None:
