@@ -337,13 +337,20 @@ class ArchiveWorker(HLSLoopedWorker):
             spawn,
             datetime.fromtimestamp(phi + buffer_seconds, tz=timezone.utc),
         )
-        span = (monotonic() - spawn) - 2 * buffer_seconds
+        recorded = monotonic() - spawn
+        span = recorded - 2 * buffer_seconds
 
         chunks = int(span / chunk_seconds)
 
         archived = 0
 
         for i in range(chunks):
+            # retention has already dropped a chunk this old, and splicing
+            # it again would hand it a fresh 24 hours
+            chunk_age = recorded - (buffer_seconds + chunk_seconds * (i + 1))
+            if chunk_age > ARCHIVE_DROPOFF.total_seconds():
+                continue
+
             chunk_start = creation_time + timedelta(seconds=chunk_seconds * i)
             chunk_end = creation_time + timedelta(seconds=chunk_seconds * (i + 1))
 

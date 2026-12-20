@@ -19,6 +19,8 @@ The worker wakes every 10 minutes (its first pass runs after 11 minutes, guarant
     - **No anchor, no pass.** Until the server reports a segment and establishes the anchor — a fresh recording, or the first pass after a restart — the pass is skipped rather than naming chunks from a guess. Guessed names never match later passes, so the exists check would always miss and re-splice everything.
     - **The chunk grid is locked per recorder spawn.** Segment air times jitter a few seconds pass to pass; measuring the anchor fresh every pass would shift every chunk name and re-splice the whole archive under near-identical names forever. Instead the position-0 creation time is measured once and locked: jitter never renames a chunk, and only a sustained movement beyond 15 seconds (a real upstream resync) rebases the grid with a warning. Chunks from a superseded grid are not deleted — they age out via the 24-hour retention, and the processor skips overlapping duplicate chunks when splicing.
 
+    A chunk that ended more than 24 hours ago is not spliced: pruning has already dropped it, and a fresh copy would live another 24 hours.
+
     A failed splice leaves nothing behind: a partial output file would shadow the retry with truncated media, so it is unlinked before the next pass re-attempts the chunk.
 
 4. **Prunes** — at the start of every pass, independently of splicing: a chunk is deleted when it is older than 24 hours — _unless_ it overlaps a show that has aired but not been spliced yet, in which case it is kept until the processor catches up. Age is judged by modification time, since reading a chunk does not extend its life. Nothing is pruned before the first chunk exists (the channel's archive folder is created on the first splice).

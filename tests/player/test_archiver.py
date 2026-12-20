@@ -14,6 +14,7 @@ import pytest
 from sxm.player.queue import EventTypes, Queue
 from sxm.player.utils import from_fs_datetime
 from sxm.player.workers.archiver import (
+    ARCHIVE_DROPOFF,
     STALLED_PASSES_BEFORE_RESET,
     ArchiveWorker,
 )
@@ -240,6 +241,24 @@ def test_recorder_restart_starts_a_fresh_grid(
     # 2 old-grid chunks + 1 new-grid chunk (~1200s of new audio)
     assert len(_archive_names(tmp_path)) == 3
     assert len(splice_calls) == 3
+
+
+def test_chunks_past_retention_are_not_spliced_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test ArchiveWorker.loop leaving chunks past retention unspliced."""
+
+    # the buffer holds a day more audio than usual, so its first two
+    # chunks ended over 24 hours ago and retention has dropped them
+    worker, splice_calls = _build_worker(tmp_path, monkeypatch)
+    _write_stream_file(tmp_path)
+    _anchor(worker, monotonic() - RECORDED - ARCHIVE_DROPOFF.total_seconds())
+
+    worker.loop()
+
+    starts = sorted(start for _input, _output, start, _end in splice_calls)
+    assert starts[0] == 1205
+    assert len(starts) == 144
 
 
 def test_failed_splice_leaves_no_partial_chunk_behind(
