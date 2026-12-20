@@ -33,6 +33,7 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from tenacity import RetryError
 
 from sxm import (
@@ -115,6 +116,18 @@ def edge_time(timestamp: float, zulu: bool = True) -> str:
         timespec="milliseconds"
     )
     return stamp.replace("+00:00", "Z") if zulu else stamp
+
+
+def encrypted_adts(frames: int, index: int) -> bytes:
+    # an XTRA clip segment: 44.1 kHz stereo ADTS frames, AES-128-CBC
+    # encrypted with the fake server's key and the segment index as the IV
+    frame = bytes([0xFF, 0xF1, 0x50, 0x80, 0x02, 0x1F, 0xFC]) + bytes(9)
+    plain = frame * frames
+    pad = 16 - len(plain) % 16
+    encryptor = Cipher(
+        algorithms.AES(bytes(range(16))), modes.CBC(index.to_bytes(16, "big"))
+    ).encryptor()
+    return encryptor.update(plain + bytes([pad]) * pad) + encryptor.finalize()
 
 
 def segment_paths(playlist: Optional[str]) -> List[str]:
@@ -209,6 +222,9 @@ class FakeSXM:
       * `segment_status` -- HTTP status for segment requests
       * `clip_failures` -- XTRA clip requests left to fail with a
         connection error before clips are served again
+      * `clip_frames` -- ADTS frames each segment of an XTRA clip holds;
+        when set the segments are real encrypted audio, while the clip
+        playlist goes on declaring 10 seconds for each
     """
 
     def __init__(self, channels: List[dict], live_update: Dict[str, Any]) -> None:
@@ -246,6 +262,7 @@ class FakeSXM:
         self.xtra_clips = []
         self.xtra_responses = 0
         self.clip_failures = 0
+        self.clip_frames = None
         self.requests = []
         self.urls = []
         self.user_agents = []
@@ -723,7 +740,7 @@ class FakeSXM:
                 "#EXT-X-PLAYLIST-TYPE:VOD",
                 f'#EXT-X-KEY:METHOD=AES-128,URI="{EDGE_KEY_URL}{XTRA_KEY_ID}"',
             ]
-            for i in range(4):
+            for i in range(len(self.clip_frames or [0] * 4)):
                 lines.append("#EXTINF:10.0,")
                 lines.append(f"{sid}_256k_4_081400000000_000000{i:02d}_v3.aac")
             lines.append("#EXT-X-ENDLIST")
@@ -731,6 +748,11 @@ class FakeSXM:
 
         if self.segment_status != 200:
             return httpx.Response(self.segment_status)
+        if self.clip_frames is not None:
+            index = int(parts[-1].rsplit("_", 2)[1])
+            return httpx.Response(
+                200, content=encrypted_adts(self.clip_frames[index], index)
+            )
         return httpx.Response(200, content=b"clip-segment-" + parts[-1].encode())
 
 
@@ -2139,6 +2161,75 @@ def test_xtra_live_channel_data_reaches_update_handler(
         abs(cut.time.timestamp() - (epoch + offset)) < 0.002
         for cut, offset in zip(live.song_cuts, (0, 40, 80))
     ]
+
+
+def test_xtra_timeline_follows_the_audio_a_clip_holds(
+    fake_sxm: FakeSXM, clock: FakeClock
+) -> None:
+    """Test the XTRA timeline counting the audio a clip's segments hold."""
+
+    # SXM declares 10 seconds for every segment of some clips, while a full
+    # one holds 420 frames (9.752 s) and the last one less. Counting the
+    # declared time would run the timeline ahead of the audio a player gets
+    fake_sxm.clip_frames = [420, 420, 420, 183]
+    update_handler = MagicMock()
+
+    async def scenario() -> Tuple[Optional[str], List[float]]:
+        client = make_async_client(fake_sxm, update_handler=update_handler)
+        await client.authenticate()
+        playlist = await client.get_playlist("nitro")
+        state = client._xtra_states[NITRO_GUID]
+        await client.close_session()
+        return playlist, [segment["duration"] for segment in state.segments[:4]]
+
+    playlist, durations = run(scenario())
+
+    assert playlist is not None
+    assert "#EXTINF:9.752," in playlist
+    assert "#EXTINF:10.000," not in playlist
+    assert [round(duration, 3) for duration in durations] == [
+        9.752,
+        9.752,
+        9.752,
+        4.249,
+    ]
+
+    held = (3 * 420 + 183) * 1024 / 44100
+    live = XMLiveChannel.from_dict(update_handler.call_args_list[1].args[0])
+    assert all(
+        abs(cut.duration.total_seconds() - held) < 0.002 for cut in live.song_cuts
+    )
+    epoch = clock.time()
+    assert all(
+        abs(cut.time.timestamp() - (epoch + held * index)) < 0.005
+        for index, cut in enumerate(live.song_cuts)
+    )
+    # each clip costs its first and last segment, and the key only once
+    assert sum(url.endswith(".aac") for url in fake_sxm.urls) == 2 * len(live.song_cuts)
+    assert fake_sxm.count(EDGE_KEY_PATH) == 1
+
+
+def test_xtra_timeline_trusts_the_playlist_when_audio_cannot_be_measured(
+    fake_sxm: FakeSXM, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test the XTRA timeline keeping declared lengths for unreadable audio."""
+
+    fake_sxm.clip_frames = [420, 420, 420, 183]
+    fake_sxm.segment_status = 500
+
+    async def scenario() -> Optional[str]:
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        playlist = await client.get_playlist("nitro")
+        await client.close_session()
+        return playlist
+
+    playlist = run(scenario())
+
+    assert playlist is not None
+    assert "#EXTINF:10.000," in playlist
+    assert "#EXTINF:9.752," not in playlist
+    assert "Unable to measure the audio of XTRA clip clip-0000" in caplog.text
 
 
 def test_xtra_segment_air_time_follows_the_clip_timeline(
@@ -3593,6 +3684,9 @@ def test_xtra_segment_refused_raises_and_retunes(
             if line.startswith("xtra/clip-0000/") and line.endswith(".aac")
         )
 
+        # building the playlist fetched segments to measure the clips
+        measured = sum(url.endswith(".aac") for url in fake_sxm.urls)
+
         fake_sxm.segment_status = 403
         try:
             await client.get_segment(path)
@@ -3600,11 +3694,13 @@ def test_xtra_segment_refused_raises_and_retunes(
         except SegmentRetrievalException:
             raised = True
         refused_requests = sum(url.endswith(".aac") for url in fake_sxm.urls)
+        refused_requests -= measured
 
         # the lapsed clip urls are forgotten, so the old path no longer
         # resolves and no more upstream requests are made for it
         forgotten = await client.get_segment(path)
         requests_after_forgotten = sum(url.endswith(".aac") for url in fake_sxm.urls)
+        requests_after_forgotten -= measured
 
         fake_sxm.segment_status = 200
         clock.elapsed += 130

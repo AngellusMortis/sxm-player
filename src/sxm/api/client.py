@@ -415,6 +415,7 @@ class SXMClientAsync:
                 channel,
                 quality=self.stream_quality,
                 update_handler=self.update_handler,
+                get_key=self.get_playback_key,
             )
 
         return await self._get_linear_playlist(channel, use_cache)

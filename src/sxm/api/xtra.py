@@ -5,11 +5,14 @@ import logging
 import re
 import time
 from collections import deque
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Awaitable, Callable, Dict, List, Optional, Tuple
+
+import httpx
 
 from sxm.models import QualitySize, XMChannel
 from sxm.utils import format_time
 
+from .hls import adts_duration, hls_decrypt
 from .playback import tune_source
 from .session import SXMSession
 
@@ -34,6 +37,8 @@ KEY_RE = re.compile(r"/playback/key/v1/([0-9a-f-]+)")
 
 # what the client's `update_handler` is, if it has one
 UpdateHandler = Optional[Callable[[dict], None]]
+# fetches the AES-128 key for a key id, None when SXM has none
+KeyGetter = Callable[[str], Awaitable[Optional[bytes]]]
 
 
 class XtraPlaybackState:
@@ -242,12 +247,15 @@ async def get_playlist(
     *,
     quality: QualitySize,
     update_handler: UpdateHandler,
+    get_key: Optional[KeyGetter] = None,
 ) -> Optional[str]:
     """
     Builds a live-style sliding-window playlist for an XTRA channel
 
     `update_handler` receives every raw tune and peek response, plus
-    synthesized live channel data as stitched clips become playable
+    synthesized live channel data as stitched clips become playable.
+    `get_key` lets each clip's audio be measured, so the timeline runs at
+    the pace of the audio; without it the playlists' `#EXTINF` is trusted.
     """
 
     if not state.tuned and await _tune(session, state, channel, update_handler) == 0:
@@ -256,7 +264,9 @@ async def get_playlist(
         )
         return None
 
-    if not await _ensure_buffer(session, state, channel, quality, update_handler):
+    if not await _ensure_buffer(
+        session, state, channel, quality, update_handler, get_key
+    ):
         _LOGGER.warning(
             "XTRA playlist unavailable for %s (buffering failed)", channel.pretty_name
         )
@@ -383,8 +393,67 @@ async def _peek(
     return new_streams
 
 
+async def _held_seconds(
+    session: SXMSession, url: str, key: bytes, index: int
+) -> Optional[float]:
+    """Fetches one clip segment and measures the audio it holds"""
+
+    try:
+        res = await session.get(url)
+    except httpx.RequestError:
+        return None
+    if res.is_error:
+        return None
+
+    try:
+        # a clip playlist carries no IV, so it is the segment's index
+        plain = hls_decrypt(res.content, key, index.to_bytes(16, "big"))
+    except ValueError:
+        return None
+    return adts_duration(plain) or None
+
+
+async def _measure_clip(
+    session: SXMSession,
+    base: str,
+    key_id: str,
+    segments: List[Tuple[float, str]],
+    get_key: KeyGetter,
+) -> Optional[List[float]]:
+    """
+    Works out how much audio each segment of a clip holds
+
+    A clip's playlist can declare more `#EXTINF` time than its segments
+    hold. Every segment but the last holds the same amount, so the first
+    one gives the ratio for those and the last one is measured by itself.
+    Returns None when the audio cannot be measured.
+    """
+
+    key = await get_key(key_id)
+    if key is None:
+        return None
+
+    last = len(segments) - 1
+    first_held = await _held_seconds(session, f"{base}/{segments[0][1]}", key, 0)
+    if first_held is None:
+        return None
+    if last == 0:
+        return [first_held]
+
+    last_held = await _held_seconds(session, f"{base}/{segments[last][1]}", key, last)
+    if last_held is None:
+        return None
+
+    ratio = first_held / segments[0][0] if segments[0][0] > 0 else 1.0
+    return [declared * ratio for declared, _name in segments[:last]] + [last_held]
+
+
 async def _append_stream(
-    session: SXMSession, state: XtraPlaybackState, stream: dict, quality: QualitySize
+    session: SXMSession,
+    state: XtraPlaybackState,
+    stream: dict,
+    quality: QualitySize,
+    get_key: Optional[KeyGetter] = None,
 ) -> bool:
     """
     Fetches one clip's manifests and appends its segments to the stitched
@@ -453,9 +522,7 @@ async def _append_stream(
     key_id = key_match.group(1) if key_match else stream_id
 
     lines = res.text.split("\n")
-    added = False
-    clip_index = 0
-    started_at = state.total_duration
+    segments: List[Tuple[float, str]] = []
     for i, line in enumerate(lines):
         if not line.startswith("#EXTINF:") or i + 1 >= len(lines):
             continue
@@ -468,9 +535,29 @@ async def _append_stream(
         except ValueError:
             continue
 
+        segments.append((duration, name))
+
+    added = bool(segments)
+    durations = [duration for duration, _name in segments]
+    if added and get_key is not None:
+        # the timeline is played at wall-clock pace, so a segment counted
+        # longer than its audio leaves a recording behind the clock
+        held = await _measure_clip(
+            session, state.bases[stream_id], key_id, segments, get_key
+        )
+        if held is None:
+            _LOGGER.warning(
+                "Unable to measure the audio of XTRA clip %s, trusting its playlist",
+                stream_id,
+            )
+        else:
+            durations = held
+
+    started_at = state.total_duration
+    for clip_index, (duration, (_declared, name)) in enumerate(
+        zip(durations, segments)
+    ):
         state.add_segment(duration, f"xtra/{stream_id}/{name}", key_id, clip_index)
-        clip_index += 1
-        added = True
 
     if added:
         state.clips.append(
@@ -491,6 +578,7 @@ async def _ensure_buffer(
     channel: XMChannel,
     quality: QualitySize,
     update_handler: UpdateHandler,
+    get_key: Optional[KeyGetter] = None,
 ) -> bool:
     """
     Extends the stitched timeline out to the buffering horizon, pulling
@@ -522,7 +610,7 @@ async def _ensure_buffer(
                 break
 
         stream = state.pending.popleft()
-        if await _append_stream(session, state, stream, quality):
+        if await _append_stream(session, state, stream, quality, get_key):
             appended += 1
 
         if appended >= MAX_STREAMS_PER_PLAYLIST:

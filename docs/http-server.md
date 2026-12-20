@@ -99,7 +99,7 @@ The decryption path deserves a note: SXM serves HLS segments as AES-128-encrypte
 
 ### XTRA Channels
 
-An XTRA channel has no live stream. On tune the client receives a queue of short on-demand clips, and it keeps asking SXM for the next clip ("peeking") to stay ahead of the player. The clips are stitched into a live-style sliding-window playlist, so the stream routes serve an XTRA channel the way they serve a live one. Clip segments are AES-128 encrypted with a key per clip, which the proxy fetches and caches behind `/key/{key-id}/`.
+An XTRA channel has no live stream. On tune the client receives a queue of short on-demand clips, and it keeps asking SXM for the next clip ("peeking") to stay ahead of the player. The clips are stitched into a live-style sliding-window playlist, so the stream routes serve an XTRA channel the way they serve a live one. A clip's playlist can declare more time per segment than the segment holds, so the client downloads each clip's first and last segment, counts their audio frames and builds the timeline from that. The playlist then advances at the pace of the audio. A clip that cannot be measured keeps its declared lengths, with a warning. Clip segments are AES-128 encrypted with a key per clip, which the proxy fetches and caches behind `/key/{key-id}/`.
 
 ### On-Demand Shows and Episodes
 

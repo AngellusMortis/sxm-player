@@ -7,6 +7,23 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 # how far into a decrypted segment to look for the first adts frame
 ADTS_SYNC_SCAN_LIMIT = 1024
+# sample rates by the index an adts header carries, and samples per block
+ADTS_SAMPLE_RATES = (
+    96000,
+    88200,
+    64000,
+    48000,
+    44100,
+    32000,
+    24000,
+    22050,
+    16000,
+    12000,
+    11025,
+    8000,
+    7350,
+)
+ADTS_FRAME_SAMPLES = 1024
 
 KEY_ID_RE = re.compile(r'URI="/key/([^"]+)"')
 KEY_IV_RE = re.compile(r"IV=0x([0-9A-Fa-f]+)")
@@ -73,6 +90,35 @@ def find_adts(data: bytes) -> int:
         if data[next_frame] == 0xFF and (data[next_frame + 1] & 0xF6) == 0xF0:
             return i
     return 0
+
+
+def adts_duration(data: bytes) -> float:
+    """
+    Measures the play time of a decrypted segment's ADTS audio in seconds
+
+    Counts the frames from the first one `find_adts` accepts and stops at
+    the first byte that does not start a frame. Returns 0.0 for data with
+    no frames.
+    """
+
+    position = find_adts(data)
+    seconds = 0.0
+    while position + 7 <= len(data):
+        if data[position] != 0xFF or (data[position + 1] & 0xF6) != 0xF0:
+            break
+        rate_index = (data[position + 2] >> 2) & 0x0F
+        frame_len = (
+            (data[position + 3] & 0x03) << 11
+            | data[position + 4] << 3
+            | (data[position + 5] & 0xE0) >> 5
+        )
+        if frame_len < 7 or rate_index >= len(ADTS_SAMPLE_RATES):
+            break
+        # a frame carries one to four blocks of 1024 samples
+        blocks = (data[position + 6] & 0x03) + 1
+        seconds += blocks * ADTS_FRAME_SAMPLES / ADTS_SAMPLE_RATES[rate_index]
+        position += frame_len
+    return seconds
 
 
 def _decrypt_prefix(data: bytes, key: bytes, iv: bytes) -> bytes:
