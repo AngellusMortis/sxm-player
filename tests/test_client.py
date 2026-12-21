@@ -2230,6 +2230,9 @@ def test_xtra_timeline_trusts_the_playlist_when_audio_cannot_be_measured(
     assert "#EXTINF:10.000," in playlist
     assert "#EXTINF:9.752," not in playlist
     assert "Unable to measure the audio of XTRA clip clip-0000" in caplog.text
+    # the warning names the segment and the reason, not just the clip id
+    assert "Clip segment" in caplog.text
+    assert "HTTP 500" in caplog.text
 
 
 def test_xtra_segment_air_time_follows_the_clip_timeline(

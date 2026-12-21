@@ -400,17 +400,24 @@ async def _held_seconds(
 
     try:
         res = await session.get(url)
-    except httpx.RequestError:
+    except httpx.RequestError as exc:
+        _LOGGER.warning("Clip segment %s request failed: %r", url, exc)
         return None
     if res.is_error:
+        _LOGGER.warning("Clip segment %s returned HTTP %s", url, res.status_code)
         return None
 
     try:
         # a clip playlist carries no IV, so it is the segment's index
         plain = hls_decrypt(res.content, key, index.to_bytes(16, "big"))
-    except ValueError:
+    except ValueError as exc:
+        _LOGGER.warning("Clip segment %s failed to decrypt: %r", url, exc)
         return None
-    return adts_duration(plain) or None
+    held = adts_duration(plain)
+    if held == 0.0:
+        _LOGGER.warning("Clip segment %s holds no ADTS audio", url)
+        return None
+    return held
 
 
 async def _measure_clip(

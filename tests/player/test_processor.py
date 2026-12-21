@@ -1243,6 +1243,45 @@ def test_resolve_splice_records_a_cut_from_before_the_archive(
     assert [r.levelname for r in messages] == ["INFO"]
 
 
+def test_resolve_splice_records_a_cut_predating_a_mixed_archive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test _resolve_splice logging info for a cut predating a mixed archive."""
+
+    # the cut aired before the archive's earliest chunk, yet the archive
+    # also holds chunks newer than it: expected after a start, so info,
+    # not the warning a middle-of-archive hole would raise
+    when = datetime.now(timezone.utc) - timedelta(hours=3)
+    cut = XMCutMarker(
+        guid="predating-cut-guid",
+        time=when,
+        time_seconds=int(when.timestamp()),
+        duration=timedelta(seconds=180),
+        cut=XMSong(title="Predating Song", artists=[XMArtist(name="Stream Artist")]),
+    )
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    t = cut.time
+    # the archive begins an hour after the cut aired and keeps recording
+    # past it, so the cut's head was never recorded but newer chunks exist
+    chunk_a = _write_archive(tmp_path, t + timedelta(hours=1), t + timedelta(hours=2))
+    chunk_b = _write_archive(tmp_path, t + timedelta(hours=3), t + timedelta(hours=4))
+    caplog.set_level("INFO")
+
+    archives = _archives_for(chunk_a, chunk_b)
+    assert worker._resolve_splice(archives, cut) is None
+
+    assert cut.guid in json.loads(_splice_failures_path(tmp_path).read_text())
+    messages = [r for r in caplog.records if "cannot splice" in r.getMessage()]
+    assert [r.levelname for r in messages] == ["INFO"]
+    assert "no archive chunk holds the cut" in messages[0].getMessage()
+
+
 def test_resolve_splice_waits_for_a_recent_cut_no_chunk_holds_yet(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

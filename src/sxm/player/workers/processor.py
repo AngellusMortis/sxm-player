@@ -354,13 +354,13 @@ class ProcessorWorker(HLSLoopedWorker):
         selected = [chunk for chunk in chunks if chunk[1] > start and chunk[0] < end]
         if not selected:
             if has_later or datetime.now(timezone.utc) - end > TAIL_GRACE:
-                # a cut from before the archive begins is expected after
-                # every start, a hole between chunks is not
-                has_earlier = any(chunk[1] <= start for chunk in chunks)
+                # a cut that aired before the archive's earliest chunk is
+                # expected after every start, a hole between chunks is not
+                archive_begins_after = bool(chunks) and chunks[0][0] > start
                 self._record_splice_failure(
                     cut,
                     "no archive chunk holds the cut",
-                    logging.WARNING if has_earlier and has_later else logging.INFO,
+                    logging.INFO if archive_begins_after else logging.WARNING,
                 )
             return None
 
