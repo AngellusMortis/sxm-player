@@ -523,66 +523,6 @@ def test_legacy_stream_started_spawns_shared_pipeline(
     assert [w.name for w in created] == [ArchiveWorker.NAME, ProcessorWorker.NAME]
 
 
-def test_scoped_stream_started_forwards_proxy_address_to_processor_only(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Test handle_hls_stream_started_event forwarding the proxy address when scoped."""
-
-    # the processor asks the local proxy's HTTP API to probe episode
-    # exposure, so it needs the proxy address and nothing more; the
-    # archiver does not carry it
-    state = PlayerState()
-    runner, _ = _make_runner(monkeypatch)
-    _seed_active_stream(state)
-
-    handle_hls_stream_started_event(
-        _stream_started("hls_octane"),
-        runner,
-        state,
-        output_folder="/tmp/sxm-player-test",
-        reset_songs=False,
-        host="10.0.0.5",
-        port=1234,
-    )
-
-    processor = runner.workers["processor_octane"]
-    archiver = runner.workers["archiver_octane"]
-    assert isinstance(processor, FakeWorker)
-    assert isinstance(archiver, FakeWorker)
-    assert processor.spawn_kwargs["host"] == "10.0.0.5"
-    assert processor.spawn_kwargs["port"] == 1234
-    assert "host" not in archiver.spawn_kwargs
-    assert "port" not in archiver.spawn_kwargs
-
-
-def test_legacy_stream_started_forwards_proxy_address_to_processor_only(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Test handle_hls_stream_started_event forwarding the proxy address when shared."""
-
-    state = PlayerState()
-    runner, _ = _make_runner(monkeypatch)
-
-    handle_hls_stream_started_event(
-        _stream_started(HLSWorker.NAME),
-        runner,
-        state,
-        output_folder="/tmp/sxm-player-test",
-        reset_songs=True,
-        host="10.0.0.5",
-        port=1234,
-    )
-
-    archiver = runner.workers[ArchiveWorker.NAME]
-    processor = runner.workers[ProcessorWorker.NAME]
-    assert isinstance(archiver, FakeWorker)
-    assert isinstance(processor, FakeWorker)
-    assert "host" not in archiver.spawn_kwargs
-    assert "port" not in archiver.spawn_kwargs
-    assert processor.spawn_kwargs["host"] == "10.0.0.5"
-    assert processor.spawn_kwargs["port"] == 1234
-
-
 def test_legacy_kill_broadcast_skips_scoped_workers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

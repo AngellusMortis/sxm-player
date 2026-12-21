@@ -12,7 +12,6 @@ Waking every 10 minutes (its first pass after 90 seconds, and each later one abo
 2. **Applies the padding.** Linear-channel air-time stamps run ahead of the audio and drift, so cuts get a wide head and tail pad to guarantee the whole song is captured — capture-completeness beats tightness, and trimming is a future feature. XTRA channels stitch on-demand clips onto an exact timeline, so their pads only absorb a couple of seconds of anchor jitter.
 3. **Splices and catalogs.** Each window is cut with ffmpeg and the windows are concatenated into the final M4A (or `.aac` / `.mp3` with `--format`) file. A song is laid out as `processed/<channel>/songs/<Artist>/<Album>/<Title>.<guid>.m4a`, with no album folder when the cut names no album, and a show as `processed/<channel>/shows/<Show>/<Title>.<YYYY-MM-DD-HH.MM>.<guid>.m4a`. The database row stores the path relative to the database file, so the whole output folder stays movable.
 4. **Remembers unrecoverable failures.** A cut whose head predates the oldest media on disk (the archive begins after the song started) can never be spliced. So can a cut whose span crosses a hole in the archive, a cut that no chunk holds or whose tail is missing once newer media exists (or the cut ended over an hour ago), and a cut whose splice repeatedly fails or comes out too small — tried once more, then treated the same way. Its GUID is recorded in `processed/<channel>/.splice_failures.json` — bounded and TTL'd — so later passes skip it instead of re-warning, keeping the log for real issues only. A cut that aired before or around recorder start is expected, so it is logged at info; a repeated too-small splice is still a warning.
-5. **Checks episode exposure.** After a show is spliced, the worker searches the proxy's `GET /api/episodes/` route for the same episode and logs whether SXM lists it on demand; a failed check is logged and never interrupts the loop.
 
 ```mermaid
 flowchart TD
@@ -24,7 +23,6 @@ flowchart TD
         CUT["splice with ffmpeg, concatenate windows"]
         ROW["insert database rows<br />(paths relative to the DB)"]
         FAIL["record unrecoverable cut<br />in .splice_failures.json<br />(includes repeats of failed or too-small splices)"]
-        PROBE["GET the local proxy's<br />/api/episodes/?q=show name route<br />(search, never tunes)"]
     end
 
     LIVE[/"live markers<br />song cuts + episode markers<br />from UPDATE_METADATA"/]
@@ -34,8 +32,6 @@ flowchart TD
     FAILF[(".splice_failures.json<br />bounded, TTL'd")]
     OUT[("processed/channel-id/<br />songs/Artist/Album/Title.guid.m4a<br />shows/Show/Title.date.guid.m4a")]
     DB[("processed/songs.db")]
-    API[/"local HTTP proxy<br />/api/episodes/?q=show name"]
-    LOGS[("(player log)<br />exposed / not listed / check failed")]
 
     LIVE --> L
     ANC --> SRC
@@ -48,9 +44,6 @@ flowchart TD
     CHK -->|"head predates the oldest media"| FAIL --> FAILF
     CUT --> OUT
     CUT --> ROW --> DB
-    CUT -->|"episode marker"| PROBE
-    PROBE --> API
-    PROBE --> LOGS
     DB -->|"already-spliced guids"| L
 ```
 

@@ -6,8 +6,6 @@ from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import ClassVar, Dict, List, Optional, Tuple, Union
 
-import httpx
-
 from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
 from sxm.player.models import DBEpisode, DBSong
 from sxm.player.utils import (
@@ -51,14 +49,6 @@ TAIL_GRACE = timedelta(hours=1)
 # next pass, but a cut that comes out tiny twice would otherwise retry
 # and re-warn every pass forever
 TOO_SMALL_RETRIES = 1
-# the exposure probe asks the running local proxy (which owns the SXM
-# client) over one localhost request; a short timeout keeps a wedged proxy
-# from stalling the splice loop
-EXPOSURE_TIMEOUT = 10.0
-# an API episode's air time is its original airing, so a rebroadcast can
-# surface the same episode hours later; an 8-hour window matches the episode
-# while keeping daily same-titled segments apart
-EXPOSURE_AIR_WINDOW = timedelta(hours=8)
 
 
 class ProcessorWorker(HLSLoopedWorker):
@@ -85,8 +75,6 @@ class ProcessorWorker(HLSLoopedWorker):
         channel_id: Optional[str] = None,
         stream_folder: Optional[str] = None,
         audio_format: AudioFormat = AudioFormat.M4A,
-        host: Optional[str] = None,
-        port: Optional[int] = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -98,17 +86,6 @@ class ProcessorWorker(HLSLoopedWorker):
         self.channel_id = channel_id
         self.stream_folder = stream_folder
         self.audio_format = audio_format
-
-        # the exposure probe goes over localhost to the proxy's HTTP API;
-        # SXM credentials never enter this worker
-        if host is None or port is None:
-            self._server_url: Optional[str] = None
-            self._log.debug("episode API exposure check disabled: no proxy address")
-        else:
-            ip = host
-            if ip == "0.0.0.0":  # nosec
-                ip = "127.0.0.1"
-            self._server_url = f"http://{ip}:{port}"
 
         # known-unrecoverable cut guids for the current channel, loaded from
         # and persisted to `.splice_failures.json` beside the spliced files
@@ -718,90 +695,4 @@ class ProcessorWorker(HLSLoopedWorker):
 
             if success:
                 processed += 1
-                if isinstance(cut, XMEpisodeMarker):
-                    self._check_episode_exposed(cut, title)
         return processed
-
-    def _check_episode_exposed(self, cut: XMEpisodeMarker, title: str) -> None:
-        """
-        Logs whether SXM's shows API already lists a freshly spliced live
-        show, to learn whether episodes can be ripped from the API instead
-        of spliced from the live stream.
-
-        An episode is matched on its title and show name plus an air-time
-        window around the cut: the API assigns an episode its own GUID,
-        unrelated to the live marker's, and a rebroadcast reuses the
-        original airing's entry.
-
-        The check goes through the running local proxy's existing
-        `GET /api/episodes/` search route, which owns the SXM client, so no
-        credentials are needed here. Instrumentation only: every failure is
-        logged and swallowed so a flaky check can never interrupt the splice
-        loop.
-        """
-
-        if self._server_url is None:
-            return
-
-        show = cut.episode.show.title or cut.episode.title
-        try:
-            response = httpx.get(
-                f"{self._server_url}/api/episodes/",
-                params={"q": show},
-                timeout=EXPOSURE_TIMEOUT,
-            )
-        except Exception:
-            self._log.warning(
-                f'shows API exposure check failed for "{title}" ({cut.guid})',
-                exc_info=True,
-            )
-            return
-
-        if response.status_code != 200:
-            self._log.warning(
-                f'shows API exposure: check failed for "{title}" '
-                f"({cut.guid}), HTTP {response.status_code}"
-            )
-            return
-
-        try:
-            items = response.json()
-            if not isinstance(items, list):
-                raise TypeError(type(items))
-        except (AttributeError, TypeError, ValueError):
-            self._log.warning(
-                f'shows API exposure: check failed for "{title}" '
-                f"({cut.guid}), HTTP {response.status_code}"
-            )
-            return
-
-        wanted_title = cut.episode.title.strip().casefold()
-        wanted_show = cut.episode.show.title.strip().casefold()
-
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            api_title = item.get("title")
-            api_show = item.get("show")
-            if not isinstance(api_title, str) or not isinstance(api_show, str):
-                continue
-            if api_title.strip().casefold() != wanted_title:
-                continue
-            if wanted_show and api_show.strip().casefold() != wanted_show:
-                continue
-            aired_at_ms = item.get("aired_at_ms")
-            if not isinstance(aired_at_ms, (int, float)) or isinstance(
-                aired_at_ms, bool
-            ):
-                continue
-            aired = datetime.fromtimestamp(aired_at_ms / 1000, timezone.utc)
-            if abs(aired - cut.time) > EXPOSURE_AIR_WINDOW:
-                continue
-            self._log.info(f'shows API exposure: exposed "{title}" ({cut.guid})')
-            return
-
-        delay = int((datetime.now(timezone.utc) - cut.time).total_seconds())
-        self._log.info(
-            f'shows API exposure: not listed yet "{title}" ({cut.guid}), '
-            f"aired {delay}s ago"
-        )

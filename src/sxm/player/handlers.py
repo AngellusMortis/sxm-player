@@ -289,8 +289,6 @@ def _spawn_scoped_pipeline(
     output_folder: str,
     stream_data: tuple,
     audio_format: AudioFormat,
-    host: Optional[str] = None,
-    port: Optional[int] = None,
 ):
     """
     Spawns the per-channel archiver and processor behind a scoped
@@ -329,8 +327,6 @@ def _spawn_scoped_pipeline(
             channel_id=channel_id,
             stream_folder=stream_folder,
             audio_format=audio_format,
-            host=host,
-            port=port,
         )
 
 
@@ -356,8 +352,6 @@ def handle_hls_stream_started_event(
                 output_folder,
                 event.msg,
                 kwargs.get("audio_format", AudioFormat.M4A),
-                host=kwargs.get("host"),
-                port=kwargs.get("port"),
             )
         return
 
@@ -396,8 +390,6 @@ def handle_hls_stream_started_event(
             raw_live_data=state.get_raw_live(),
             stream_folder=stream_folder,
             audio_format=kwargs.get("audio_format", AudioFormat.M4A),
-            host=kwargs.get("host"),
-            port=kwargs.get("port"),
         )
 
 
