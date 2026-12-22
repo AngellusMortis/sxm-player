@@ -3,6 +3,7 @@ import os
 import re
 import signal
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1021,6 +1022,37 @@ def test_event_loop_spawns_sxm_worker_when_disconnected(
 
     assert [worker.name for worker in created] == [ServerWorker.NAME]
     assert caplog.text.count("Attempting to connect SXM Client") == 1
+
+
+def test_event_loop_does_not_duplicate_sxm_worker_after_slow_startup(
+    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test event_loop not duplicating the SXM worker after a slow startup."""
+
+    # create_worker blocks until the worker signals ready, so a cold
+    # startup longer than the initial 1s cooldown leaves the cooldown
+    # expired by the time event_loop returns; the next iteration must
+    # not spawn a second worker over the still-starting first one
+    fake_runner, state, created, _ = supervisor
+
+    def slow_create_worker(
+        worker_class: Type[BaseWorker], name: str, *args: object, **kwargs: Any
+    ) -> FakeWorker:
+        time.sleep(1.5)
+        worker = FakeWorker(name)
+        worker.spawn_kwargs = kwargs
+        fake_runner.workers[name] = worker
+        created.append(worker)
+        return worker
+
+    monkeypatch.setattr(fake_runner, "create_worker", slow_create_worker)
+
+    event_loop(fake_runner, state, **_event_loop_kwargs())
+    event_loop(fake_runner, state, **_event_loop_kwargs())
+
+    assert [worker.name for worker in created] == [ServerWorker.NAME]
+    assert fake_runner.workers[ServerWorker.NAME] is created[0]
 
 
 def test_event_loop_failed_spawn_enters_cooldown(

@@ -540,7 +540,14 @@ def start_archive_streams(
 
 
 def event_loop(runner: Runner, state: PlayerState, **kwargs):
-    if not state.is_connected and state.mark_attempt(runner.log):
+    # a worker already tracked here is still starting up (create_worker
+    # blocks until it signals ready, longer than the initial cooldown):
+    # spawning again would overwrite it and orphan the healthy process
+    if (
+        not state.is_connected
+        and ServerWorker.NAME not in runner.workers
+        and state.mark_attempt(runner.log)
+    ):
         try:
             spawn_sxm_worker(runner, **kwargs)
         except RuntimeError as e:
