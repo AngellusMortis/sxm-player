@@ -42,6 +42,8 @@ class NowPlayingPayload(BaseModel):
     title: str
     artist: Optional[str] = None
     album: Optional[str] = None
+    show_title: Optional[str] = None
+    images: List[XMImage] = []
     # epoch milliseconds at which the cut started airing
     played_at_ms: int
 
@@ -108,17 +110,27 @@ def now_playing_payload(channel: XMChannel, data: dict) -> Optional[dict]:
     if latest is None:
         return None
 
+    episode = live.get_latest_episode()
+    show_title = (episode.episode.show.title or None) if episode is not None else None
+
     cut = latest.cut
     if isinstance(cut, XMSong) and cut.album is not None:
         album = cut.album.title
+        images = cut.album.arts
     else:
         album = None
+        images = []
+
+    if not images and episode is not None:
+        images = episode.episode.show.arts
 
     payload = NowPlayingPayload(
         channel_id=channel.id,
         title=cut.title,
         artist=cut.artists[0].name if cut.artists else None,
         album=album,
+        show_title=show_title,
+        images=images,
         played_at_ms=latest.time_seconds * 1000,
     )
     return payload.model_dump()
