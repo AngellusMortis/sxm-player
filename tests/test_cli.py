@@ -718,6 +718,15 @@ def test_now_playing_json(
         "title": "Beautiful",
         "artist": "Chad Gray",
         "album": "Beautiful",
+        "show_title": "Octane with Jose Mangin",
+        "images": [
+            {
+                "name": "tile_aspect_1x1",
+                "url": "https://imgsrv-sxm-prod-device.streaming.siriusxm.com/eyJrZXkiOiJsaXZlLzg5Lzg5M2M1YTEyYjBkYzRlN2E3YjNkODZmNjBmMmZiOTU0XzE3OTc0NjcwOTQuanBlZyIsImVkaXRzIjpbeyJyZXNpemUiOnsid2lkdGgiOjQ1MCwiaGVpZ2h0Ijo0NTB9fSx7ImZvcm1hdCI6eyJ0eXBlIjoianBlZyJ9fV19",
+                "width": 450,
+                "height": 450,
+            }
+        ],
         "played_at_ms": 1797468238000,
     }
 
