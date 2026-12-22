@@ -148,11 +148,20 @@ Piped, or with `--output json`, the command prints the JSON the proxy serves at 
     "title": "Ten Thousand Fists",
     "artist": "Disturbed",
     "album": "Ten Thousand Fists",
+    "show_title": "Octane",
+    "images": [
+        {
+            "name": "tile_aspect_1x1",
+            "url": "https://imgsrv-sxm-prod-device.streaming.siriusxm.com/...",
+            "width": 450,
+            "height": 450
+        }
+    ],
     "played_at_ms": 1626294400000
 }
 ```
 
-`played_at_ms` is when the cut started airing, in epoch milliseconds.
+`images` carries the album art, or the show art when the cut has none. `played_at_ms` is when the cut started airing, in epoch milliseconds.
 
 - An [XTRA channel](#xtra-channels) has no live data: the command fails with an error that says so, and the route answers `422`.
 - A channel SXM has no live data for answers `503`.
