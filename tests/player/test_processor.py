@@ -1243,6 +1243,32 @@ def test_resolve_splice_records_a_cut_from_before_the_archive(
     assert [r.levelname for r in messages] == ["INFO"]
 
 
+def test_resolve_splice_logs_info_for_a_cut_with_no_archive_chunks_yet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test _resolve_splice logging info when the archive is empty."""
+
+    # the archiver writes its first chunk minutes after startup, so an
+    # empty archive means the recording has not started yet: an old cut
+    # is expected at startup, not a hole in a finished archive
+    cut = _stream_cut()
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    caplog.set_level("INFO")
+
+    assert worker._resolve_splice({}, cut) is None
+
+    assert cut.guid in json.loads(_splice_failures_path(tmp_path).read_text())
+    messages = [r for r in caplog.records if "cannot splice" in r.getMessage()]
+    assert [r.levelname for r in messages] == ["INFO"]
+    assert "no archive chunk holds the cut" in messages[0].getMessage()
+
+
 def test_resolve_splice_records_a_cut_predating_a_mixed_archive(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1333,6 +1359,37 @@ def test_resolve_splice_records_a_missing_tail_when_it_cannot_arrive(
     assert worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut) is None
     state = json.loads(_splice_failures_path(tmp_path).read_text())
     assert cut.guid in state
+
+
+def test_archive_windows_waits_for_a_chunk_before_recording_a_missing_tail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test _archive_windows deferring a missing-tail record with no chunks."""
+
+    # an old cut's tail is not proof it will never arrive before the first
+    # chunk exists, so nothing is recorded yet
+    cut = _stream_cut()
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    t = cut.time
+    named_start = t - timedelta(minutes=10)
+    named_end = t + timedelta(seconds=90)
+    chunk_a = _write_archive(tmp_path, named_start, named_end)
+    selected = [(named_start, named_end, str(chunk_a))]
+    start = named_start
+    end = named_end
+
+    assert (
+        worker._archive_windows(
+            selected, start, end, cut, timedelta(seconds=0), False, False
+        )
+        is None
+    )
+    assert not _splice_failures_path(tmp_path).exists()
 
 
 def test_resolve_splice_refuses_to_join_mixed_containers(

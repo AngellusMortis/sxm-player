@@ -355,8 +355,10 @@ class ProcessorWorker(HLSLoopedWorker):
         if not selected:
             if has_later or datetime.now(timezone.utc) - end > TAIL_GRACE:
                 # a cut that aired before the archive's earliest chunk is
-                # expected after every start, a hole between chunks is not
-                archive_begins_after = bool(chunks) and chunks[0][0] > start
+                # expected after every start, a hole between chunks is not;
+                # an empty archive is the startup case too, since the
+                # archiver writes its first chunk minutes after launch
+                archive_begins_after = not chunks or chunks[0][0] > start
                 self._record_splice_failure(
                     cut,
                     "no archive chunk holds the cut",
@@ -374,7 +376,9 @@ class ProcessorWorker(HLSLoopedWorker):
             )
             return None
 
-        return self._archive_windows(selected, start, end, cut, lead, has_later)
+        return self._archive_windows(
+            selected, start, end, cut, lead, has_later, bool(chunks)
+        )
 
     def _archive_windows(
         self,
@@ -384,12 +388,16 @@ class ProcessorWorker(HLSLoopedWorker):
         cut: Union[XMCutMarker, XMEpisodeMarker],
         lead: timedelta,
         has_later: bool = False,
+        has_chunks: bool = True,
     ) -> Optional[tuple]:
         """
         Maps the selected chunks onto their slices of a padded span.
 
         `has_later` says a chunk newer than the span exists, which makes a
-        missing tail permanent rather than a retry-next-pass.
+        missing tail permanent rather than a retry-next-pass. `has_chunks`
+        says any chunk exists at all: before the archiver's first pass the
+        archive is empty and an old cut's missing tail is not proof it
+        will never arrive.
         """
 
         windows: List[tuple] = []
@@ -479,7 +487,7 @@ class ProcessorWorker(HLSLoopedWorker):
                 self._log.debug(
                     f"{self._channel}: tail of {cut.guid} is not in the archive yet"
                 )
-            elif has_later or now - cut_end > TAIL_GRACE:
+            elif (has_later or now - cut_end > TAIL_GRACE) and has_chunks:
                 # newer media exists (or the recorder is long overdue), so
                 # the tail will never arrive: stop retrying this cut
                 self._record_splice_failure(cut, "archive ends before the cut does")

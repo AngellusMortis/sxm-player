@@ -183,13 +183,17 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         if not self.check_process():
             # drain stderr before shutting down: the exit reason is the
             # one thing that explains why the recorder died, and this is
-            # the last loop pass that can still read the pipe
+            # the last loop pass that can still read the pipe. Capture the
+            # exit code here too, before anything else can reap it, and
+            # log both unconditionally so even a clean exit with empty
+            # stderr leaves a reason in the log.
             lines = self.read_errors()
             if lines:
                 self._log.warning(
                     "ffmpeg exited with stderr:\n" + "".join(lines).rstrip("\n")
                 )
-            self._log.info(f"ffmpeg process is not active, stopping {self.name}")
+            exit_code = self.process.returncode if self.process is not None else None
+            self._log.info(f"ffmpeg exited with code {exit_code}, stopping {self.name}")
             self.local_shutdown_event.set()
             return
         if (

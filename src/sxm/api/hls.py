@@ -74,7 +74,9 @@ def find_adts(data: bytes) -> int:
 
     The first ADTS frame is only accepted once the frame it claims to have
     also carries a sync word, so ID3 tags and other lead-in bytes drop off.
-    Returns 0 when nothing validates, which stands for "keep everything".
+    A frame ending exactly at the data's end is accepted without that
+    second sync word: a short tail segment holds one lone frame. Returns 0
+    when nothing validates, which stands for "keep everything".
     """
 
     limit = min(len(data) - 7, ADTS_SYNC_SCAN_LIMIT)
@@ -85,8 +87,13 @@ def find_adts(data: bytes) -> int:
             (data[i + 3] & 0x03) << 11 | data[i + 4] << 3 | (data[i + 5] & 0xE0) >> 5
         )
         next_frame = i + frame_len
-        if frame_len < 7 or next_frame + 2 > len(data):
+        if frame_len < 7 or next_frame > len(data):
             continue
+        # a frame ending exactly at the data's end is the segment's last
+        # one, so it has no second sync word to confirm it; accept it
+        # rather than dropping a short tail segment whole
+        if next_frame == len(data):
+            return i
         if data[next_frame] == 0xFF and (data[next_frame + 1] & 0xF6) == 0xF0:
             return i
     return 0

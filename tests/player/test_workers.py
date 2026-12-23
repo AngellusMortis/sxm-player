@@ -1203,6 +1203,28 @@ def test_hls_worker_logs_stderr_when_ffmpeg_dies(
     assert "fatal two" in caplog.text
 
 
+def test_hls_worker_logs_exit_code_when_ffmpeg_dies_cleanly(
+    runtime: Runtime, queues: Callable[[], Queue], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test HLSWorker logging the exit code when ffmpeg dies cleanly."""
+
+    # a clean exit with empty stderr leaves no reason in the log unless
+    # the exit code is logged unconditionally on death
+    worker = _build_hls_worker(runtime, queues)
+    worker._state.sxm_running = True
+    worker.command = DIE_WITH_STDERR
+    worker.loop()  # first pass: lazily start the recorder
+    assert worker.process is not None
+    worker.process.wait(timeout=5)  # let it die so the pipe reaches EOF
+
+    with caplog.at_level(logging.INFO):
+        worker.loop()  # detects the dead process and drains stderr
+
+    assert runtime.local_shutdown_event.is_set()
+    assert "ffmpeg exited with code 0" in caplog.text
+    assert "fatal one" in caplog.text
+
+
 def test_hls_worker_cleanup_pushes_kill_only_for_shared_recorder(
     runtime: Runtime, queues: Callable[[], Queue]
 ) -> None:

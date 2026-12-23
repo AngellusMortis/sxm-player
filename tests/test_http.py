@@ -36,6 +36,7 @@ from sxm.api import shows as shows_api
 from sxm.api.audio import estimate_m4a_size, estimate_mp3_size
 from sxm.api.hls import (
     StreamSegment,
+    adts_duration,
     decrypt_segment,
     find_adts,
     hls_decrypt,
@@ -398,6 +399,29 @@ def test_find_adts_returns_zero_without_frames() -> None:
     """Test find_adts on data without ADTS frames."""
 
     assert find_adts(b"\x00" * 200) == 0
+
+
+def test_find_adts_accepts_a_lone_frame_at_the_end() -> None:
+    """Test find_adts accepting a lone frame ending at the data's end."""
+
+    # a short tail segment holds a single frame after its lead-in; with
+    # no second frame there is no second sync word to confirm it, so a
+    # finder that demands one drops the whole segment
+    lead_in = b"ID3" + b"\x00" * 49
+    data = lead_in + adts_frames(1)
+
+    assert find_adts(data) == len(lead_in)
+
+
+def test_adts_duration_counts_a_lone_frame() -> None:
+    """Test adts_duration counting a lone frame after lead-in bytes."""
+
+    # the lone frame measures one block of 1024 samples at 44.1 kHz, the
+    # same rate the helper's header carries
+    lead_in = b"ID3" + b"\x00" * 49
+    data = lead_in + adts_frames(1)
+
+    assert adts_duration(data) == pytest.approx(1024 / 44100)
 
 
 def test_decrypt_segment_derives_iv_from_sequence() -> None:
