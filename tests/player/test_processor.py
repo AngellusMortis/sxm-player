@@ -1183,10 +1183,42 @@ def test_resolve_splice_records_a_gap_once_a_newer_chunk_exists(
     assert worker._resolve_splice(archives, cut) is None
     assert worker._resolve_splice(archives, cut) is None
 
-    state = json.loads(_splice_failures_path(tmp_path).read_text())
-    assert cut.guid in state
+    assert cut.guid in json.loads(_splice_failures_path(tmp_path).read_text())
     messages = [r for r in caplog.records if "cannot splice" in r.getMessage()]
     assert len(messages) == 1
+
+
+def test_resolve_splice_logs_info_for_a_predates_cut_in_a_gap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test _resolve_splice logging info for a predates cut in a gap."""
+
+    # a hole followed by a chunk newer than the cut can never be backfilled,
+    # but the cut predates the stream file, so it is expected after a start
+    cut = _stream_cut()
+    worker, _splice_calls = _build_archive_fallback_worker(
+        tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
+    )
+    t = cut.time
+    chunk_a = _write_archive(
+        tmp_path, t - timedelta(minutes=10), t + timedelta(seconds=90)
+    )
+    chunk_b = _write_archive(
+        tmp_path, t + timedelta(seconds=120), t + timedelta(minutes=20)
+    )
+    caplog.set_level("INFO")
+
+    assert worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut) is None
+    assert worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut) is None
+
+    assert cut.guid in json.loads(_splice_failures_path(tmp_path).read_text())
+    messages = [r for r in caplog.records if "cannot splice" in r.getMessage()]
+    assert [r.levelname for r in messages] == ["INFO"]
+    assert "gap in the archive before" in messages[0].getMessage()
 
 
 def test_resolve_splice_records_a_cut_in_a_recording_hole(
@@ -1215,6 +1247,34 @@ def test_resolve_splice_records_a_cut_in_a_recording_hole(
     assert cut.guid in json.loads(_splice_failures_path(tmp_path).read_text())
     messages = [r for r in caplog.records if "cannot splice" in r.getMessage()]
     assert [r.levelname for r in messages] == ["WARNING"]
+    assert "no archive chunk holds the cut" in messages[0].getMessage()
+
+
+def test_resolve_splice_logs_info_for_a_predates_cut_no_chunk_holds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test _resolve_splice logging info for a predates cut no chunk holds."""
+
+    # chunks exist on both sides of the cut and none holds any of it, but
+    # the cut predates the stream file, so it is expected after a start
+    cut = _stream_cut()
+    worker, _splice_calls = _build_archive_fallback_worker(
+        tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
+    )
+    t = cut.time
+    chunk_a = _write_archive(tmp_path, t - timedelta(hours=2), t - timedelta(hours=1))
+    chunk_b = _write_archive(tmp_path, t + timedelta(hours=1), t + timedelta(hours=2))
+    caplog.set_level("INFO")
+
+    assert worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut) is None
+
+    assert cut.guid in json.loads(_splice_failures_path(tmp_path).read_text())
+    messages = [r for r in caplog.records if "cannot splice" in r.getMessage()]
+    assert [r.levelname for r in messages] == ["INFO"]
     assert "no archive chunk holds the cut" in messages[0].getMessage()
 
 
@@ -1359,6 +1419,36 @@ def test_resolve_splice_records_a_missing_tail_when_it_cannot_arrive(
     assert worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut) is None
     state = json.loads(_splice_failures_path(tmp_path).read_text())
     assert cut.guid in state
+
+
+def test_resolve_splice_logs_info_for_a_predates_cut_with_a_missing_tail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    xm_channels_response: List[dict],
+    xm_live_channel: Dict[str, Any],
+) -> None:
+    """Test _resolve_splice logging info for a predates cut with a missing tail."""
+
+    # the archive ends before the cut does, but a newer chunk exists past
+    # the span and the cut predates the stream file: expected, so info
+    cut = _stream_cut()
+    worker, _splice_calls = _build_archive_fallback_worker(
+        tmp_path, monkeypatch, xm_channels_response, xm_live_channel, cut
+    )
+    t = cut.time
+    chunk_a = _write_archive(
+        tmp_path, t - timedelta(minutes=10), t + timedelta(seconds=90)
+    )
+    chunk_b = _write_archive(tmp_path, t + timedelta(hours=2), t + timedelta(hours=3))
+    caplog.set_level("INFO")
+
+    assert worker._resolve_splice(_archives_for(chunk_a, chunk_b), cut) is None
+
+    assert cut.guid in json.loads(_splice_failures_path(tmp_path).read_text())
+    messages = [r for r in caplog.records if "cannot splice" in r.getMessage()]
+    assert [r.levelname for r in messages] == ["INFO"]
+    assert "archive ends before the cut does" in messages[0].getMessage()
 
 
 def test_archive_windows_waits_for_a_chunk_before_recording_a_missing_tail(

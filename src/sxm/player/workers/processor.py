@@ -283,6 +283,7 @@ class ProcessorWorker(HLSLoopedWorker):
             return None
         anchor = self._state.get_stream_anchor(channel)
         stream_file = self._stream_file()
+        predates_stream_file = False
         if (
             anchor is not None
             and stream_file is not None
@@ -298,6 +299,7 @@ class ProcessorWorker(HLSLoopedWorker):
             if p_start < -1.0:
                 # the cut aired before the stream file started; the archive
                 # chunks may still hold it
+                predates_stream_file = True
                 self._log.debug(
                     f"{self._channel}: cut predates the stream file, "
                     "falling back to the archive"
@@ -319,10 +321,13 @@ class ProcessorWorker(HLSLoopedWorker):
                 out_ext = self.audio_format.value
                 return ([(stream_file, int(p_start), int(p_end))], out_ext)
 
-        return self._resolve_archive_splice(archives, cut)
+        return self._resolve_archive_splice(archives, cut, predates_stream_file)
 
     def _resolve_archive_splice(
-        self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
+        self,
+        archives: Dict[str, str],
+        cut: Union[XMCutMarker, XMEpisodeMarker],
+        predates_stream_file: bool = False,
     ) -> Optional[tuple]:
         """
         Builds the per-chunk windows covering a cut's padded span.
@@ -357,8 +362,12 @@ class ProcessorWorker(HLSLoopedWorker):
                 # a cut that aired before the archive's earliest chunk is
                 # expected after every start, a hole between chunks is not;
                 # an empty archive is the startup case too, since the
-                # archiver writes its first chunk minutes after launch
-                archive_begins_after = not chunks or chunks[0][0] > start
+                # archiver writes its first chunk minutes after launch. A
+                # cut predating the stream file aired before this run
+                # recorded anything, so it is expected too
+                archive_begins_after = (
+                    predates_stream_file or not chunks or chunks[0][0] > start
+                )
                 self._record_splice_failure(
                     cut,
                     "no archive chunk holds the cut",
@@ -377,7 +386,14 @@ class ProcessorWorker(HLSLoopedWorker):
             return None
 
         return self._archive_windows(
-            selected, start, end, cut, lead, has_later, bool(chunks)
+            selected,
+            start,
+            end,
+            cut,
+            lead,
+            has_later,
+            bool(chunks),
+            predates_stream_file,
         )
 
     def _archive_windows(
@@ -389,6 +405,7 @@ class ProcessorWorker(HLSLoopedWorker):
         lead: timedelta,
         has_later: bool = False,
         has_chunks: bool = True,
+        predates_stream_file: bool = False,
     ) -> Optional[tuple]:
         """
         Maps the selected chunks onto their slices of a padded span.
@@ -397,7 +414,9 @@ class ProcessorWorker(HLSLoopedWorker):
         missing tail permanent rather than a retry-next-pass. `has_chunks`
         says any chunk exists at all: before the archiver's first pass the
         archive is empty and an old cut's missing tail is not proof it
-        will never arrive.
+        will never arrive. `predates_stream_file` says the cut aired before
+        this run's recording started, so a permanent failure is expected
+        and logged at info rather than warning.
         """
 
         windows: List[tuple] = []
@@ -430,7 +449,9 @@ class ProcessorWorker(HLSLoopedWorker):
                 # are written in order, so it can never be backfilled:
                 # record it instead of re-warning every pass
                 self._record_splice_failure(
-                    cut, f"gap in the archive before {path_uri(archive_file)}"
+                    cut,
+                    f"gap in the archive before {path_uri(archive_file)}",
+                    logging.INFO if predates_stream_file else logging.WARNING,
                 )
                 return None
             if (
@@ -490,7 +511,11 @@ class ProcessorWorker(HLSLoopedWorker):
             elif (has_later or now - cut_end > TAIL_GRACE) and has_chunks:
                 # newer media exists (or the recorder is long overdue), so
                 # the tail will never arrive: stop retrying this cut
-                self._record_splice_failure(cut, "archive ends before the cut does")
+                self._record_splice_failure(
+                    cut,
+                    "archive ends before the cut does",
+                    logging.INFO if predates_stream_file else logging.WARNING,
+                )
             else:
                 self._log.debug(
                     f"{self._channel}: archive ends before {cut.guid} does, "
