@@ -255,7 +255,7 @@ class SXMSession:
                     headers={"Authorization": f"Bearer {token}"},
                 )
             except httpx.RequestError as ex:
-                _LOGGER.error("Error making edge-gateway request to %s: %s", path, ex)
+                _LOGGER.error("Error making edge-gateway request to %s: %r", path, ex)
                 return None
 
             # a 401 means the token expired or was revoked mid-flight, and
@@ -338,7 +338,7 @@ class SXMSession:
                 },
             )
         except httpx.RequestError as ex:
-            _LOGGER.error("Error registering edge-gateway device: %s", ex)
+            _LOGGER.error("Error registering edge-gateway device: %r", ex)
             return None, 0.0, False
         if response.is_error:
             _LOGGER.warning("Edge-gateway device registration failed")
@@ -357,7 +357,7 @@ class SXMSession:
                 headers={"Authorization": f"Bearer {device_grant}"},
             )
         except httpx.RequestError as ex:
-            _LOGGER.error("Error opening anonymous edge session: %s", ex)
+            _LOGGER.error("Error opening anonymous edge session: %r", ex)
             return None, 0.0, False
         if response.is_error:
             _LOGGER.warning("Edge-gateway anonymous session failed")
@@ -379,7 +379,7 @@ class SXMSession:
                 headers={"Authorization": f"Bearer {token}"},
             )
         except httpx.RequestError as ex:
-            _LOGGER.error("Error authenticating edge identity: %s", ex)
+            _LOGGER.error("Error authenticating edge identity: %r", ex)
             return token, expiry, False
         if response.is_error:
             _LOGGER.warning(
@@ -401,7 +401,7 @@ class SXMSession:
                 headers={"Authorization": f"Bearer {identity_grant}"},
             )
         except httpx.RequestError as ex:
-            _LOGGER.error("Error opening authenticated edge session: %s", ex)
+            _LOGGER.error("Error opening authenticated edge session: %r", ex)
             return token, expiry, False
         if response.is_error:
             _LOGGER.warning(

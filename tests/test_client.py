@@ -185,6 +185,7 @@ class FakeSXM:
       * `error_paths` -- paths that respond with a server error
       * `unreachable` -- hosts and paths whose requests fail with a
         connection error
+      * `timeout_paths` -- paths whose requests fail with a connect timeout
       * `raw_bodies` -- raw replacement bodies by path, served with a 200
       * `token_expiry` -- expiry stamped on the session tokens handed out
       * `identity_statuses` / `tune_statuses` / `live_update_statuses` /
@@ -233,6 +234,7 @@ class FakeSXM:
 
         self.error_paths = set()
         self.unreachable = set()
+        self.timeout_paths = set()
         self.raw_bodies = {}
         self.token_expiry = EDGE_TOKEN_EXPIRY
         self.identity_statuses = []
@@ -278,6 +280,9 @@ class FakeSXM:
 
         if request.url.host in self.unreachable or path in self.unreachable:
             raise httpx.ConnectError("host unreachable", request=request)
+
+        if path in self.timeout_paths:
+            raise httpx.ConnectTimeout("", request=request)
 
         if path in self.error_paths:
             return httpx.Response(500)
@@ -1744,6 +1749,58 @@ def test_iter_channels_recovers_mid_iteration(fake_sxm: FakeSXM) -> None:
     # the raw lineup order is whatever SXM sends; only check a channel came
     # back after the mid-iteration recovery
     assert "entity" in run(scenario())
+
+
+def test_edge_gateway_timeout_error_keeps_its_type(
+    fake_sxm: FakeSXM, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test edge-gateway request errors logging the exception type."""
+
+    # a connect timeout stringifies to '' under %s; the log line must keep
+    # the type, the way linear playlist errors do
+    fake_sxm.timeout_paths.add(BROWSE_PATH)
+
+    async def scenario() -> List[dict]:
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        channels = await client.get_channels(max_attempts=1)
+        await client.close_session()
+        return channels
+
+    assert run(scenario()) == []
+    assert "Error making edge-gateway request to" in caplog.text
+    assert "ConnectTimeout" in caplog.text
+
+
+def test_iter_channels_reports_remaining_attempts(
+    fake_sxm: FakeSXM, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test iter_channels warning reporting the remaining retry budget."""
+
+    # every failed page names how many attempts are left, so a burst of
+    # warnings reads as a draining budget, not a stuck loop
+    fake_sxm.browse_statuses = [500, 500, 500, 500]
+
+    async def scenario() -> List[dict]:
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        channels = [channel async for channel in client.iter_channels(max_attempts=3)]
+        await client.close_session()
+        return channels
+
+    assert run(scenario()) == []
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "sxm.api.catalog"
+        and "Unable to get channel catalog page" in record.getMessage()
+    ]
+    assert warnings == [
+        "Unable to get channel catalog page (3 attempts left)",
+        "Unable to get channel catalog page (2 attempts left)",
+        "Unable to get channel catalog page (1 attempts left)",
+        "Unable to get channel catalog page (0 attempts left)",
+    ]
 
 
 def test_sync_iter_channels(fake_sxm: FakeSXM) -> None:

@@ -9,8 +9,14 @@ Triage the recent `player.*.log` files for evidence of code bugs, discard SXM ne
 
 ## Required Tools
 
-- `jq`, `grep`, and `head` are required. Verify with `command -v jq grep head` before analyzing; if any is missing, stop and ask the user to install it (do not substitute another tool).
+- `jq`, `grep`, and `head` are required. Verify with `command -v jq grep head` before analyzing; if any is missing (absent from the output, or the command exits nonzero), stop and ask the user to install it (do not substitute another tool).
 - `rumdl` is optional. Only run it when `command -v rumdl` succeeds; if it is not installed, skip the markdown lint and leave a note in the final report that `rumdl` was not installed so the lint was skipped.
+
+## Sandbox
+
+Run every command in Zed's sandbox; never request `unsandboxed`, `allow_hosts`, `fs_write_paths`, or `allow_fs_write_all` for this workflow. The sandbox already grants everything it needs: read access to the repo-root `player*.log` files, write access to the worktree (for `plans/issues.md` and `.rumdl_cache/`), and no network access is required. `command -v` is a shell builtin and works inside the sandbox, as do `jq`, `grep`, `head`, and `rumdl check plans/issues.md`.
+
+If a terminal call fails before the command runs with `bwrap: execvp ... (deleted): No such file or directory` (or `[sandbox] bwrap probe failed`), the sandbox runtime itself is broken — usually because Zed's executable was replaced on disk by an update while it was running. Stop and ask the user to restart Zed and re-run; do not bypass the sandbox and do not substitute tools.
 
 ## Parameters
 

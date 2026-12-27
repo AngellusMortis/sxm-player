@@ -86,10 +86,12 @@ async def _fetch_page(
     limit: int,
     channel_type: Optional[ChannelTypeFilter],
     sort: Optional[ChannelSortFilter],
+    attempts_left: int,
 ) -> Optional[Tuple[List[dict], int]]:
     """
     Fetches one page of the catalog and returns `(items, total_lineup_size)`,
-    or None when SXM did not serve it
+    or None when SXM did not serve it; `attempts_left` is the retry budget
+    the caller still holds, reported in the failure warning
     """
 
     # pagination and sort only take effect inside the per-set input, and
@@ -121,7 +123,9 @@ async def _fetch_page(
 
     response = await session.request("GET", path)
     if response is None or response.is_error:
-        _LOGGER.warning("Unable to get channel catalog page")
+        _LOGGER.warning(
+            "Unable to get channel catalog page (%s attempts left)", attempts_left
+        )
         return None
 
     try:
@@ -157,7 +161,9 @@ async def iter_channels(
     attempts_left = max_attempts
     offset = 0
     while True:
-        page = await _fetch_page(session, offset, BROWSE_PAGE_SIZE, channel_type, sort)
+        page = await _fetch_page(
+            session, offset, BROWSE_PAGE_SIZE, channel_type, sort, attempts_left
+        )
 
         if page is None:
             if attempts_left > 0:
