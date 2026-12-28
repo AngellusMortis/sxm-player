@@ -33,6 +33,9 @@ from .base import InterruptableWorker
 
 __all__ = ["ServerWorker"]
 
+# live/<stream>/<name>: the channel sits in the second path part
+_SEGMENT_PATH_PARTS = 2
+
 # SXM live HLS segments run ~9.75s each (#EXTINF:9.75, target duration 10);
 # XTRA stitched playlists run ~10s segments. A streaming client fetches a
 # segment every nominal window, so a stream is declared stopped once slightly
@@ -109,12 +112,12 @@ def _channel_from_segment_path(segment_path: str) -> str | None:
         return None
 
     parts = segment_path.split("/")
-    if len(parts) > 2 and parts[1]:
+    if len(parts) > _SEGMENT_PATH_PARTS and parts[1]:
         return parts[1]
     return None
 
 
-def _poll_disconnect_seconds(response: Any) -> float:
+def _poll_disconnect_seconds(response: object) -> float:
     """
     Seconds a stream stays attached after a playlist poll.
 
@@ -189,9 +192,9 @@ class ServerWorker(InterruptableWorker):
         password: str,
         quality: QualitySize,
         precache: bool,
-        *args,
-        **kwargs,
-    ):
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
 
         self._port = port
@@ -252,7 +255,7 @@ class ServerWorker(InterruptableWorker):
         return self._channel_name_map.get(channel.lower(), channel)
 
     def _note_playlist_request(
-        self, remote: str, user_agent: str, channel_id: str, response: Any
+        self, remote: str, user_agent: str, channel_id: str, response: object
     ) -> None:
         # remember which channel a client tuned; playlist requests alone do
         # not mean the client is streaming
@@ -266,7 +269,7 @@ class ServerWorker(InterruptableWorker):
         if stream in self._active_streams:
             self._touch_stream(stream, _poll_disconnect_seconds(response))
 
-    def _note_playlist_segments(self, channel_id: str, response: Any) -> None:
+    def _note_playlist_segments(self, channel_id: str, response: object) -> None:
         # most segment paths carry no channel of their own (stitched xtra
         # paths), so record each segment name the playlist handed to the
         # client; paths that do embed a channel are attributed from the
@@ -568,7 +571,7 @@ class ServerWorker(InterruptableWorker):
 
         return tracked_handler
 
-    def start(self):
+    def start(self) -> None:
         # the startup event doubles as the "client ready" signal: it is set
         # by the aiohttp startup context once the SXM session is
         # authenticated and the channel lineup is out, so the parent's

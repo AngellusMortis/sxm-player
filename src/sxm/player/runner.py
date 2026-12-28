@@ -5,6 +5,7 @@ import logging
 import time
 from multiprocessing import Process, current_process
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self, TypeVar
 
 import psutil
@@ -43,7 +44,7 @@ STARTUP_POLL_SECS = 0.1
 WorkerSpec = tuple[type[BaseWorker], tuple[Any, ...], dict[str, Any]]
 
 
-def _sleep_secs(max_sleep, end_time=999_999_999_999_999.9):
+def _sleep_secs(max_sleep: float, end_time: float = 999_999_999_999_999.9) -> float:
     # Calculate time left to sleep, no less than 0
     return max(0.0, min(end_time - time.monotonic(), max_sleep))
 
@@ -62,9 +63,9 @@ def worker_wrapper(
     sxm_status_queue: Queue | None,
     hls_stream_queue: Queue | None,
     name: str,
-    *args,
-    **kwargs,
-):
+    *args: Any,
+    **kwargs: Any,
+) -> None:
 
     kwargs["name"] = name
     kwargs["startup_event"] = startup_event
@@ -115,9 +116,9 @@ class Worker:
         hls_stream_queue: Queue | None,
         name: str,
         debug: bool,
-        *args,
-        **kwargs,
-    ):
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
 
         self.name = name
         self.log = logger
@@ -187,14 +188,14 @@ class Worker:
                 return False, f"did not signal ready after {timeout} seconds"
         return True, ""
 
-    def full_stop(self, wait_time=STOP_WAIT_SECS):
+    def full_stop(self, wait_time: float = STOP_WAIT_SECS) -> None:
         self.log.debug("stopping: %s", self.name)
         self.local_shutdown_event.set()
         self.process.join(wait_time)
         if self.process.is_alive():
             self.terminate()
 
-    def terminate(self):
+    def terminate(self) -> bool:
         self.log.debug("Terminating: %s", self.name)
 
         num_tries = 3
@@ -217,7 +218,7 @@ class Worker:
         self.log.info("Terminated %s after %s attempt(s)", self.name, num_tries - tries)
         return True
 
-    def _kill_tree(self):
+    def _kill_tree(self) -> None:
         """SIGKILLs the worker and any grandchildren (e.g. its ffmpeg)."""
 
         try:
@@ -257,7 +258,7 @@ class Runner:
         log_handler: LogHandlerChoice | None = LogHandlerChoice.AUTO,
         log_file_handler: LogFileHandlerChoice = LogFileHandlerChoice.JSON,
         log_file_debug: bool = False,
-    ):
+    ) -> None:
         self.workers = {}
         self.queues = []
         self.shutdown_event = SharedFlag()
@@ -299,10 +300,17 @@ class Runner:
 
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool:
         if exc_type:
             self.log.error(
-                "Exception: %s", exc_val, exc_info=(exc_type, exc_val, exc_tb)
+                "Exception: %s",
+                exc_val,
+                exc_info=(exc_type, exc_val, exc_tb) if exc_val else False,
             )
 
         self.stop_workers()
@@ -336,7 +344,7 @@ class Runner:
         self.workers = still_running
         return num_failed, num_terminated
 
-    def stop_worker(self, worker) -> tuple[int, int, bool]:
+    def stop_worker(self, worker: Worker) -> tuple[int, int, bool]:
         terminated = 0
         failed = 0
         running = False
@@ -383,14 +391,14 @@ class Runner:
             )
         return num_items_left
 
-    def create_queue(self, *args, **kwargs) -> Queue:
+    def create_queue(self, *args: Any, **kwargs: Any) -> Queue:
         queue = Queue(*args, **kwargs)
         self.queues.append(queue)
 
         return queue
 
     def create_worker(
-        self, worker_class: type[BaseWorker], name: str, *args, **kwargs
+        self, worker_class: type[BaseWorker], name: str, *args: Any, **kwargs: Any
     ) -> Worker:
 
         sxm_status_queue: Queue | None = None

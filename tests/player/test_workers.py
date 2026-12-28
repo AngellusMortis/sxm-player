@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, tzinfo
 from multiprocessing import Event
+from pathlib import Path
 from typing import (
     Any,
     TypeVar,
@@ -80,7 +81,7 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
 def no_signal_installation_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # BaseWorker.start() installs SIGINT/SIGTERM handlers; running workers
     # in-process must not take over the pytest process's signals
-    monkeypatch.setattr(worker_base, "init_signals", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker_base, "init_signals", lambda *_args, **_kwargs: None)
 
 
 @pytest.fixture(name="queues")
@@ -219,8 +220,8 @@ def test_base_worker_signals_stop_only_that_worker(
 
     def capture(
         shutdown_event: SharedFlag,
-        int_handler: Callable[..., None],
-        term_handler: Callable[..., None],
+        _int_handler: Callable[..., None],
+        _term_handler: Callable[..., None],
     ) -> None:
         calls.append(shutdown_event)
 
@@ -398,8 +399,9 @@ def test_evented_worker_first_loop_ignores_clock_epoch(
             super().__init__(*args, **kwargs)
             self._event_queues = [inbox]
 
-        def _handle_event(self, event: EventMessage) -> None:
-            # a shutdown event queued before start guarantees the run loop
+        def _handle_event(
+            self, event: EventMessage
+        ) -> None:  # a shutdown event queued before start guarantees the run loop
             # exits after its first pass, so a regression can fail this
             # test instead of hanging it
             self.local_shutdown_event.set()
@@ -744,7 +746,7 @@ def test_cli_player_commands_follow_playback_url_format(
 
     # mpegts input framing only fits the shared HLS playback URL; a direct
     # proxy playlist (.m3u8) is fed to ffmpeg untyped
-    monkeypatch.setattr("sxm.player.workers.cli.time.sleep", lambda secs: None)
+    monkeypatch.setattr("sxm.player.workers.cli.time.sleep", lambda _secs: None)
 
     shared = _build_cli_player_worker(runtime, queues)
     shared._handle_event(
@@ -1060,7 +1062,7 @@ def test_status_worker_survives_connection_errors(
     # regression (issues.md #7): a connection-level failure used to escape
     # check_sxm into the run loop's swallow-and-exit, permanently killing
     # the worker and its 503 failover
-    def refused(*args: object, **kwargs: object) -> None:
+    def refused(*_args: object, **_kwargs: object) -> None:
         msg = "Connection refused"
         raise httpx.ConnectError(msg)
 
@@ -1082,7 +1084,7 @@ def test_status_worker_resets_sxm_after_repeated_connection_errors(
 
     # the RESET_SXM failover must also fire for connection-level failures,
     # not just for error responses
-    def refused(*args: object, **kwargs: object) -> None:
+    def refused(*_args: object, **_kwargs: object) -> None:
         msg = "Connection refused"
         raise httpx.ConnectError(msg)
 
@@ -1109,7 +1111,7 @@ def test_status_worker_recovery_resets_failure_counters(
     # refresh
     responses = [httpx.ConnectError("Connection refused"), FakeResponse(False, [])]
 
-    def flaky(*args: object, **kwargs: object) -> FakeResponse:
+    def flaky(*_args: object, **_kwargs: object) -> FakeResponse:
         result = responses.pop(0)
         if isinstance(result, Exception):
             raise result
@@ -1410,7 +1412,7 @@ def test_hls_worker_unix_socket_is_keyed_to_the_instance(
         socket_folder=str(tmp_path / "sockets"),
     )
 
-    shared_dir = os.path.join(tempfile.gettempdir(), SOCKET_TEMP_DIR)
+    shared_dir = str(Path(tempfile.gettempdir()) / SOCKET_TEMP_DIR)
     assert worker_one.playback_url == f"unix:/{shared_dir}/octane.9999.sock"
     assert worker_two.playback_url == f"unix:/{shared_dir}/octane.9998.sock"
     assert worker_one.playback_url != worker_two.playback_url
@@ -1520,7 +1522,7 @@ def test_hls_worker_scheduled_reset_keeps_short_buffer(
     """Test HLSWorker scheduled reset keeping a short buffer."""
 
     monkeypatch.setattr(
-        "sxm.player.workers.hls.probe_duration", lambda path: 1 * 60 * 60.0
+        "sxm.player.workers.hls.probe_duration", lambda _path: 1 * 60 * 60.0
     )
     worker, stream_file, lifecycle = _drive_reset_worker(
         runtime, queues, monkeypatch, tmp_path
@@ -1577,7 +1579,7 @@ def test_hls_worker_scheduled_reset_skips_shared_recorder(
 
     # the shared recorder backs a live player; a scheduled restart would
     # kill playback, so it is never probed or restarted
-    def boom(path: str) -> None:
+    def boom(_path: str) -> None:
         msg = "the shared recorder must not be probed"
         raise AssertionError(msg)
 
@@ -1640,7 +1642,7 @@ def _run_archiver_once(
     # that records the chunk filename it was handed
     outputs = []
 
-    def fake_splice(input_file: str, output_file: str, start: int, end: int) -> str:
+    def fake_splice(_input_file: str, output_file: str, _start: int, _end: int) -> str:
         pathlib.Path(output_file).write_bytes(b"x")
         outputs.append(output_file)
         return output_file
@@ -1692,7 +1694,7 @@ def _run_archiver_capture(
     # exercise the restarted-recorder and already-archived paths
     calls = []
 
-    def fake_splice(input_file: str, output_file: str, start: int, end: int) -> str:
+    def fake_splice(_input_file: str, output_file: str, start: int, end: int) -> str:
         pathlib.Path(output_file).write_bytes(b"x")
         calls.append((output_file, start, end))
         return output_file

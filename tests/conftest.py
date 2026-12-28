@@ -28,13 +28,13 @@ def event_loop_fixture() -> None:
 # every one is marked as entitled so the sample mirrors no real account
 @pytest.fixture(name="channels_response")
 def channels_response_fixture() -> list[dict]:
-    with open(SAMPLE_DIR / "channels.json") as json_file:
+    with (SAMPLE_DIR / "channels.json").open() as json_file:
         return json.load(json_file)
 
 
 @pytest.fixture(name="live_update_response")
 def live_update_response_fixture() -> dict[str, Any]:
-    with open(SAMPLE_DIR / "live_update.json") as json_file:
+    with (SAMPLE_DIR / "live_update.json").open() as json_file:
         return json.load(json_file)
 
 

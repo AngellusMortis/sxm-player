@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-import os
 import re
+from pathlib import Path
 from time import monotonic
+from typing import Any
 
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import PlayerState
@@ -27,7 +28,7 @@ SXM_503_RE = re.compile(
 )
 
 
-def hls_start_event(runner: Runner, stream_data: tuple, src: str | None = None):
+def hls_start_event(runner: Runner, stream_data: tuple, src: str | None = None) -> None:
     # scoped workers are parent-managed by name, so stream start/kill
     # broadcasts reach only the shared workers
     hls_event(
@@ -35,13 +36,13 @@ def hls_start_event(runner: Runner, stream_data: tuple, src: str | None = None):
     )
 
 
-def hls_kill_event(runner: Runner, src: str | None = None):
+def hls_kill_event(runner: Runner, src: str | None = None) -> None:
     hls_event(runner, EventTypes.KILL_HLS_STREAM, None, src=src, shared_only=True)
 
 
 def hls_metadata_event(
     runner: Runner, live_data: tuple, channel_id: str, src: str | None = None
-):
+) -> None:
     # metadata rides to the shared workers and to the one scoped pipeline
     # it belongs to
     hls_event(
@@ -49,18 +50,20 @@ def hls_metadata_event(
     )
 
 
-def hls_channels_event(runner: Runner, channels: list | None, src: str | None = None):
+def hls_channels_event(
+    runner: Runner, channels: list | None, src: str | None = None
+) -> None:
     hls_event(runner, EventTypes.UPDATE_CHANNELS, channels, src=src)
 
 
 def hls_event(
     runner: Runner,
     event: EventTypes,
-    data,
+    data: object,
     src: str | None = None,
     channel_id: str | None = None,
     shared_only: bool = False,
-):
+) -> None:
     for worker in runner.workers.values():
         if worker.hls_stream_queue is not None:
             if shared_only and worker.channel_id is not None:
@@ -90,7 +93,7 @@ def hls_event(
 
 def sxm_status_event(
     runner: Runner, event: EventTypes, status: bool, src: str | None = None
-):
+) -> None:
     for worker in runner.workers.values():
         if worker.sxm_status_queue is not None:
             if src is None:
@@ -109,7 +112,9 @@ def sxm_status_event(
                 )
 
 
-def push_event(runner: Runner, worker: Worker, queue_name: str, event: EventMessage):
+def push_event(
+    runner: Runner, worker: Worker, queue_name: str, event: EventMessage
+) -> None:
 
     success = getattr(worker, queue_name).safe_put(event)
 
@@ -135,8 +140,8 @@ def _extract_live_channel_data(data: dict) -> dict | None:
 
 
 def handle_update_channels_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs
-):
+    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+) -> None:
     """event.msg == `PlayerState.get_raw_channels()`"""
 
     state.update_channels(event.msg)
@@ -145,8 +150,8 @@ def handle_update_channels_event(
 
 
 def handle_reset_sxm_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs
-):
+    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+) -> None:
     """event.msg == None"""
 
     sxm_worker = runner.workers.get(ServerWorker.NAME)
@@ -175,16 +180,16 @@ def handle_trigger_hls_stream_event(
     host: str,
     port: int,
     output_folder: str,
-    **kwargs,
-):
+    **kwargs: Any,
+) -> None:
     """event.msg == (channel_name: str, stream_protocol: str)"""
 
     hls_worker = runner.workers.get(HLSWorker.NAME)
     stream_folder: str | None = None
     socket_folder: str | None = None
     if output_folder is not None:
-        stream_folder = os.path.join(output_folder, "streams")
-        socket_folder = os.path.join(output_folder, "sockets")
+        stream_folder = str(Path(output_folder) / "streams")
+        socket_folder = str(Path(output_folder) / "sockets")
 
     if hls_worker is not None:
         src_worker = runner.workers.get(event.msg_src)
@@ -239,8 +244,8 @@ def handle_trigger_hls_stream_event(
 
 
 def handle_kill_hls_stream_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs
-):
+    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+) -> None:
     """event.msg == None (shared stream) or channel_id (scoped pipeline)"""
 
     bases = (HLSWorker.NAME, ArchiveWorker.NAME, ProcessorWorker.NAME)
@@ -293,15 +298,15 @@ def _spawn_scoped_pipeline(
     output_folder: str,
     stream_data: tuple,
     audio_format: AudioFormat,
-):
+) -> None:
     """
     Spawns the per-channel archiver and processor behind a scoped
     recorder, skipping any that are already running.
     """
 
-    stream_folder = os.path.join(output_folder, "streams")
-    archive_folder = os.path.join(output_folder, "archive")
-    processed_folder = os.path.join(output_folder, "processed")
+    stream_folder = str(Path(output_folder) / "streams")
+    archive_folder = str(Path(output_folder) / "archive")
+    processed_folder = str(Path(output_folder) / "processed")
 
     archiver_name = f"{ArchiveWorker.NAME}_{channel_id}"
     if archiver_name not in runner.workers:
@@ -339,8 +344,8 @@ def handle_hls_stream_started_event(
     runner: Runner,
     state: PlayerState,
     output_folder: str,
-    **kwargs,
-):
+    **kwargs: Any,
+) -> None:
     """event.msg == (channel_name: str, stream_url: str)"""
 
     channel_id = _scoped_channel(event.msg_src)
@@ -363,9 +368,9 @@ def handle_hls_stream_started_event(
     archive_folder: str | None = None
     processed_folder: str | None = None
     if output_folder is not None:
-        stream_folder = os.path.join(output_folder, "streams")
-        archive_folder = os.path.join(output_folder, "archive")
-        processed_folder = os.path.join(output_folder, "processed")
+        stream_folder = str(Path(output_folder) / "streams")
+        archive_folder = str(Path(output_folder) / "archive")
+        processed_folder = str(Path(output_folder) / "processed")
 
     state.update_stream_data(event.msg)
     state.set_stream_spawn(event.msg[0], monotonic())
@@ -398,8 +403,8 @@ def handle_hls_stream_started_event(
 
 
 def handle_update_metadata_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs
-):
+    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+) -> None:
     """event.msg == (state.get_raw_live())"""
 
     live_channel_data = _extract_live_channel_data(event.msg)
@@ -420,8 +425,8 @@ def handle_update_metadata_event(
 
 
 def handle_update_offset_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs
-):
+    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+) -> None:
     """event.msg == metronome offset (timedelta) from the server worker"""
 
     # the offset shifts every wall-clock read into the radio's time base
@@ -432,8 +437,8 @@ def handle_update_offset_event(
 
 
 def handle_update_stream_anchor_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs
-):
+    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+) -> None:
     """
     event.msg == (channel, radio_epoch, measure_mono) from the server.
 
@@ -462,8 +467,8 @@ def handle_update_stream_anchor_event(
 
 
 def handle_hls_stderror_lines_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs
-):
+    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+) -> None:
     """event.msg == lines: List[str]"""
 
     do_reset = False
@@ -478,8 +483,8 @@ def handle_hls_stderror_lines_event(
 
 
 def handle_debug_start_player_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs
-):
+    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+) -> None:
     """
     event.msg ==
     (player_name: str,
@@ -509,7 +514,9 @@ def handle_debug_start_player_event(
         )
 
 
-def handle_debug_stop_player_event(event: EventMessage, runner: Runner, **kwargs):
+def handle_debug_stop_player_event(
+    event: EventMessage, runner: Runner, **kwargs: Any
+) -> None:
     """event.msg == player_name: str"""
 
     worker = runner.workers.get(event.msg)

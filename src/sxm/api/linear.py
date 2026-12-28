@@ -21,6 +21,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # stream urls are tuned again this many seconds before they lapse, and a
 # failed tune waits this long before the next one
+# live/<guid>/<stream>/<path>: four parts, no more, no fewer
+_LIVE_PATH_PARTS = 4
+
 RETUNE_MARGIN = 120
 RETUNE_COOLDOWN = 30
 # SXM's playlists hold a ~5h rewind window; only the newest segments are
@@ -37,7 +40,7 @@ KEY_URI_RE = re.compile(r'URI="[^"]*/playback/key/v1/([0-9a-f-]+)"')
 class LinearPlaybackState:
     """Tuned stream urls and playlist bookkeeping for one linear channel"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         # master playlist urls from the last tune, keyed by stream name,
         # which is either primary or secondary
         self.masters: dict[str, str] = {}
@@ -135,7 +138,7 @@ def segment_url(
 
     # live/<channel guid>/<stream name>/<path under its variant playlist>
     parts = path.split("/", 3)
-    state = states.get(parts[1]) if len(parts) == 4 else None
+    state = states.get(parts[1]) if len(parts) == _LIVE_PATH_PARTS else None
     variant = state.variants.get(parts[2]) if state is not None else None
     if variant is None:
         return state, None

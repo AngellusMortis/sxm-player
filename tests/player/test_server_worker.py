@@ -766,7 +766,7 @@ def test_server_worker_attributes_live_segments_from_their_path(
     worker, _ = _build_server_worker(runtime, monkeypatch)
     caplog.set_level(logging.INFO)
 
-    async def handler(request: FakeRequest) -> web.Response:
+    async def handler(_request: FakeRequest) -> web.Response:
         return web.Response(body=b"")
 
     tracked = _track(worker, handler)
@@ -824,7 +824,7 @@ def test_server_worker_resolves_guid_segment_paths_to_catalog_ids(
     worker._index_channels(xm_channels_response)
     caplog.set_level(logging.INFO)
 
-    async def handler(request: FakeRequest) -> web.Response:
+    async def handler(_request: FakeRequest) -> web.Response:
         return web.Response(body=b"")
 
     tracked = _track(worker, handler)
@@ -864,7 +864,7 @@ def test_server_worker_playlist_polls_renew_guid_attributed_segment_stream(
     worker._index_channels(xm_channels_response)
     caplog.set_level(logging.INFO)
 
-    async def handler(request: FakeRequest) -> web.Response:
+    async def handler(_request: FakeRequest) -> web.Response:
         return web.Response(body=b"")
 
     tracked = _track(worker, handler)
@@ -1300,7 +1300,7 @@ def test_server_worker_run_serves_the_proxy_until_terminated(
         handlers.append((client, precache, on_segment))
 
         class FakeHandler:
-            def routes_for(self, prefix: str) -> list[ProxyRoute]:
+            def routes_for(self, _prefix: str) -> list[ProxyRoute]:
                 return []
 
         return {"channels": FakeHandler()}
@@ -1366,7 +1366,7 @@ def test_server_worker_run_raises_when_auth_fails(
     sxm.async_client.authentication_error = RuntimeError("bad credentials")
     caplog.set_level(logging.ERROR)
 
-    def fake_run_app(app: web.Application, **kwargs: object) -> None:
+    def fake_run_app(app: web.Application, **_kwargs: object) -> None:
         loop = asyncio.new_event_loop()
         app.on_startup.freeze()
         try:

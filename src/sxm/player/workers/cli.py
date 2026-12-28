@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shlex
 import time
+from typing import Any
 
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.utils import FFmpeg, ffmpeg_audio_options, path_uri
@@ -22,12 +23,12 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
     def __init__(
         self,
         filename: str,
-        *args,
+        *args: Any,
         channel_id: str | None = None,
         stream_url: str | None = None,
         stream_protocol: str = "udp",
-        **kwargs,
-    ):
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
 
         # shared-HLS mode falls back to the stream data the parent state
@@ -56,13 +57,13 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
             return self.direct_url
         return self._state.stream_url
 
-    def loop(self):
+    def loop(self) -> None:
         if self._state.sxm_running and self._playback_url is not None:
             self._valid_stream_loop()
         else:
             self._invalid_stream_loop()
 
-    def _valid_stream_loop(self):
+    def _valid_stream_loop(self) -> None:
         if self.process is None:
             url = self._playback_url
             if url is not None:
@@ -86,7 +87,7 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
             # read errors must be ran to prevent deadlock
             self.read_errors()
 
-    def _invalid_stream_loop(self):
+    def _invalid_stream_loop(self) -> None:
         if self.process is None:
             # direct mode records straight from the SXM proxy and never
             # builds the shared single-channel HLS stream
@@ -110,11 +111,11 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
             self._log.info("stream is dead, killing ffmpeg")
             self.cleanup()
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         self.stop_ffmpeg()
         self._state.update_stream_data((None, None))
 
-    def _handle_event(self, event: EventMessage):
+    def _handle_event(self, event: EventMessage) -> None:
         if event.msg_type == EventTypes.SXM_STATUS:
             self._state.sxm_running = event.msg
         elif event.msg_type == EventTypes.HLS_STREAM_STARTED:

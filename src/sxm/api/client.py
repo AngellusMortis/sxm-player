@@ -8,6 +8,7 @@ import time
 from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable, Iterator
 from concurrent.futures import Future
 from http import HTTPStatus
+from types import TracebackType
 from typing import Any, Self, TypeVar, cast
 
 import anyio
@@ -194,7 +195,7 @@ class SXMClientAsync:
         *,
         channel_cache: bool = False,
         _metronome: bool = True,
-    ):
+    ) -> None:
         ensure_event_loop()
 
         self._log = logging.getLogger(__name__)
@@ -236,7 +237,12 @@ class SXMClientAsync:
     async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         await self.close_session()
 
     @property
@@ -323,7 +329,7 @@ class SXMClientAsync:
     def primary(self) -> bool:
         return self._use_primary
 
-    def set_primary(self, value: bool, reset_playlists: bool = True):
+    def set_primary(self, value: bool, reset_playlists: bool = True) -> None:
         """
         Switches linear channels between their primary and secondary stream.
 
@@ -915,7 +921,7 @@ class SXMClientAsync:
 
         return await self._session.get_offset()
 
-    async def close_session(self):
+    async def close_session(self) -> None:
         await self._session.close()
 
     async def close(self) -> None:
@@ -1045,7 +1051,7 @@ class SXMClient:
         update_handler: Callable[[dict], None] | None = None,
         *,
         channel_cache: bool = False,
-    ):
+    ) -> None:
         ensure_event_loop()
 
         self.async_client = SXMClientAsync(
@@ -1066,7 +1072,12 @@ class SXMClient:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         self.close_session()
 
     @property
@@ -1116,7 +1127,7 @@ class SXMClient:
     def primary(self) -> bool:
         return self.async_client.primary
 
-    def set_primary(self, value: bool, reset_playlists: bool = True):
+    def set_primary(self, value: bool, reset_playlists: bool = True) -> None:
         self.async_client.set_primary(value, reset_playlists=reset_playlists)
 
     def login(self) -> bool:
@@ -1274,12 +1285,12 @@ class SXMClient:
     def get_now_playing(self, channel: XMChannel) -> dict[str, Any] | None:
         return self._run(self.async_client.get_now_playing(channel))
 
-    def close_session(self):
+    def close_session(self) -> None:
         return self._run(self.async_client.close_session())
 
     def close(self) -> None:
         """Closes the client's HTTP session. Safe to call more than once."""
         return self._run(self.async_client.close())
 
-    def reset_session(self):
-        return self.async_client.reset_session()
+    def reset_session(self) -> None:
+        self.async_client.reset_session()

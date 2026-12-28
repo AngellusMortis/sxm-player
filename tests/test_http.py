@@ -261,7 +261,7 @@ class FakeStreamResponse:
     def enable_chunked_encoding(self) -> None:
         pass
 
-    async def prepare(self, request: web.Request) -> None:
+    async def prepare(self, _request: web.Request) -> None:
         if self.writes_limit == 0:
             raise self.drop_error
 

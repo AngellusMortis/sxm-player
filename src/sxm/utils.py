@@ -6,7 +6,6 @@ import asyncio
 import datetime as dt
 import time
 import urllib.parse
-from typing import Any
 
 import httpx
 
@@ -54,7 +53,7 @@ def parse_time(value: str) -> dt.datetime:
     return parsed
 
 
-def parse_timestamp(value: Any) -> float | None:
+def parse_timestamp(value: object) -> float | None:
     """Parses one of SXM's ISO timestamps into an epoch timestamp, if readable"""
 
     if not isinstance(value, str):

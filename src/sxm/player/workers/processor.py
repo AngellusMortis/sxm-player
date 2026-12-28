@@ -5,8 +5,9 @@ import logging
 import os
 import pathlib
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from time import monotonic
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
 from sxm.player.models import DBEpisode, DBSong
@@ -29,6 +30,9 @@ from sxm.player.workers.archiver import ARCHIVE_CHUNK
 from sxm.player.workers.base import HLSLoopedWorker
 
 __all__ = ["ProcessorWorker"]
+
+# a spliced file smaller than this is a bad splice, not a short cut
+_MIN_SPLICE_BYTES = 1000
 
 MAX_DUPLICATE_COUNT = 5
 # consecutive archive chunks are expected to butt together exactly; anything
@@ -73,12 +77,12 @@ class ProcessorWorker(HLSLoopedWorker):
         self,
         processed_folder: str,
         archive_folder: str,
-        *args,
+        *args: Any,
         channel_id: str | None = None,
         stream_folder: str | None = None,
         audio_format: AudioFormat = AudioFormat.M4A,
-        **kwargs,
-    ):
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
 
         self.processed_folder = processed_folder
@@ -140,7 +144,7 @@ class ProcessorWorker(HLSLoopedWorker):
         if self.stream_folder is None:
             return None
         ext = self.audio_format.stream_ext
-        return os.path.join(self.stream_folder, f"{self._channel}.{ext}")
+        return str(Path(self.stream_folder) / f"{self._channel}.{ext}")
 
     def loop(self) -> None:
         self._delay = ARCHIVE_CHUNK.total_seconds()
@@ -152,7 +156,7 @@ class ProcessorWorker(HLSLoopedWorker):
         ):
             return
 
-        channel_archive = os.path.join(self.archive_folder, self._channel)
+        channel_archive = str(Path(self.archive_folder) / self._channel)
         pathlib.Path(channel_archive).mkdir(exist_ok=True, parents=True)
 
         archives = {}
@@ -160,7 +164,7 @@ class ProcessorWorker(HLSLoopedWorker):
         for archive_file in archive_files:
             file_parts = archive_file.split(".")
             archive_key = f"{file_parts[1]}.{file_parts[2]}"
-            archives[archive_key] = os.path.join(channel_archive, archive_file)
+            archives[archive_key] = str(Path(channel_archive) / archive_file)
         self._log.debug(f"found {len(archives.keys())}")
 
         processed_songs = self._process_cuts(archives, self._state.live.song_cuts)
@@ -207,13 +211,13 @@ class ProcessorWorker(HLSLoopedWorker):
         if self._channel is None:
             return None
 
-        path = os.path.join(
-            self.processed_folder, self._channel, ".splice_failures.json"
+        path = str(
+            Path(self.processed_folder) / self._channel / ".splice_failures.json"
         )
         if path != self._splice_failures_path or self._known_splice_failures is None:
             self._splice_failures_path = path
             try:
-                with open(path) as state_file:
+                with pathlib.Path(path).open() as state_file:
                     raw = json.load(state_file)
             except (OSError, ValueError):
                 # no state yet, or a hand-edited/corrupt file: start fresh
@@ -256,9 +260,9 @@ class ProcessorWorker(HLSLoopedWorker):
         self._known_splice_failures = payload
 
         temp_path = f"{path}.tmp"
-        with open(temp_path, "w") as state_file:
+        with pathlib.Path(temp_path).open("w") as state_file:
             json.dump(payload, state_file)
-        os.replace(temp_path, path)
+        pathlib.Path(temp_path).replace(path)
 
     def _resolve_splice(
         self, archives: dict[str, str], cut: XMCutMarker | XMEpisodeMarker
@@ -286,7 +290,7 @@ class ProcessorWorker(HLSLoopedWorker):
         if (
             anchor is not None
             and stream_file is not None
-            and os.path.exists(stream_file)
+            and pathlib.Path(stream_file).exists()
         ):
             phi, spawn = anchor
             lead, head_pad, tail_pad = self._cut_pads()
@@ -469,7 +473,7 @@ class ProcessorWorker(HLSLoopedWorker):
                 continue
             prev_effective_end = effective_end
 
-            ext = os.path.splitext(archive_file)[1].lstrip(".").lower() or "m4a"
+            ext = Path(archive_file).suffix.lstrip(".").lower() or "m4a"
             if out_ext is None:
                 out_ext = ext
             elif out_ext != ext:
@@ -544,7 +548,7 @@ class ProcessorWorker(HLSLoopedWorker):
         channel = self._channel
         if channel is None or self.processed_folder is None:
             return None
-        folder = os.path.join(self.processed_folder, channel)
+        folder = str(Path(self.processed_folder) / channel)
 
         if isinstance(cut, XMEpisodeMarker):
             title = self._path_filter(cut.episode.title)
@@ -554,7 +558,7 @@ class ProcessorWorker(HLSLoopedWorker):
             filename = (
                 f"{title}.{cut.time.strftime('%Y-%m-%d-%H.%M')}.{cut.guid}.{out_ext}"
             )
-            folder = os.path.join(folder, "shows")
+            folder = str(Path(folder) / "shows")
         elif isinstance(cut.cut, XMSong):
             title = self._path_filter(cut.cut.title)
             artist = self._path_filter(cut.cut.artists[0].name)
@@ -564,15 +568,15 @@ class ProcessorWorker(HLSLoopedWorker):
                 album_url = get_art_thumb_url(cut.cut.album.arts)
 
             filename = f"{title}.{cut.guid}.{out_ext}"
-            folder = os.path.join(folder, "songs", artist)
+            folder = str(Path(folder) / "songs" / artist)
         else:
             return None
 
         if album_or_show is not None:
-            folder = os.path.join(folder, album_or_show)
+            folder = str(Path(folder) / album_or_show)
 
         pathlib.Path(folder).mkdir(exist_ok=True, parents=True)
-        path: str | None = os.path.join(folder, filename)
+        path: str | None = str(Path(folder) / filename)
         self._log.debug(f"{cut.duration}: {path_uri(path)}")
         if path is not None:
             for source, splice_start_seconds, splice_end_seconds in windows:
@@ -587,7 +591,7 @@ class ProcessorWorker(HLSLoopedWorker):
                 else splice_files(windows, path)
             )
 
-        if path is None or pathlib.Path(path).stat().st_size < 1000:
+        if path is None or pathlib.Path(path).stat().st_size < _MIN_SPLICE_BYTES:
             reason = "splice failed"
             if path is not None:
                 pathlib.Path(path).unlink()

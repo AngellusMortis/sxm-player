@@ -17,7 +17,7 @@ class KeyRequestHandler(BaseRequestHandler):
     `GET /{key_id}/` serves the decryption key with that id
     """
 
-    def __init__(self, sxm: SXMClientAsync):
+    def __init__(self, sxm: SXMClientAsync) -> None:
         super().__init__()
         self._sxm = sxm
 

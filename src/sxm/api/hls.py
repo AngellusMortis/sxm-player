@@ -9,6 +9,14 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 # how far into a decrypted segment to look for the first adts frame
 ADTS_SYNC_SCAN_LIMIT = 1024
+# AES-128 block size, and two blocks: the tail `_last_plain_block` decrypts
+AES_BLOCK_SIZE = 16
+AES_TWO_BLOCKS = 32
+# an adts frame's sync word: first byte 0xFF, second byte's top bits 0xF0
+ADTS_SYNC_BYTE = 0xFF
+ADTS_SYNC_MASK = 0xF0
+# an adts header is 7 bytes, so a frame must be at least that long
+ADTS_HEADER_BYTES = 7
 # sample rates by the index an adts header carries, and samples per block
 ADTS_SAMPLE_RATES = (
     96000,
@@ -51,7 +59,7 @@ def _segment_padding(last_block: bytes) -> int:
     """Reads the PKCS#7 pad length from a plaintext's final block"""
 
     pad = last_block[-1] if last_block else 0
-    if 0 < pad <= 16 and last_block[-pad:] == bytes([pad]) * pad:
+    if 0 < pad <= AES_BLOCK_SIZE and last_block[-pad:] == bytes([pad]) * pad:
         return pad
     return 0
 
@@ -64,7 +72,7 @@ def hls_decrypt(data: bytes, key: bytes, iv: bytes) -> bytes:
 
     # padding is only stripped when it validates, so a segment that was not
     # padded keeps every byte
-    pad = _segment_padding(plain[-16:])
+    pad = _segment_padding(plain[-AES_BLOCK_SIZE:])
     if pad:
         plain = plain[:-pad]
     return plain
@@ -81,22 +89,25 @@ def find_adts(data: bytes) -> int:
     when nothing validates, which stands for "keep everything".
     """
 
-    limit = min(len(data) - 7, ADTS_SYNC_SCAN_LIMIT)
+    limit = min(len(data) - ADTS_HEADER_BYTES, ADTS_SYNC_SCAN_LIMIT)
     for i in range(limit):
-        if data[i] != 0xFF or (data[i + 1] & 0xF6) != 0xF0:
+        if data[i] != ADTS_SYNC_BYTE or (data[i + 1] & 0xF6) != ADTS_SYNC_MASK:
             continue
         frame_len = (
             (data[i + 3] & 0x03) << 11 | data[i + 4] << 3 | (data[i + 5] & 0xE0) >> 5
         )
         next_frame = i + frame_len
-        if frame_len < 7 or next_frame > len(data):
+        if frame_len < ADTS_HEADER_BYTES or next_frame > len(data):
             continue
         # a frame ending exactly at the data's end is the segment's last
         # one, so it has no second sync word to confirm it; accept it
         # rather than dropping a short tail segment whole
         if next_frame == len(data):
             return i
-        if data[next_frame] == 0xFF and (data[next_frame + 1] & 0xF6) == 0xF0:
+        if (
+            data[next_frame] == ADTS_SYNC_BYTE
+            and (data[next_frame + 1] & 0xF6) == ADTS_SYNC_MASK
+        ):
             return i
     return 0
 
@@ -112,8 +123,11 @@ def adts_duration(data: bytes) -> float:
 
     position = find_adts(data)
     seconds = 0.0
-    while position + 7 <= len(data):
-        if data[position] != 0xFF or (data[position + 1] & 0xF6) != 0xF0:
+    while position + ADTS_HEADER_BYTES <= len(data):
+        if (
+            data[position] != ADTS_SYNC_BYTE
+            or (data[position + 1] & 0xF6) != ADTS_SYNC_MASK
+        ):
             break
         rate_index = (data[position + 2] >> 2) & 0x0F
         frame_len = (
@@ -121,7 +135,7 @@ def adts_duration(data: bytes) -> float:
             | data[position + 4] << 3
             | (data[position + 5] & 0xE0) >> 5
         )
-        if frame_len < 7 or rate_index >= len(ADTS_SAMPLE_RATES):
+        if frame_len < ADTS_HEADER_BYTES or rate_index >= len(ADTS_SAMPLE_RATES):
             break
         # a frame carries one to four blocks of 1024 samples
         blocks = (data[position + 6] & 0x03) + 1
@@ -133,7 +147,7 @@ def adts_duration(data: bytes) -> float:
 def _decrypt_prefix(data: bytes, key: bytes, iv: bytes) -> bytes:
     """Decrypts the leading whole AES blocks of a ciphertext without its tail"""
 
-    usable = len(data) - (len(data) % 16)
+    usable = len(data) - (len(data) % AES_BLOCK_SIZE)
     if usable <= 0:
         return b""
     decryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
@@ -143,9 +157,9 @@ def _decrypt_prefix(data: bytes, key: bytes, iv: bytes) -> bytes:
 def _last_plain_block(suffix: bytes, key: bytes) -> bytes | None:
     """Decrypts a ciphertext's final block from its last two blocks"""
 
-    if len(suffix) < 32:
+    if len(suffix) < AES_TWO_BLOCKS:
         return None
-    prev, last = suffix[-32:-16], suffix[-16:]
+    prev, last = suffix[-AES_TWO_BLOCKS:-AES_BLOCK_SIZE], suffix[-AES_BLOCK_SIZE:]
     decryptor = Cipher(algorithms.AES(key), modes.CBC(prev)).decryptor()
     return decryptor.update(last) + decryptor.finalize()
 

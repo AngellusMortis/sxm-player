@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from enum import StrEnum
+from types import TracebackType
 from typing import NoReturn, Self
 
 import click
@@ -821,6 +822,9 @@ def _format_seconds(seconds: float | None) -> str:
     return f"{minutes}:{secs:02d}"
 
 
+# one kibibyte: the divisor between binary rate units
+_BYTES_PER_KIB = 1024
+
 _RATE_UNITS = ("B", "KiB", "MiB", "GiB", "TiB")
 
 
@@ -830,9 +834,9 @@ def _format_rate(bytes_per_second: float) -> str:
     value = max(bytes_per_second, 0.0)
     unit = _RATE_UNITS[0]
     for unit in _RATE_UNITS:
-        if value < 1024 or unit == _RATE_UNITS[-1]:
+        if value < _BYTES_PER_KIB or unit == _RATE_UNITS[-1]:
             break
-        value /= 1024
+        value /= _BYTES_PER_KIB
     if unit == "B":
         return f"{value:.0f} B/s"
     return f"{value:.1f} {unit}/s"
@@ -851,7 +855,7 @@ class _AudioTimeColumn(ProgressColumn):
 class _DownloadSpeedColumn(ProgressColumn):
     """Progress column showing the average download speed"""
 
-    def __init__(self, progress: _DownloadProgress):
+    def __init__(self, progress: _DownloadProgress) -> None:
         super().__init__()
         self._progress = progress
 
@@ -867,7 +871,7 @@ class _DownloadProgress:
     when enabled, so piped or JSON output is left untouched.
     """
 
-    def __init__(self, enabled: bool, total: float | None, description: str):
+    def __init__(self, enabled: bool, total: float | None, description: str) -> None:
         self._enabled = enabled
         self._total = total
         self._description = description
@@ -894,7 +898,12 @@ class _DownloadProgress:
             self._task_id = self._progress.add_task("", total=self._total)
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         if self._progress is not None:
             self._progress.__exit__(exc_type, exc, tb)
 

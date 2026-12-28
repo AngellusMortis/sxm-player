@@ -12,10 +12,11 @@ import socket
 import subprocess
 import sys
 import tempfile
+from collections.abc import MutableMapping
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import psutil
 import structlog
@@ -23,6 +24,7 @@ from rich.logging import RichHandler
 from rich.text import Text
 from sqlalchemy import MetaData, create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm.session import Session
 from sqlalchemy.pool import NullPool
@@ -198,7 +200,7 @@ def init_db(
 
     Path(base_folder).mkdir(exist_ok=True, parents=True)
 
-    song_db = os.path.join(base_folder, "songs.db")
+    song_db = Path(base_folder) / "songs.db"
 
     if reset and Path(song_db).exists():
         logger.info("Reseting database...")
@@ -214,7 +216,9 @@ def init_db(
     )
 
     @event.listens_for(db_engine, "connect")
-    def _tune_sqlite_connection(dbapi_connection, _record):
+    def _tune_sqlite_connection(
+        dbapi_connection: DBAPIConnection, _record: object
+    ) -> None:
         # per-connection pragmas, mirroring Home Assistant's sqlite dialect
         # setup: WAL lets readers proceed during a writer's commit, NORMAL
         # keeps commits durable across process death without an fsync storm,
@@ -284,7 +288,7 @@ def rebase_db_paths(processed_folder: str, old_root: str) -> int:
     left untouched. Returns the number of rows rebased.
     """
 
-    old_root = os.path.abspath(old_root)
+    old_root = str(Path(old_root).resolve())
     db_session = init_db(processed_folder, cleanup=False)
     rebased = 0
 
@@ -343,13 +347,13 @@ def get_art_thumb_url(arts: list[XMImage]) -> str | None:
 def get_files(folder: str) -> list[str]:
     """Gets list of files in a folder"""
 
-    dir_list = os.listdir(folder)
+    dir_list = Path(folder).iterdir()
 
     files = []
     for dir_item in dir_list:
-        abs_path = os.path.join(folder, dir_item)
-        if Path(abs_path).is_file():
-            files.append(dir_item)
+        abs_path = Path(folder) / dir_item.name
+        if abs_path.is_file():
+            files.append(dir_item.name)
 
     return files
 
@@ -367,7 +371,7 @@ def ffmpeg_audio_options(filename: str) -> str:
     bitrate. Unknown extensions pass no options and let ffmpeg pick.
     """
 
-    ext = os.path.splitext(filename)[1].lower()
+    ext = Path(filename).suffix.lower()
     if ext in (".aac", ".ts"):
         return "-c:a copy"
     if ext == ".m4a":
@@ -429,8 +433,8 @@ def splice_file(
     # already-repacked AAC an `.m4a` input holds — and a raw ADTS output
     # (`.aac`) must stay ADTS unfiltered
     audio_options = ["-c:a", "copy"]
-    input_ext = os.path.splitext(input_file)[1].lower()
-    output_ext = os.path.splitext(output_file)[1].lower()
+    input_ext = Path(input_file).suffix.lower()
+    output_ext = Path(output_file).suffix.lower()
     if input_ext == ".aac" and output_ext in (".m4a", ".mp4", ".mov", ".m4b"):
         audio_options += ["-bsf:a", "aac_adtstoasc"]
 
@@ -452,7 +456,7 @@ def splice_file(
         output_file,
     ]
 
-    Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
+    Path(Path(output_file).parent).mkdir(exist_ok=True, parents=True)
 
     try:
         subprocess.run(args, check=True, stderr=subprocess.PIPE)  # noqa: S603
@@ -468,8 +472,8 @@ def splice_file(
     # leaves a file with no audio
     if not probe_duration(output_file):
         logger.warning("spliced file holds no media: %s", path_uri(output_file))
-        if os.path.exists(output_file):
-            os.remove(output_file)
+        if Path(output_file).exists():
+            Path(output_file).unlink()
         return None
 
     logger.info("spliced file: %s", path_uri(output_file))
@@ -490,14 +494,14 @@ def splice_files(windows: list[tuple[str, int, int]], output_file: str) -> str |
     try:
         pieces: list[str] = []
         for i, (input_file, start_time, end_time) in enumerate(windows):
-            ext = os.path.splitext(input_file)[1]
-            piece = os.path.join(temp_dir, f"piece-{i}{ext}")
+            ext = Path(input_file).suffix
+            piece = str(Path(temp_dir) / f"piece-{i}{ext}")
             if splice_file(input_file, piece, start_time, end_time) is None:
                 return None
             pieces.append(piece)
 
-        list_file = os.path.join(temp_dir, "concat.txt")
-        with open(list_file, "w") as handle:
+        list_file = Path(temp_dir) / "concat.txt"
+        with Path(list_file).open("w") as handle:
             for piece in pieces:
                 # a single quote inside the concat list's quoting closes the
                 # string: escape it the way the concat demuxer expects
@@ -517,13 +521,13 @@ def splice_files(windows: list[tuple[str, int, int]], output_file: str) -> str |
             "-safe",
             "0",
             "-i",
-            list_file,
+            str(list_file),
             "-c:a",
             "copy",
             output_file,
         ]
 
-        Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
+        Path(Path(output_file).parent).mkdir(exist_ok=True, parents=True)
         subprocess.run(args, check=True, stderr=subprocess.PIPE)  # noqa: S603
     except (subprocess.CalledProcessError, OSError) as ex:
         # CalledProcessError: ffmpeg rejected a piece or the join. OSError:
@@ -554,11 +558,11 @@ def path_uri(path: str | Path) -> str:
     return f"file://{encoded}"
 
 
-def create_fs_datetime(dt):
+def create_fs_datetime(dt: datetime) -> str:
     return dt.strftime(FS_DATETIME_FORMAT)
 
 
-def from_fs_datetime(dt_string):
+def from_fs_datetime(dt_string: str) -> datetime:
     return datetime.strptime(dt_string, FS_DATETIME_FORMAT)  # noqa: DTZ007
 
 
@@ -621,7 +625,9 @@ class _WorkerRichHandler(RichHandler):
         return Text.assemble(worker_text, " ", message_text)
 
 
-def _add_process_metadata(_logger, _method_name, event_dict):
+def _add_process_metadata(
+    _logger: object, _method_name: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
     """structlog processor: stamps pid and worker name on stdlib records."""
 
     record = event_dict.get("_record")
@@ -688,7 +694,7 @@ def keep_previous_log(log_file: Path) -> None:
     """Moves the log file an earlier run left to `<base>.previous<.ext>`."""
 
     if log_file.is_file():
-        os.replace(log_file, _log_sibling(log_file, "previous"))
+        Path(log_file).replace(_log_sibling(log_file, "previous"))
 
 
 def rotate_log(log_file: Path) -> None:
@@ -702,9 +708,9 @@ def rotate_log(log_file: Path) -> None:
     for number in range(LOG_ROTATE_KEEP - 1, 0, -1):
         rotated = _log_sibling(log_file, str(number))
         if rotated.is_file():
-            os.replace(rotated, _log_sibling(log_file, str(number + 1)))
+            Path(rotated).replace(_log_sibling(log_file, str(number + 1)))
     if log_file.is_file():
-        os.replace(log_file, _log_sibling(log_file, "1"))
+        Path(log_file).replace(_log_sibling(log_file, "1"))
 
 
 def configure_root_logger(
@@ -713,7 +719,7 @@ def configure_root_logger(
     log_handler: LogHandlerChoice | None = LogHandlerChoice.AUTO,
     log_file_handler: LogFileHandlerChoice = LogFileHandlerChoice.JSON,
     file_level: str | None = None,
-):
+) -> None:
     root_logger = logging.getLogger()
     if len(root_logger.handlers) == 0:
         # the file handler's level defaults to the console's; --quiet or a

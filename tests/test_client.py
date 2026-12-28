@@ -1459,7 +1459,7 @@ def test_channel_cache_refreshes_when_a_day_old(
 
     assert len(run(fetch())) == ALL_CHANNELS
     assert fake.count(BROWSE_PATH) == CATALOG_PAGES * 2
-    assert os.path.getmtime(cache_file) > expired
+    assert Path(cache_file).stat().st_mtime > expired
 
 
 @pytest.mark.parametrize(

@@ -207,7 +207,7 @@ def proxy_match(path: str) -> ProxyMatch | None:
 def run_http_server(
     sxm: SXMClient,
     port: int,
-    ip="0.0.0.0",  # noqa: S104
+    ip: str = "0.0.0.0",  # noqa: S104
     logger: logging.Logger | None = None,
     precache: bool = True,
 ) -> None:

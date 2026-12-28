@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import os
 import textwrap
 from collections.abc import Iterable
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import click
 import typer
@@ -48,7 +47,7 @@ class CLIPlayer(BasePlayer):
         state: PlayerState,
         host: str = "127.0.0.1",
         port: int = 9999,
-        **kwargs,
+        **kwargs: Any,
     ) -> list[WorkerSpec] | None:
         """
         Builds the worker specs for the requested channels.
@@ -163,7 +162,7 @@ class CLIPlayer(BasePlayer):
         out the consequence instead of overriding either side.
         """
 
-        ext = os.path.splitext(filename)[1].lower()
+        ext = Path(filename).suffix.lower()
         expected = f".{audio_format.value}"
         if ext not in (".mp3", ".m4a", ".aac") or ext == expected:
             return

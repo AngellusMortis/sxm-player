@@ -128,23 +128,18 @@ ignore = [
     "D212",   # incompatible with D213
     "COM812", # incompatible ruff format
     "ISC001", # incompatible ruff format
-    "FIX002", # do not enforce
-    "TD",
-    "CPY001",
+    "FIX002", # do not enforce, to track work inline
+    "TD",     # do not enforce, to track work inline
+    "CPY001", # no copyright markers in files
     # --- legacy codebase: frozen deps, revisit when the freeze lifts ---
-    "D",       # docstrings are sparse (1143 hits); documenting the codebase is a dedicated pass
-    "A005",    # sxm/api/http.py and sxm/player/queue.py shadow stdlib modules; renaming is an API break
-    "PTH",     # os.path -> pathlib is a real refactor of the file handling (38 hits)
+    "D",       # docstrings are sparse (2891 hits); documenting the codebase is a dedicated pass
     "FBT",     # positional booleans would change the CLI/client signatures (187 hits)
-    "ARG",     # unused args are framework/subclass signatures (153 hits)
-    "PLR2004", # magic values in comparisons; naming them is a refactor (206 hits)
     "PLR0911", # the branchy playlist/segment routines return early by design (4 hits)
     "PLR0912", # ditto (12 hits)
     "PLR0913", # the client/CLI signatures are wide by design (39 hits)
     "PLR0915", # _trim_playlist/_append_stream stream builders are long by design (4 hits)
     "PLR0917", # ditto (26 hits)
     "C901",    # the playlist/proxy and worker-supervision routines are inherently branchy (17 hits)
-    "SLF001",  # the sync client reaches into the async client's privates by design (184 hits)
     "TC",      # TYPE_CHECKING import moves churn the mp worker load order (112 hits)
 ]
 
@@ -166,8 +161,6 @@ known-first-party = ["sxm"]
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-# The package is largely unannotated; typing lands with the dep update.
-"src/**/*.py" = ["ANN"]
 # The debug worker exists to drop into an interactive debugger.
 "src/sxm/player/debug/**" = ["T100"]
 # Command line entry points print their output.
@@ -177,6 +170,7 @@ max-complexity = 10
 "docs/**/*.py" = ["INP001"]
 "tests/**/*.py" = [
     "FBT",     # test helpers pass booleans positionally to the APIs under test
+    "ARG",     # fixture params keep their fixture names (socket_enabled, tmp_path, ...)
     "D",       # test functions stay one-liners; docstrings land with the D pass
     "SLF001",  # tests poke privates to assert on internals (180 hits)
     "PLR2004", # fixture thresholds are magic values by design (182 hits)
@@ -189,7 +183,6 @@ max-complexity = 10
 ]
 # the live baseline check prints the measured magnitudes for eyeballing
 "tests/player/test_metronome_baseline.py" = ["T201"]
-# PEP 695 type parameters are 3.12+ syntax; the floor is still 3.11
 
 
 [tool.ty.src]

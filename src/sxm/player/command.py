@@ -5,6 +5,7 @@ import importlib
 import inspect
 import pathlib
 import tomllib
+from typing import Any
 
 import click
 import typer
@@ -17,7 +18,13 @@ CONFIG_FILE_PARAM_HINT = "'-c' / '--config-file'"
 
 
 class ConfigCommandClass(TyperCommand):
-    def make_context(self, info_name, args, parent=None, **extra):
+    def make_context(
+        self,
+        info_name: str | None,
+        args: list[str],
+        parent: click.Context | None = None,
+        **extra: Any,
+    ) -> click.Context:
         config_file = self.get_config_file(args)
         if config_file is not None:
             config = self.load_config(config_file)
@@ -25,7 +32,7 @@ class ConfigCommandClass(TyperCommand):
 
         return super().make_context(info_name, args, parent, **extra)
 
-    def parse_args(self, ctx, args):
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         parser = self.make_parser(ctx)
         options, _, _ = parser.parse_args(args=args.copy())
 
@@ -48,9 +55,10 @@ class ConfigCommandClass(TyperCommand):
             extra_args = [p.name for p in player_params if p.name]
 
         self.map_config_keys(ctx)
-        super().parse_args(ctx, args)
+        result = super().parse_args(ctx, args)
         self.map_extra_args(ctx, extra_args)
         self.warn_unknown_config_keys(ctx)
+        return result
 
     def map_config_keys(self, context: click.Context) -> None:
         """
@@ -103,13 +111,15 @@ class ConfigCommandClass(TyperCommand):
                 err=True,
             )
 
-    def map_extra_args(self, context, extra_args: list[str]):
+    def map_extra_args(self, context: click.Context, extra_args: list[str]) -> None:
         for arg in extra_args:
             if arg in context.params:
                 param = context.params.pop(arg)
                 context.meta[arg] = param
 
-    def get_player_class(self, context, options) -> type[BasePlayer] | None:
+    def get_player_class(
+        self, context: click.Context, options: dict[str, Any]
+    ) -> type[BasePlayer] | None:
         player_param = None
         player_class = None
 
@@ -161,7 +171,7 @@ class ConfigCommandClass(TyperCommand):
             ) from err
 
 
-def _get_module(class_name):
+def _get_module(class_name: str) -> tuple[str, str]:
     module_path = "sxm.player.players"
 
     if "." in class_name:
@@ -174,7 +184,7 @@ def _get_module(class_name):
     return (module_path, class_name)
 
 
-def validate_player(value: str | type[BasePlayer]):
+def validate_player(value: str | type[BasePlayer]) -> str | type[BasePlayer]:
     if value is None or (not isinstance(value, str) and issubclass(value, BasePlayer)):
         return value
 

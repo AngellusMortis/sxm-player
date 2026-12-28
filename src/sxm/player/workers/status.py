@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 
 from sxm.player.event_queue import EventMessage, EventTypes
@@ -7,6 +9,9 @@ from sxm.player.event_queue import EventMessage, EventTypes
 from .base import SXMLoopedWorker
 
 __all__ = ["StatusWorker"]
+
+# consecutive bad status checks before a full SXM reset
+_MAX_FAILURES = 3
 
 CHECK_INTERVAL = 30
 
@@ -25,7 +30,7 @@ class StatusWorker(SXMLoopedWorker):
     _delay: float = 30.0
     _failures: int = 0
 
-    def __init__(self, port: int, ip: str, *args, **kwargs):
+    def __init__(self, port: int, ip: str, *args: Any, **kwargs: Any) -> None:
 
         super().__init__(*args, **kwargs)
 
@@ -40,10 +45,10 @@ class StatusWorker(SXMLoopedWorker):
             f"every {CHECK_INTERVAL} seconds"
         )
 
-    def loop(self):
+    def loop(self) -> None:
         self.check_sxm()
 
-    def check_sxm(self):
+    def check_sxm(self) -> None:
         if self._state.sxm_running:
             self._log.debug("Checking SXM Client")
 
@@ -63,7 +68,7 @@ class StatusWorker(SXMLoopedWorker):
                 # adjust delay to check more often
                 self._delay = 5.0
                 self._failures += 1
-                if self._failures > 3:
+                if self._failures > _MAX_FAILURES:
                     self.push_event(
                         EventMessage(
                             self.name, EventTypes.RESET_SXM, "bad status check"

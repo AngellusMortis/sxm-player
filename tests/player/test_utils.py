@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import socket
 import sqlite3
 import subprocess
@@ -821,12 +820,12 @@ def test_rebase_db_paths_rewrites_rows_under_the_old_root(tmp_path: Path) -> Non
         cast("str", song.guid): cast("str", song.file_path)
         for song in reopened.query(DBSong).all()
     }
-    assert song_paths["song-1"] == os.path.join("octane", "song-1.mp3")
+    assert song_paths["song-1"] == str(Path("octane") / "song-1.mp3")
     assert song_paths["relative-song"] == str(Path("octane") / "relative.mp3")
     assert song_paths["elsewhere-song"] == str(elsewhere)
     episode = reopened.query(DBEpisode).first()
     assert episode is not None
-    assert episode.file_path == os.path.join("octane", "shows", "episode-1.mp3")
+    assert episode.file_path == str(Path("octane") / "shows" / "episode-1.mp3")
     reopened.close()
 
     # rebased rows no longer sit under the old root, so a second run is a
@@ -927,7 +926,7 @@ def test_splice_files_joins_pieces_with_the_concat_demuxer(
         calls.append(args)
         if "concat" in args:
             list_file = args[args.index("-i") + 1]
-            with open(list_file) as handle:
+            with Path(list_file).open() as handle:
                 joins.append(handle.read().splitlines())
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
@@ -950,12 +949,12 @@ def test_splice_files_joins_pieces_with_the_concat_demuxer(
     # the concat list names the two pieces, in order
     assert len(joins) == 1
     pieces = [line.split("'")[1] for line in joins[0]]
-    assert [os.path.basename(piece) for piece in pieces] == [
+    assert [Path(piece).name for piece in pieces] == [
         "piece-0.m4a",
         "piece-1.m4a",
     ]
     # the scratch dir is gone once the join returns
-    assert not os.path.exists(os.path.dirname(pieces[0]))
+    assert not Path(pieces[0]).parent.exists()
 
 
 def test_splice_files_returns_none_when_a_piece_fails(

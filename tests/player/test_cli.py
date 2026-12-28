@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 import signal
 import sys
@@ -662,7 +661,7 @@ def test_rebase_paths_migrates_the_database_and_exits(
     reopened = init_db(str(processed), cleanup=False)
     song = reopened.query(DBSong).first()
     assert song is not None
-    assert song.file_path == os.path.join("octane", "song-1.mp3")
+    assert song.file_path == str(Path("octane") / "song-1.mp3")
     reopened.close()
 
 
@@ -695,14 +694,14 @@ def supervisor_fixture(
     """
 
     monkeypatch.setattr(
-        "sxm.player.runner.configure_root_logger", lambda *args, **kwargs: None
+        "sxm.player.runner.configure_root_logger", lambda *_args, **_kwargs: None
     )
     fake_runner = Runner(log_file=None, debug=False)
     created: list[FakeWorker] = []
     dead: dict[str, Any] = {}
 
     def fake_create_worker(
-        worker_class: type[BaseWorker], name: str, *args: object, **kwargs: Any
+        _worker_class: type[BaseWorker], name: str, *_args: object, **kwargs: Any
     ) -> FakeWorker:
         worker = FakeWorker(name)
         worker.spawn_kwargs = kwargs
@@ -1040,7 +1039,7 @@ def test_event_loop_does_not_duplicate_sxm_worker_after_slow_startup(
     fake_runner, state, created, _ = supervisor
 
     def slow_create_worker(
-        worker_class: type[BaseWorker], name: str, *args: object, **kwargs: Any
+        _worker_class: type[BaseWorker], name: str, *_args: object, **kwargs: Any
     ) -> FakeWorker:
         time.sleep(1.5)
         worker = FakeWorker(name)
@@ -1069,7 +1068,7 @@ def test_event_loop_failed_spawn_enters_cooldown(
     # failure so the cooldown ladder owns the retry cadence
     fake_runner, state, created, _ = supervisor
 
-    def boom(*args: object, **kwargs: object) -> None:
+    def boom(*_args: object, **_kwargs: object) -> None:
         msg = "never started"
         raise RuntimeError(msg)
 
@@ -1171,7 +1170,7 @@ def test_event_loop_does_not_error_on_spawn_failure_during_shutdown(
     fake_runner, state, _, _ = supervisor
 
     def fail_hls_spawn(
-        worker_class: type[HLSWorker], name: str, *args: object, **kwargs: object
+        _worker_class: type[HLSWorker], _name: str, *_args: object, **_kwargs: object
     ) -> None:
         msg = "died during startup (exitcode -2)"
         raise RuntimeError(msg)
@@ -1227,7 +1226,7 @@ def _player_with_status(
 
     monkeypatch.setattr(
         "sxm.player.cli.psutil.Process",
-        lambda pid: SimpleNamespace(status=lambda: status),
+        lambda _pid: SimpleNamespace(status=lambda: status),
     )
 
     return fake_runner, state

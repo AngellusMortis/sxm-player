@@ -47,12 +47,12 @@ class FakeWorker(Worker):
 
 def _make_runner(monkeypatch: pytest.MonkeyPatch) -> tuple[Runner, list[FakeWorker]]:
     monkeypatch.setattr(
-        "sxm.player.runner.configure_root_logger", lambda *args, **kwargs: None
+        "sxm.player.runner.configure_root_logger", lambda *_args, **_kwargs: None
     )
     runner = Runner(log_file=None, debug=False)
 
     def fake_create_worker(
-        worker_class: type[BaseWorker], name: str, *args: object, **kwargs: Any
+        _worker_class: type[BaseWorker], name: str, *_args: object, **kwargs: Any
     ) -> FakeWorker:
         worker = FakeWorker(name)
         worker.spawn_kwargs = kwargs
@@ -104,7 +104,7 @@ def test_reset_sxm_terminates_worker_and_resets_state(
     """Test handle_reset_sxm_event terminating the worker and resetting state."""
 
     # FakeWorker never spawns a process, so terminate() has nothing to signal
-    monkeypatch.setattr(FakeWorker, "terminate", lambda self: True)
+    monkeypatch.setattr(FakeWorker, "terminate", lambda _self: True)
 
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
@@ -145,7 +145,7 @@ def test_hls_stderr_resets_sxm_on_a_real_503(monkeypatch: pytest.MonkeyPatch) ->
     """Test handle_hls_stderror_lines_event resetting SXM on an HTTP error 503."""
 
     # SXM answering 503 means the client needs a restart
-    monkeypatch.setattr(FakeWorker, "terminate", lambda self: True)
+    monkeypatch.setattr(FakeWorker, "terminate", lambda _self: True)
 
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
@@ -167,7 +167,7 @@ def test_hls_stderr_resets_sxm_on_server_returned_503(
 ) -> None:
     """Test handle_hls_stderror_lines_event resetting SXM on Server returned 503."""
 
-    monkeypatch.setattr(FakeWorker, "terminate", lambda self: True)
+    monkeypatch.setattr(FakeWorker, "terminate", lambda _self: True)
 
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
@@ -261,7 +261,7 @@ def test_trigger_sets_stream_channel_to_id(monkeypatch: pytest.MonkeyPatch) -> N
     """Test handle_trigger_hls_stream_event setting stream_channel to the channel id."""
 
     state = PlayerState()
-    monkeypatch.setattr(PlayerState, "get_channel", lambda self, name: object())
+    monkeypatch.setattr(PlayerState, "get_channel", lambda _self, _name: object())
     runner, _ = _make_runner(monkeypatch)
 
     _trigger(runner, state)
@@ -280,7 +280,7 @@ def test_trigger_fixed_mode_keeps_playback_port_derivation(
     # derivation (proxy port + 1): an implicit external contract for
     # anything already listening there
     state = PlayerState()
-    monkeypatch.setattr(PlayerState, "get_channel", lambda self, name: object())
+    monkeypatch.setattr(PlayerState, "get_channel", lambda _self, _name: object())
     runner, created = _make_runner(monkeypatch)
 
     _trigger(runner, state)
@@ -296,7 +296,7 @@ def test_trigger_auto_mode_picks_dynamic_playback_port(
     # --port 0 coexistence: the shared recorder gets playback_port=0 and
     # picks its own free UDP port in the worker process
     state = PlayerState()
-    monkeypatch.setattr(PlayerState, "get_channel", lambda self, name: object())
+    monkeypatch.setattr(PlayerState, "get_channel", lambda _self, _name: object())
     runner, created = _make_runner(monkeypatch)
 
     handle_trigger_hls_stream_event(
@@ -320,7 +320,7 @@ def test_trigger_puts_unix_sockets_in_the_output_folder(
     # with an output folder every unix socket lands in its sockets
     # subfolder instead of the shared temp dir
     state = PlayerState()
-    monkeypatch.setattr(PlayerState, "get_channel", lambda self, name: object())
+    monkeypatch.setattr(PlayerState, "get_channel", lambda _self, _name: object())
     runner, created = _make_runner(monkeypatch)
 
     handle_trigger_hls_stream_event(
@@ -363,7 +363,7 @@ def test_start_kill_start_cycle_leaves_no_stale_workers(
     """Test a trigger, kill and trigger cycle leaving no stale workers."""
 
     state = PlayerState()
-    monkeypatch.setattr(PlayerState, "get_channel", lambda self, name: object())
+    monkeypatch.setattr(PlayerState, "get_channel", lambda _self, _name: object())
     runner, created = _make_runner(monkeypatch)
 
     _trigger(runner, state)
@@ -567,7 +567,7 @@ def test_metadata_routes_to_matching_scoped_workers(
     # pipeline bound to that channel; other channels' pipelines skip it
     state = PlayerState()
     monkeypatch.setattr(
-        PlayerState, "get_channel", lambda self, name: SimpleNamespace(id="octane")
+        PlayerState, "get_channel", lambda _self, _name: SimpleNamespace(id="octane")
     )
     runner, _ = _make_runner(monkeypatch)
 
@@ -825,7 +825,7 @@ def test_metadata_gate_accepts_xtra_payloads_with_a_timeline(
 
     state = PlayerState()
     monkeypatch.setattr(
-        PlayerState, "get_channel", lambda self, name: SimpleNamespace(id="octane")
+        PlayerState, "get_channel", lambda _self, _name: SimpleNamespace(id="octane")
     )
     runner, _ = _make_runner(monkeypatch)
 

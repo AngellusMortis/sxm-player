@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from sxm.models import QualitySize
 
+# control characters (below 32) are unsafe in a download filename
+_CONTROL_CHARS = 32
+
 # libmp3lame bitrate for each stream quality the proxy can serve
 MP3_BITRATES: dict[QualitySize, str] = {
     QualitySize.SMALL_64k: "64k",
@@ -212,6 +215,8 @@ def episode_filename(info: dict, episode_id: str, ext: str) -> str:
     title = str(info.get("title") or "")
     show = str(info.get("show") or "")
     base = f"{show} - {title}" if show and title else (title or show or episode_id)
-    cleaned = "".join("_" if ch in '/\\"' or ord(ch) < 32 else ch for ch in base)
+    cleaned = "".join(
+        "_" if ch in '/\\"' or ord(ch) < _CONTROL_CHARS else ch for ch in base
+    )
     cleaned = " ".join(cleaned.split())[:120].strip(". ") or "episode"
     return cleaned + ext

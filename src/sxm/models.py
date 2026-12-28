@@ -69,7 +69,7 @@ def _marker_fields(data: dict, time_key: str) -> dict[str, Any]:
     }
 
 
-def _timeline_entries(entries: Any, time_key: str) -> list[dict]:
+def _timeline_entries(entries: object, time_key: str) -> list[dict]:
     """
     Picks the timeline entries a marker can be made from
 
@@ -367,7 +367,7 @@ class XMChannel(BaseModel):
     _normalized_names: tuple[str, ...] | None = PrivateAttr(None)
 
     @staticmethod
-    def from_dict(data: dict):
+    def from_dict(data: dict) -> XMChannel:
         entity = data["entity"]
         decorations = data.get("decorations", {})
         texts = entity.get("texts", {})
@@ -449,7 +449,7 @@ class XMLiveChannel(BaseModel):
         )
 
     @staticmethod
-    def _get_episodes(episodes) -> list[XMEpisodeMarker]:
+    def _get_episodes(episodes: object) -> list[XMEpisodeMarker]:
 
         episode_markers: list[XMEpisodeMarker] = [
             XMEpisodeMarker.from_dict(episode)
@@ -459,7 +459,7 @@ class XMLiveChannel(BaseModel):
         return XMLiveChannel.sort_markers(episode_markers)  # type: ignore[ty:invalid-argument-type, ty:invalid-explicit-return]
 
     @staticmethod
-    def _get_cuts(items) -> list[XMCutMarker]:
+    def _get_cuts(items: object) -> list[XMCutMarker]:
 
         cut_markers: list[XMCutMarker] = [
             XMCutMarker.from_dict(item)

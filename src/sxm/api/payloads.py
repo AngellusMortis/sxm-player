@@ -155,14 +155,14 @@ def _text(texts: dict, key: str, field: str = "default") -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _iso_to_ms(value: Any) -> int | None:
+def _iso_to_ms(value: object) -> int | None:
     """Converts one of SXM's ISO timestamps into epoch milliseconds"""
 
     timestamp = parse_timestamp(value)
     return int(timestamp * 1000) if timestamp is not None else None
 
 
-def _first_not_none(*values: Any) -> Any:
+def _first_not_none(*values: Any) -> Any:  # noqa: ANN401
     """Returns the first value that is not None"""
 
     for value in values:

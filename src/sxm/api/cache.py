@@ -27,7 +27,7 @@ def _cache_root() -> Path:
     """The package's cache folder, following the XDG cache spec"""
 
     xdg_cache_home = os.environ.get("XDG_CACHE_HOME", "")
-    if xdg_cache_home and os.path.isabs(xdg_cache_home):
+    if xdg_cache_home and Path(xdg_cache_home).is_absolute():
         base = Path(xdg_cache_home)
     else:
         base = Path.home() / ".cache"
@@ -76,7 +76,7 @@ def store_channels_cache(channels: list[dict]) -> None:
         # or two concurrent CLI runs cannot leave a half-written lineup
         temp_path = path.with_name(path.name + ".tmp")
         temp_path.write_text(json.dumps(body))
-        os.replace(temp_path, path)
+        Path(temp_path).replace(path)
     except OSError:
         # the cache is best-effort: an unwritable cache directory degrades
         # to fetching the lineup, never to a failed command

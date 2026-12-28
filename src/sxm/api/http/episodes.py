@@ -94,7 +94,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
     `GET /{episode_id}/{tail}` proxies a raw episode segment
     """
 
-    def __init__(self, sxm: SXMClientAsync):
+    def __init__(self, sxm: SXMClientAsync) -> None:
         super().__init__()
         self._sxm = sxm
         self._icy_titles: dict[str, tuple[float, str]] = {}

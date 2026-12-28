@@ -47,13 +47,13 @@ def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(name="xm_channels_response")
 def xm_channels_response_fixture() -> list[dict]:
-    with open(SAMPLE_DIR / "xm_channels.json") as json_file:
+    with (SAMPLE_DIR / "xm_channels.json").open() as json_file:
         return json.load(json_file)
 
 
 @pytest.fixture(name="xm_live_channel_response")
 def xm_live_channel_response_fixture() -> dict[str, Any]:
-    with open(SAMPLE_DIR / "xm_live_channel.json") as json_file:
+    with (SAMPLE_DIR / "xm_live_channel.json").open() as json_file:
         return json.load(json_file)
 
 

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import os
 import pathlib
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from time import monotonic
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import DBEpisode
@@ -23,6 +23,9 @@ from sxm.player.utils import (
 from sxm.player.workers.base import HLSLoopedWorker
 
 __all__ = ["ArchiveWorker"]
+
+# a chunk name is channel.<start>.<end>.<ext>: three dot-separated fields
+_CHUNK_PARTS = 3
 
 ARCHIVE_DROPOFF = timedelta(hours=24)
 ARCHIVE_CHUNK = timedelta(minutes=10)
@@ -62,12 +65,12 @@ class ArchiveWorker(HLSLoopedWorker):
         self,
         stream_folder: str,
         archive_folder: str,
-        *args,
+        *args: Any,
         channel_id: str | None = None,
         audio_format: AudioFormat = AudioFormat.M4A,
         processed_folder: str | None = None,
-        **kwargs,
-    ):
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
 
         # first loop runs in 11 minutes (ARCHIVE_CHUNK + 1 minute) to
@@ -113,21 +116,21 @@ class ArchiveWorker(HLSLoopedWorker):
         # retention is independent of splicing: chunks age out even
         # while the anchor gate holds new splices back (a fresh
         # recording, or the first pass after a restart)
-        deleted = self._delete_old_archives(os.path.join(self.archive_folder, channel))
+        deleted = self._delete_old_archives(str(Path(self.archive_folder) / channel))
         archived = None
 
         if self.channel_id is not None:
             # a scoped archiver owns exactly one stream file and never
             # touches (or deletes) any other channel's file
-            stream_file = os.path.join(
-                self.stream_folder, f"{self.channel_id}.{self.stream_ext}"
+            stream_file = str(
+                Path(self.stream_folder) / f"{self.channel_id}.{self.stream_ext}"
             )
-            if os.path.exists(stream_file):
+            if pathlib.Path(stream_file).exists():
                 archived, removed = self._process_file(stream_file)
                 deleted += removed
         else:
             for stream_file in get_files(self.stream_folder):
-                abs_path = os.path.join(self.stream_folder, stream_file)
+                abs_path = str(Path(self.stream_folder) / stream_file)
                 archived, removed = self._process_file(abs_path)
                 deleted += removed
 
@@ -135,7 +138,7 @@ class ArchiveWorker(HLSLoopedWorker):
             f"archived: deleted files: {deleted}, archived files: {archived}"
         )
 
-    def _process_file(self, abs_path) -> tuple[int, int]:
+    def _process_file(self, abs_path: str) -> tuple[int, int]:
         archived = 0
         deleted = 0
 
@@ -147,7 +150,7 @@ class ArchiveWorker(HLSLoopedWorker):
         return (archived, deleted)
 
     def _validate_name(self, abs_path: str) -> bool:
-        stream_file = os.path.basename(abs_path)
+        stream_file = pathlib.Path(abs_path).name
         file_parts = stream_file.split(".")
         if file_parts[-1] != self.stream_ext or file_parts[0] != self._channel:
             # the stream file lives in the streams folder; unlink the
@@ -157,7 +160,7 @@ class ArchiveWorker(HLSLoopedWorker):
             return False
         return True
 
-    def _validate_size(self, stream_file) -> bool:
+    def _validate_size(self, stream_file: str) -> bool:
         if self._check_size(stream_file):
             return True
 
@@ -189,7 +192,7 @@ class ArchiveWorker(HLSLoopedWorker):
         """A chunk name's time span: `channel.<start>.<end>.<ext>`."""
 
         file_parts = archive_file.split(".")
-        if len(file_parts) < 3:
+        if len(file_parts) < _CHUNK_PARTS:
             return None
         try:
             start = from_fs_datetime(file_parts[-3])
@@ -239,7 +242,7 @@ class ArchiveWorker(HLSLoopedWorker):
         # the channel archive folder is created on the first splice; a
         # fresh install (or the first pass after wiping the archive)
         # has nothing to prune yet
-        if not os.path.isdir(archive_folder):
+        if not pathlib.Path(archive_folder).is_dir():
             return 0
         archive_files = get_files(archive_folder)
         pending_shows = self._pending_show_windows()
@@ -247,7 +250,7 @@ class ArchiveWorker(HLSLoopedWorker):
         now = datetime.now(UTC)
         removed: int = 0
         for archive_file in archive_files:
-            abs_path = os.path.join(archive_folder, archive_file)
+            abs_path = Path(archive_folder) / archive_file
             # age by modification time, not access time: reading a file
             # bumps atime, which would keep freshly-read old files alive forever
             modified_time = datetime.fromtimestamp(
@@ -303,7 +306,7 @@ class ArchiveWorker(HLSLoopedWorker):
         self._chunk_plans[channel_id] = (spawn, fresh_creation)
         return fresh_creation
 
-    def _process_stream_file(self, abs_path) -> int:
+    def _process_stream_file(self, abs_path: str) -> int:
         """
         Processes stream file by creating an archive from
         it if necessary"""
@@ -311,7 +314,7 @@ class ArchiveWorker(HLSLoopedWorker):
         channel_id = self._channel
         if channel_id is None or self.archive_folder is None:
             return 0
-        channel_archive = os.path.join(self.archive_folder, channel_id)
+        channel_archive = Path(self.archive_folder) / channel_id
 
         anchor = self._state.get_stream_anchor(channel_id)
         if anchor is None:
@@ -365,7 +368,7 @@ class ArchiveWorker(HLSLoopedWorker):
             archive_filename = (
                 f"{archive_base}.{create_fs_datetime(chunk_end)}.{self.chunk_ext}"
             )
-            archive_output = os.path.join(channel_archive, archive_filename)
+            archive_output = str(Path(channel_archive) / archive_filename)
             if pathlib.Path(archive_output).exists():
                 continue
 
@@ -382,7 +385,7 @@ class ArchiveWorker(HLSLoopedWorker):
                 # a failed splice can leave a partial file behind, and a
                 # partial chunk would shadow the retry (the exists check
                 # above) with truncated media
-                if os.path.exists(archive_output):
+                if pathlib.Path(archive_output).exists():
                     pathlib.Path(archive_output).unlink()
             else:
                 archived += 1

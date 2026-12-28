@@ -53,7 +53,7 @@ class FakeSession:
         method: str,
         path: str,
         json_body: dict[str, Any] | None = None,
-        max_attempts: int = 3,
+        _max_attempts: int = 3,
     ) -> httpx.Response | None:
         self.calls.append(("request", method, path, json_body))
         if callable(self.request_response):
@@ -62,7 +62,7 @@ class FakeSession:
         return self.request_response
 
     async def get(
-        self, url: str, params: dict[str, Any] | None = None
+        self, url: str, _params: dict[str, Any] | None = None
     ) -> httpx.Response | None:
         self.calls.append(("get", url))
         if callable(self.get_response):
@@ -435,7 +435,7 @@ def test_channel_catalog_paginates_partial_sets() -> None:
     }
 
     def request_response(
-        method: str, path: str, _body: dict[str, Any] | None
+        _method: str, path: str, _body: dict[str, Any] | None
     ) -> httpx.Response:
         if "/containers/" in path:
             return httpx.Response(200, json=container)
@@ -516,7 +516,7 @@ def test_channel_catalog_returns_none_when_pagination_fails() -> None:
     }
 
     def request_response(
-        method: str, path: str, _body: dict[str, Any] | None
+        _method: str, path: str, _body: dict[str, Any] | None
     ) -> httpx.Response:
         if "/containers/" in path:
             return httpx.Response(503)
@@ -677,7 +677,7 @@ def test_playlist_fetch_error_logs_exception(
 ) -> None:
     """Test _fetch_text logging the exception on a fetch error."""
 
-    def failing(url: str) -> NoReturn:
+    def failing(_url: str) -> NoReturn:
         msg = ""
         raise httpx.ConnectError(msg)
 
@@ -793,7 +793,7 @@ def test_client_get_episode_tunes_for_metadata() -> None:
     tune = sample_json("episode_tune.json")
 
     def request_response(
-        method: str, path: str, _body: dict[str, Any] | None
+        _method: str, path: str, _body: dict[str, Any] | None
     ) -> httpx.Response:
         if path.startswith(shows.EPISODE_PAGE_PATH.split("{")[0]):
             return httpx.Response(200, json=page)

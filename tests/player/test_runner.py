@@ -114,7 +114,7 @@ def _wait_until_dead(process: Process, timeout: float = 5.0) -> bool:
 def no_signals_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # Runner.__enter__ installs SIGINT/SIGTERM handlers; the in-process
     # context-manager tests must not take over the pytest process's signals
-    monkeypatch.setattr("sxm.player.runner.init_signals", lambda *a, **k: None)
+    monkeypatch.setattr("sxm.player.runner.init_signals", lambda *_a, **_k: None)
 
 
 def test_create_worker_starts_process_and_reports_events() -> None:

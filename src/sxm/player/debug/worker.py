@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import os
+import pathlib
 from bdb import BdbQuit
+from datetime import timedelta
 
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.workers.base import InterruptableWorker
@@ -20,17 +21,17 @@ class DebugWorker(InterruptableWorker):
         except BdbQuit:
             self._log.error("No debugger to break for")
 
-    def debug(self):
+    def debug(self) -> None:
         self.nothing_to_see_here()
 
-    def nothing_to_see_here(self):
+    def nothing_to_see_here(self) -> None:
         breakpoint()
 
-    def play_channel(self, channel_id: str, protocol: str = "udp"):
+    def play_channel(self, channel_id: str, protocol: str = "udp") -> None:
         self._num += 1
 
         player_name = f"debug_player_{channel_id}{self._num}"
-        filename = os.path.abspath(f"{player_name}.m4a")
+        filename = pathlib.Path(f"{player_name}.m4a").resolve()
         self.push_event(
             EventMessage(
                 self.name,
@@ -39,7 +40,7 @@ class DebugWorker(InterruptableWorker):
             )
         )
 
-    def stop_player(self, player_name, kill_hls=True):
+    def stop_player(self, player_name: str, kill_hls: bool = True) -> None:
         self.push_event(
             EventMessage(self.name, EventTypes.DEBUG_STOP_PLAYER, player_name)
         )
@@ -47,29 +48,29 @@ class DebugWorker(InterruptableWorker):
         if kill_hls:
             self.kill_hls()
 
-    def trigger_hls(self, channel_id, protocol="udp"):
+    def trigger_hls(self, channel_id: str, protocol: str = "udp") -> None:
         self.push_event(
             EventMessage(
                 self.name, EventTypes.TRIGGER_HLS_STREAM, (channel_id, protocol)
             )
         )
 
-    def kill_hls(self):
+    def kill_hls(self) -> None:
         self.push_event(EventMessage(self.name, EventTypes.KILL_HLS_STREAM, None))
 
-    def update_channels(self, channels):
+    def update_channels(self, channels: list[dict]) -> None:
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_CHANNELS, channels))
 
-    def update_metadata(self, live_data):
+    def update_metadata(self, live_data: object) -> None:
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_METADATA, live_data))
 
-    def update_offset(self, offset):
+    def update_offset(self, offset: timedelta) -> None:
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_OFFSET, offset))
 
-    def hls_started(self, stream_data):
+    def hls_started(self, stream_data: tuple) -> None:
         self.push_event(
             EventMessage(self.name, EventTypes.HLS_STREAM_STARTED, stream_data)
         )
 
-    def stderr_lines(self, lines):
+    def stderr_lines(self, lines: list[str]) -> None:
         self.push_event(EventMessage(self.name, EventTypes.HLS_STDERROR_LINES, lines))

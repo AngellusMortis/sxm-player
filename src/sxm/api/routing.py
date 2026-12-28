@@ -67,7 +67,9 @@ class _RouteSpec(NamedTuple):
     name: str
 
 
-def route(method: str, path: str, kind: str):
+def route(
+    method: str, path: str, kind: str
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """
     Marks a `BaseRequestHandler` method as the handler for an HTTP route
 
@@ -79,7 +81,7 @@ def route(method: str, path: str, kind: str):
 
     pattern = compile_route_pattern(path)
 
-    def decorator(func: Any) -> Any:
+    def decorator(func: Any) -> Any:  # noqa: ANN401
         func._route_spec = _RouteSpec(method, path, kind, pattern, func, func.__name__)
         return func
 

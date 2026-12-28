@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import multiprocessing.queues as mpq
 import time
+from collections.abc import Iterator
 from enum import Enum, auto
 from multiprocessing import get_context
 from queue import Empty, Full
@@ -37,14 +38,20 @@ class EventMessage:
     msg_type: EventTypes
     msg: Any
 
-    def __init__(self, msg_src, msg_type, msg, msg_relay: str | None = None):
+    def __init__(
+        self,
+        msg_src: str,
+        msg_type: EventTypes,
+        msg: object,
+        msg_relay: str | None = None,
+    ) -> None:
         self.id = time.monotonic()
         self.msg_src = msg_src
         self.msg_relay = msg_relay
         self.msg_type = msg_type
         self.msg = msg
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"{self.msg_src} - {self.msg_type}: {self.msg}"
 
 
@@ -55,7 +62,7 @@ class Queue(mpq.Queue):
     # -- tldr; mp.Queue is a _method_ that returns an mpq.Queue object.  That
     # object requires a context for proper operation, so this __init__ does
     # that work as well.
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         ctx = get_context()
         super().__init__(*args, **kwargs, ctx=ctx)
 
@@ -79,7 +86,7 @@ class Queue(mpq.Queue):
         else:
             return True
 
-    def drain(self):
+    def drain(self) -> Iterator[EventMessage]:
         item = self.safe_get()
         while item:
             yield item

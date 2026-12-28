@@ -23,6 +23,9 @@ _LOGGER = logging.getLogger(__name__)
 # seconds of audio kept buffered past the live edge before more content
 # is peeked, seconds exposed ahead of the live edge, and the number of
 # segments kept behind it in the sliding window
+# xtra/<clip id>/<path>: three parts
+_XTRA_PATH_PARTS = 3
+
 BUFFER_SECONDS = 90.0
 LOOKAHEAD_SECONDS = 30.0
 BACKFILL_SEGMENTS = 3
@@ -52,7 +55,7 @@ class XtraPlaybackState:
     live-style sliding window playlist
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.pending: deque = deque()
         self.segments: list[dict] = []
         # end offset (seconds from timeline start) of each segment
@@ -140,7 +143,7 @@ class XtraPlaybackState:
 
         return new_streams
 
-    def add_segment(self, duration: float, path: str, key_id: str, iv: int):
+    def add_segment(self, duration: float, path: str, key_id: str, iv: int) -> None:
         start = self.total_duration
         self.ends.append(start + duration)
         self.segments.append(
@@ -168,7 +171,7 @@ def segment_url(
 
     # xtra/<clip id>/<path under the clip's variant playlist>
     parts = path.split("/", 2)
-    if len(parts) != 3:
+    if len(parts) != _XTRA_PATH_PARTS:
         return None, None
 
     preferred = states.get(channel) if channel is not None else None

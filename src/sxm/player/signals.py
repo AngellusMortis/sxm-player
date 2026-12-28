@@ -4,7 +4,9 @@ import ctypes
 import functools
 import signal
 import time
+from collections.abc import Callable
 from multiprocessing import sharedctypes
+from typing import Any, Never, Protocol
 
 # how often SharedFlag.wait polls the shared byte: short enough that
 # waiters react quickly, rare enough not to burn CPU
@@ -55,36 +57,57 @@ class SharedFlag:
         return True
 
 
+class SettableFlag(Protocol):
+    """Anything with a `set()` the signal handlers can fire"""
+
+    def set(self) -> None: ...
+
+
 class SignalObject:
     MAX_TERMINATE_CALLED = 3
 
-    def __init__(self, shutdown_event):
+    def __init__(self, shutdown_event: SettableFlag) -> None:
         self.terminate_called = 0
         self.shutdown_event = shutdown_event
 
 
 def interrupt_signal_handler(
-    signal_object, exception_class, signal_num, current_stack_frame
-):
+    signal_object: SignalObject,
+    exception_class: type[BaseException],
+    signal_num: int,
+    current_stack_frame: object,
+) -> Never:
     raise exception_class()
 
 
 def default_signal_handler(
-    signal_object, exception_class, signal_num, current_stack_frame
-):
+    signal_object: SignalObject,
+    exception_class: type[BaseException],
+    signal_num: int,
+    current_stack_frame: object,
+) -> None:
     signal_object.terminate_called += 1
     signal_object.shutdown_event.set()
     if signal_object.terminate_called >= signal_object.MAX_TERMINATE_CALLED:
         raise exception_class()
 
 
-def init_signal(signal_num, signal_object, exception_class, handler):
+def init_signal(
+    signal_num: int,
+    signal_object: SignalObject,
+    exception_class: type[BaseException],
+    handler: Callable[..., Any],
+) -> None:
     handler = functools.partial(handler, signal_object, exception_class)
     signal.signal(signal_num, handler)
     signal.siginterrupt(signal_num, False)
 
 
-def init_signals(shutdown_event, int_handler, term_handler):
+def init_signals(
+    shutdown_event: SettableFlag,
+    int_handler: Callable[..., Any],
+    term_handler: Callable[..., Any],
+) -> SignalObject:
     signal_object = SignalObject(shutdown_event)
     init_signal(signal.SIGINT, signal_object, KeyboardInterrupt, int_handler)
     init_signal(signal.SIGTERM, signal_object, TerminateInterrupt, term_handler)

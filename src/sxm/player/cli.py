@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from datetime import datetime
 from multiprocessing import set_start_method
 from pathlib import Path
+from typing import Any
 
 import psutil
 import typer
@@ -206,7 +206,7 @@ def _resolve_log_destinations(
     quiet: bool,
     log_handler: LogHandlerChoice,
     log_file_handler: LogFileHandlerChoice,
-):
+) -> tuple[LogHandlerChoice | None, LogFileHandlerChoice]:
     """
     Maps the raw logging flags to the effective (console, file) formats.
 
@@ -291,7 +291,7 @@ def main(
     audio_format: AudioFormat = OPTION_FORMAT,
     stream_reset_time: str = OPTION_STREAM_RESET_TIME,
     player_class: str | None = ARG_PLAYER_CLASS,
-):
+) -> int:
     """Runs the SXM player: HLS proxy, archive pipeline, and player."""
 
     # the mp workers and queues assume a spawn start method; forked
@@ -416,7 +416,7 @@ def _supervise(
                     param_hint="--rebase-paths",
                 )
             rebased = rebase_db_paths(
-                os.path.join(output_folder, "processed"), rebase_paths
+                str(Path(output_folder) / "processed"), rebase_paths
             )
             runner.log.info("rebased %s song database file paths", rebased)
             return 0
@@ -452,7 +452,7 @@ def _supervise(
             # reset and missing-file cleanup run exactly once, in the
             # parent: every processor opens the same songs.db, so a
             # per-worker reset would unlink it mid-connection
-            prepare_db(os.path.join(output_folder, "processed"), reset=reset_songs)
+            prepare_db(str(Path(output_folder) / "processed"), reset=reset_songs)
 
         runner.create_worker(
             StatusWorker,
@@ -485,8 +485,8 @@ def spawn_sxm_worker(
     password: str,
     quality: QualitySize,
     precache: bool,
-    **kwargs,
-):
+    **kwargs: Any,
+) -> None:
     runner.create_worker(
         ServerWorker,
         ServerWorker.NAME,
@@ -506,8 +506,8 @@ def start_archive_streams(
     port: int,
     output_folder: Path | None,
     stream_reset_at: tuple[int, int] | None = DEFAULT_STREAM_RESET_TIME,
-    **kwargs,
-):
+    **kwargs: Any,
+) -> None:
     """
     Spawns one HLS recorder per archived channel, once the SXM catalog can
     resolve the requested names into channel ids.
@@ -516,8 +516,8 @@ def start_archive_streams(
     if output_folder is None or not state.archive_channels:
         return
 
-    stream_folder = os.path.join(output_folder, "streams")
-    socket_folder = os.path.join(output_folder, "sockets")
+    stream_folder = Path(output_folder) / "streams"
+    socket_folder = str(Path(output_folder) / "sockets")
     for index, raw_channel in enumerate(state.archive_channels):
         channel = state.get_channel(raw_channel)
         channel_id = channel.id if channel is not None else raw_channel
@@ -549,7 +549,7 @@ def start_archive_streams(
             runner.log.warning("Failed to start archive stream worker %s: %s", name, e)
 
 
-def event_loop(runner: Runner, state: PlayerState, **kwargs):
+def event_loop(runner: Runner, state: PlayerState, **kwargs: Any) -> None:
     # a worker already tracked here is still starting up (create_worker
     # blocks until it signals ready, longer than the initial cooldown):
     # spawning again would overwrite it and orphan the healthy process
@@ -610,7 +610,7 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
     check_player(runner, state)
 
 
-def handle_event(event: EventMessage, **kwargs):
+def handle_event(event: EventMessage, **kwargs: Any) -> None:
     runner = kwargs["runner"]
     debug = kwargs["verbose"]
     event_name = event.msg_type.name.lower()
@@ -625,7 +625,7 @@ def handle_event(event: EventMessage, **kwargs):
         )
 
 
-def check_workers(runner: Runner, state: PlayerState, **kwargs):
+def check_workers(runner: Runner, state: PlayerState, **kwargs: Any) -> None:
     """
     Supervises the runner's workers: reaps dead ones and recovers.
 
@@ -649,8 +649,8 @@ def _supervise_dead_worker(
     state: PlayerState,
     name: str,
     spec: WorkerSpec | None,
-    **kwargs,
-):
+    **kwargs: Any,
+) -> None:
     """
     Recovery for one reaped worker; see `check_workers` for the policy.
     """
@@ -701,7 +701,7 @@ def _supervise_dead_worker(
         runner.log.exception("Supervision recovery for %s failed", name)
 
 
-def check_player(runner: Runner, state: PlayerState):
+def check_player(runner: Runner, state: PlayerState) -> None:
     """Shuts the runner down once every spawned player worker has stopped."""
 
     if not state.player_names:

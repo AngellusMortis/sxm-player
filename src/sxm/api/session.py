@@ -70,7 +70,7 @@ class SXMSession:
         user_agent: str | None = None,
         *,
         metronome: bool = True,
-    ):
+    ) -> None:
         if user_agent is None:
             try:
                 # fake-useragent loads a database bundled in its wheel,
@@ -103,7 +103,7 @@ class SXMSession:
         self._close_task: asyncio.Task[None] | None = None
         self.open()
 
-    def __del__(self):
+    def __del__(self) -> None:
         if getattr(self, "_http", None) is None:
             return
         # the coroutine is created once and reused across the fallback paths;

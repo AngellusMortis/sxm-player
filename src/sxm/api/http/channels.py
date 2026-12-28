@@ -26,6 +26,10 @@ from .streaming import (
     StreamingMixin,
 )
 
+# how many segments the precache holds at once, so a busy cache does not
+# grow without bound while the loop waits out its poll
+_AAC_CACHE_MAX = 10
+
 log = logging.getLogger(__name__)
 
 
@@ -50,7 +54,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         sxm: SXMClientAsync,
         precache: bool = True,
         on_segment: Callable[[str, float, str], None] | None = None,
-    ):
+    ) -> None:
         super().__init__()
 
         self._sxm = sxm
@@ -107,7 +111,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             if monotonic() >= end:
                 return
 
-            while len(self._aac_cache) > 10:  # noqa: ASYNC110
+            while len(self._aac_cache) > _AAC_CACHE_MAX:  # noqa: ASYNC110
                 await sleep(1)
 
             if not item.startswith(("live/", "xtra/")):

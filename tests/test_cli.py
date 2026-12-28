@@ -1669,7 +1669,7 @@ class FakePopen:
     def poll(self) -> int | None:
         return self.returncode if self.closed else None
 
-    def wait(self, timeout: float | None = None) -> int:
+    def wait(self, _timeout: float | None = None) -> int:
         return self.returncode
 
     def kill(self) -> None:
@@ -1807,7 +1807,7 @@ def test_episodes_download_defaults_to_episode_filename(
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
     saved = pathlib.Path(payload["path"])
-    assert saved.parent == pathlib.Path(".")
+    assert saved.parent == pathlib.Path()
     assert saved.suffix == ".m4a"
     assert saved.read_bytes() == audio
 

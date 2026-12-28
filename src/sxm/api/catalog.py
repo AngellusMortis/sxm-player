@@ -7,7 +7,6 @@ import json
 import logging
 from collections.abc import AsyncGenerator
 from enum import Enum
-from typing import Any
 
 from sxm.models import (
     ChannelSort,
@@ -64,7 +63,7 @@ def is_xtra(channel: dict) -> bool:
     return channel["entity"].get("type") == "channel-xtra"
 
 
-def _enum_value(value: Any | None) -> str | None:
+def _enum_value(value: Enum | str | None) -> str | None:
     """Accepts a filter enum or a raw string id and returns the raw id"""
 
     if value is None:

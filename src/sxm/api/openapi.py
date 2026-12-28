@@ -212,13 +212,15 @@ def _empty_response(description: str) -> dict[str, Any]:
     return {"description": description}
 
 
-def _is_null_schema(node: Any) -> bool:
+def _is_null_schema(node: dict[str, Any]) -> bool:
     """True for the `{"type": "null"}` branch pydantic emits for optionals"""
 
     return isinstance(node, dict) and node.get("type") == "null"
 
 
-def _to_openapi_30(node: Any) -> Any:
+def _to_openapi_30(
+    node: dict[str, Any] | list[Any] | object,
+) -> dict[str, Any] | list[Any] | object:
     """
     Rewrites pydantic's JSON Schema output into OpenAPI 3.0 spelling
 

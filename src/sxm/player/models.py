@@ -11,6 +11,12 @@ from sqlalchemy.orm.session import Session
 
 from sxm.models import XMChannel, XMLiveChannel
 
+# a live_data tuple carries a server-offset slot only when it is longer
+# than 3 (index 3); 3-tuples from older callers have no offset
+_LIVE_DATA_SLOTS = 3
+# a connection failure older than this resets the failure count
+_FAILURE_RESET_SECONDS = 300
+
 # successive failed connects pace their retries through this
 # schedule (seconds); after the last rung every retry waits 10 minutes
 COOLDOWN_SCHEDULE = (
@@ -66,7 +72,7 @@ class Song(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     @property
-    def air_time_smart(self):
+    def air_time_smart(self) -> datetime:
         return self.air_time.replace(tzinfo=UTC)
 
     @staticmethod
@@ -348,14 +354,16 @@ class PlayerState(BaseModel):
             dict | None,
             timedelta | None,
         ],
-    ):
+    ) -> None:
         self._start_time = live_data[0]
         self._time_offset = live_data[1]
 
         # callers predating the server-offset slot ship 3-tuples
         # (sxm-discord's default worker args); a missing fourth slot
         # means no offset is known, not a crash
-        self._server_offset = live_data[3] if len(live_data) > 3 else None
+        self._server_offset = (
+            live_data[3] if len(live_data) > _LIVE_DATA_SLOTS else None
+        )
 
         self._live = None
         if live_data[2] is None:
@@ -387,7 +395,10 @@ class PlayerState(BaseModel):
     @property
     def is_connected(self) -> bool:
         is_connected = self._raw_channels is not None
-        if is_connected and time.monotonic() - self._last_failure > 300:
+        if (
+            is_connected
+            and time.monotonic() - self._last_failure > _FAILURE_RESET_SECONDS
+        ):
             self._failures = 0
         return is_connected
 

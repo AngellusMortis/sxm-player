@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import os
 import pathlib
 import shlex
 import tempfile
 import time
 from datetime import date, datetime
+from pathlib import Path
+from typing import Any
 
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.utils import (
@@ -76,9 +77,9 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         socket_folder: str | None = None,
         audio_format: AudioFormat = AudioFormat.M4A,
         stream_reset_at: tuple[int, int] | None = None,
-        *args,
-        **kwargs,
-    ):
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
 
         self.stream_url = f"http://{ip}:{port}/api/channels/{channel_id}/live.m3u8"
@@ -102,7 +103,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             # that format): an mp4-family file only writes its moov atom
             # at a clean shutdown, so it is unreadable while growing
             ext = audio_format.stream_ext
-            self.stream_file = os.path.join(stream_folder, f"{channel_id}.{ext}")
+            self.stream_file = str(Path(stream_folder) / f"{channel_id}.{ext}")
 
             if pathlib.Path(self.stream_file).exists():
                 pathlib.Path(self.stream_file).unlink()
@@ -142,13 +143,13 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             output_options = f"{playback_url}"
         else:
             if socket_folder is None:
-                socket_folder = os.path.join(tempfile.gettempdir(), SOCKET_TEMP_DIR)
+                socket_folder = str(Path(tempfile.gettempdir()) / SOCKET_TEMP_DIR)
 
             # the proxy port keys the socket to this instance, so
             # coexisting players recording the same channel do not
             # fight over one socket file in the shared folder
             pathlib.Path(socket_folder).mkdir(parents=True, exist_ok=True)
-            socket_file = os.path.join(socket_folder, f"{channel_id}.{proxy_port}.sock")
+            socket_file = str(Path(socket_folder) / f"{channel_id}.{proxy_port}.sock")
             if pathlib.Path(socket_file).exists():
                 pathlib.Path(socket_file).unlink()
 
@@ -157,7 +158,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
 
         return (playback_url, output_options)
 
-    def loop(self):
+    def loop(self) -> None:
         if not self._stream_started:
             # the stream starts lazily: a recorder spawned before the client
             # finished connecting waits here instead of erroring out
@@ -288,7 +289,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         )
         return True
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         self.stop_ffmpeg()
 
         # scoped recorders stay silent: the supervisor synthesizes the

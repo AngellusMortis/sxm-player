@@ -80,7 +80,7 @@ class Harness:
 @pytest.fixture(name="debug_harness")
 def debug_harness_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
     monkeypatch.setattr(
-        "sxm.player.runner.configure_root_logger", lambda *args, **kwargs: None
+        "sxm.player.runner.configure_root_logger", lambda *_args, **_kwargs: None
     )
     runner = Runner(log_file=None, debug=False)
     state = PlayerState()
@@ -94,7 +94,7 @@ def debug_harness_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
     harness = Harness(runner, state, debug)
 
     def fake_create_worker(
-        worker_class: type[BaseWorker], name: str, *args: object, **kwargs: Any
+        _worker_class: type[BaseWorker], name: str, *_args: object, **kwargs: Any
     ) -> FakeWorker:
         worker = FakeWorker(name)
         runner.workers[name] = worker

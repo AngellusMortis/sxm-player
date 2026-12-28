@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+from typing import Any
 
 import click
 
@@ -16,7 +17,7 @@ class BasePlayer:
 
     @staticmethod
     def get_worker_args(
-        runner: Runner, state: PlayerState, **kwargs
+        runner: Runner, state: PlayerState, **kwargs: Any
     ) -> list[tuple[type[BaseWorker], str, dict]] | None:
         """
         Returns one (worker class, worker name, worker kwargs) spec per
@@ -28,7 +29,7 @@ class BasePlayer:
 
 
 class Option(click.Option):
-    def __init__(self, *params_decls, **kwargs):
+    def __init__(self, *params_decls: Any, **kwargs: Any) -> None:
         if "help" in kwargs:
             kwargs["help"] = inspect.cleandoc(kwargs["help"])
 

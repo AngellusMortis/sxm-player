@@ -27,7 +27,7 @@ class ShowsRequestHandler(BaseRequestHandler):
     `GET /{show_id}/` describes one show along with its latest episodes
     """
 
-    def __init__(self, sxm: SXMClientAsync):
+    def __init__(self, sxm: SXMClientAsync) -> None:
         super().__init__()
         self._sxm = sxm
 

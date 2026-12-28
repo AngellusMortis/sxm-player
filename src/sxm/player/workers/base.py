@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime, timedelta
+from typing import Any
 
 from sxm.player.event_queue import EventMessage, EventTypes, Queue
 from sxm.player.models import PlayerState
@@ -50,9 +51,9 @@ class BaseWorker:
         local_shutdown_event: SharedFlag,
         event_queue: Queue,
         name: str = "worker",
-        *args,
-        **kwargs,
-    ):
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
         self._log = logging.getLogger(f"sxm.player.{name}")
 
         self.name = name
@@ -62,7 +63,7 @@ class BaseWorker:
         self.local_shutdown_event = local_shutdown_event
         self.event_queue = event_queue
 
-    def init_signals(self):
+    def init_signals(self) -> object:
         self._log.debug("Entering init_signals")
         # a worker's own SIGINT/SIGTERM stops only this worker: the shared
         # shutdown flag is the runner's to set. Passing it here let a
@@ -72,7 +73,7 @@ class BaseWorker:
             self.local_shutdown_event, self.int_handler, self.term_handler
         )
 
-    def start(self):
+    def start(self) -> None:
         self.init_signals()
 
         # default readiness: signal immediately. A worker whose setup runs
@@ -81,11 +82,11 @@ class BaseWorker:
         self.startup_event.set()
         return self.run()
 
-    def run(self):
+    def run(self) -> None:
         msg = "run method not implemented"
         raise NotImplementedError(msg)
 
-    def push_event(self, event: EventMessage):
+    def push_event(self, event: EventMessage) -> None:
         success = self.event_queue.safe_put(event)
 
         if not success:
@@ -100,7 +101,7 @@ class InterruptableWorker(BaseWorker):
 class LoopedWorker(BaseWorker):
     _delay: float = 1
 
-    def run(self):
+    def run(self) -> None:
         self.setup()
 
         while not self.shutdown_event.is_set():
@@ -109,13 +110,13 @@ class LoopedWorker(BaseWorker):
 
         self.cleanup()
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         pass
 
-    def setup(self):
+    def setup(self) -> None:
         pass
 
-    def loop(self):
+    def loop(self) -> None:
         msg = "loop method not implemented"
         raise NotImplementedError(msg)
 
@@ -123,14 +124,14 @@ class LoopedWorker(BaseWorker):
 class SXMStatusSubscriber:
     sxm_status_queue: Queue
 
-    def __init__(self, sxm_status_queue):
+    def __init__(self, sxm_status_queue: Queue) -> None:
         self.sxm_status_queue = sxm_status_queue
 
 
 class HLSStatusSubscriber:
     hls_stream_queue: Queue
 
-    def __init__(self, hls_stream_queue):
+    def __init__(self, hls_stream_queue: Queue) -> None:
         self.hls_stream_queue = hls_stream_queue
 
 
@@ -144,7 +145,7 @@ class EventedWorker(LoopedWorker):
     _event_queues: list[Queue]
     _event_delay: float = 0
 
-    def run(self):
+    def run(self) -> None:
         self.setup()
 
         try:
@@ -200,7 +201,7 @@ class EventedWorker(LoopedWorker):
             # already closed
             pass
 
-    def _handle_event(self, event: EventMessage):
+    def _handle_event(self, event: EventMessage) -> None:
         msg = "_handle_event method not implemented"
         raise NotImplementedError(msg)
 
@@ -208,7 +209,7 @@ class EventedWorker(LoopedWorker):
 class SXMLoopedWorker(EventedWorker, SXMStatusSubscriber):
     _state: PlayerState
 
-    def __init__(self, sxm_status: bool, *args, **kwargs):
+    def __init__(self, sxm_status: bool, *args: Any, **kwargs: Any) -> None:
         sxm_status_queue = kwargs.pop("sxm_status_queue")
         SXMStatusSubscriber.__init__(self, sxm_status_queue)
         super().__init__(*args, **kwargs)
@@ -217,7 +218,7 @@ class SXMLoopedWorker(EventedWorker, SXMStatusSubscriber):
         self._state.sxm_running = sxm_status
         self._event_queues = [self.sxm_status_queue]
 
-    def _handle_event(self, event: EventMessage):
+    def _handle_event(self, event: EventMessage) -> None:
         if event.msg_type == EventTypes.SXM_STATUS:
             self._state.sxm_running = event.msg
         else:
@@ -241,9 +242,9 @@ class HLSLoopedWorker(EventedWorker, HLSStatusSubscriber):
             None,
             None,
         ),
-        *args,
-        **kwargs,
-    ):
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
         hls_stream_queue = kwargs.pop("hls_stream_queue")
         HLSStatusSubscriber.__init__(self, hls_stream_queue)
         super().__init__(*args, **kwargs)
@@ -255,7 +256,7 @@ class HLSLoopedWorker(EventedWorker, HLSStatusSubscriber):
         self._state.update_channels(channels)
         self._state.set_raw_live(raw_live_data)
 
-    def _handle_event(self, event: EventMessage):
+    def _handle_event(self, event: EventMessage) -> None:
         if event.msg_type == EventTypes.HLS_STREAM_STARTED:
             self._state.update_stream_data(event.msg)
         elif event.msg_type == EventTypes.UPDATE_METADATA:
@@ -282,9 +283,9 @@ class ComboLoopedWorker(EventedWorker, SXMStatusSubscriber, HLSStatusSubscriber)
         raw_live_data: tuple[
             datetime | None, timedelta | None, dict | None, timedelta | None
         ],
-        *args,
-        **kwargs,
-    ):
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
         sxm_status_queue = kwargs.pop("sxm_status_queue")
         SXMStatusSubscriber.__init__(self, sxm_status_queue)
 

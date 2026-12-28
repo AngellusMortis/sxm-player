@@ -52,6 +52,10 @@ TRANSCODER_STOP_TIMEOUT = 5.0
 TRANSCODER_CHUNK = 4096
 # how much trailing Content-Length padding to write at once
 PAD_CHUNK = 65536
+# an mp4 `free` box header is 8 bytes: size + type
+_BOX_HEADER_BYTES = 8
+# an ICY metadata block is a single byte of unit count plus 16-byte units
+_ICM_MAX_UNITS = 255
 
 # an async callable that resolves a stream's current ICY title
 TitleFetcher = Callable[[], Awaitable[str]]
@@ -142,9 +146,9 @@ def _padding_bytes(length: int, *, box: bool) -> Iterator[bytes]:
     a remainder too small for a box header is zero-padded.
     """
 
-    if box and length >= 8:
+    if box and length >= _BOX_HEADER_BYTES:
         yield length.to_bytes(4, "big") + b"free"
-        length -= 8
+        length -= _BOX_HEADER_BYTES
     while length > 0:
         step = min(length, PAD_CHUNK)
         yield b"\x00" * step
@@ -230,8 +234,8 @@ class StreamingMixin:
         title = await self._icy_stream_title(title_key, fetch_title, fallback_title)
         meta = f"StreamTitle='{title}';".encode()
         units = (len(meta) + 15) // 16
-        if units > 255:
-            units = 255
+        if units > _ICM_MAX_UNITS:
+            units = _ICM_MAX_UNITS
             meta = meta[: units * 16]
         return bytes([units]) + meta.ljust(units * 16, b"\x00")
 

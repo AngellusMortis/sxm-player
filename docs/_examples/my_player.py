@@ -17,7 +17,7 @@ from sxm.player import (
 class MyWorker(SXMLoopedWorker):
     NAME = "my_player"
 
-    def __init__(self, my_option: str, *args, **kwargs):
+    def __init__(self, my_option: str, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.my_option = my_option
 

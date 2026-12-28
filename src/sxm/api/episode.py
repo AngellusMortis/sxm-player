@@ -15,6 +15,9 @@ from sxm.utils import parse_expiry, redact_url
 from .session import SXMSession
 from .shows import tune_episode
 
+# HTTP 200: the whole body is there, so its length is the total
+_HTTP_OK = 200
+
 _LOGGER = logging.getLogger(__name__)
 
 # stream urls are tuned again this many seconds before they lapse, and a
@@ -35,7 +38,7 @@ KEY_URI_RE = re.compile(r'URI="[^"]*/playback/key/v1/([^"]+)"')
 class EpisodePlaybackState:
     """Tuned stream urls and playlist bookkeeping for one on-demand episode"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         # master playlist url from the last tune
         self.master_url: str | None = None
         # variant playlist url resolved for the stream quality
@@ -239,7 +242,7 @@ def _total_size(response: httpx.Response) -> int | None:
                 return int(total)
         except (IndexError, ValueError):
             pass
-    if response.status_code == 200:
+    if response.status_code == _HTTP_OK:
         return len(response.content)
     return None
 
