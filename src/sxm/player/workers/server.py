@@ -5,10 +5,10 @@ import contextlib
 import logging
 import re
 from asyncio.exceptions import CancelledError
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from functools import lru_cache
 from time import monotonic
 from typing import (
+    TYPE_CHECKING,
     Any,
 )
 
@@ -30,6 +30,9 @@ from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.signals import TerminateInterrupt
 
 from .base import InterruptableWorker
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 
 __all__ = ["ServerWorker"]
 
@@ -191,7 +194,7 @@ class ServerWorker(InterruptableWorker):
         username: str,
         password: str,
         quality: QualitySize,
-        precache: bool,
+        precache: bool,  # noqa: FBT001  # forwarded positionally through Worker
         *args: Any,
         **kwargs: Any,
     ) -> None:

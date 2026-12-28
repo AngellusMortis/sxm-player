@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import datetime as dt
 import logging
 import os
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable, Iterator
 from concurrent.futures import Future
 from http import HTTPStatus
-from types import TracebackType
-from typing import Any, Self, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
 import anyio
 import httpx
@@ -26,11 +23,17 @@ from sxm.models import ChannelType, QualitySize, XMChannel
 from sxm.utils import ensure_event_loop
 
 from . import cache, catalog, episode, linear, now_playing, playback, shows, xtra
-from .catalog import ChannelSortFilter, ChannelTypeFilter
 from .episode import EpisodePlaybackState
 from .linear import LinearPlaybackState
 from .session import SXMSession
 from .xtra import XtraPlaybackState
+
+if TYPE_CHECKING:
+    import datetime as dt
+    from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable, Iterator
+    from types import TracebackType
+
+    from .catalog import ChannelSortFilter, ChannelTypeFilter
 
 __all__ = ["SXMClient", "SXMClientAsync", "SegmentRetrievalException"]
 
@@ -329,7 +332,7 @@ class SXMClientAsync:
     def primary(self) -> bool:
         return self._use_primary
 
-    def set_primary(self, value: bool, reset_playlists: bool = True) -> None:
+    def set_primary(self, *, value: bool, reset_playlists: bool = True) -> None:
         """
         Switches linear channels between their primary and secondary stream.
 
@@ -369,7 +372,9 @@ class SXMClientAsync:
         stop=stop_after_attempt(5),
         wait=wait_exponential(multiplier=0.25, exp_base=2, max=2),
     )
-    async def get_playlist(self, channel_id: str, use_cache: bool = True) -> str | None:
+    async def get_playlist(
+        self, channel_id: str, *, use_cache: bool = True
+    ) -> str | None:
         """
         Gets playlist of HLS stream urls for given channel ID
 
@@ -409,7 +414,7 @@ class SXMClientAsync:
                 get_key=self.get_playback_key,
             )
 
-        return await self._get_linear_playlist(channel, use_cache)
+        return await self._get_linear_playlist(channel, use_cache=use_cache)
 
     @retry(
         retry=retry_if_exception_type(httpx.RequestError),
@@ -523,6 +528,7 @@ class SXMClientAsync:
     async def get_channels(
         self,
         max_attempts: int = 5,
+        *,
         xtra_channels: bool = False,
         channel_type: ChannelTypeFilter | None = None,
         sort: ChannelSortFilter | None = None,
@@ -577,7 +583,10 @@ class SXMClientAsync:
         channels = [
             channel
             async for channel in self.iter_channels(
-                max_attempts, xtra_channels, channel_type, sort
+                max_attempts=max_attempts,
+                xtra_channels=xtra_channels,
+                channel_type=channel_type,
+                sort=sort,
             )
         ]
 
@@ -614,6 +623,7 @@ class SXMClientAsync:
     async def iter_channels(
         self,
         max_attempts: int = 5,
+        *,
         xtra_channels: bool = False,
         channel_type: ChannelTypeFilter | None = None,
         sort: ChannelSortFilter | None = None,
@@ -933,7 +943,7 @@ class SXMClientAsync:
         return self._session.reset()
 
     async def _get_linear_playlist(
-        self, channel: XMChannel, use_cache: bool
+        self, channel: XMChannel, *, use_cache: bool
     ) -> str | None:
         """Builds the live-edge playlist for a linear channel"""
 
@@ -1127,8 +1137,8 @@ class SXMClient:
     def primary(self) -> bool:
         return self.async_client.primary
 
-    def set_primary(self, value: bool, reset_playlists: bool = True) -> None:
-        self.async_client.set_primary(value, reset_playlists=reset_playlists)
+    def set_primary(self, *, value: bool, reset_playlists: bool = True) -> None:
+        self.async_client.set_primary(value=value, reset_playlists=reset_playlists)
 
     def login(self) -> bool:
         return self._run(self.async_client.login())
@@ -1136,7 +1146,7 @@ class SXMClient:
     def authenticate(self) -> bool:
         return self._run(self.async_client.authenticate())
 
-    def get_playlist(self, channel_id: str, use_cache: bool = True) -> str | None:
+    def get_playlist(self, channel_id: str, *, use_cache: bool = True) -> str | None:
         return self._run(
             self.async_client.get_playlist(channel_id=channel_id, use_cache=use_cache)
         )
@@ -1155,6 +1165,7 @@ class SXMClient:
     def get_channels(
         self,
         max_attempts: int = 5,
+        *,
         xtra_channels: bool = False,
         channel_type: ChannelTypeFilter | None = None,
         sort: ChannelSortFilter | None = None,
@@ -1187,6 +1198,7 @@ class SXMClient:
     def iter_channels(
         self,
         max_attempts: int = 5,
+        *,
         xtra_channels: bool = False,
         channel_type: ChannelTypeFilter | None = None,
         sort: ChannelSortFilter | None = None,
@@ -1200,7 +1212,10 @@ class SXMClient:
 
         yield from _drain(
             self.async_client.iter_channels(
-                max_attempts, xtra_channels, channel_type, sort
+                max_attempts=max_attempts,
+                xtra_channels=xtra_channels,
+                channel_type=channel_type,
+                sort=sort,
             )
         )
 

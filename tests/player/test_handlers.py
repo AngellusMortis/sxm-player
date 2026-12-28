@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
-
-import pytest
+from typing import TYPE_CHECKING, Any
 
 from sxm.player.event_queue import EventMessage, EventTypes, Queue
 from sxm.player.handlers import (
@@ -27,6 +24,11 @@ from sxm.player.workers import (
     ProcessorWorker,
     ServerWorker,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
 
 
 class FakeWorker(Worker):

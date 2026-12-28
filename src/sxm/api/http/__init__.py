@@ -12,12 +12,11 @@ from __future__ import annotations
 import contextlib
 import logging
 import sys
-from collections.abc import Awaitable, Callable
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
 from aiohttp import web
 
-from sxm.api.client import SXMClient, SXMClientAsync
 from sxm.api.openapi import DOCS_URL, OPENAPI_URL, SWAGGER_UI_HTML, build_openapi_spec
 from sxm.api.routing import (
     BaseRequestHandler,
@@ -31,6 +30,11 @@ from .docs import DocsRequestHandler
 from .episodes import EpisodesRequestHandler
 from .key import KeyRequestHandler
 from .shows import ShowsRequestHandler
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from sxm.api.client import SXMClient, SXMClientAsync
 
 __all__ = [
     "DOCS_URL",
@@ -64,6 +68,7 @@ HANDLER_PREFIXES: dict[str, str] = {
 
 def make_apis(
     sxm: SXMClientAsync,
+    *,
     precache: bool = True,
     on_segment: Callable[[str, float, str], None] | None = None,
 ) -> dict[str, BaseRequestHandler]:
@@ -137,6 +142,7 @@ def make_http_dispatcher(
 
 def make_http_application(
     sxm: SXMClientAsync,
+    *,
     precache: bool = True,
     on_segment: Callable[[str, float, str], None] | None = None,
 ) -> web.Application:
@@ -209,6 +215,7 @@ def run_http_server(
     port: int,
     ip: str = "0.0.0.0",  # noqa: S104
     logger: logging.Logger | None = None,
+    *,
     precache: bool = True,
 ) -> None:
     """

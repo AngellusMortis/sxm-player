@@ -149,7 +149,7 @@ def m4a_stream_args() -> list[str]:
     ]
 
 
-def m4a_file_command(path: str, progress: bool = False) -> list[str]:
+def m4a_file_command(path: str, *, progress: bool = False) -> list[str]:
     """
     ffmpeg argv losslessly remuxing piped ADTS AAC into an M4A file
 
@@ -180,7 +180,7 @@ def m4a_file_command(path: str, progress: bool = False) -> list[str]:
     ]
 
 
-def mp3_file_command(bitrate: str, path: str, progress: bool = False) -> list[str]:
+def mp3_file_command(bitrate: str, path: str, *, progress: bool = False) -> list[str]:
     """
     ffmpeg argv transcoding piped ADTS AAC into an MP3 file
 

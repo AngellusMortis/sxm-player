@@ -3,12 +3,14 @@ from __future__ import annotations
 import logging
 import multiprocessing.queues as mpq
 import time
-from collections.abc import Iterator
 from enum import Enum, auto
 from multiprocessing import get_context
 from queue import Empty, Full
 from threading import Thread
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 DEFAULT_POLLING_TIMEOUT = 0.02
 JOIN_THREAD_TIMEOUT = 1.0

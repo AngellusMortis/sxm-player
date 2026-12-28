@@ -6,14 +6,17 @@ import logging
 import re
 import time
 import urllib.parse
+from typing import TYPE_CHECKING
 
 import httpx
 
 from sxm.models import QualitySize
 from sxm.utils import parse_expiry, redact_url
 
-from .session import SXMSession
 from .shows import tune_episode
+
+if TYPE_CHECKING:
+    from .session import SXMSession
 
 # HTTP 200: the whole body is there, so its length is the total
 _HTTP_OK = 200

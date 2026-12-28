@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
-from sxm.models import XMChannel
 from sxm.utils import json_object
 
 from .catalog import BROWSE_PAGE_SIZE, BROWSE_SUPPORTED_ENTITY_TYPES, encode_query
-from .session import SXMSession
+
+if TYPE_CHECKING:
+    from sxm.models import XMChannel
+
+    from .session import SXMSession
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,7 +40,7 @@ def _view_input() -> dict:
 
 
 async def search(
-    session: SXMSession, query: str, episodes_only: bool = False
+    session: SXMSession, query: str, *, episodes_only: bool = False
 ) -> dict | None:
     """Searches SXM's catalog, returning the raw response or None on failure"""
 

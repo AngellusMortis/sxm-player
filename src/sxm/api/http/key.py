@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
 from aiohttp import web
 
-from sxm.api.client import SXMClientAsync
 from sxm.api.routing import BaseRequestHandler, route
+
+if TYPE_CHECKING:
+    from sxm.api.client import SXMClientAsync
 
 
 class KeyRequestHandler(BaseRequestHandler):

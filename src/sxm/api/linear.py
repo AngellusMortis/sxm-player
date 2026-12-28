@@ -6,8 +6,7 @@ import logging
 import re
 import time
 import urllib.parse
-from collections.abc import Callable
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import httpx
 
@@ -15,7 +14,11 @@ from sxm.models import QualitySize, XMChannel
 from sxm.utils import format_time, parse_expiry, parse_timestamp, redact_url
 
 from .playback import tune_source
-from .session import SXMSession
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .session import SXMSession
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -173,14 +176,14 @@ async def get_playlist(
         live = await _tune(session, state, channel)
 
     playlist, use_primary = await _fetch_playlist(
-        session, state, channel, quality, use_primary
+        session, state, channel, quality, use_primary=use_primary
     )
     if playlist is None and live is None and state.masters and state.can_retune:
         # SXM can pull stream urls ahead of their expiry
         live = await _tune(session, state, channel)
         if live is not None:
             playlist, use_primary = await _fetch_playlist(
-                session, state, channel, quality, use_primary
+                session, state, channel, quality, use_primary=use_primary
             )
 
     return playlist, live, use_primary
@@ -235,6 +238,7 @@ async def _fetch_playlist(
     state: LinearPlaybackState,
     channel: XMChannel,
     quality: QualitySize,
+    *,
     use_primary: bool,
 ) -> tuple[str | None, bool]:
     """
@@ -381,7 +385,7 @@ def _implicit_iv(key: str) -> bool:
     return "METHOD=NONE" not in key and "IV=" not in key
 
 
-def _trim_playlist(
+def _trim_playlist(  # noqa: C901, PLR0912, PLR0915
     text: str,
     prefix: str,
     sequence_offset: Callable[[int, list[float | None]], int] | None = None,

@@ -7,9 +7,9 @@ import bisect
 import contextlib
 import logging
 from asyncio.exceptions import CancelledError
-from collections.abc import AsyncGenerator, AsyncIterator
 from http import HTTPStatus
 from typing import (
+    TYPE_CHECKING,
     NamedTuple,
 )
 
@@ -21,7 +21,6 @@ from sxm.api.audio import (
     estimate_mp3_size,
     mp3_bitrate,
 )
-from sxm.api.client import SXMClientAsync
 from sxm.api.hls import (
     StreamSegment,
     decrypt_segment,
@@ -38,6 +37,11 @@ from .streaming import (
     _wants_icy,
     parse_byte_range,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, AsyncIterator
+
+    from sxm.api.client import SXMClientAsync
 
 log = logging.getLogger(__name__)
 
@@ -332,7 +336,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
                 self._plans[key] = plan
         return plan
 
-    async def _build_plan(self, episode_id: str) -> _EpisodeMediaPlan:
+    async def _build_plan(self, episode_id: str) -> _EpisodeMediaPlan:  # noqa: C901, PLR0915
         """
         Computes an episode's playable byte layout without downloading it
 

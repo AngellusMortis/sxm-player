@@ -5,11 +5,10 @@ import re
 import signal
 import sys
 import time
-from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import psutil
@@ -31,7 +30,6 @@ from sxm.player.cli import (
 )
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import DBSong, PlayerState
-from sxm.player.players import BasePlayer
 from sxm.player.runner import Runner, Worker
 from sxm.player.utils import (
     LogFileHandlerChoice,
@@ -46,6 +44,11 @@ from sxm.player.workers import (
     ServerWorker,
     StatusWorker,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from sxm.player.players import BasePlayer
 
 runner = CliRunner()
 
@@ -188,7 +191,12 @@ def test_resolve_log_destinations_matrix(
     """Test _resolve_log_destinations across handler combinations."""
 
     assert (
-        _resolve_log_destinations(log_file, quiet, log_handler, log_file_handler)
+        _resolve_log_destinations(
+            log_file,
+            quiet=quiet,
+            log_handler=log_handler,
+            log_file_handler=log_file_handler,
+        )
         == expected
     )
 
@@ -199,7 +207,10 @@ def test_resolve_log_destinations_rejects_quiet_rich() -> None:
     # rich cannot describe a suppressed console's replacement destination
     with pytest.raises(typer.BadParameter):
         _resolve_log_destinations(
-            Path("out.log"), True, LogHandlerChoice.RICH, LogFileHandlerChoice.JSON
+            Path("out.log"),
+            quiet=True,
+            log_handler=LogHandlerChoice.RICH,
+            log_file_handler=LogFileHandlerChoice.JSON,
         )
 
 
@@ -220,7 +231,10 @@ def test_resolve_log_levels(
 ) -> None:
     """Test _resolve_log_levels."""
 
-    assert _resolve_log_levels(verbose, log_file_verbose) == expected
+    assert (
+        _resolve_log_levels(verbose=verbose, log_file_verbose=log_file_verbose)
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -576,7 +590,7 @@ def test_docs_player_class_example(
     def collect_specs(klass: type[BasePlayer], **kwargs: Any) -> int:
         # asks the player for its workers the way `_supervise` does, inside
         # the command's click context, and starts none of them
-        worker_runner = Runner(None, False)
+        worker_runner = Runner(None, debug=False)
         try:
             player_specs = klass.get_worker_args(worker_runner, PlayerState(), **kwargs)
         finally:

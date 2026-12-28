@@ -12,25 +12,28 @@ import socket
 import subprocess
 import sys
 import tempfile
-from collections.abc import MutableMapping
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import psutil
 import structlog
 from rich.logging import RichHandler
 from rich.text import Text
 from sqlalchemy import MetaData, create_engine, event, inspect, text
-from sqlalchemy.engine import Engine
-from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.orm.session import Session
 from sqlalchemy.pool import NullPool
 
 from sxm.models import XMImage
 from sxm.player.models import DBEpisode, DBSong
+
+if TYPE_CHECKING:
+    from collections.abc import MutableMapping
+
+    from sqlalchemy.engine import Engine
+    from sqlalchemy.engine.interfaces import DBAPIConnection
+    from sqlalchemy.orm.session import Session
 
 ACTIVE_PROCESS_STATUSES = [
     psutil.STATUS_RUNNING,
@@ -191,6 +194,7 @@ def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
 
 def init_db(
     base_folder: str,
+    *,
     cleanup: bool | None = True,
     reset: bool | None = False,
 ) -> Session:
@@ -260,7 +264,7 @@ def init_db(
     return db_session
 
 
-def prepare_db(processed_folder: str, reset: bool = False) -> None:
+def prepare_db(processed_folder: str, *, reset: bool = False) -> None:
     """
     Runs once-per-run song database housekeeping.
 

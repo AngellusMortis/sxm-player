@@ -324,12 +324,15 @@ class ProcessorWorker(HLSLoopedWorker):
                 out_ext = self.audio_format.value
                 return ([(stream_file, int(p_start), int(p_end))], out_ext)
 
-        return self._resolve_archive_splice(archives, cut, predates_stream_file)
+        return self._resolve_archive_splice(
+            archives, cut, predates_stream_file=predates_stream_file
+        )
 
     def _resolve_archive_splice(
         self,
         archives: dict[str, str],
         cut: XMCutMarker | XMEpisodeMarker,
+        *,
         predates_stream_file: bool = False,
     ) -> tuple | None:
         """
@@ -394,9 +397,9 @@ class ProcessorWorker(HLSLoopedWorker):
             end,
             cut,
             lead,
-            has_later,
-            bool(chunks),
-            predates_stream_file,
+            has_later=has_later,
+            has_chunks=bool(chunks),
+            predates_stream_file=predates_stream_file,
         )
 
     def _archive_windows(
@@ -406,6 +409,7 @@ class ProcessorWorker(HLSLoopedWorker):
         end: datetime,
         cut: XMCutMarker | XMEpisodeMarker,
         lead: timedelta,
+        *,
         has_later: bool = False,
         has_chunks: bool = True,
         predates_stream_file: bool = False,

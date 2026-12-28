@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import base64
 import logging
+from typing import TYPE_CHECKING
 
-from sxm.models import XMChannel
 from sxm.utils import json_object
 
-from .session import SXMSession
+if TYPE_CHECKING:
+    from sxm.models import XMChannel
+
+    from .session import SXMSession
+
 
 _LOGGER = logging.getLogger(__name__)
 

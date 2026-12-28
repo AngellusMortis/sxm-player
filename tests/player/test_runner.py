@@ -3,8 +3,7 @@ from __future__ import annotations
 import logging
 import signal
 import time
-from multiprocessing import Process
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -15,6 +14,10 @@ from sxm.player.workers import (
     InterruptableWorker,
     SXMLoopedWorker,
 )
+
+if TYPE_CHECKING:
+    from multiprocessing import Process
+    from pathlib import Path
 
 
 class SleepyWorker(InterruptableWorker):
@@ -120,7 +123,7 @@ def no_signals_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_create_worker_starts_process_and_reports_events() -> None:
     """Test Runner.create_worker starting a process that reports events."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
 
     worker = runner.create_worker(SleepyWorker, SleepyWorker.NAME)
 
@@ -150,7 +153,7 @@ def test_create_worker_starts_process_and_reports_events() -> None:
 def test_stop_workers_gracefully_shuts_down() -> None:
     """Test Runner.stop_workers shutting a worker down gracefully."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     runner.create_worker(SleepyWorker, SleepyWorker.NAME)
 
     num_failed, num_terminated = runner.stop_workers()
@@ -167,7 +170,7 @@ def test_stop_workers_terminates_hung_worker(monkeypatch: pytest.MonkeyPatch) ->
     # bounded graceful waits keep the test quick; the escalation itself is
     # covered below
     monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     runner.create_worker(StubbornWorker, StubbornWorker.NAME)
 
     num_failed, num_terminated = runner.stop_workers()
@@ -184,7 +187,7 @@ def test_terminate_escalates_to_sigkill(monkeypatch: pytest.MonkeyPatch) -> None
     # escalates to SIGKILL instead of leaving a zombie that hangs the
     # interpreter's atexit join
     monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.1)
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     worker = runner.create_worker(UnkillableWorker, UnkillableWorker.NAME)
 
     assert worker.terminate() is True
@@ -196,7 +199,7 @@ def test_terminate_escalates_to_sigkill(monkeypatch: pytest.MonkeyPatch) -> None
 def test_stop_queues_counts_leftover_events() -> None:
     """Test Runner.stop_queues counting leftover events."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     runner.event_queue.safe_put(
         EventMessage("test-src", EventTypes.SXM_STATUS, "leftover")
     )
@@ -211,7 +214,7 @@ def test_stop_queues_abandons_wedged_feeder() -> None:
     # elsewhere) is invisible to drain(), so the queue looks empty at
     # close time; stop_queues must abandon the stuck join instead of
     # hanging the shutdown on it forever
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     queue = runner.create_queue()
 
     # mp queues set _wlock at runtime, invisible to ty's stdlib view
@@ -233,7 +236,7 @@ def test_stop_queues_abandons_wedged_feeder() -> None:
 def test_runner_context_manager_stops_workers(no_signals: None) -> None:
     """Test Runner as a context manager stopping its workers."""
 
-    with Runner(None, False) as runner:
+    with Runner(None, debug=False) as runner:
         runner.create_worker(SleepyWorker, SleepyWorker.NAME)
 
     assert runner.workers == {}
@@ -243,14 +246,14 @@ def test_runner_exit_propagates_exceptions(no_signals: None) -> None:
     """Test Runner.__exit__ propagating exceptions."""
 
     msg = "boom"
-    with pytest.raises(RuntimeError), Runner(None, False):
+    with pytest.raises(RuntimeError), Runner(None, debug=False):
         raise RuntimeError(msg)
 
 
 def test_stop_workers_reports_crashed_worker() -> None:
     """Test Runner.stop_workers reporting a crashed worker."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     runner.create_worker(CrashingWorker, CrashingWorker.NAME)
 
     num_failed, num_terminated = runner.stop_workers()
@@ -266,7 +269,7 @@ def test_create_worker_fails_fast_when_worker_dies_before_ready() -> None:
     # readiness is the startup event: a worker that dies before signalling
     # is noticed right away instead of stranding the parent for the full
     # hang-guard timeout
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
 
     with pytest.raises(RuntimeError, match="died during startup"):
         runner.create_worker(DyingStartupWorker, DyingStartupWorker.NAME)
@@ -279,7 +282,7 @@ def test_create_worker_times_out_when_never_ready() -> None:
 
     # the startup wait only guards against a hung worker: one that stays
     # alive but never signals ready is terminated after its class timeout
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
 
     with pytest.raises(RuntimeError, match="did not signal ready"):
         runner.create_worker(WedgedStartupWorker, WedgedStartupWorker.NAME)
@@ -291,7 +294,7 @@ def test_full_stop_terminates_hung_worker(monkeypatch: pytest.MonkeyPatch) -> No
     """Test Worker.full_stop terminating a hung worker."""
 
     monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     worker = runner.create_worker(StubbornWorker, StubbornWorker.NAME)
 
     worker.full_stop(wait_time=0.1)
@@ -307,7 +310,7 @@ def test_full_stop_terminates_hung_worker(monkeypatch: pytest.MonkeyPatch) -> No
 def test_debug_mode_swaps_in_debug_logging() -> None:
     """Test Runner logging at DEBUG level in debug mode."""
 
-    runner = Runner(None, True)
+    runner = Runner(None, debug=True)
     runner.create_worker(SleepyWorker, SleepyWorker.NAME)
 
     assert runner.log_level == "DEBUG"
@@ -319,7 +322,7 @@ def test_debug_mode_swaps_in_debug_logging() -> None:
 def test_subscriber_workers_get_dedicated_queues() -> None:
     """Test Runner.create_worker giving subscriber workers dedicated queues."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     status_worker = runner.create_worker(
         QuietStatusWorker, QuietStatusWorker.NAME, sxm_status=True
     )
@@ -337,7 +340,7 @@ def test_subscriber_workers_get_dedicated_queues() -> None:
 def test_check_dead_workers_prunes_crashed_worker() -> None:
     """Test Runner.check_dead_workers pruning a crashed worker."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     worker = runner.create_worker(CrashingWorker, CrashingWorker.NAME)
 
     assert _wait_until_dead(worker.process)
@@ -357,7 +360,7 @@ def test_check_dead_workers_prunes_crashed_worker() -> None:
 def test_check_dead_workers_releases_subscriber_queues() -> None:
     """Test Runner.check_dead_workers releasing subscriber queues."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     worker = runner.create_worker(
         QuietStatusWorker, QuietStatusWorker.NAME, sxm_status=True
     )
@@ -393,7 +396,7 @@ def test_check_dead_workers_logs_intentional_stop_as_info(
     # a worker that stops itself (e.g. the HLS worker after the SXM client
     # dies) is an expected stop, not an error; exitcode 0 alone cannot
     # tell the difference because EventedWorker exits 0 after a crash too
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     worker = runner.create_worker(QuietStreamWorker, QuietStreamWorker.NAME)
 
     assert _wait_until_dead(worker.process)
@@ -415,7 +418,7 @@ def test_check_dead_workers_logs_global_shutdown_stop_as_info(
 
     # a worker that exits because the runner is shutting down never sets
     # its own local flag; the shared shutdown flag still marks it deliberate
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     worker = runner.create_worker(SleepyWorker, SleepyWorker.NAME)
 
     runner.shutdown_event.set()
@@ -436,7 +439,7 @@ def test_check_dead_workers_logs_crash_as_error(
 ) -> None:
     """Test Runner.check_dead_workers logging a crash as an error."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     worker = runner.create_worker(CrashingWorker, CrashingWorker.NAME)
 
     assert _wait_until_dead(worker.process)
@@ -454,7 +457,7 @@ def test_check_dead_workers_logs_crash_as_error(
 def test_restart_worker_respawns_from_spec_and_enforces_cooldown() -> None:
     """Test Runner.restart_worker respawning from a spec and enforcing its cooldown."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     worker = runner.create_worker(SleepyWorker, SleepyWorker.NAME)
     spec = worker.spec
     assert spec == (SleepyWorker, (), {})
@@ -500,7 +503,7 @@ def test_restart_worker_first_restart_ignores_clock_epoch(
     # cooldown window merely because of that
     monkeypatch.setattr(time, "monotonic", lambda: 5.0)
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     created = []
     monkeypatch.setattr(runner, "create_worker", lambda *_: created.append(_[1]))
 
@@ -518,7 +521,7 @@ def test_runner_keeps_the_previous_log_file(tmp_path: Path) -> None:
     log_file = tmp_path / "player.log"
     log_file.write_text("last run")
 
-    runner = Runner(log_file, False)
+    runner = Runner(log_file, debug=False)
     runner.stop_queues()
 
     assert (tmp_path / "player.previous.log").read_text() == "last run"
@@ -529,7 +532,7 @@ def test_rotate_log_file_rotates_once_a_day(tmp_path: Path) -> None:
     """Test Runner.rotate_log_file rotating only when a day has passed."""
 
     log_file = tmp_path / "player.log"
-    runner = Runner(log_file, False)
+    runner = Runner(log_file, debug=False)
     runner.stop_queues()
     log_file.write_text("day 1")
 
@@ -548,7 +551,7 @@ def test_rotate_log_file_rotates_once_a_day(tmp_path: Path) -> None:
 def test_rotate_log_file_does_nothing_without_a_log_file() -> None:
     """Test Runner.rotate_log_file doing nothing when no log file is set."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     runner.stop_queues()
     runner._next_log_rotation = time.monotonic()
 

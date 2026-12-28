@@ -4,9 +4,7 @@ import contextlib
 import logging
 import time
 from multiprocessing import Process, current_process
-from pathlib import Path
-from types import TracebackType
-from typing import Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 import psutil
 
@@ -26,6 +24,10 @@ from sxm.player.utils import (
     rotate_log,
 )
 from sxm.player.workers import BaseWorker, HLSStatusSubscriber, SXMStatusSubscriber
+
+if TYPE_CHECKING:
+    from pathlib import Path
+    from types import TracebackType
 
 STOP_WAIT_SECS = 3.0
 RESTART_COOLDOWN = 30.0
@@ -115,8 +117,8 @@ class Worker:
         sxm_status_queue: Queue | None,
         hls_stream_queue: Queue | None,
         name: str,
-        debug: bool,
         *args: Any,
+        debug: bool,
         **kwargs: Any,
     ) -> None:
 
@@ -254,6 +256,7 @@ class Runner:
     def __init__(
         self,
         log_file: Path | None,
+        *,
         debug: bool,
         log_handler: LogHandlerChoice | None = LogHandlerChoice.AUTO,
         log_file_handler: LogFileHandlerChoice = LogFileHandlerChoice.JSON,
@@ -422,8 +425,8 @@ class Runner:
             sxm_status_queue,
             hls_stream_queue,
             name,
-            self.log_level == "DEBUG",
             *args,
+            debug=self.log_level == "DEBUG",
             **kwargs,
         )
         worker.spec = (worker_class, args, kwargs)

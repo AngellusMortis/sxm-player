@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import inspect
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import click
 
-from sxm.player.models import PlayerState
-from sxm.player.runner import Runner
-from sxm.player.workers import BaseWorker
+if TYPE_CHECKING:
+    from sxm.player.models import PlayerState
+    from sxm.player.runner import Runner
+    from sxm.player.workers import BaseWorker
 
 
 class BasePlayer:

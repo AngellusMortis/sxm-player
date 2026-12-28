@@ -7,10 +7,7 @@ from datetime import UTC, datetime, timedelta
 from multiprocessing import Event
 from pathlib import Path
 from time import monotonic
-from typing import Any
-
-import pytest
-from sqlalchemy.orm import Session
+from typing import TYPE_CHECKING, Any
 
 from sxm.models import XMArtist, XMCutMarker, XMEpisodeMarker, XMLiveChannel, XMSong
 from sxm.player.event_queue import Queue
@@ -26,6 +23,10 @@ from sxm.player.utils import (
 )
 from sxm.player.workers import processor
 from sxm.player.workers.processor import ProcessorWorker
+
+if TYPE_CHECKING:
+    import pytest
+    from sqlalchemy.orm import Session
 
 # slack around a cut inside its archive window; large enough for the cut
 # plus both pads, small enough to exclude the fixture's neighboring cuts
@@ -1478,7 +1479,13 @@ def test_archive_windows_waits_for_a_chunk_before_recording_a_missing_tail(
 
     assert (
         worker._archive_windows(
-            selected, start, end, cut, timedelta(seconds=0), False, False
+            selected,
+            start,
+            end,
+            cut,
+            timedelta(seconds=0),
+            has_later=False,
+            has_chunks=False,
         )
         is None
     )

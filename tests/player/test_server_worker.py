@@ -7,6 +7,7 @@ from multiprocessing import Event
 from time import monotonic
 from types import SimpleNamespace
 from typing import (
+    TYPE_CHECKING,
     Any,
 )
 
@@ -14,7 +15,6 @@ import pytest
 from aiohttp import web
 
 from sxm import QualitySize
-from sxm.api import ProxyRoute
 from sxm.api.session import METRONOME_INTERVAL
 from sxm.player import TerminateInterrupt
 from sxm.player.event_queue import EventTypes, Queue
@@ -28,6 +28,9 @@ from sxm.player.workers.server import (
     XTRA_SEGMENT_SECONDS,
     _describe_user_agent,
 )
+
+if TYPE_CHECKING:
+    from sxm.api import ProxyRoute
 
 
 class FakeAsyncClient:

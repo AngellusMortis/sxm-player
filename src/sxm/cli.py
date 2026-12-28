@@ -14,12 +14,10 @@ import textwrap
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from enum import StrEnum
-from types import TracebackType
-from typing import NoReturn, Self
+from typing import TYPE_CHECKING, NoReturn, Self
 
 import click
 import typer
@@ -53,6 +51,10 @@ from sxm.api import (
     show_detail_payload,
     show_payload,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from types import TracebackType
 
 ERROR_CSV_LINEUP_ONLY = "csv output is only available for the channel lineup"
 
@@ -114,10 +116,14 @@ OPTION_PASSWORD_OPTIONAL = typer.Option(
     envvar="SXM_PASSWORD",
 )
 OPTION_VERBOSE = typer.Option(
-    False, "--verbose", "-v", help="Enable debug logging", envvar="SXM_DEBUG"
+    False,  # noqa: FBT003  # typer.Option default
+    "--verbose",
+    "-v",
+    help="Enable debug logging",
+    envvar="SXM_DEBUG",
 )
 OPTION_QUIET = typer.Option(
-    False,
+    False,  # noqa: FBT003
     "--quiet",
     "-q",
     help="Reduce logging verbosity (ERROR level)",
@@ -162,7 +168,7 @@ OPTION_DOWNLOAD_FORMAT = typer.Option(
 )
 
 
-def _setup_logging(verbose: bool, quiet: bool) -> None:
+def _setup_logging(*, verbose: bool, quiet: bool) -> None:
     if verbose:
         logging.basicConfig(level=logging.DEBUG)
     elif quiet:
@@ -390,6 +396,7 @@ def channels(
     ),
     username: str | None = OPTION_USERNAME_OPTIONAL,
     password: str | None = OPTION_PASSWORD_OPTIONAL,
+    *,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
@@ -402,7 +409,7 @@ def channels(
     if ctx.invoked_subcommand is not None:
         return
 
-    _setup_logging(verbose, quiet)
+    _setup_logging(verbose=verbose, quiet=quiet)
     as_csv = output == ChannelsOutputChoice.CSV
     # errors and the single-channel view only come as rich or json
     plain_output = OutputChoice.RICH if as_csv else OutputChoice(output.value)
@@ -452,6 +459,7 @@ def now_playing(
     channel_id: str = ARGUMENT_CHANNEL,
     username: str = OPTION_USERNAME,
     password: str = OPTION_PASSWORD,
+    *,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
@@ -459,7 +467,7 @@ def now_playing(
 ) -> None:
     """Gets the currently playing song on a SXM channel."""
 
-    _setup_logging(verbose, quiet)
+    _setup_logging(verbose=verbose, quiet=quiet)
     sxm = SXMClient(username, password, quality=quality, channel_cache=True)
 
     channel = sxm.get_channel(channel_id)
@@ -569,6 +577,7 @@ def shows(
     ),
     username: str | None = OPTION_USERNAME_OPTIONAL,
     password: str | None = OPTION_PASSWORD_OPTIONAL,
+    *,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
@@ -579,7 +588,7 @@ def shows(
     if ctx.invoked_subcommand is not None:
         return
 
-    _setup_logging(verbose, quiet)
+    _setup_logging(verbose=verbose, quiet=quiet)
     if show_id is None and channel_id is None:
         _fail(
             "Provide a show id, `--channel-id <channel>`, or use "
@@ -630,6 +639,7 @@ def shows_search(
     ),
     username: str = OPTION_USERNAME,
     password: str = OPTION_PASSWORD,
+    *,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
@@ -637,7 +647,7 @@ def shows_search(
 ) -> None:
     """Searches SXM's on-demand catalog for shows"""
 
-    _setup_logging(verbose, quiet)
+    _setup_logging(verbose=verbose, quiet=quiet)
     sxm = SXMClient(username, password, quality=quality, channel_cache=True)
     channel = _resolve_channel_filter(sxm, channel_id, output)
 
@@ -673,6 +683,7 @@ def episodes(
     ),
     username: str | None = OPTION_USERNAME_OPTIONAL,
     password: str | None = OPTION_PASSWORD_OPTIONAL,
+    *,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
@@ -683,7 +694,7 @@ def episodes(
     if ctx.invoked_subcommand is not None:
         return
 
-    _setup_logging(verbose, quiet)
+    _setup_logging(verbose=verbose, quiet=quiet)
     if episode_id is None and show is None and channel_id is None:
         _fail(
             "Provide an episode id, `--show <show_id>`, `--channel-id <channel>` "
@@ -742,6 +753,7 @@ def episodes_search(
     ),
     username: str = OPTION_USERNAME,
     password: str = OPTION_PASSWORD,
+    *,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
@@ -749,7 +761,7 @@ def episodes_search(
 ) -> None:
     """Searches SXM's on-demand catalog for episodes"""
 
-    _setup_logging(verbose, quiet)
+    _setup_logging(verbose=verbose, quiet=quiet)
     sxm = SXMClient(username, password, quality=quality, channel_cache=True)
     channel = _resolve_channel_filter(sxm, channel_id, output)
 
@@ -871,7 +883,7 @@ class _DownloadProgress:
     when enabled, so piped or JSON output is left untouched.
     """
 
-    def __init__(self, enabled: bool, total: float | None, description: str) -> None:
+    def __init__(self, *, enabled: bool, total: float | None, description: str) -> None:
         self._enabled = enabled
         self._total = total
         self._description = description
@@ -1068,7 +1080,7 @@ def _iter_download_audio(
             yield audio, seconds
 
 
-def _write_audio_file(
+def _write_audio_file(  # noqa: C901, PLR0912, PLR0915
     path: pathlib.Path,
     command: list[str] | None,
     audio_chunks: Iterator[tuple[bytes, float]],
@@ -1193,6 +1205,7 @@ def episodes_download(
     ),
     username: str = OPTION_USERNAME,
     password: str = OPTION_PASSWORD,
+    *,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
@@ -1205,7 +1218,7 @@ def episodes_download(
     the raw stream and the default when ffmpeg is missing.
     """
 
-    _setup_logging(verbose, quiet)
+    _setup_logging(verbose=verbose, quiet=quiet)
     ffmpeg = shutil.which("ffmpeg")
     if audio_format is None:
         audio_format = DownloadFormat.M4A if ffmpeg is not None else DownloadFormat.AAC
@@ -1257,7 +1270,9 @@ def episodes_download(
 
     total_seconds = _episode_audio_seconds(segments, info.get("duration_ms"))
     progress = _DownloadProgress(
-        progress_enabled, total_seconds, f"Downloading {path.name}"
+        enabled=progress_enabled,
+        total=total_seconds,
+        description=f"Downloading {path.name}",
     )
     try:
         with progress:

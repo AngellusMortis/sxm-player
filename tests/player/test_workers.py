@@ -6,11 +6,11 @@ import pathlib
 import signal
 import tempfile
 import time
-from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, tzinfo
 from multiprocessing import Event
 from pathlib import Path
 from typing import (
+    TYPE_CHECKING,
     Any,
     TypeVar,
 )
@@ -23,7 +23,6 @@ from sxm.models import XMEpisodeMarker, XMLiveChannel
 from sxm.player import TerminateInterrupt
 from sxm.player.event_queue import EventMessage, EventTypes, Queue
 from sxm.player.models import DBEpisode
-from sxm.player.signals import SharedFlag
 from sxm.player.utils import (
     MP3_BITRATE,
     AudioFormat,
@@ -46,6 +45,11 @@ from sxm.player.workers.archiver import STALLED_PASSES_BEFORE_RESET
 from sxm.player.workers.cli import FFMPEG_HLS_COMMAND, FFMPEG_MPEGTS_COMMAND
 from sxm.player.workers.hls import SOCKET_TEMP_DIR
 from sxm.player.workers.status import StatusWorker
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from sxm.player.signals import SharedFlag
 
 # CLIPlayerWorker mixes in the ffmpeg process manager. These commands stand
 # in for a real ffmpeg invocation: one writes to stderr and dies immediately,

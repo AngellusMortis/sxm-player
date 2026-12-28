@@ -6,7 +6,7 @@ import sys
 from datetime import datetime
 from multiprocessing import set_start_method
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psutil
 import typer
@@ -16,7 +16,6 @@ from sxm.player import handlers
 from sxm.player.command import validate_player
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import PlayerState
-from sxm.player.players import BasePlayer
 from sxm.player.runner import Runner, WorkerSpec
 from sxm.player.utils import (
     ACTIVE_PROCESS_STATUSES,
@@ -30,6 +29,9 @@ from sxm.player.utils import (
     rebase_db_paths,
 )
 from sxm.player.workers import HLSWorker, ServerWorker, StatusWorker
+
+if TYPE_CHECKING:
+    from sxm.player.players import BasePlayer
 
 # same flags, prompts, and env vars as the `sxm` CLI, but defined locally:
 # the root `sxm.cli` option constants are not part of its documented API
@@ -59,10 +61,14 @@ OPTION_HOST = typer.Option(
     "127.0.0.1", "--host", "-h", help="IP to bind SXM server to", envvar="SXM_HOST"
 )
 OPTION_VERBOSE = typer.Option(
-    False, "--verbose", "-v", help="Enable debug logging", envvar="SXM_DEBUG"
+    False,  # noqa: FBT003  # typer.Option default
+    "--verbose",
+    "-v",
+    help="Enable debug logging",
+    envvar="SXM_DEBUG",
 )
 OPTION_QUIET = typer.Option(
-    False,
+    False,  # noqa: FBT003
     "--quiet",
     "-q",
     help="Suppress console logging; records still go to --log-file if set",
@@ -75,7 +81,7 @@ OPTION_QUALITY = typer.Option(
     envvar="SXM_QUALITY",
 )
 OPTION_PRECACHE = typer.Option(
-    True,
+    True,  # noqa: FBT003
     "--precache/--no-precache",
     "-n",
     help="Turn off precaching AAC chunks",
@@ -176,7 +182,7 @@ OPTION_OUTPUT_FOLDER = typer.Option(
     help="output folder to save stream off to as it plays them",
 )
 OPTION_RESET_SONGS = typer.Option(
-    False,
+    False,  # noqa: FBT003
     "-R",
     "--reset-songs",
     help="Reset processed song database",
@@ -203,6 +209,7 @@ ARG_PLAYER_CLASS = typer.Argument(
 
 def _resolve_log_destinations(
     log_file: Path | None,
+    *,
     quiet: bool,
     log_handler: LogHandlerChoice,
     log_file_handler: LogFileHandlerChoice,
@@ -244,7 +251,7 @@ def _resolve_log_destinations(
 
 
 def _resolve_log_levels(
-    verbose: bool, log_file_verbose: bool | None
+    *, verbose: bool, log_file_verbose: bool | None
 ) -> tuple[bool, bool]:
     """
     Returns (console_verbose, file_verbose); the file follows --verbose
@@ -270,12 +277,13 @@ def _parse_stream_reset_time(value: str) -> tuple[int, int]:
     return (parsed.hour, parsed.minute)
 
 
-def main(
+def main(  # noqa: PLR0913
     ctx: typer.Context,
     config_file: Path | None = OPTION_CONFIG_FILE,  # noqa: ARG001
     log_file: Path | None = OPTION_LOG_FILE,
     log_handler: LogHandlerChoice = OPTION_LOG_HANDLER,
     log_file_handler: LogFileHandlerChoice = OPTION_LOG_FILE_HANDLER,
+    *,
     verbose: bool = OPTION_VERBOSE,
     log_file_verbose: bool | None = OPTION_LOG_FILE_VERBOSE,
     quiet: bool = OPTION_QUIET,
@@ -306,9 +314,14 @@ def main(
         typer.echo(f"Ignoring unrecognized arguments: {' '.join(ctx.args)}", err=True)
 
     console_handler, file_handler_choice = _resolve_log_destinations(
-        log_file, quiet, log_handler, log_file_handler
+        log_file,
+        quiet=quiet,
+        log_handler=log_handler,
+        log_file_handler=log_file_handler,
     )
-    console_verbose, file_verbose = _resolve_log_levels(verbose, log_file_verbose)
+    console_verbose, file_verbose = _resolve_log_levels(
+        verbose=verbose, log_file_verbose=log_file_verbose
+    )
 
     return _supervise(
         log_file=log_file,
@@ -337,6 +350,7 @@ def server(
     log_file: Path | None = OPTION_LOG_FILE,
     log_handler: LogHandlerChoice = OPTION_LOG_HANDLER,
     log_file_handler: LogFileHandlerChoice = OPTION_LOG_FILE_HANDLER,
+    *,
     verbose: bool = OPTION_VERBOSE,
     log_file_verbose: bool | None = OPTION_LOG_FILE_VERBOSE,
     quiet: bool = OPTION_QUIET,
@@ -352,9 +366,14 @@ def server(
     set_start_method("spawn", force=True)
 
     console_handler, file_handler_choice = _resolve_log_destinations(
-        log_file, quiet, log_handler, log_file_handler
+        log_file,
+        quiet=quiet,
+        log_handler=log_handler,
+        log_file_handler=log_file_handler,
     )
-    console_verbose, file_verbose = _resolve_log_levels(verbose, log_file_verbose)
+    console_verbose, file_verbose = _resolve_log_levels(
+        verbose=verbose, log_file_verbose=log_file_verbose
+    )
 
     return _supervise(
         log_file=log_file,
@@ -372,8 +391,9 @@ def server(
     )
 
 
-def _supervise(
+def _supervise(  # noqa: PLR0913
     log_file: Path | None,
+    *,
     console_verbose: bool,
     console_handler: LogHandlerChoice | None,
     file_handler_choice: LogFileHandlerChoice,
@@ -401,10 +421,10 @@ def _supervise(
 
     with Runner(
         log_file,
-        console_verbose,
-        console_handler,
-        file_handler_choice,
-        file_verbose,
+        debug=console_verbose,
+        log_handler=console_handler,
+        log_file_handler=file_handler_choice,
+        log_file_debug=file_verbose,
     ) as runner:
         state = PlayerState()
 
@@ -484,6 +504,7 @@ def spawn_sxm_worker(
     username: str,
     password: str,
     quality: QualitySize,
+    *,
     precache: bool,
     **kwargs: Any,  # noqa: ARG001
 ) -> None:
@@ -601,7 +622,9 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs: Any) -> None:
         )
 
         state.sxm_running = True
-        handlers.sxm_status_event(runner, EventTypes.SXM_STATUS, state.sxm_running)
+        handlers.sxm_status_event(
+            runner, EventTypes.SXM_STATUS, status=state.sxm_running
+        )
 
         # the catalog is only complete once the client connects, so the
         # per-channel recorders spawn here; a reconnect re-runs this

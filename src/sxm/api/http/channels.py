@@ -8,9 +8,9 @@ import logging
 from asyncio import Task, get_event_loop, sleep
 from asyncio.exceptions import CancelledError
 from collections import deque
-from collections.abc import AsyncIterator, Callable
 from http import HTTPStatus
 from time import monotonic
+from typing import TYPE_CHECKING
 
 from aiohttp import web
 
@@ -18,13 +18,17 @@ from sxm.api.client import SegmentRetrievalException, SXMClientAsync
 from sxm.api.hls import decrypt_segment, parse_stream_playlist
 from sxm.api.payloads import channel_payload, channels_payload, now_playing_payload
 from sxm.api.routing import BaseRequestHandler, route
-from sxm.models import XMChannel
 
 from .streaming import (
     STREAM_JOIN_SEGMENTS,
     STREAM_REMEMBERED_SEGMENTS,
     StreamingMixin,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable
+
+    from sxm.models import XMChannel
 
 # how many segments the precache holds at once, so a busy cache does not
 # grow without bound while the loop waits out its poll
@@ -52,6 +56,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
     def __init__(
         self,
         sxm: SXMClientAsync,
+        *,
         precache: bool = True,
         on_segment: Callable[[str, float, str], None] | None = None,
     ) -> None:

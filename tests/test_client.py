@@ -18,10 +18,10 @@ import os
 import threading
 import time as _time
 from asyncio.exceptions import CancelledError
-from collections.abc import Callable, Coroutine, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import (
+    TYPE_CHECKING,
     Any,
     TypeVar,
 )
@@ -53,6 +53,9 @@ from sxm.api.linear import LinearPlaybackState
 from sxm.api.session import FALLBACK_UA
 from sxm.api.xtra import XtraPlaybackState
 from sxm.models import EDGE_IMAGE_BASE, XMChannel
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Coroutine, Iterable
 
 TEST_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -266,7 +269,7 @@ class FakeSXM:
     def count(self, path: str) -> int:
         return self.requests.count(path)
 
-    def handler(self, request: httpx.Request) -> httpx.Response:
+    def handler(self, request: httpx.Request) -> httpx.Response:  # noqa: C901, PLR0911, PLR0912
         self.requests.append(request.url.path)
         self.urls.append(str(request.url))
         self.user_agents.append(request.headers.get("user-agent"))
@@ -348,7 +351,7 @@ class FakeSXM:
 
         return httpx.Response(404)
 
-    def _playback_response(self, request: httpx.Request) -> httpx.Response:
+    def _playback_response(self, request: httpx.Request) -> httpx.Response:  # noqa: PLR0911
         """Serves the playback endpoints, which want the authenticated session"""
 
         path = request.url.path
@@ -2400,7 +2403,7 @@ def test_secondary_segment_air_time_follows_the_playlist_clock(
 
     async def scenario() -> tuple[list[str], list[float | None]]:
         client = make_async_client(fake_sxm)
-        client.set_primary(False)
+        client.set_primary(value=False)
         await client.authenticate()
 
         playlist = await client.get_playlist("octane")
@@ -3308,10 +3311,10 @@ def test_set_primary_switches_streams(fake_sxm: FakeSXM) -> None:
         client = make_async_client(fake_sxm)
         primary = await client.get_playlist("octane")
 
-        client.set_primary(False)
+        client.set_primary(value=False)
         secondary = await client.get_playlist("octane")
 
-        client.set_primary(True)
+        client.set_primary(value=True)
         back = await client.get_playlist("octane")
         await client.close_session()
         return client, primary, secondary, back
@@ -3372,7 +3375,7 @@ def test_set_primary_drops_buffered_playlists(fake_sxm: FakeSXM) -> None:
         await client.get_playlist("octane")
 
         fake_sxm.stream_statuses = {"primary": 500, "secondary": 500}
-        client.set_primary(False)
+        client.set_primary(value=False)
         return await client.get_playlist("octane")
 
     assert run(scenario()) is None
@@ -4006,9 +4009,9 @@ def test_sync_client_mirrors_async_state() -> None:
     assert client.last_renew is None
     assert client.primary is True
 
-    client.set_primary(False)
+    client.set_primary(value=False)
     assert client.primary is False
-    client.set_primary(True)
+    client.set_primary(value=True)
     assert client.primary is True
 
 

@@ -21,6 +21,7 @@ from http import HTTPStatus
 from pathlib import Path
 from time import monotonic
 from typing import (
+    TYPE_CHECKING,
     cast,
 )
 from urllib.parse import quote
@@ -28,7 +29,9 @@ from urllib.parse import quote
 from aiohttp import web
 
 from sxm.api.audio import m4a_stream_args, mp3_bitrate, mp3_stream_args
-from sxm.api.client import SXMClientAsync
+
+if TYPE_CHECKING:
+    from sxm.api.client import SXMClientAsync
 
 log = logging.getLogger(__name__)
 
@@ -407,7 +410,7 @@ class StreamingMixin:
             pad_box=True,
         )
 
-    async def _serve_transcoded(
+    async def _serve_transcoded(  # noqa: PLR0912
         self,
         request: web.Request,
         *,

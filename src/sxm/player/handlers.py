@@ -3,11 +3,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sxm.player.event_queue import EventMessage, EventTypes
-from sxm.player.models import PlayerState
-from sxm.player.runner import Runner, Worker
 from sxm.player.utils import AudioFormat
 from sxm.player.workers import (
     ArchiveWorker,
@@ -16,6 +14,10 @@ from sxm.player.workers import (
     ProcessorWorker,
     ServerWorker,
 )
+
+if TYPE_CHECKING:
+    from sxm.player.models import PlayerState
+    from sxm.player.runner import Runner, Worker
 
 # an HLS 503 means SXM is refusing segments; reset only on the HTTP-status
 # wording ffmpeg prints ("HTTP error 503 Service Unavailable",
@@ -62,6 +64,7 @@ def hls_event(
     data: object,
     src: str | None = None,
     channel_id: str | None = None,
+    *,
     shared_only: bool = False,
 ) -> None:
     for worker in runner.workers.values():
@@ -92,7 +95,7 @@ def hls_event(
 
 
 def sxm_status_event(
-    runner: Runner, event: EventTypes, status: bool, src: str | None = None
+    runner: Runner, event: EventTypes, *, status: bool, src: str | None = None
 ) -> None:
     for worker in runner.workers.values():
         if worker.sxm_status_queue is not None:
@@ -170,7 +173,7 @@ def handle_reset_sxm_event(
     )
 
     state.sxm_running = False
-    sxm_status_event(runner, EventTypes.SXM_STATUS, state.sxm_running)
+    sxm_status_event(runner, EventTypes.SXM_STATUS, status=state.sxm_running)
 
 
 def handle_trigger_hls_stream_event(

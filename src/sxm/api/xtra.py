@@ -8,6 +8,7 @@ import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 import httpx
 
@@ -16,7 +17,9 @@ from sxm.utils import format_time
 
 from .hls import adts_duration, hls_decrypt
 from .playback import tune_source
-from .session import SXMSession
+
+if TYPE_CHECKING:
+    from .session import SXMSession
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -460,7 +463,7 @@ async def _measure_clip(
     return [declared * ratio for declared, _name in segments[:last]] + [last_held]
 
 
-async def _append_stream(
+async def _append_stream(  # noqa: C901, PLR0912, PLR0915
     session: SXMSession,
     state: XtraPlaybackState,
     stream: dict,

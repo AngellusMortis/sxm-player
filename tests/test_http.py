@@ -8,10 +8,9 @@ import json
 import pathlib
 import re
 from asyncio.exceptions import CancelledError
-from collections.abc import Awaitable, Callable, Generator, Sequence
 from http import HTTPStatus
 from types import SimpleNamespace
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from unittest.mock import AsyncMock, MagicMock, _Call, patch
 
 import pytest
@@ -44,6 +43,9 @@ from sxm.api.openapi import DOCS_URL, OPENAPI_URL, build_openapi_spec, spec_path
 from sxm.api.payloads import episode_payload, show_detail_payload, show_payload
 from sxm.api.routing import BaseRequestHandler, ProxyMatch, trailing_slash_middleware
 from sxm.models import QualitySize, XMChannel
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Generator, Sequence
 
 T = TypeVar("T")
 

@@ -7,13 +7,12 @@ import logging
 import os
 import pathlib
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import click
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from typer import Typer
 from typer.main import get_command
 from typer.testing import CliRunner
 
@@ -31,6 +30,9 @@ from sxm.cli import (
 )
 from sxm.cli import app as cli_app
 from sxm.models import QualitySize, XMChannel
+
+if TYPE_CHECKING:
+    from typer import Typer
 
 runner = CliRunner()
 
@@ -2133,7 +2135,9 @@ def test_parse_ffmpeg_progress_line(line: str, expected: float | None) -> None:
 def test_download_progress_clamps_to_total_and_is_monotonic() -> None:
     """Test _DownloadProgress clamping to its total and never moving backwards."""
 
-    progress = _DownloadProgress(True, 10.0, "Downloading episode.m4a")
+    progress = _DownloadProgress(
+        enabled=True, total=10.0, description="Downloading episode.m4a"
+    )
 
     progress.set_completed(4.0)
     progress.set_completed(2.0)
@@ -2147,7 +2151,9 @@ def test_download_progress_clamps_to_total_and_is_monotonic() -> None:
 def test_download_progress_disabled_is_noop() -> None:
     """Test _DownloadProgress doing nothing when disabled."""
 
-    progress = _DownloadProgress(False, 10.0, "Downloading episode.m4a")
+    progress = _DownloadProgress(
+        enabled=False, total=10.0, description="Downloading episode.m4a"
+    )
 
     with progress:
         progress.advance(5.0)
@@ -2186,7 +2192,9 @@ def test_download_progress_reports_average_speed(
 
     now = {"value": 100.0}
     monkeypatch.setattr("sxm.cli.time.monotonic", lambda: now["value"])
-    progress = _DownloadProgress(True, 10.0, "Downloading episode.aac")
+    progress = _DownloadProgress(
+        enabled=True, total=10.0, description="Downloading episode.aac"
+    )
 
     with progress:
         assert progress.speed_text() == "-- B/s"
@@ -2203,7 +2211,9 @@ def test_write_audio_file_advances_progress_per_aac_segment(
     """Test _write_audio_file advancing progress per aac segment."""
 
     out = tmp_path / "episode.aac"
-    progress = _DownloadProgress(True, 4.0, "Downloading episode.aac")
+    progress = _DownloadProgress(
+        enabled=True, total=4.0, description="Downloading episode.aac"
+    )
     segments = [(b"aa", 1.0), (b"bb", 3.0)]
 
     with progress:
@@ -2237,7 +2247,9 @@ def test_write_audio_file_tracks_ffmpeg_progress(
 
     monkeypatch.setattr("sxm.cli.subprocess.Popen", ProgressPopen)
     out = tmp_path / "episode.m4a"
-    progress = _DownloadProgress(True, 3.0, "Downloading episode.m4a")
+    progress = _DownloadProgress(
+        enabled=True, total=3.0, description="Downloading episode.m4a"
+    )
     segments = [(b"first", 1.5), (b"second", 1.5)]
 
     with progress:

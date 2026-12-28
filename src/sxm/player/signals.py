@@ -4,9 +4,11 @@ import ctypes
 import functools
 import signal
 import time
-from collections.abc import Callable
 from multiprocessing import sharedctypes
-from typing import Any, Never, Protocol
+from typing import TYPE_CHECKING, Any, Never, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # how often SharedFlag.wait polls the shared byte: short enough that
 # waiters react quickly, rare enough not to burn CPU
@@ -31,7 +33,7 @@ class SharedFlag:
     handlers and survive any process dying mid-operation.
     """
 
-    def __init__(self, value: bool = False) -> None:
+    def __init__(self, *, value: bool = False) -> None:
         # lock=False keeps the raw ctypes object, with no embedded
         # multiprocessing lock that a dead process could leak
         self._flag = sharedctypes.Value(ctypes.c_bool, value, lock=False)
@@ -100,7 +102,7 @@ def init_signal(
 ) -> None:
     handler = functools.partial(handler, signal_object, exception_class)
     signal.signal(signal_num, handler)
-    signal.siginterrupt(signal_num, False)
+    signal.siginterrupt(signal_num, False)  # noqa: FBT003  # stdlib siginterrupt(flag)
 
 
 def init_signals(

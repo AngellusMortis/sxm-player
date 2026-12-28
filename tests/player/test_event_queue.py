@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING
 
 import pytest
 
 from sxm.player.event_queue import EventMessage, EventTypes, Queue
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
 
 
 def _message(msg: str = "hello") -> EventMessage:

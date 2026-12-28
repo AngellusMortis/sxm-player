@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from sqlalchemy.orm.session import Session
@@ -14,6 +13,9 @@ from sxm.player.models import (
     XTRA_ITEMS_CAP,
     PlayerState,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # the `Octane Top Hits` XTRA channel from the sample catalog
 XTRA_CHANNEL_GUID = "54bb62a4-c098-0866-12db-bb2f4e149a3d"

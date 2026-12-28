@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sxm.player.event_queue import EventMessage, EventTypes, Queue
 from sxm.player.models import PlayerState
@@ -14,6 +13,9 @@ from sxm.player.signals import (
     init_signals,
     interrupt_signal_handler,
 )
+
+if TYPE_CHECKING:
+    from datetime import datetime, timedelta
 
 __all__ = [
     "BaseWorker",
@@ -209,7 +211,8 @@ class EventedWorker(LoopedWorker):
 class SXMLoopedWorker(EventedWorker, SXMStatusSubscriber):
     _state: PlayerState
 
-    def __init__(self, sxm_status: bool, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, sxm_status: bool, *args: Any, **kwargs: Any) -> None:  # noqa: FBT001  # forwarded positionally through Worker
+
         sxm_status_queue = kwargs.pop("sxm_status_queue")
         SXMStatusSubscriber.__init__(self, sxm_status_queue)
         super().__init__(*args, **kwargs)
@@ -278,7 +281,7 @@ class ComboLoopedWorker(EventedWorker, SXMStatusSubscriber, HLSStatusSubscriber)
 
     def __init__(
         self,
-        sxm_status: bool,
+        sxm_status: bool,  # noqa: FBT001  # forwarded positionally through Worker
         stream_data: tuple[str | None, str | None],
         raw_live_data: tuple[
             datetime | None, timedelta | None, dict | None, timedelta | None

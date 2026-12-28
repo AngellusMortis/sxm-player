@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import pathlib
 from bdb import BdbQuit
-from datetime import timedelta
+from typing import TYPE_CHECKING
 
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.workers.base import InterruptableWorker
+
+if TYPE_CHECKING:
+    from datetime import timedelta
 
 __all__ = ["DebugWorker"]
 
@@ -40,7 +43,7 @@ class DebugWorker(InterruptableWorker):
             )
         )
 
-    def stop_player(self, player_name: str, kill_hls: bool = True) -> None:
+    def stop_player(self, player_name: str, *, kill_hls: bool = True) -> None:
         self.push_event(
             EventMessage(self.name, EventTypes.DEBUG_STOP_PLAYER, player_name)
         )

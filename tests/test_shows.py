@@ -6,12 +6,10 @@ import asyncio
 import base64
 import json
 import pathlib
-from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 import httpx
-import pytest
 
 from sxm import SXMClientAsync
 from sxm.api import episode, shows
@@ -22,6 +20,11 @@ from sxm.api.payloads import (
     show_payload,
 )
 from sxm.models import QualitySize, XMChannel
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import pytest
 
 SAMPLE_DIR = pathlib.Path(__file__).parent / "sample_data"
 

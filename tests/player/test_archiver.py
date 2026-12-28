@@ -9,8 +9,7 @@ from datetime import UTC, datetime, timedelta
 from multiprocessing import Event
 from pathlib import Path
 from time import monotonic
-
-import pytest
+from typing import TYPE_CHECKING
 
 from sxm.player.event_queue import EventTypes, Queue
 from sxm.player.utils import from_fs_datetime
@@ -19,6 +18,9 @@ from sxm.player.workers.archiver import (
     STALLED_PASSES_BEFORE_RESET,
     ArchiveWorker,
 )
+
+if TYPE_CHECKING:
+    import pytest
 
 # radio time of the fake recorder's position 0
 PHI = datetime(2026, 12, 18, tzinfo=UTC).timestamp()

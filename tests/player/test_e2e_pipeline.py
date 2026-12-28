@@ -28,11 +28,10 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Generator
 from datetime import timedelta
 from multiprocessing import Event
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import psutil
 import pytest
@@ -47,6 +46,9 @@ from sxm.player.utils import (
 )
 from sxm.player.workers.processor import ProcessorWorker
 from tests.player.test_metronome_baseline import HAS_SXM_CREDENTIALS, _find_credentials
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
 
 # budgets tuned from live runs: channel catalog fetch plus first HLS
 # segment delivery land well inside these windows

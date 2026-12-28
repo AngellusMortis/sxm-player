@@ -6,8 +6,10 @@ import asyncio
 import datetime as dt
 import time
 import urllib.parse
+from typing import TYPE_CHECKING
 
-import httpx
+if TYPE_CHECKING:
+    import httpx
 
 
 def ensure_event_loop() -> asyncio.AbstractEventLoop:

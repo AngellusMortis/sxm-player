@@ -8,14 +8,17 @@ import datetime as dt
 import logging
 import time
 from asyncio.exceptions import CancelledError
-from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
 import httpx
 from fake_useragent import UserAgent
 
 from sxm.utils import json_object, parse_expiry
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -317,7 +320,7 @@ class SXMSession:
         _LOGGER.error("Unable to get an edge-gateway session token")
         return None
 
-    async def _authenticate(self) -> tuple[str | None, float, bool]:
+    async def _authenticate(self) -> tuple[str | None, float, bool]:  # noqa: PLR0911
         """
         Runs the edge-gateway device/identity/session auth chain and
         returns `(token, expiry_epoch, authenticated)`

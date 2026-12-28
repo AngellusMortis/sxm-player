@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import TYPE_CHECKING
 
 import httpx
 
-from sxm.models import XMChannel
 from sxm.utils import format_time, json_object, parse_timestamp
 
-from .session import SXMSession
+if TYPE_CHECKING:
+    from sxm.models import XMChannel
+
+    from .session import SXMSession
+
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -21,7 +21,7 @@ def test_base_player_has_no_params() -> None:
 def test_base_player_has_no_worker_args() -> None:
     """Test BasePlayer.get_worker_args returning None."""
 
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
 
     try:
         assert BasePlayer.get_worker_args(runner, PlayerState()) is None
@@ -43,7 +43,7 @@ def _cli_player_specs(
     # builds the CLIPlayer specs for the given meta values the way the
     # command's `map_extra_args` would have stashed them
     state = PlayerState()
-    runner = Runner(None, False)
+    runner = Runner(None, debug=False)
     command = click.Command("sxm player")
 
     with click.Context(command) as ctx:

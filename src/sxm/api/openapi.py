@@ -105,7 +105,9 @@ def _channel_param() -> dict[str, Any]:
     )
 
 
-def _query_param(name: str, description: str, required: bool = False) -> dict[str, Any]:
+def _query_param(
+    name: str, description: str, *, required: bool = False
+) -> dict[str, Any]:
     """Builds one string query parameter"""
 
     return {

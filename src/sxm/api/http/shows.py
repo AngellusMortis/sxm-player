@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import logging
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
 from aiohttp import web
 
-from sxm.api.client import SXMClientAsync
 from sxm.api.payloads import show_detail_payload, show_payload
 from sxm.api.routing import BaseRequestHandler, route
 from sxm.api.shows import filter_items_by_channel
+
+if TYPE_CHECKING:
+    from sxm.api.client import SXMClientAsync
 
 log = logging.getLogger(__name__)
 

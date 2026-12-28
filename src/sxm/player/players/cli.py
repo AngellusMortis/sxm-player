@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 import textwrap
-from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import click
 import typer
 
-from sxm.player.models import PlayerState
 from sxm.player.players.base import BasePlayer, Option
-from sxm.player.runner import Runner
 from sxm.player.utils import MP3_BITRATE, AudioFormat
 from sxm.player.workers import BaseWorker, CLIPlayerWorker
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from sxm.player.models import PlayerState
+    from sxm.player.runner import Runner
 
 WorkerSpec = tuple[type[BaseWorker], str, dict]
 

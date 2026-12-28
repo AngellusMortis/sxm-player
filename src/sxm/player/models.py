@@ -1,15 +1,19 @@
 from __future__ import annotations
 
-import logging
 import time
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr  # pylint: disable=no-name-in-module
 from sqlalchemy import Column, DateTime, String
 from sqlalchemy.orm import declarative_base
-from sqlalchemy.orm.session import Session
 
 from sxm.models import XMChannel, XMLiveChannel
+
+if TYPE_CHECKING:
+    import logging
+
+    from sqlalchemy.orm.session import Session
 
 # a live_data tuple carries a server-offset slot only when it is longer
 # than 3 (index 3); 3-tuples from older callers have no offset
@@ -77,7 +81,7 @@ class Song(BaseModel):
 
     @staticmethod
     def get_pretty_name(
-        title: str | None, artist: str | None, bold: bool = False
+        title: str | None, artist: str | None, *, bold: bool = False
     ) -> str:
         """Returns a formatted name of song"""
 
@@ -103,7 +107,7 @@ class Song(BaseModel):
     def bold_name(self) -> str:
         """Returns a formatted name of song"""
 
-        return Song.get_pretty_name(self.title, self.artist, True)
+        return Song.get_pretty_name(self.title, self.artist, bold=True)
 
 
 class DBEpisode(Base):
@@ -134,6 +138,7 @@ class Episode(BaseModel):
         title: str | None,
         show: str | None,
         air_time: datetime | None,
+        *,
         bold: bool = False,
     ) -> str:
         """Returns a formatted name of show"""
@@ -162,7 +167,7 @@ class Episode(BaseModel):
     def bold_name(self) -> str:
         """Returns a formatted name of show"""
 
-        return Episode.get_pretty_name(self.title, self.show, self.air_time, True)
+        return Episode.get_pretty_name(self.title, self.show, self.air_time, bold=True)
 
 
 def _merge_xtra_live(current: dict | None, incoming: dict) -> dict:
@@ -217,7 +222,7 @@ class PlayerState(BaseModel):
     _live: XMLiveChannel | None = PrivateAttr(None)
     _failures: int = PrivateAttr(0)
     _cooldown: float = PrivateAttr(0)
-    _cooldown_announced: bool = PrivateAttr(False)
+    _cooldown_announced: bool = PrivateAttr(False)  # noqa: FBT003
     _last_failure: float = PrivateAttr(0)
     _start_time: datetime | None = PrivateAttr(None)
     _time_offset: timedelta | None = PrivateAttr(None)

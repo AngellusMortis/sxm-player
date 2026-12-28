@@ -5,8 +5,8 @@ from __future__ import annotations
 import base64
 import json
 import logging
-from collections.abc import AsyncGenerator
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from sxm.models import (
     ChannelSort,
@@ -16,7 +16,11 @@ from sxm.models import (
     TalkChannelType,
 )
 
-from .session import SXMSession
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from .session import SXMSession
+
 
 _LOGGER = logging.getLogger(__name__)
 
