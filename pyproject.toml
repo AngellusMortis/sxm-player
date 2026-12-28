@@ -18,6 +18,7 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
     "aiohttp",
@@ -99,7 +100,7 @@ packages = ["src/sxm"]
 exclude = [".*", "dist", "venv", "docs"]
 line-length = 88
 # the pinned dev toolchain (see .python-version); the package floor is >=3.11
-target-version = "py311"
+target-version = "py312"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
@@ -210,6 +211,9 @@ max-complexity = 10
 ]
 # the live baseline check prints the measured magnitudes for eyeballing
 "tests/player/test_metronome_baseline.py" = ["T201"]
+# PEP 695 type parameters are 3.12+ syntax; the floor is still 3.11
+"tests/test_client.py" = ["non-pep695-generic-function"]
+"tests/test_http.py" = ["non-pep695-generic-function"]
 
 [tool.ty.src]
 # the suite's own imports (mock patch targets, fixture shapes) drift from

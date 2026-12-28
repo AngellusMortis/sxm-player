@@ -11,6 +11,8 @@
 #   ./.bin/test.sh --no-rich                # plain pytest output (no rich reporter)
 #   ./.bin/test.sh --e2e                     # opt in to live E2E pipeline tests
 #                                           #   (needs SXM creds; skips without)
+#   ./.bin/test.sh --python 3.11             # run on another supported version
+#                                           #   (re-syncs .venv on it first)
 #   ./.bin/test.sh ./tests/test_cli.py       # targeted pytest paths
 #   ./.bin/test.sh -- --no-cov ./tests/test_cli.py   # raw pytest args after `--`
 #
@@ -26,7 +28,10 @@
 #
 # Notes:
 # * pytest runs with `uv run --no-sync`, so it requires `just install` first
-#   and keeps the synced environment intact.
+#   and keeps the synced environment intact. `--python X` re-syncs `.venv`
+#   on X first (the only way to switch interpreters: `--no-sync` ignores
+#   `.python-version`), so it is the supported way to run the suite on
+#   every supported version.
 # * --rich lives here instead of pyproject addopts: pytest-rich's reporter
 #   and traceback renderer are on for local runs by default, and drop off
 #   for --no-rich, --verbose, and --ci (its traceback rendering has crashed
@@ -61,6 +66,7 @@ STRIP_CREDS=0
 E2E=0
 RICH=1
 VERBOSE=0
+PYTHON_VERSION=""
 paths=()
 pytest_args=()
 
@@ -82,6 +88,10 @@ while [ $# -gt 0 ]; do
         --no-sxm-creds) STRIP_CREDS=1 ;;
         --e2e) E2E=1 ;;
         --no-rich) RICH=0 ;;
+        --python)
+            shift
+            PYTHON_VERSION="$1"
+            ;;
         -h | --help)
             usage
             exit 0
@@ -100,6 +110,11 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+if [ -n "$PYTHON_VERSION" ]; then
+    # switch .venv to this interpreter; pytest below still uses --no-sync
+    uv sync --all-groups --python "$PYTHON_VERSION"
+fi
 
 if [ "$CI_MODE" -eq 1 ]; then
     export CI=true
