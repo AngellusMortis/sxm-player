@@ -33,8 +33,7 @@ dependencies = [
     "python-dotenv",
     "rich",
     "tenacity",
-    # typer 0.26+ vendors click; stay on the last click-based release
-    "typer<0.26",
+    "cyclopts>=5.10,<5.11",
     "typing_extensions",
 ]
 dynamic = ["version"]

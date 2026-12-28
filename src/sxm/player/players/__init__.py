@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .base import BasePlayer, Option
+from .base import BasePlayer, PlayerParam
 from .cli import CLIPlayer
 
 # debug.py is not included in published package
@@ -11,4 +11,4 @@ try:
 except ImportError:
     DebugPlayer = None
 
-__all__ = ["BasePlayer", "CLIPlayer", "DebugPlayer", "Option"]
+__all__ = ["BasePlayer", "CLIPlayer", "DebugPlayer", "PlayerParam"]

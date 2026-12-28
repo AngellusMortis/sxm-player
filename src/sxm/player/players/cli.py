@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+import sys
 import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
-import click
-import typer
+import cyclopts
 from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
-from sxm.player.players.base import BasePlayer, Option
+from sxm.player.players.base import BasePlayer, PlayerParam
 from sxm.player.utils import MP3_BITRATE, AudioFormat
 from sxm.player.workers import BaseWorker, CLIPlayerWorker
 
@@ -26,26 +26,27 @@ WorkerSpec = tuple[type[BaseWorker], str, dict[str, Any]]
 class CLIPlayer(BasePlayer):
     """Records one or more channels directly from the SXM proxy."""
 
-    params: ClassVar[list[click.Parameter]] = [
-        Option(
-            "--channel-id",
+    params: ClassVar[list[PlayerParam]] = [
+        PlayerParam(
+            "channel_id",
+            list[str],
             required=True,
-            multiple=True,
-            type=str,
             help="SXM Channels to record",
-            envvar="SXM_CLI_CHANNEL_ID",
+            env_var="SXM_CLI_CHANNEL_ID",
+            env_var_split=lambda _hint, value: value.split(","),
         ),
-        Option(
-            "--filename",
-            type=click.Path(dir_okay=False, writable=True, resolve_path=True),
+        PlayerParam(
+            "filename",
+            str | None,
+            default=None,
             help="Path for output file (single --channel-id only)",
-            envvar="SXM_CLI_FILENAME",
+            env_var="SXM_CLI_FILENAME",
         ),
     ]
 
     @override
     @staticmethod
-    def get_params() -> list[click.Parameter]:
+    def get_params() -> list[PlayerParam]:
         return CLIPlayer.params
 
     @override
@@ -67,18 +68,16 @@ class CLIPlayer(BasePlayer):
 
         Raises
         ------
-        click.UsageError
+        cyclopts.CycloptsError
             When `--filename` is set alongside more than one channel.
 
         """
-        context = click.get_current_context()
-
-        channels = CLIPlayer._normalize_channels(context.meta["channel_id"])
-        filename: str | None = context.meta["filename"]  # type: ignore[ty:unsound-assignment]  # context.meta values are Any
+        channels = CLIPlayer._normalize_channels(kwargs.get("channel_id"))
+        filename = kwargs.get("filename")
 
         if len(channels) > 1 and filename is not None:
             msg = "--filename can only be used with a single --channel-id"
-            raise click.UsageError(msg)
+            raise cyclopts.CycloptsError(msg)
 
         audio_format = AudioFormat(kwargs.get("audio_format") or AudioFormat.M4A)
         default_filename = f"player.{audio_format.value}"
@@ -131,14 +130,15 @@ class CLIPlayer(BasePlayer):
         return specs
 
     @staticmethod
-    def _normalize_channels(value: str | Iterable[str]) -> list[str]:
+    def _normalize_channels(value: str | Iterable[str] | None) -> list[str]:
         """
         Flattens the `--channel-id` value into a deduplicated channel list.
 
-        Click iterates any non-list value feeding a multiple option, so a
-        bare string from a config file arrives one character per item;
+        A bare string from a config file arrives one character per item;
         single-character items are rejoined into one channel id.
         """
+        if value is None:
+            return []
         if isinstance(value, str):
             channels = [value]
         else:
@@ -191,9 +191,4 @@ class CLIPlayer(BasePlayer):
 
         border = "!" * 78
         body = "\n".join(f"!! {line}" for line in textwrap.wrap(message, 74))
-        typer.secho(
-            f"\n{border}\n{body}\n{border}",
-            fg=typer.colors.BRIGHT_RED,
-            bold=True,
-            err=True,
-        )
+        print(f"\n{border}\n{body}\n{border}", file=sys.stderr)  # noqa: T201

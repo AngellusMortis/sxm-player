@@ -144,7 +144,7 @@ sxm player my_player.MyPlayer --my-option value
 ```
 
 - The module has to be importable: install it, or put its folder on `PYTHONPATH`. A bare class name only resolves inside `sxm.player.players`, which is how `CLIPlayer` is found.
-- `get_params()` returns click parameters. Their parsed values are in the click context's `meta`, under the parameter's name.
+- `get_params()` returns `PlayerParam` objects (from `sxm.player.players.base`, re-exported by `sxm.player`). Their parsed values reach `get_worker_args()` as keyword arguments, under the parameter's name.
 - `get_worker_args()` returns a list of `(worker class, name, kwargs)` specs, one per worker to run. Its keyword arguments are the settings of the run: `host`, `port`, `quality`, `output_folder`, the logging choices and the rest, the account's `username` and `password` among them.
 - A worker subclasses one of the [worker base classes](architecture/index.md#worker-base-classes), which decide when its `loop()` runs and which events it receives.
 

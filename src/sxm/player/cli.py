@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import getpass
 import sys
 from datetime import datetime
 from multiprocessing import set_start_method
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Annotated, Any
 
+import cyclopts
 import psutil
-import typer
+from cyclopts import App, CycloptsPanel, Parameter
 
 from sxm import QualitySize
 from sxm.player import handlers
-from sxm.player.command import validate_player
+from sxm.player.command import PlayerApp, validate_player
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import PlayerState
+from sxm.player.players import BasePlayer
 from sxm.player.runner import Runner, WorkerSpec
 from sxm.player.utils import (
     ACTIVE_PROCESS_STATUSES,
@@ -30,181 +33,195 @@ from sxm.player.utils import (
 )
 from sxm.player.workers import HLSWorker, ServerWorker, StatusWorker
 
-if TYPE_CHECKING:
-    from sxm.player.players import BasePlayer
-
 # same flags, prompts, and env vars as the `sxm` CLI, but defined locally:
 # the root `sxm.cli` option constants are not part of its documented API
-OPTION_USERNAME = typer.Option(
-    ..., "--username", "-U", help="SXM username", prompt=True, envvar="SXM_USERNAME"
-)
-OPTION_PASSWORD = typer.Option(
-    ...,
-    "--password",
-    "-P",
-    help="SXM password",
-    prompt=True,
-    hide_input=True,
-    envvar="SXM_PASSWORD",
-)
-OPTION_PORT = typer.Option(
-    9999,
-    "--port",
-    "-p",
-    help=(
-        "Port to run SXM server on; 0 auto-selects a free port so "
-        "multiple sxm instances can coexist"
+OPTION_USERNAME = Annotated[
+    str | None, Parameter(alias="-U", env_var="SXM_USERNAME", help="SXM username")
+]
+OPTION_PASSWORD = Annotated[
+    str | None, Parameter(alias="-P", env_var="SXM_PASSWORD", help="SXM password")
+]
+OPTION_PORT = Annotated[
+    int,
+    Parameter(
+        alias="-p",
+        env_var="SXM_PORT",
+        help=(
+            "Port to run SXM server on; 0 auto-selects a free port so "
+            "multiple sxm instances can coexist"
+        ),
     ),
-    envvar="SXM_PORT",
-)
-OPTION_HOST = typer.Option(
-    "127.0.0.1", "--host", "-h", help="IP to bind SXM server to", envvar="SXM_HOST"
-)
-OPTION_VERBOSE = typer.Option(
-    False,  # noqa: FBT003  # typer.Option default
-    "--verbose",
-    "-v",
-    help="Enable debug logging",
-    envvar="SXM_DEBUG",
-)
-OPTION_QUIET = typer.Option(
-    False,  # noqa: FBT003
-    "--quiet",
-    "-q",
-    help="Suppress console logging; records still go to --log-file if set",
-    envvar="SXM_QUIET",
-)
-OPTION_QUALITY = typer.Option(
-    QualitySize.LARGE_256k,
-    "--quality",
-    help="Sets stream quality.",
-    envvar="SXM_QUALITY",
-)
-OPTION_PRECACHE = typer.Option(
-    True,  # noqa: FBT003
-    "--precache/--no-precache",
-    "-n",
-    help="Turn off precaching AAC chunks",
-    envvar="SXM_PRECACHE",
-)
-
-OPTION_FORMAT = typer.Option(
-    AudioFormat.M4A,
-    "--format",
-    help=(
-        "Audio format for recordings: m4a (default, keeps the source AAC "
-        "audio), aac (raw ADTS AAC) or mp3 (re-encoded)"
+]
+OPTION_HOST = Annotated[
+    str,
+    Parameter(alias="-h", env_var="SXM_HOST", help="IP to bind SXM server to"),
+]
+OPTION_VERBOSE = Annotated[
+    bool, Parameter(alias="-v", env_var="SXM_DEBUG", help="Enable debug logging")
+]
+OPTION_QUIET = Annotated[
+    bool,
+    Parameter(
+        alias="-q",
+        env_var="SXM_QUIET",
+        help="Suppress console logging; records still go to --log-file if set",
     ),
-    envvar="SXM_FORMAT",
-)
+]
+OPTION_QUALITY = Annotated[
+    QualitySize,
+    Parameter(
+        env_var="SXM_QUALITY",
+        help="Sets stream quality.",
+        converter=lambda type_, tokens: type_(tokens[0].value),
+        choices=[member.value for member in QualitySize],
+        show_default=lambda value: value.value,
+    ),
+]
+OPTION_PRECACHE = Annotated[
+    bool,
+    Parameter(
+        negative_alias="-n",
+        env_var="SXM_PRECACHE",
+        help="Turn off precaching AAC chunks",
+    ),
+]
+OPTION_FORMAT = Annotated[
+    AudioFormat,
+    Parameter(
+        alias="--format",
+        env_var="SXM_FORMAT",
+        help=(
+            "Audio format for recordings: m4a (default, keeps the source AAC "
+            "audio), aac (raw ADTS AAC) or mp3 (re-encoded)"
+        ),
+        converter=lambda type_, tokens: type_(tokens[0].value),
+        choices=[member.value for member in AudioFormat],
+        show_default=lambda value: value.value,
+    ),
+]
 
 # every archive recorder resets an overlong stream buffer at this local
 # time without the option having to be passed
 DEFAULT_STREAM_RESET_TIME = (3, 0)
 
-OPTION_STREAM_RESET_TIME = typer.Option(
-    "03:00",
-    "--stream-reset-time",
-    help=(
-        "Local HH:MM time to reset overly long archive stream buffers: at "
-        "this time each buffer longer than 12 hours restarts so it cannot "
-        "grow forever. Pick a low-contention hour; the archive block live "
-        "at the reset loses its tail"
+OPTION_STREAM_RESET_TIME = Annotated[
+    str,
+    Parameter(
+        env_var="SXM_STREAM_RESET_TIME",
+        help=(
+            "Local HH:MM time to reset overly long archive stream buffers: at "
+            "this time each buffer longer than 12 hours restarts so it cannot "
+            "grow forever. Pick a low-contention hour; the archive block live "
+            "at the reset loses its tail"
+        ),
     ),
-    envvar="SXM_STREAM_RESET_TIME",
-)
+]
+OPTION_CONFIG_FILE = Annotated[
+    Path | None,
+    Parameter(alias="-c", help="Config file to read vars from"),
+]
+OPTION_LOG_FILE = Annotated[
+    Path | None,
+    Parameter(
+        alias="-l",
+        help=(
+            "Additional log file written alongside the console log; format via "
+            "--log-file-handler (json by default). A file left by an earlier run "
+            "is renamed NAME.previous.EXT, and the file is rotated daily to "
+            "NAME.1.EXT through NAME.5.EXT"
+        ),
+    ),
+]
+OPTION_LOG_HANDLER = Annotated[
+    LogHandlerChoice,
+    Parameter(
+        env_var="SXM_LOG_HANDLER",
+        help=(
+            "Console log format: rich when attached to a terminal, JSON otherwise, "
+            "or one of rich, json, plain"
+        ),
+    ),
+]
+OPTION_LOG_FILE_HANDLER = Annotated[
+    LogFileHandlerChoice,
+    Parameter(
+        env_var="SXM_LOG_FILE_HANDLER",
+        help=(
+            "Format the --log-file destination writes: json or plain. Under "
+            "--quiet, a plain or json --log-handler is applied to the file unless "
+            "this option overrides it"
+        ),
+    ),
+]
+OPTION_LOG_FILE_VERBOSE = Annotated[
+    bool | None,
+    Parameter(
+        env_var="SXM_LOG_FILE_VERBOSE",
+        help=(
+            "Force the --log-file destination's level: debug with "
+            "--log-file-verbose, info with --no-log-file-verbose. Without it the "
+            "file follows --verbose"
+        ),
+    ),
+]
+OPTION_OUTPUT_FOLDER = Annotated[
+    Path | None,
+    Parameter(
+        alias="-o",
+        env_var="SXM_OUTPUT_FOLDER",
+        help="output folder to save stream off to as it plays them",
+    ),
+]
+OPTION_RESET_SONGS = Annotated[
+    bool,
+    Parameter(
+        alias="-R",
+        help="Reset processed song database",
+    ),
+]
+OPTION_REBASE_PATHS = Annotated[
+    str | None,
+    Parameter(
+        help=(
+            "Rebase stored song database file paths under this old processed "
+            "folder to be relative to the song database, then exit. Requires "
+            "--output-folder"
+        ),
+    ),
+]
+ARG_PLAYER_CLASS = Annotated[
+    type[BasePlayer] | str | None,
+    Parameter(
+        env_var="SXM_PLAYER_CLASS",
+        help=(
+            "Optional Player Class to use. Bare class names resolve inside "
+            "sxm.player.players; pass a full dotted path for anything else"
+        ),
+        # validate during parsing so a bad path is a usage error (exit 2)
+        # rather than a traceback from main's body
+        converter=lambda _type, tokens: (
+            validate_player(tokens[0].value) if tokens else None
+        ),
+    ),
+]
 
-OPTION_CONFIG_FILE = typer.Option(
-    None,
-    "-c",
-    "--config-file",
-    exists=True,
-    file_okay=True,
-    dir_okay=False,
-    readable=True,
-    resolve_path=True,
-    help="Config file to read vars from",
-)
-OPTION_LOG_FILE = typer.Option(
-    None,
-    "-l",
-    "--log-file",
-    file_okay=True,
-    resolve_path=True,
-    dir_okay=False,
-    readable=True,
-    help=(
-        "Additional log file written alongside the console log; format via "
-        "--log-file-handler (json by default). A file left by an earlier run "
-        "is renamed NAME.previous.EXT, and the file is rotated daily to "
-        "NAME.1.EXT through NAME.5.EXT"
-    ),
-)
-OPTION_LOG_HANDLER = typer.Option(
-    LogHandlerChoice.AUTO,
-    "--log-handler",
-    help=(
-        "Console log format: rich when attached to a terminal, JSON otherwise, "
-        "or one of rich, json, plain"
-    ),
-    envvar="SXM_LOG_HANDLER",
-)
-OPTION_LOG_FILE_HANDLER = typer.Option(
-    LogFileHandlerChoice.JSON,
-    "--log-file-handler",
-    help=(
-        "Format the --log-file destination writes: json or plain. Under "
-        "--quiet, a plain or json --log-handler is applied to the file unless "
-        "this option overrides it"
-    ),
-    envvar="SXM_LOG_FILE_HANDLER",
-)
-OPTION_LOG_FILE_VERBOSE = typer.Option(
-    None,
-    "--log-file-verbose/--no-log-file-verbose",
-    help=(
-        "Force the --log-file destination's level: debug with "
-        "--log-file-verbose, info with --no-log-file-verbose. Without it the "
-        "file follows --verbose"
-    ),
-    envvar="SXM_LOG_FILE_VERBOSE",
-)
-OPTION_OUTPUT_FOLDER = typer.Option(
-    None,
-    "-o",
-    "--output-folder",
-    file_okay=False,
-    dir_okay=True,
-    readable=True,
-    writable=True,
-    resolve_path=True,
-    envvar="SXM_OUTPUT_FOLDER",
-    help="output folder to save stream off to as it plays them",
-)
-OPTION_RESET_SONGS = typer.Option(
-    False,  # noqa: FBT003
-    "-R",
-    "--reset-songs",
-    help="Reset processed song database",
-)
-OPTION_REBASE_PATHS = typer.Option(
-    None,
-    "--rebase-paths",
-    help=(
-        "Rebase stored song database file paths under this old processed "
-        "folder to be relative to the song database, then exit. Requires "
-        "--output-folder"
-    ),
-)
-ARG_PLAYER_CLASS = typer.Argument(
-    "CLIPlayer",
-    callback=validate_player,
-    help=(
-        "Optional Player Class to use. Bare class names resolve inside "
-        "sxm.player.players; pass a full dotted path for anything else"
-    ),
-    envvar="SXM_PLAYER_CLASS",
-)
+
+def _report_usage_error(err: cyclopts.CycloptsError) -> None:
+    """Print a usage error and exit 2, like Cyclopts' own error handling."""
+    err.console = cyclopts.App().error_console
+    err.console.print(CycloptsPanel(err))
+    raise SystemExit(2) from err
+
+
+def _prompt_credentials(username: str | None, password: str | None) -> tuple[str, str]:
+    """Prompt for whichever credential the options left unset."""
+    if username is None:
+        sys.stderr.write("Username: ")
+        sys.stderr.flush()
+        username = input().strip()
+    if password is None:
+        password = getpass.getpass("Password: ", stream=sys.stderr).strip()
+    return username, password
 
 
 def _resolve_log_destinations(
@@ -240,10 +257,7 @@ def _resolve_log_destinations(
             "rich is a console-only format and --quiet suppresses the console; "
             "pick the file's format with --log-file-handler"
         )
-        raise typer.BadParameter(
-            msg,
-            param_hint="--log-handler",
-        )
+        raise cyclopts.CycloptsError(msg)
     if log_handler is LogHandlerChoice.PLAIN:
         return None, LogFileHandlerChoice.PLAIN
     return None, LogFileHandlerChoice.JSON
@@ -268,36 +282,37 @@ def _parse_stream_reset_time(value: str) -> tuple[int, int]:
         parsed = datetime.strptime(value, "%H:%M")  # noqa: DTZ007
     except ValueError:
         msg = "expected a HH:MM local time like 03:00"
-        raise typer.BadParameter(
-            msg,
-            param_hint="--stream-reset-time",
-        ) from None
+        raise cyclopts.CycloptsError(msg) from None
 
     return (parsed.hour, parsed.minute)
 
 
+player_app = PlayerApp(name="player")
+
+
+@player_app.default
 def main(  # noqa: PLR0913
-    ctx: typer.Context,
-    config_file: Path | None = OPTION_CONFIG_FILE,  # noqa: ARG001
-    log_file: Path | None = OPTION_LOG_FILE,
-    log_handler: LogHandlerChoice = OPTION_LOG_HANDLER,
-    log_file_handler: LogFileHandlerChoice = OPTION_LOG_FILE_HANDLER,
+    player_class: ARG_PLAYER_CLASS = "CLIPlayer",
     *,
-    verbose: bool = OPTION_VERBOSE,
-    log_file_verbose: bool | None = OPTION_LOG_FILE_VERBOSE,
-    quiet: bool = OPTION_QUIET,
-    username: str = OPTION_USERNAME,
-    password: str = OPTION_PASSWORD,
-    quality: QualitySize = OPTION_QUALITY,
-    port: int = OPTION_PORT,
-    host: str = OPTION_HOST,
-    output_folder: Path | None = OPTION_OUTPUT_FOLDER,
-    reset_songs: bool = OPTION_RESET_SONGS,
-    rebase_paths: str | None = OPTION_REBASE_PATHS,
-    precache: bool = OPTION_PRECACHE,
-    audio_format: AudioFormat = OPTION_FORMAT,
-    stream_reset_time: str = OPTION_STREAM_RESET_TIME,
-    player_class: str | None = ARG_PLAYER_CLASS,
+    config_file: OPTION_CONFIG_FILE = None,  # noqa: ARG001
+    log_file: OPTION_LOG_FILE = None,
+    log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
+    log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
+    verbose: OPTION_VERBOSE = False,
+    log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
+    quiet: OPTION_QUIET = False,
+    username: OPTION_USERNAME = None,
+    password: OPTION_PASSWORD = None,
+    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
+    port: OPTION_PORT = 9999,
+    host: OPTION_HOST = "127.0.0.1",
+    output_folder: OPTION_OUTPUT_FOLDER = None,
+    reset_songs: OPTION_RESET_SONGS = False,
+    rebase_paths: OPTION_REBASE_PATHS = None,
+    precache: OPTION_PRECACHE = True,
+    audio_format: OPTION_FORMAT = AudioFormat.M4A,
+    stream_reset_time: OPTION_STREAM_RESET_TIME = "03:00",
+    **player_options: Annotated[Any, Parameter(show=False)],
 ) -> int:
     """Run the SXM player: HLS proxy, archive pipeline, and player."""
     # the mp workers and queues assume a spawn start method; forked
@@ -306,10 +321,17 @@ def main(  # noqa: PLR0913
     set_start_method("spawn", force=True)
 
     if sys.stdout.isatty():
-        typer.clear()
+        print("\033[2J\033[H", end="")  # noqa: T201
 
-    if ctx.args:
-        typer.echo(f"Ignoring unrecognized arguments: {' '.join(ctx.args)}", err=True)
+    if player_class is None:
+        klass: type[BasePlayer] | None = None
+    elif isinstance(player_class, str):
+        resolved = validate_player(player_class)
+        klass = resolved if isinstance(resolved, type) else None
+    else:
+        klass = player_class
+
+    username, password = _prompt_credentials(username, password)
 
     console_handler, file_handler_choice = _resolve_log_destinations(
         log_file,
@@ -321,46 +343,60 @@ def main(  # noqa: PLR0913
         verbose=verbose, log_file_verbose=log_file_verbose
     )
 
-    return _supervise(
-        log_file=log_file,
-        console_verbose=console_verbose,
-        console_handler=console_handler,
-        file_handler_choice=file_handler_choice,
-        file_verbose=file_verbose,
-        verbose=verbose,
-        host=host,
-        port=port,
-        username=username,
-        password=password,
-        quality=quality,
-        precache=precache,
-        # the typer callback has already resolved the class string
-        klass=player_class,  # type: ignore[ty:invalid-argument-type]
-        output_folder=output_folder,
-        reset_songs=reset_songs,
-        audio_format=audio_format,
-        rebase_paths=rebase_paths,
-        stream_reset_at=_parse_stream_reset_time(stream_reset_time),
-    )
+    try:
+        return _supervise(
+            log_file=log_file,
+            console_verbose=console_verbose,
+            console_handler=console_handler,
+            file_handler_choice=file_handler_choice,
+            file_verbose=file_verbose,
+            verbose=verbose,
+            host=host,
+            port=port,
+            username=username,
+            password=password,
+            quality=quality,
+            precache=precache,
+            # the player-class options live in **player_options, keyed by
+            # the parameter name (e.g. channel_id, filename)
+            klass=klass,
+            output_folder=output_folder,
+            reset_songs=reset_songs,
+            audio_format=audio_format,
+            rebase_paths=rebase_paths,
+            stream_reset_at=_parse_stream_reset_time(stream_reset_time),
+            **player_options,
+        )
+    except cyclopts.CycloptsError as err:
+        # usage errors raised after parsing (e.g. --rebase-paths without
+        # --output-folder) exit like parse errors
+        _report_usage_error(err)
+        return 0  # unreachable: _report_usage_error raises SystemExit
 
 
+server_app = App(name="server")
+
+
+@server_app.default
 def server(
-    log_file: Path | None = OPTION_LOG_FILE,
-    log_handler: LogHandlerChoice = OPTION_LOG_HANDLER,
-    log_file_handler: LogFileHandlerChoice = OPTION_LOG_FILE_HANDLER,
+    log_file: OPTION_LOG_FILE = None,
+    log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
+    log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
     *,
-    verbose: bool = OPTION_VERBOSE,
-    log_file_verbose: bool | None = OPTION_LOG_FILE_VERBOSE,
-    quiet: bool = OPTION_QUIET,
-    username: str = OPTION_USERNAME,
-    password: str = OPTION_PASSWORD,
-    quality: QualitySize = OPTION_QUALITY,
-    port: int = OPTION_PORT,
-    host: str = OPTION_HOST,
-    precache: bool = OPTION_PRECACHE,
+    verbose: OPTION_VERBOSE = False,
+    log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
+    quiet: OPTION_QUIET = False,
+    username: OPTION_USERNAME = None,
+    password: OPTION_PASSWORD = None,
+    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
+    port: OPTION_PORT = 9999,
+    host: OPTION_HOST = "127.0.0.1",
+    precache: OPTION_PRECACHE = True,
 ) -> int:
     """Run the local SXM HLS proxy server (no player or archiver)."""
     set_start_method("spawn", force=True)
+
+    username, password = _prompt_credentials(username, password)
 
     console_handler, file_handler_choice = _resolve_log_destinations(
         log_file,
@@ -408,6 +444,7 @@ def _supervise(  # noqa: PLR0913
     audio_format: AudioFormat = AudioFormat.M4A,
     rebase_paths: str | None = None,
     stream_reset_at: tuple[int, int] | None = None,
+    **player_options: Any,
 ) -> int:
     """
     Run the SXM proxy (plus the requested player and archive pipeline).
@@ -428,10 +465,7 @@ def _supervise(  # noqa: PLR0913
         if rebase_paths is not None:
             if output_folder is None:
                 msg = "--rebase-paths requires --output-folder"
-                raise typer.BadParameter(
-                    msg,
-                    param_hint="--rebase-paths",
-                )
+                raise cyclopts.CycloptsError(msg)
             rebased = rebase_db_paths(
                 str(Path(output_folder) / "processed"), rebase_paths
             )
@@ -480,7 +514,7 @@ def _supervise(  # noqa: PLR0913
         )
 
         if klass is not None:
-            worker_specs = klass.get_worker_args(**locals())
+            worker_specs = klass.get_worker_args(**{**locals(), **player_options})
             for worker_class, name, params in worker_specs or []:
                 state.player_names.append(name)
                 runner.create_worker(worker_class, name, **params)

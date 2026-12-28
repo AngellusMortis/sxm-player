@@ -10,7 +10,7 @@ from sxm.player.event_queue import EventMessage, EventTypes, Queue
 # signal); internal machinery (`handlers`, `utils`, the CLI wiring) and the
 # dev-only `debug/` classes stay in their subpackages.
 from sxm.player.models import DBEpisode, DBSong, Episode, PlayerState, Song
-from sxm.player.players import BasePlayer, CLIPlayer, Option
+from sxm.player.players import BasePlayer, CLIPlayer, PlayerParam
 from sxm.player.runner import Runner
 from sxm.player.signals import TerminateInterrupt
 from sxm.player.workers import (
@@ -52,7 +52,7 @@ __all__ = [
     "HLSWorker",
     "InterruptableWorker",
     "LoopedWorker",
-    "Option",
+    "PlayerParam",
     "PlayerState",
     "ProcessorWorker",
     "Queue",

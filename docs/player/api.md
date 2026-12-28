@@ -4,13 +4,13 @@ Everything on this page is re-exported from the root `sxm.player` package, so `f
 
 ## Players
 
-Players plug into the runner and consume a stream. `BasePlayer` is the extension point — subclass it and pass the dotted path as the trailing argument to `sxm player`. A player contributes extra command-line options (`Option` objects from `get_params()`) and the workers it wants spawned (a list of `(worker class, name, kwargs)` specs from `get_worker_args()`, which reads the parsed player options from the click context's `meta`). See [Writing a Player Class](usage.md#writing-a-player-class) for a worked example.
+Players plug into the runner and consume a stream. `BasePlayer` is the extension point — subclass it and pass the dotted path as the trailing argument to `sxm player`. A player contributes extra command-line options (`PlayerParam` objects from `get_params()`) and the workers it wants spawned (a list of `(worker class, name, kwargs)` specs from `get_worker_args()`, which reads the parsed player options from its keyword arguments). See [Writing a Player Class](usage.md#writing-a-player-class) for a worked example.
 
 ::: sxm.player.BasePlayer
 
 ::: sxm.player.CLIPlayer
 
-::: sxm.player.Option
+::: sxm.player.PlayerParam
 
 ## Runner
 

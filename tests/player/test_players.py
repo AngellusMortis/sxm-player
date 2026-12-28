@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import click
+import cyclopts
 import pytest
 
 from sxm.player.models import PlayerState
@@ -39,28 +39,25 @@ def test_cli_player_params() -> None:
 def _cli_player_specs(
     channel_id: tuple[str, ...], filename: str | None, **kwargs: Any
 ) -> tuple[list[tuple[type[BaseWorker], str, dict[str, Any]]] | None, PlayerState]:
-    # builds the CLIPlayer specs for the given meta values the way the
-    # command's `map_extra_args` would have stashed them
+    # builds the CLIPlayer specs for the given parsed option values the way
+    # `_supervise` forwards them from `main`'s **player_options
     state = PlayerState()
     runner = Runner(None, debug=False)
-    command = click.Command("sxm player")
 
-    with click.Context(command) as ctx:
-        ctx.meta["filename"] = filename
-        ctx.meta["channel_id"] = channel_id
-
-        try:
-            specs = CLIPlayer.get_worker_args(runner, state, **kwargs)
-        finally:
-            runner.stop_queues()
+    try:
+        specs = CLIPlayer.get_worker_args(
+            runner, state, channel_id=channel_id, filename=filename, **kwargs
+        )
+    finally:
+        runner.stop_queues()
 
     return specs, state
 
 
 def test_cli_player_worker_args() -> None:
     """Test CLIPlayer.get_worker_args building the worker spec for one channel."""
-    # the runner hands `context.meta` values in when the player was selected
-    # on the command line; `get_worker_args` turns them into worker kwargs
+    # the runner hands the parsed option values in when the player was
+    # selected on the command line; `get_worker_args` turns them into worker kwargs
     specs, state = _cli_player_specs(("octane",), "out.m4a")
 
     assert specs == [
@@ -141,15 +138,15 @@ def test_cli_player_filename_requires_single_channel() -> None:
     """Test CLIPlayer.get_worker_args rejecting a filename for several channels."""
     # --filename selects the output for the one channel being recorded;
     # with several channels the per-channel files are derived instead
-    with pytest.raises(click.UsageError, match="single --channel-id"):
+    with pytest.raises(cyclopts.CycloptsError, match="single --channel-id"):
         _cli_player_specs(("octane", "nitro"), "out.m4a")
 
 
 def test_cli_player_normalizes_config_file_string() -> None:
     """Test CLIPlayer.get_worker_args rejoining a channel id split into characters."""
-    # click iterates a bare string feeding a multiple option, so a config
-    # file's `channel_id = "octane"` arrives one character per item and is
-    # rejoined into the original channel id
+    # a bare string feeding a multiple option arrives one character per
+    # item, so a config file's `channel_id = "octane"` is rejoined into the
+    # original channel id
     specs, _state = _cli_player_specs(tuple("octane"), None)
 
     assert specs is not None
@@ -199,7 +196,7 @@ def test_cli_player_output_folder_filename_still_requires_single_channel() -> No
     """Test CLIPlayer.get_worker_args rejecting a filename for archived channels."""
     # --filename alongside several channels is a usage error whether or
     # not an output folder is in play
-    with pytest.raises(click.UsageError, match="single --channel-id"):
+    with pytest.raises(cyclopts.CycloptsError, match="single --channel-id"):
         _cli_player_specs(("octane", "nitro"), "out.m4a", output_folder="/tmp/output")
 
 

@@ -3,21 +3,15 @@
 from __future__ import annotations
 
 import json
-import os
 import pathlib
-from typing import Any
-
-# typer's rich rendering enables terminal mode when CI env vars such as
-# GITHUB_ACTIONS are set, which injects ANSI escapes into CliRunner-captured
-# output and breaks the CLI tests' substring assertions. typer reads this
-# switch once at import time, so it must be set before any sxm.player import
-os.environ.setdefault("_TYPER_FORCE_DISABLE_TERMINAL", "1")
+from typing import TYPE_CHECKING, Any
 
 import pytest
-import typer
 
-from sxm.player.cli import main
-from sxm.player.command import ConfigCommandClass
+if TYPE_CHECKING:
+    from cyclopts import App
+from sxm.player.cli import main, server, server_app
+from sxm.player.command import PlayerApp
 
 BASE_DIR = pathlib.Path(__file__).parent.absolute()
 SAMPLE_DIR = BASE_DIR / "sample_data"
@@ -70,8 +64,8 @@ def xm_live_channel_fixture(xm_live_channel_response: dict[str, Any]) -> dict[st
 
 
 @pytest.fixture(name="app")
-def app_fixture(monkeypatch: pytest.MonkeyPatch) -> typer.Typer:
-    # rich renders typer's help and error panels at the detected console
+def app_fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[App, App]:
+    # cyclopts renders help and error panels at the detected console
     # width; under pytest capture that is 80 columns, which truncates long
     # option names with an ellipsis (e.g. `--log-file-han…`) and wraps panel
     # text mid-token, breaking the CLI tests' substring assertions. Pin a
@@ -79,12 +73,12 @@ def app_fixture(monkeypatch: pytest.MonkeyPatch) -> typer.Typer:
     """Build the player CLI app with a wide terminal."""
     monkeypatch.setenv("COLUMNS", "200")
 
-    # mirrors the `sxm player` command registration in sxm.cli (the extra
-    # standalone app keeps these tests independent of the root CLI's
-    # import-time player wiring)
-    typer_app = typer.Typer()
-    typer_app.command(
-        cls=ConfigCommandClass,
-        context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
-    )(main)
-    return typer_app
+    # PlayerApp mutates its default command as it registers player params,
+    # so each test gets a fresh pair of apps rather than the module-level
+    # singletons, which a previous test may already have augmented
+
+    fresh_player = PlayerApp(name="player")
+    fresh_player.default(main)
+    fresh_server = server_app.__class__(name="server")
+    fresh_server.default(server)
+    return fresh_player, fresh_server
