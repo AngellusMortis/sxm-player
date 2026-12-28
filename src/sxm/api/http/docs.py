@@ -1,5 +1,7 @@
 """HTTP routes for the documentation UI and OpenAPI spec."""
 
+from __future__ import annotations
+
 import json
 from http import HTTPStatus
 

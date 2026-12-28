@@ -1,10 +1,11 @@
+from __future__ import annotations
+
 import os
 import pathlib
 import shlex
 import tempfile
 import time
 from datetime import date, datetime
-from typing import Optional, Tuple
 
 from ..queue import EventMessage, EventTypes
 from ..utils import (
@@ -53,27 +54,27 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
     _finalize_output = False
 
     channel_id: str
-    stream_file: Optional[str] = None
+    stream_file: str | None = None
     stream_url: str
     stream_protocol: str
     playback_url: str
 
     _start: float = 0
     _stream_started: bool = False
-    _stream_reset_at: Optional[Tuple[int, int]] = None
-    _reset_last_check: Optional[date] = None
+    _stream_reset_at: tuple[int, int] | None = None
+    _reset_last_check: date | None = None
 
     def __init__(
         self,
         ip: str,
         port: int,
         channel_id: str,
-        stream_folder: Optional[str],
+        stream_folder: str | None,
         stream_protocol: str = "udp",
-        playback_port: Optional[int] = None,
-        socket_folder: Optional[str] = None,
+        playback_port: int | None = None,
+        socket_folder: str | None = None,
         audio_format: AudioFormat = AudioFormat.M4A,
-        stream_reset_at: Optional[Tuple[int, int]] = None,
+        stream_reset_at: tuple[int, int] | None = None,
         *args,
         **kwargs,
     ):
@@ -126,8 +127,8 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         port: int,
         channel_id: str,
         proxy_port: int,
-        socket_folder: Optional[str],
-    ) -> Tuple[str, str]:
+        socket_folder: str | None,
+    ) -> tuple[str, str]:
         if stream_protocol not in FFMPEG_PROTOCOLS:
             self._log.warning(
                 f"Unknown stream protocol: {stream_protocol}, defaulting to udp"

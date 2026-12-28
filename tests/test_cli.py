@@ -7,7 +7,7 @@ import logging
 import os
 import pathlib
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import click
@@ -93,12 +93,12 @@ def _mock_cli_client(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(name="xm_channels")
-def xm_channels_fixture(channels_response: List[dict]) -> List[XMChannel]:
+def xm_channels_fixture(channels_response: list[dict]) -> list[XMChannel]:
     return [XMChannel.from_dict(channel) for channel in channels_response]
 
 
 @pytest.fixture(name="octane_channel")
-def octane_channel_fixture(xm_channels: List[XMChannel]) -> XMChannel:
+def octane_channel_fixture(xm_channels: list[XMChannel]) -> XMChannel:
     return next(channel for channel in xm_channels if channel.id == "octane")
 
 
@@ -253,7 +253,7 @@ def test_docs_cli_defaults(app: Typer, command_name: str) -> None:
 
 
 def test_channels_lineup(
-    app: Typer, channels_response: List[dict], monkeypatch: pytest.MonkeyPatch
+    app: Typer, channels_response: list[dict], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels lineup as a rich table."""
 
@@ -281,7 +281,7 @@ def test_channels_lineup(
 
 
 def test_channels_lineup_json(
-    app: Typer, channels_response: List[dict], monkeypatch: pytest.MonkeyPatch
+    app: Typer, channels_response: list[dict], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels lineup as json."""
 
@@ -301,7 +301,7 @@ def test_channels_lineup_json(
 
 
 def test_channels_lineup_filters(
-    app: Typer, channels_response: List[dict], monkeypatch: pytest.MonkeyPatch
+    app: Typer, channels_response: list[dict], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels lineup with --channel-type and --sort."""
 
@@ -338,7 +338,7 @@ def test_channels_lineup_filters(
 
 
 def test_channels_lineup_defaults_to_json_when_piped(
-    app: Typer, channels_response: List[dict], monkeypatch: pytest.MonkeyPatch
+    app: Typer, channels_response: list[dict], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels lineup defaulting to json when piped."""
 
@@ -355,7 +355,7 @@ def test_channels_lineup_defaults_to_json_when_piped(
 
 
 def test_channels_lineup_csv(
-    app: Typer, channels_response: List[dict], monkeypatch: pytest.MonkeyPatch
+    app: Typer, channels_response: list[dict], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels lineup as csv."""
 
@@ -422,7 +422,7 @@ def test_channels_single_csv(app: Typer, monkeypatch: pytest.MonkeyPatch) -> Non
     ],
 )
 def test_csv_output_outside_lineup(
-    app: Typer, monkeypatch: pytest.MonkeyPatch, args: List[str]
+    app: Typer, monkeypatch: pytest.MonkeyPatch, args: list[str]
 ) -> None:
     """Test csv output on commands other than the channels lineup."""
 
@@ -652,7 +652,7 @@ def test_server_options(app: Typer, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_now_playing(
-    app: Typer, live_update_response: Dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    app: Typer, live_update_response: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels now-playing as rich text."""
 
@@ -687,7 +687,7 @@ def test_now_playing(
 
 
 def test_now_playing_json(
-    app: Typer, live_update_response: Dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    app: Typer, live_update_response: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels now-playing as json."""
 
@@ -734,7 +734,7 @@ def test_now_playing_json(
 
 
 def test_now_playing_after_group_options(
-    app: Typer, live_update_response: Dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    app: Typer, live_update_response: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels now-playing after the group's own options."""
 
@@ -938,7 +938,7 @@ def test_quality_env_var(app: Typer, monkeypatch: pytest.MonkeyPatch) -> None:
 SAMPLE_DIR = pathlib.Path(__file__).parent / "sample_data"
 
 
-def sample_json(name: str) -> Dict[str, Any]:
+def sample_json(name: str) -> dict[str, Any]:
     return json.loads((SAMPLE_DIR / name).read_text())
 
 
@@ -1051,7 +1051,7 @@ def test_shows_search_filters_by_channel(
 
 
 def test_shows_search_channel_filter_excludes_other_channels(
-    app: Typer, monkeypatch: pytest.MonkeyPatch, xm_channels: List[XMChannel]
+    app: Typer, monkeypatch: pytest.MonkeyPatch, xm_channels: list[XMChannel]
 ) -> None:
     """Test shows search leaving out shows of other channels."""
 
@@ -1614,7 +1614,7 @@ def _encrypt_segment(payload: bytes, iv: bytes) -> bytes:
     return encryptor.update(payload + bytes([pad]) * pad) + encryptor.finalize()
 
 
-def _wire_episode_download(client: MagicMock, payloads: List[bytes]) -> bytes:
+def _wire_episode_download(client: MagicMock, payloads: list[bytes]) -> bytes:
     page = sample_json("episode_page.json")
     client.get_episode.return_value = {"entity": page["page"]["entity"]}
     uris = [f"episode-{i}.aac" for i in range(len(payloads))]
@@ -1635,14 +1635,14 @@ def _wire_episode_download(client: MagicMock, payloads: List[bytes]) -> bytes:
 class FakePopen:
     # stands in for the ffmpeg process an episode download spawns
 
-    last: Optional[FakePopen] = None
+    last: FakePopen | None = None
 
     def __init__(
         self,
-        args: List[str],
-        stdin: Optional[int] = None,
-        stderr: Optional[int] = None,
-        stdout: Optional[int] = None,
+        args: list[str],
+        stdin: int | None = None,
+        stderr: int | None = None,
+        stdout: int | None = None,
     ) -> None:
         self.args = list(args)
         self.target = pathlib.Path(self.args[-1])
@@ -1666,10 +1666,10 @@ class FakePopen:
     def read(self, *_args: object) -> bytes:
         return b""
 
-    def poll(self) -> Optional[int]:
+    def poll(self) -> int | None:
         return self.returncode if self.closed else None
 
-    def wait(self, timeout: Optional[float] = None) -> int:
+    def wait(self, timeout: float | None = None) -> int:
         return self.returncode
 
     def kill(self) -> None:
@@ -1682,10 +1682,10 @@ class FailingPopen(FakePopen):
 
     def __init__(
         self,
-        args: List[str],
-        stdin: Optional[int] = None,
-        stderr: Optional[int] = None,
-        stdout: Optional[int] = None,
+        args: list[str],
+        stdin: int | None = None,
+        stderr: int | None = None,
+        stdout: int | None = None,
     ) -> None:
         super().__init__(args, stdin=stdin, stderr=stderr, stdout=stdout)
         self.returncode = 1
@@ -1985,7 +1985,7 @@ def test_episodes_download_removes_partial_file_on_failure(
     calls = {"count": 0}
     calls_lock = threading.Lock()
 
-    def flaky(_episode_id: str, name: str) -> Optional[bytes]:
+    def flaky(_episode_id: str, name: str) -> bytes | None:
         # the download prefetches segments on worker threads, so the call
         # counter has to be updated atomically
         with calls_lock:
@@ -2119,7 +2119,7 @@ def test_episode_audio_seconds_unknown() -> None:
         ("progress=continue", None),
     ],
 )
-def test_parse_ffmpeg_progress_line(line: str, expected: Optional[float]) -> None:
+def test_parse_ffmpeg_progress_line(line: str, expected: float | None) -> None:
     """Test _parse_ffmpeg_progress_line."""
 
     result = _parse_ffmpeg_progress_line(line)
@@ -2219,10 +2219,10 @@ class ProgressPopen(FakePopen):
 
     def __init__(
         self,
-        args: List[str],
-        stdin: Optional[int] = None,
-        stderr: Optional[int] = None,
-        stdout: Optional[int] = None,
+        args: list[str],
+        stdin: int | None = None,
+        stderr: int | None = None,
+        stdout: int | None = None,
     ) -> None:
         super().__init__(args, stdin=stdin, stderr=stderr, stdout=stdout)
         self.stdout = io.BytesIO(

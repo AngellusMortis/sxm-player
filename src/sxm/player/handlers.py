@@ -1,7 +1,8 @@
+from __future__ import annotations
+
 import os
 import re
 from time import monotonic
-from typing import Optional
 
 from sxm.player.models import PlayerState
 from sxm.player.queue import EventMessage, EventTypes
@@ -19,14 +20,14 @@ from sxm.player.workers import (
 # wording ffmpeg prints ("HTTP error 503 Service Unavailable",
 # "Server returned 503"), never on a bare 503 such as an HLS segment index
 # ("Failed to open segment 503 of playlist 0") or a timestamp offset
-# ("new offset= 1369350341")
+# a timestamp offset such as new offset= 1369350341
 SXM_503_RE = re.compile(
     r"(?:HTTP error|Server returned|HTTP)\s+503(?!\d)"
     r"|(?<!\d)503\s+Service Unavailable"
 )
 
 
-def hls_start_event(runner: Runner, stream_data: tuple, src: Optional[str] = None):
+def hls_start_event(runner: Runner, stream_data: tuple, src: str | None = None):
     # scoped workers are parent-managed by name, so stream start/kill
     # broadcasts reach only the shared workers
     hls_event(
@@ -34,12 +35,12 @@ def hls_start_event(runner: Runner, stream_data: tuple, src: Optional[str] = Non
     )
 
 
-def hls_kill_event(runner: Runner, src: Optional[str] = None):
+def hls_kill_event(runner: Runner, src: str | None = None):
     hls_event(runner, EventTypes.KILL_HLS_STREAM, None, src=src, shared_only=True)
 
 
 def hls_metadata_event(
-    runner: Runner, live_data: tuple, channel_id: str, src: Optional[str] = None
+    runner: Runner, live_data: tuple, channel_id: str, src: str | None = None
 ):
     # metadata rides to the shared workers and to the one scoped pipeline
     # it belongs to
@@ -48,9 +49,7 @@ def hls_metadata_event(
     )
 
 
-def hls_channels_event(
-    runner: Runner, channels: Optional[list], src: Optional[str] = None
-):
+def hls_channels_event(runner: Runner, channels: list | None, src: str | None = None):
     hls_event(runner, EventTypes.UPDATE_CHANNELS, channels, src=src)
 
 
@@ -58,8 +57,8 @@ def hls_event(
     runner: Runner,
     event: EventTypes,
     data,
-    src: Optional[str] = None,
-    channel_id: Optional[str] = None,
+    src: str | None = None,
+    channel_id: str | None = None,
     shared_only: bool = False,
 ):
     for worker in runner.workers.values():
@@ -90,7 +89,7 @@ def hls_event(
 
 
 def sxm_status_event(
-    runner: Runner, event: EventTypes, status: bool, src: Optional[str] = None
+    runner: Runner, event: EventTypes, status: bool, src: str | None = None
 ):
     for worker in runner.workers.values():
         if worker.sxm_status_queue is not None:
@@ -118,7 +117,7 @@ def push_event(runner: Runner, worker: Worker, queue_name: str, event: EventMess
         runner.log.error(f"Could not pass status event to {worker.name}")
 
 
-def _extract_live_channel_data(data: dict) -> Optional[dict]:
+def _extract_live_channel_data(data: dict) -> dict | None:
     """
     Returns a live channel update payload, or `None` when it is not one.
 
@@ -181,8 +180,8 @@ def handle_trigger_hls_stream_event(
     """event.msg == (channel_name: str, stream_protocol: str)"""
 
     hls_worker = runner.workers.get(HLSWorker.NAME)
-    stream_folder: Optional[str] = None
-    socket_folder: Optional[str] = None
+    stream_folder: str | None = None
+    socket_folder: str | None = None
     if output_folder is not None:
         stream_folder = os.path.join(output_folder, "streams")
         socket_folder = os.path.join(output_folder, "sockets")
@@ -271,7 +270,7 @@ def handle_kill_hls_stream_event(
             del runner.workers[base]
 
 
-def _scoped_channel(src: str) -> Optional[str]:
+def _scoped_channel(src: str) -> str | None:
     """
     Returns the channel a scoped recorder worker name (`hls_<channel_id>`)
     is bound to; the shared recorder (`hls`) yields None.
@@ -355,9 +354,9 @@ def handle_hls_stream_started_event(
             )
         return
 
-    stream_folder: Optional[str] = None
-    archive_folder: Optional[str] = None
-    processed_folder: Optional[str] = None
+    stream_folder: str | None = None
+    archive_folder: str | None = None
+    processed_folder: str | None = None
     if output_folder is not None:
         stream_folder = os.path.join(output_folder, "streams")
         archive_folder = os.path.join(output_folder, "archive")

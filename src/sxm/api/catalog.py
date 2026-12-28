@@ -1,10 +1,13 @@
 """The unified channel catalog behind the SXM web player's channel browser."""
 
+from __future__ import annotations
+
 import base64
 import json
 import logging
+from collections.abc import AsyncGenerator
 from enum import Enum
-from typing import Any, AsyncGenerator, List, Optional, Tuple, Union
+from typing import Any
 
 from sxm.models import (
     ChannelSort,
@@ -49,10 +52,10 @@ BROWSE_SUPPORTED_ENTITY_TYPES = [
 ]
 
 # any of the filter enums, or a raw browse filter id string
-ChannelTypeFilter = Union[
-    ChannelType, MusicChannelType, TalkChannelType, SportsChannelType, str
-]
-ChannelSortFilter = Union[ChannelSort, str]
+ChannelTypeFilter = (
+    ChannelType | MusicChannelType | TalkChannelType | SportsChannelType | str
+)
+ChannelSortFilter = ChannelSort | str
 
 
 def is_xtra(channel: dict) -> bool:
@@ -61,7 +64,7 @@ def is_xtra(channel: dict) -> bool:
     return channel["entity"].get("type") == "channel-xtra"
 
 
-def _enum_value(value: Optional[Any]) -> Optional[str]:
+def _enum_value(value: Any | None) -> str | None:
     """Accepts a filter enum or a raw string id and returns the raw id"""
 
     if value is None:
@@ -84,10 +87,10 @@ async def _fetch_page(
     session: SXMSession,
     offset: int,
     limit: int,
-    channel_type: Optional[ChannelTypeFilter],
-    sort: Optional[ChannelSortFilter],
+    channel_type: ChannelTypeFilter | None,
+    sort: ChannelSortFilter | None,
     attempts_left: int,
-) -> Optional[Tuple[List[dict], int]]:
+) -> tuple[list[dict], int] | None:
     """
     Fetches one page of the catalog and returns `(items, total_lineup_size)`,
     or None when SXM did not serve it; `attempts_left` is the retry budget
@@ -148,9 +151,9 @@ async def _fetch_page(
 async def iter_channels(
     session: SXMSession,
     max_attempts: int,
-    channel_type: Optional[ChannelTypeFilter],
-    sort: Optional[ChannelSortFilter],
-) -> AsyncGenerator[dict, None]:  # noqa: UP043
+    channel_type: ChannelTypeFilter | None,
+    sort: ChannelSortFilter | None,
+) -> AsyncGenerator[dict]:
     """
     Walks the catalog page by page, yielding its raw channel dictionaries
 

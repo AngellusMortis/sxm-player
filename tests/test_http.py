@@ -1,30 +1,17 @@
 """Tests for the unified `/api/channels/` HTTP proxy API."""
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import json
 import pathlib
 import re
 from asyncio.exceptions import CancelledError
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from http import HTTPStatus
 from types import SimpleNamespace
-from typing import (
-    Any,
-    Awaitable,
-    Callable,
-    ContextManager,
-    Dict,
-    Generator,
-    List,
-    Optional,
-    Sequence,
-    Set,
-    Tuple,
-    Type,
-    TypeVar,
-    Union,
-    cast,
-)
+from typing import Any, TypeVar, cast
 from unittest.mock import AsyncMock, MagicMock, _Call, patch
 
 import pytest
@@ -90,7 +77,7 @@ class StubSXM:
         self.stream_quality = QualitySize.LARGE_256k
 
 
-def _make_apis(stub: StubSXM, *, precache: bool) -> Dict[str, BaseRequestHandler]:
+def _make_apis(stub: StubSXM, *, precache: bool) -> dict[str, BaseRequestHandler]:
     # the one place the stub is handed over as the client it stands in for
     return make_apis(cast("SXMClientAsync", stub), precache=precache)
 
@@ -98,7 +85,7 @@ def _make_apis(stub: StubSXM, *, precache: bool) -> Dict[str, BaseRequestHandler
 class FakeChannel:
     """The XMChannel surface the proxy touches, `model_dump()` included"""
 
-    def __init__(self, **overrides: Union[bool, str]) -> None:
+    def __init__(self, **overrides: bool | str) -> None:
         fields = {"id": "octane", "is_xtra": False, "name": "Octane", "genre": "rock"}
         fields.update(overrides)
         self.id = fields["id"]
@@ -107,11 +94,11 @@ class FakeChannel:
         self.genre = fields["genre"]
         self.fields = fields
 
-    def model_dump(self) -> Dict[str, Any]:
+    def model_dump(self) -> dict[str, Any]:
         return dict(self.fields)
 
 
-def fake_channel(**overrides: Union[bool, str]) -> FakeChannel:
+def fake_channel(**overrides: bool | str) -> FakeChannel:
     return FakeChannel(**overrides)
 
 
@@ -124,8 +111,8 @@ CHANNEL_PATH = "/api/channels/octane/"
 
 def stub_request(
     path: str,
-    query: Optional[Dict[str, str]] = None,
-    headers: Optional[Dict[str, str]] = None,
+    query: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
     query_string: str = "",
 ) -> web.Request:
     # the handlers only read `request.path`, `request.query`, the optional
@@ -142,8 +129,8 @@ def stub_request(
 def fetch(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
     path: str,
-    query: Optional[Dict[str, str]] = None,
-    headers: Optional[Dict[str, str]] = None,
+    query: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> web.Response:
     # the handlers only read `request.path`, `request.query` and the
     # optional `request.headers`, so a namespace stands in for a real
@@ -162,11 +149,11 @@ async def _fast_sleep(_delay: float) -> None:
     await asyncio.sleep(0)
 
 
-def playlist_calls(stub: StubSXM, channel_id: str) -> List[_Call]:
+def playlist_calls(stub: StubSXM, channel_id: str) -> list[_Call]:
     return [c for c in stub.get_playlist.await_args_list if c.args[0] == channel_id]
 
 
-def by_path(mapping: Dict[str, T]) -> Callable[..., T]:  # noqa: UP047
+def by_path(mapping: dict[str, T]) -> Callable[..., T]:  # noqa: UP047
     def lookup(key: str, **_kwargs: object) -> T:
         return mapping[key]
 
@@ -224,7 +211,7 @@ def adts_frames(count: int, frame_len: int = 400) -> bytes:
 
 
 def stream_playlist(
-    uris: List[str], iv_hex: Optional[str] = None, media_sequence: int = 100
+    uris: list[str], iv_hex: str | None = None, media_sequence: int = 100
 ) -> str:
     key_line = '#EXT-X-KEY:METHOD=AES-128,URI="/key/stream-key"'
     if iv_hex is not None:
@@ -233,7 +220,7 @@ def stream_playlist(
     return "\n".join(lines)
 
 
-def encrypted_segments(payloads: List[bytes]) -> Tuple[List[str], Dict[str, bytes]]:
+def encrypted_segments(payloads: list[bytes]) -> tuple[list[str], dict[str, bytes]]:
     # `payloads` become consecutively numbered live segments
     uris = [f"live/guid/primary/{i}.aac" for i in range(len(payloads))]
     segments = {
@@ -244,8 +231,8 @@ def encrypted_segments(payloads: List[bytes]) -> Tuple[List[str], Dict[str, byte
 
 
 def serve_segments(
-    stub_sxm: StubSXM, payloads: List[bytes], iv_hex: Optional[str] = None
-) -> List[str]:
+    stub_sxm: StubSXM, payloads: list[bytes], iv_hex: str | None = None
+) -> list[str]:
     # wires the stub client so a stream of these payloads is playable
     if iv_hex is None:
         iv_hex = STREAM_IV.hex()
@@ -261,15 +248,15 @@ class FakeStreamResponse:
     # writes and dropping the connection with drop_error after
     # writes_limit writes, where 0 drops it before the response starts
 
-    writes_limit: Optional[int] = None
-    drop_error: Type[Exception] = ConnectionResetError
+    writes_limit: int | None = None
+    drop_error: type[Exception] = ConnectionResetError
 
     def __init__(
-        self, *, status: int = 200, headers: Optional[Dict[str, str]] = None
+        self, *, status: int = 200, headers: dict[str, str] | None = None
     ) -> None:
         self.status = status
         self.headers = headers
-        self.chunks: List[bytes] = []
+        self.chunks: list[bytes] = []
 
     def enable_chunked_encoding(self) -> None:
         pass
@@ -287,7 +274,7 @@ class FakeStreamResponse:
 # what a write to a listener that hung up raises: the reset error when it
 # finds the connection closed, and the bare connection error when the
 # connection drops while it waits for the socket to drain
-DROP_ERRORS: List[Type[Exception]] = [ConnectionResetError, ConnectionError]
+DROP_ERRORS: list[type[Exception]] = [ConnectionResetError, ConnectionError]
 
 
 class CancelingSleep:
@@ -310,10 +297,10 @@ def run_stream(
     path: str,
     sleeps: int = 0,
     *,
-    headers: Optional[Dict[str, str]] = None,
-    query: Optional[Dict[str, str]] = None,
-    writes_limit: Optional[int] = None,
-    drop_error: Type[Exception] = ConnectionResetError,
+    headers: dict[str, str] | None = None,
+    query: dict[str, str] | None = None,
+    writes_limit: int | None = None,
+    drop_error: type[Exception] = ConnectionResetError,
 ) -> FakeStreamResponse:
     # runs one stream request until the sleep budget runs out, returning
     # the fake response the handler wrote to
@@ -563,7 +550,7 @@ def test_parse_stream_playlist_extinf_attaches_to_next_segment() -> None:
     ],
 )
 def test_proxy_match_kinds(
-    path: str, expected_kind: str, expected_params: Dict[str, str]
+    path: str, expected_kind: str, expected_params: dict[str, str]
 ) -> None:
     """Test proxy_match naming the kind and params of each route."""
 
@@ -984,7 +971,7 @@ def test_stream_sends_unseen_segment_after_sequence_rewind(
 def test_stream_disconnect_stops_writing(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
     stub_sxm: StubSXM,
-    drop_error: Type[Exception],
+    drop_error: type[Exception],
 ) -> None:
     """Test the live AAC stream stopping its writes when the listener hangs up."""
 
@@ -1124,7 +1111,7 @@ class FakeStdin:
     # stands in for the transcoder's stdin, recording what is piped in
 
     def __init__(self) -> None:
-        self.written: List[bytes] = []
+        self.written: list[bytes] = []
         self.closed = False
         self.broken = False
 
@@ -1172,18 +1159,20 @@ class FakeTranscoder:
         self.killed = True
         self.returncode = -9
 
-    async def wait(self) -> Optional[int]:
+    async def wait(self) -> int | None:
         return self.returncode
 
 
 @contextlib.contextmanager
-def ffmpeg_installed() -> Generator[None, None, None]:  # noqa: UP043
+def ffmpeg_installed() -> Generator[None]:
     # tests fake an installed ffmpeg; only the no-ffmpeg test opts out
     with patch("sxm.api.http.streaming.shutil.which", return_value="/usr/bin/ffmpeg"):
         yield
 
 
-def patch_transcoder(proc: FakeTranscoder) -> ContextManager[AsyncMock]:
+def patch_transcoder(
+    proc: FakeTranscoder,
+) -> contextlib.AbstractContextManager[AsyncMock]:
     # wires a fake transcoder in place of a real ffmpeg spawn
     return patch(
         "sxm.api.http.streaming._spawn_transcoder", AsyncMock(return_value=proc)
@@ -1317,7 +1306,7 @@ def test_mp3_stream_dead_transcoder_503(
 def test_mp3_stream_disconnect_stops_the_transcoder(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
     stub_sxm: StubSXM,
-    drop_error: Type[Exception],
+    drop_error: type[Exception],
 ) -> None:
     """Test the live MP3 stream stopping its transcoder when the listener hangs up."""
 
@@ -1654,7 +1643,7 @@ def test_now_playing_xtra_channel(
 def test_now_playing(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
     stub_sxm: StubSXM,
-    live_update_response: Dict[str, Any],
+    live_update_response: dict[str, Any],
 ) -> None:
     """Test the now-playing route serving the cut on air."""
 
@@ -1718,7 +1707,7 @@ def test_now_playing_malformed_payload(
 def test_now_playing_without_cuts(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
     stub_sxm: StubSXM,
-    live_update_response: Dict[str, Any],
+    live_update_response: dict[str, Any],
 ) -> None:
     """Test the now-playing route with live data that has no cuts."""
 
@@ -2131,10 +2120,10 @@ def _route_shape(path: str) -> str:
     return ROUTE_PARAM.sub("{}", path)
 
 
-def _docs_route_table(page: str) -> Set[str]:
+def _docs_route_table(page: str) -> set[str]:
     # the routes a docs page tables: the paths in backticks in the first cell
     # of each table row
-    routes: Set[str] = set()
+    routes: set[str] = set()
     for line in (DOCS_DIR / page).read_text().splitlines():
         if not line.startswith("|"):
             continue
@@ -2169,7 +2158,7 @@ def test_docs_http_server_route_table_lists_every_route(stub_sxm: StubSXM) -> No
     assert _docs_route_table("http-server.md") == served
 
 
-def _collect_refs(node: object, refs: List[str]) -> None:
+def _collect_refs(node: object, refs: list[str]) -> None:
     if isinstance(node, dict):
         for key, value in node.items():
             if key == "$ref":
@@ -2724,7 +2713,7 @@ def test_episode_segment_failure_503(
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
 
 
-def encrypted_range(data: bytes, range_header: str) -> Tuple[bytes, int]:
+def encrypted_range(data: bytes, range_header: str) -> tuple[bytes, int]:
     # emulates the upstream CDN's single byte-range response
     spec = range_header[len("bytes=") :]
     start_text, end_text = spec.split("-", 1)
@@ -2737,7 +2726,7 @@ def encrypted_range(data: bytes, range_header: str) -> Tuple[bytes, int]:
     return data[start : end + 1], len(data)
 
 
-def wire_episode_segments(stub_sxm: StubSXM, payloads: List[bytes]) -> Dict[str, bytes]:
+def wire_episode_segments(stub_sxm: StubSXM, payloads: list[bytes]) -> dict[str, bytes]:
     page = sample_json("episode_page.json")
     stub_sxm.get_episode.return_value = {"entity": page["page"]["entity"]}
     uris = [f"episode-{i}.aac" for i in range(len(payloads))]
@@ -2754,7 +2743,7 @@ def wire_episode_segments(stub_sxm: StubSXM, payloads: List[bytes]) -> Dict[str,
 
     def ranged(
         _episode_id: str, name: str, range_header: str
-    ) -> Optional[Tuple[bytes, int]]:
+    ) -> tuple[bytes, int] | None:
         data = encrypted.get(name)
         if data is None:
             return None
@@ -2765,7 +2754,7 @@ def wire_episode_segments(stub_sxm: StubSXM, payloads: List[bytes]) -> Dict[str,
     return encrypted
 
 
-def wire_episode_audio(stub_sxm: StubSXM, payload: bytes) -> Dict[str, bytes]:
+def wire_episode_audio(stub_sxm: StubSXM, payload: bytes) -> dict[str, bytes]:
     return wire_episode_segments(stub_sxm, [payload])
 
 
@@ -2988,7 +2977,7 @@ def test_episode_aac_stream_reuses_plan(
 def test_episode_aac_stream_disconnect_stops_writing(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
     stub_sxm: StubSXM,
-    drop_error: Type[Exception],
+    drop_error: type[Exception],
 ) -> None:
     """Test the episode AAC stream stopping its writes when the listener hangs up."""
 

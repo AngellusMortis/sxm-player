@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 import os
 import time
-from typing import Callable, Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 

@@ -1,5 +1,7 @@
 """HTTP route for AES-128 decryption keys."""
 
+from __future__ import annotations
+
 from http import HTTPStatus
 
 from aiohttp import web

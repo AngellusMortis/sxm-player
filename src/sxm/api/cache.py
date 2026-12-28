@@ -7,12 +7,13 @@ old, so `get_channels` (and everything built on it, like `.channels` and
 `get_channel`) does not have to walk the whole paged catalog each run.
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import os
 import time
 from pathlib import Path
-from typing import List, Optional
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ def channels_cache_path() -> Path:
     return _cache_root() / "channels.json"
 
 
-def load_channels_cache() -> Optional[List[dict]]:
+def load_channels_cache() -> list[dict] | None:
     """
     Reads a fresh cached lineup from disk
 
@@ -64,7 +65,7 @@ def load_channels_cache() -> Optional[List[dict]]:
     return channels
 
 
-def store_channels_cache(channels: List[dict]) -> None:
+def store_channels_cache(channels: list[dict]) -> None:
     """Writes the lineup to the cache file, replacing any older copy"""
 
     path = channels_cache_path()

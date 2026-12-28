@@ -1,9 +1,10 @@
+from __future__ import annotations
+
 import logging
 import signal
 import time
 from multiprocessing import Process
 from pathlib import Path
-from typing import List, Tuple
 
 import pytest
 
@@ -373,7 +374,7 @@ def test_check_dead_workers_releases_subscriber_queues() -> None:
 
 def _worker_records(
     caplog: pytest.LogCaptureFixture, name: str
-) -> List[Tuple[str, str]]:
+) -> list[tuple[str, str]]:
     return [
         (record.levelname, record.getMessage())
         for record in caplog.records

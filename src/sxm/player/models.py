@@ -1,7 +1,8 @@
+from __future__ import annotations
+
 import logging
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Dict, List, Optional, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr  # pylint: disable=no-name-in-module
 from sqlalchemy import Column, DateTime, String
@@ -56,11 +57,11 @@ class Song(BaseModel):
     guid: str
     title: str
     artist: str
-    album: Optional[str] = None
+    album: str | None = None
     air_time: datetime
     channel: str
     file_path: str
-    image_url: Optional[str] = None
+    image_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -70,7 +71,7 @@ class Song(BaseModel):
 
     @staticmethod
     def get_pretty_name(
-        title: Optional[str], artist: Optional[str], bold: bool = False
+        title: str | None, artist: str | None, bold: bool = False
     ) -> str:
         """Returns a formatted name of song"""
 
@@ -118,15 +119,15 @@ class Episode(BaseModel):
     air_time: datetime
     channel: str
     file_path: str
-    image_url: Optional[str] = None
+    image_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
     @staticmethod
     def get_pretty_name(
-        title: Optional[str],
-        show: Optional[str],
-        air_time: Optional[datetime],
+        title: str | None,
+        show: str | None,
+        air_time: datetime | None,
         bold: bool = False,
     ) -> str:
         """Returns a formatted name of show"""
@@ -158,7 +159,7 @@ class Episode(BaseModel):
         return Episode.get_pretty_name(self.title, self.show, self.air_time, True)
 
 
-def _merge_xtra_live(current: Optional[dict], incoming: dict) -> dict:
+def _merge_xtra_live(current: dict | None, incoming: dict) -> dict:
     """
     Merges an incoming live payload over the previous one.
 
@@ -193,47 +194,47 @@ def _merge_xtra_live(current: Optional[dict], incoming: dict) -> dict:
 
 
 class PlayerState(BaseModel):
-    stream_url: Optional[str] = None
-    stream_channel: Optional[str] = None
-    processed_folder: Optional[str] = None
+    stream_url: str | None = None
+    stream_channel: str | None = None
+    processed_folder: str | None = None
     db_reset: bool = False
     sxm_running: bool = False
-    player_names: List[str] = Field(default_factory=list)
+    player_names: list[str] = Field(default_factory=list)
     # channels the active player wants archived; the main loop spawns one
     # per-channel HLS recorder per entry once the SXM catalog resolves them
-    archive_channels: List[str] = Field(default_factory=list)
+    archive_channels: list[str] = Field(default_factory=list)
 
-    _db: Optional[Session] = PrivateAttr(None)
-    _raw_channels: Optional[List[dict]] = PrivateAttr(None)
-    _raw_live: Optional[dict] = PrivateAttr(None)
-    _channels: Optional[List[XMChannel]] = PrivateAttr(None)
-    _live: Optional[XMLiveChannel] = PrivateAttr(None)
+    _db: Session | None = PrivateAttr(None)
+    _raw_channels: list[dict] | None = PrivateAttr(None)
+    _raw_live: dict | None = PrivateAttr(None)
+    _channels: list[XMChannel] | None = PrivateAttr(None)
+    _live: XMLiveChannel | None = PrivateAttr(None)
     _failures: int = PrivateAttr(0)
     _cooldown: float = PrivateAttr(0)
     _cooldown_announced: bool = PrivateAttr(False)
     _last_failure: float = PrivateAttr(0)
-    _start_time: Optional[datetime] = PrivateAttr(None)
-    _time_offset: Optional[timedelta] = PrivateAttr(None)
-    _server_offset: Optional[timedelta] = PrivateAttr(None)
+    _start_time: datetime | None = PrivateAttr(None)
+    _time_offset: timedelta | None = PrivateAttr(None)
+    _server_offset: timedelta | None = PrivateAttr(None)
 
-    _channels_lookup_cache: Dict[str, XMChannel] = PrivateAttr({})
+    _channels_lookup_cache: dict[str, XMChannel] = PrivateAttr({})
     # monotonic time each channel's recorder started, keyed by channel id;
     # monotonic() reads the same system clock in every worker process
-    _stream_spawns: Dict[str, float] = PrivateAttr({})
+    _stream_spawns: dict[str, float] = PrivateAttr({})
     # per channel: (radio epoch of the stream file's position 0,
     # monotonic spawn of the recorder that wrote it), keyed by channel id
-    _stream_anchors: Dict[str, Tuple[float, float]] = PrivateAttr({})
+    _stream_anchors: dict[str, tuple[float, float]] = PrivateAttr({})
 
     @property
-    def stream_data(self) -> Tuple[Optional[str], Optional[str]]:
+    def stream_data(self) -> tuple[str | None, str | None]:
         return (self.stream_channel, self.stream_url)
 
-    def update_stream_data(self, value: Tuple[Optional[str], Optional[str]]) -> None:
+    def update_stream_data(self, value: tuple[str | None, str | None]) -> None:
         self.stream_channel = value[0]
         self.stream_url = value[1]
 
     @property
-    def channels(self) -> List[XMChannel]:
+    def channels(self) -> list[XMChannel]:
         """Returns list of `XMChannel`"""
 
         if self._channels is not None:
@@ -246,7 +247,7 @@ class PlayerState(BaseModel):
         ]
         return self._channels
 
-    def update_channels(self, value: Optional[List[dict]]) -> None:
+    def update_channels(self, value: list[dict] | None) -> None:
         """
         Sets channel key in internal `_raw_channels`.
         """
@@ -259,11 +260,11 @@ class PlayerState(BaseModel):
             self.stream_url = None
             self.stream_channel = None
 
-    def get_raw_channels(self) -> Optional[List[dict]]:
+    def get_raw_channels(self) -> list[dict] | None:
         return self._raw_channels
 
     @property
-    def db(self) -> Union[Session, None]:
+    def db(self) -> Session | None:
         if self._db is not None:
             return self._db
         if self.processed_folder is not None:
@@ -278,12 +279,12 @@ class PlayerState(BaseModel):
         return self._db
 
     @property
-    def live(self) -> Union[XMLiveChannel, None]:
+    def live(self) -> XMLiveChannel | None:
         """Returns current `XMLiveChannel`"""
 
         return self._live
 
-    def update_offset(self, value: Optional[timedelta]) -> None:
+    def update_offset(self, value: timedelta | None) -> None:
         """
         Stores the latest metronome server-clock offset
         (radio time minus wall-clock time).
@@ -307,7 +308,7 @@ class PlayerState(BaseModel):
             now += self._server_offset
         return now
 
-    def update_live(self, value: Optional[dict]) -> None:
+    def update_live(self, value: dict | None) -> None:
         """Sets live key in internal `_raw_live`."""
 
         now = self._radio_now()
@@ -331,9 +332,7 @@ class PlayerState(BaseModel):
 
     def get_raw_live(
         self,
-    ) -> Tuple[
-        Optional[datetime], Optional[timedelta], Optional[dict], Optional[timedelta]
-    ]:
+    ) -> tuple[datetime | None, timedelta | None, dict | None, timedelta | None]:
         return (
             self._start_time,
             self._time_offset,
@@ -343,11 +342,11 @@ class PlayerState(BaseModel):
 
     def set_raw_live(
         self,
-        live_data: Tuple[
-            Optional[datetime],
-            Optional[timedelta],
-            Optional[dict],
-            Optional[timedelta],
+        live_data: tuple[
+            datetime | None,
+            timedelta | None,
+            dict | None,
+            timedelta | None,
         ],
     ):
         self._start_time = live_data[0]
@@ -366,7 +365,7 @@ class PlayerState(BaseModel):
             self._live = XMLiveChannel.from_dict(self._raw_live)
 
     @property
-    def radio_time(self) -> Union[datetime, None]:
+    def radio_time(self) -> datetime | None:
         """Returns current time for the radio"""
 
         if self.live is None:
@@ -378,7 +377,7 @@ class PlayerState(BaseModel):
         return now
 
     @property
-    def start_time(self) -> Optional[datetime]:
+    def start_time(self) -> datetime | None:
         """Returns the start time for the current SiriusXM channel"""
 
         if self.live is None:
@@ -439,17 +438,17 @@ class PlayerState(BaseModel):
         # a restart recreates the stream file, so the old anchor is void
         self._stream_anchors.pop(channel, None)
 
-    def get_stream_spawn(self, channel: str) -> Optional[float]:
+    def get_stream_spawn(self, channel: str) -> float | None:
         """Monotonic spawn time of a channel's recorder, if it is known."""
 
         return self._stream_spawns.get(channel)
 
-    def set_stream_anchor(self, msg: Tuple[str, float, float]) -> None:
+    def set_stream_anchor(self, msg: tuple[str, float, float]) -> None:
         """Stores a stream anchor: (channel, radio epoch at position 0, spawn)"""
 
         self._stream_anchors[msg[0]] = (msg[1], msg[2])
 
-    def get_stream_anchor(self, channel: str) -> Optional[Tuple[float, float]]:
+    def get_stream_anchor(self, channel: str) -> tuple[float, float] | None:
         """A stream's (radio epoch at position 0, spawn), if it is known."""
 
         return self._stream_anchors.get(channel)
@@ -460,7 +459,7 @@ class PlayerState(BaseModel):
         self._stream_spawns.pop(channel, None)
         self._stream_anchors.pop(channel, None)
 
-    def get_channel(self, name: str) -> Optional[XMChannel]:
+    def get_channel(self, name: str) -> XMChannel | None:
         """
         Returns channel from list of `channels` with given name
 

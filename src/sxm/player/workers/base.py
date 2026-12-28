@@ -1,7 +1,8 @@
+from __future__ import annotations
+
 import logging
 import time
 from datetime import datetime, timedelta
-from typing import List, Optional, Tuple
 
 from ..models import PlayerState
 from ..queue import EventMessage, EventTypes, Queue
@@ -137,8 +138,8 @@ class EventedWorker(LoopedWorker):
     # machine), so the absence of a deadline must be an explicit `None`,
     # never a numeric sentinel — and unset means the first loop runs now.
     # Workers that delay their first pass set it in __init__
-    _next_loop: Optional[float] = None
-    _event_queues: List[Queue]
+    _next_loop: float | None = None
+    _event_queues: list[Queue]
     _event_delay: float = 0
 
     def run(self):
@@ -227,10 +228,10 @@ class HLSLoopedWorker(EventedWorker, HLSStatusSubscriber):
 
     def __init__(
         self,
-        stream_data: Tuple[Optional[str], Optional[str]] = (None, None),
-        channels: Optional[List[dict]] = None,
-        raw_live_data: Tuple[
-            Optional[datetime], Optional[timedelta], Optional[dict], Optional[timedelta]
+        stream_data: tuple[str | None, str | None] = (None, None),
+        channels: list[dict] | None = None,
+        raw_live_data: tuple[
+            datetime | None, timedelta | None, dict | None, timedelta | None
         ] = (
             None,
             None,
@@ -274,9 +275,9 @@ class ComboLoopedWorker(EventedWorker, SXMStatusSubscriber, HLSStatusSubscriber)
     def __init__(
         self,
         sxm_status: bool,
-        stream_data: Tuple[Optional[str], Optional[str]],
-        raw_live_data: Tuple[
-            Optional[datetime], Optional[timedelta], Optional[dict], Optional[timedelta]
+        stream_data: tuple[str | None, str | None],
+        raw_live_data: tuple[
+            datetime | None, timedelta | None, dict | None, timedelta | None
         ],
         *args,
         **kwargs,

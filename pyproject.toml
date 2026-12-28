@@ -134,13 +134,7 @@ ignore = [
     # --- legacy codebase: frozen deps, revisit when the freeze lifts ---
     "D",        # docstrings are sparse; documenting the codebase is a dedicated pass
     "A005",     # sxm/api/http.py and sxm/player/queue.py shadow stdlib modules; renaming is an API break
-    "FA100",    # PEP 585/604 rewrites need the py3.9+ target or a future import
-    "UP006",    # List/Dict -> list/dict needs PEP 585 at runtime, not just annotations
-    "UP007",    # Union[X, Y] -> X | Y ditto
-    "UP035",    # deprecated typing imports (List, Dict, ...) move with UP006
-    "UP045",    # Optional[X] -> X | None ditto
-    "ICN001",   # `import datetime` is aliased `dt` by convention; aliasing churns every call site
-    "G004",     # f-string logging: 25 call sites, converting them is churn
+    "G004",     # f-string logging: 56 call sites, converting them is churn
     "PTH",      # os.path -> pathlib is a real refactor of the file handling
     "TID252",   # relative imports work; flattening them churns 18 files
     "FBT",      # positional booleans would change the CLI/client signatures
@@ -157,16 +151,11 @@ ignore = [
     "TRY400",   # failed requests are expected and log one line, not a traceback
     "EM101",    # string literals in raise() ditto
     "EM102",    # f-strings in raise() ditto
-    "SIM105",   # the config-file arg probing relies on the nested try shape
     "SLF001",   # the sync client reaches into the async client's privates by design
     "TC",       # TYPE_CHECKING import moves churn the mp worker load order
     "DTZ",      # naive datetimes are baked into the stream timing; correcting changes behavior
     "PLC0415",  # deferred imports are load-order sensitive in the mp workers
-    "S104",     # binding 0.0.0.0 is the documented HLS proxy default, behind nosec
-    "S603",     # subprocess use is legacy and behind nosec
     "BLE001",   # blanket excepts guard the HTTP/session/worker-supervision paths
-    "ERA001",   # commented-out code removal is cleanup, not lint
-    "PGH003",   # blanket type: ignore needs the pinned old stubs to narrow
     "N818",     # renaming *Exception subclasses is a public API break
     "ASYNC110", # the AAC cache trim loop predates asyncio.Event; converting changes timing
 ]

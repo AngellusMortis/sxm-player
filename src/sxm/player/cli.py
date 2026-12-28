@@ -1,11 +1,12 @@
 """CLI commands for the sxm player app (`sxm player` and `sxm server`)."""
 
+from __future__ import annotations
+
 import os
 import sys
 from datetime import datetime
 from multiprocessing import set_start_method
 from pathlib import Path
-from typing import Optional, Tuple, Type
 
 import psutil
 import typer
@@ -201,7 +202,7 @@ ARG_PLAYER_CLASS = typer.Argument(
 
 
 def _resolve_log_destinations(
-    log_file: Optional[Path],
+    log_file: Path | None,
     quiet: bool,
     log_handler: LogHandlerChoice,
     log_file_handler: LogFileHandlerChoice,
@@ -240,8 +241,8 @@ def _resolve_log_destinations(
 
 
 def _resolve_log_levels(
-    verbose: bool, log_file_verbose: Optional[bool]
-) -> Tuple[bool, bool]:
+    verbose: bool, log_file_verbose: bool | None
+) -> tuple[bool, bool]:
     """
     Returns (console_verbose, file_verbose); the file follows --verbose
     unless --log-file-verbose/--no-log-file-verbose overrides it.
@@ -251,7 +252,7 @@ def _resolve_log_levels(
     return verbose, file_verbose
 
 
-def _parse_stream_reset_time(value: str) -> Tuple[int, int]:
+def _parse_stream_reset_time(value: str) -> tuple[int, int]:
     """Parses an --stream-reset-time HH:MM value into (hour, minute)."""
 
     try:
@@ -267,25 +268,25 @@ def _parse_stream_reset_time(value: str) -> Tuple[int, int]:
 
 def main(
     ctx: typer.Context,
-    config_file: Optional[Path] = OPTION_CONFIG_FILE,
-    log_file: Optional[Path] = OPTION_LOG_FILE,
+    config_file: Path | None = OPTION_CONFIG_FILE,
+    log_file: Path | None = OPTION_LOG_FILE,
     log_handler: LogHandlerChoice = OPTION_LOG_HANDLER,
     log_file_handler: LogFileHandlerChoice = OPTION_LOG_FILE_HANDLER,
     verbose: bool = OPTION_VERBOSE,
-    log_file_verbose: Optional[bool] = OPTION_LOG_FILE_VERBOSE,
+    log_file_verbose: bool | None = OPTION_LOG_FILE_VERBOSE,
     quiet: bool = OPTION_QUIET,
     username: str = OPTION_USERNAME,
     password: str = OPTION_PASSWORD,
     quality: QualitySize = OPTION_QUALITY,
     port: int = OPTION_PORT,
     host: str = OPTION_HOST,
-    output_folder: Optional[Path] = OPTION_OUTPUT_FOLDER,
+    output_folder: Path | None = OPTION_OUTPUT_FOLDER,
     reset_songs: bool = OPTION_RESET_SONGS,
-    rebase_paths: Optional[str] = OPTION_REBASE_PATHS,
+    rebase_paths: str | None = OPTION_REBASE_PATHS,
     precache: bool = OPTION_PRECACHE,
     audio_format: AudioFormat = OPTION_FORMAT,
     stream_reset_time: str = OPTION_STREAM_RESET_TIME,
-    player_class: Optional[str] = ARG_PLAYER_CLASS,
+    player_class: str | None = ARG_PLAYER_CLASS,
 ):
     """Runs the SXM player: HLS proxy, archive pipeline, and player."""
 
@@ -329,11 +330,11 @@ def main(
 
 
 def server(
-    log_file: Optional[Path] = OPTION_LOG_FILE,
+    log_file: Path | None = OPTION_LOG_FILE,
     log_handler: LogHandlerChoice = OPTION_LOG_HANDLER,
     log_file_handler: LogFileHandlerChoice = OPTION_LOG_FILE_HANDLER,
     verbose: bool = OPTION_VERBOSE,
-    log_file_verbose: Optional[bool] = OPTION_LOG_FILE_VERBOSE,
+    log_file_verbose: bool | None = OPTION_LOG_FILE_VERBOSE,
     quiet: bool = OPTION_QUIET,
     username: str = OPTION_USERNAME,
     password: str = OPTION_PASSWORD,
@@ -368,9 +369,9 @@ def server(
 
 
 def _supervise(
-    log_file: Optional[Path],
+    log_file: Path | None,
     console_verbose: bool,
-    console_handler: Optional[LogHandlerChoice],
+    console_handler: LogHandlerChoice | None,
     file_handler_choice: LogFileHandlerChoice,
     file_verbose: bool,
     verbose: bool,
@@ -380,12 +381,12 @@ def _supervise(
     password: str,
     quality: QualitySize,
     precache: bool,
-    klass: Optional[Type[BasePlayer]] = None,
-    output_folder: Optional[Path] = None,
+    klass: type[BasePlayer] | None = None,
+    output_folder: Path | None = None,
     reset_songs: bool = False,
     audio_format: AudioFormat = AudioFormat.M4A,
-    rebase_paths: Optional[str] = None,
-    stream_reset_at: Optional[Tuple[int, int]] = None,
+    rebase_paths: str | None = None,
+    stream_reset_at: tuple[int, int] | None = None,
 ) -> int:
     """
     Runs the SXM proxy (plus the requested player and archive pipeline)
@@ -494,8 +495,8 @@ def start_archive_streams(
     state: PlayerState,
     host: str,
     port: int,
-    output_folder: Optional[Path],
-    stream_reset_at: Optional[Tuple[int, int]] = DEFAULT_STREAM_RESET_TIME,
+    output_folder: Path | None,
+    stream_reset_at: tuple[int, int] | None = DEFAULT_STREAM_RESET_TIME,
     **kwargs,
 ):
     """
@@ -566,7 +567,7 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
 
     runner.log.debug(f"Received event: {event.msg_src}, {event.msg_type.name}")
 
-    was_connected: Optional[bool] = None
+    was_connected: bool | None = None
     if event.msg_src == ServerWorker.NAME:
         was_connected = state.is_connected
 
@@ -633,7 +634,7 @@ def _supervise_dead_worker(
     runner: Runner,
     state: PlayerState,
     name: str,
-    spec: Optional[WorkerSpec],
+    spec: WorkerSpec | None,
     **kwargs,
 ):
     """

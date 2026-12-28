@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from .base import BasePlayer, Option
 from .cli import CLIPlayer
 

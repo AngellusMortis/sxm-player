@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import contextlib
 import logging
 import logging.handlers
@@ -7,13 +9,13 @@ import shlex
 import shutil
 import signal
 import socket
-import subprocess  # nosec
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import List, Optional, Tuple, Union, cast
+from typing import cast
 
 import psutil
 import structlog
@@ -184,8 +186,8 @@ def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
 
 def init_db(
     base_folder: str,
-    cleanup: Optional[bool] = True,
-    reset: Optional[bool] = False,
+    cleanup: bool | None = True,
+    reset: bool | None = False,
 ) -> Session:
     """Initializes song database connection"""
 
@@ -315,13 +317,13 @@ def rebase_db_paths(processed_folder: str, old_root: str) -> int:
     return rebased
 
 
-def get_art_thumb_url(arts: List[XMImage]) -> Optional[str]:
+def get_art_thumb_url(arts: list[XMImage]) -> str | None:
     """
     Returns the square `tile_aspect_1x1` artwork url, falling back to
     any other 1x1 aspect tile if the plain tile is missing
     """
 
-    fallback: Optional[str] = None
+    fallback: str | None = None
 
     for art in arts:
         if not isinstance(art, XMImage):
@@ -335,7 +337,7 @@ def get_art_thumb_url(arts: List[XMImage]) -> Optional[str]:
     return fallback
 
 
-def get_files(folder: str) -> List[str]:
+def get_files(folder: str) -> list[str]:
     """Gets list of files in a folder"""
 
     dir_list = os.listdir(folder)
@@ -372,7 +374,7 @@ def ffmpeg_audio_options(filename: str) -> str:
     return ""
 
 
-def probe_duration(media_file: str) -> Union[float, None]:
+def probe_duration(media_file: str) -> float | None:
     """
     Real play time of a media file in seconds, or None if unreadable.
 
@@ -393,7 +395,7 @@ def probe_duration(media_file: str) -> Union[float, None]:
     ]
 
     try:
-        result = subprocess.run(  # nosec
+        result = subprocess.run(  # noqa: S603
             args, stdin=subprocess.DEVNULL, capture_output=True, check=True
         ).stdout.strip()
         return float(result)
@@ -416,7 +418,7 @@ def _ffmpeg_reason(ex: Exception) -> str:
 
 def splice_file(
     input_file: str, output_file: str, start_time: int, end_time: int
-) -> Union[str, None]:
+) -> str | None:
     """Splices a chunk off of the input file and saves it"""
 
     # a splice always copies the audio: raw ADTS input needs aac_adtstoasc
@@ -450,7 +452,7 @@ def splice_file(
     Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
 
     try:
-        subprocess.run(args, check=True, stderr=subprocess.PIPE)  # nosec
+        subprocess.run(args, check=True, stderr=subprocess.PIPE)  # noqa: S603
     except (subprocess.CalledProcessError, OSError) as ex:
         # CalledProcessError: ffmpeg rejected the input. OSError: ffmpeg is
         # not installed or could not be launched — skip this splice instead
@@ -471,9 +473,7 @@ def splice_file(
     return output_file
 
 
-def splice_files(
-    windows: List[Tuple[str, int, int]], output_file: str
-) -> Union[str, None]:
+def splice_files(windows: list[tuple[str, int, int]], output_file: str) -> str | None:
     """
     Splices one continuous cut out of ordered media chunk windows.
 
@@ -485,7 +485,7 @@ def splice_files(
 
     temp_dir = tempfile.mkdtemp(prefix="sxm_splice_")
     try:
-        pieces: List[str] = []
+        pieces: list[str] = []
         for i, (input_file, start_time, end_time) in enumerate(windows):
             ext = os.path.splitext(input_file)[1]
             piece = os.path.join(temp_dir, f"piece-{i}{ext}")
@@ -521,7 +521,7 @@ def splice_files(
         ]
 
         Path(os.path.dirname(output_file)).mkdir(exist_ok=True, parents=True)
-        subprocess.run(args, check=True, stderr=subprocess.PIPE)  # nosec
+        subprocess.run(args, check=True, stderr=subprocess.PIPE)  # noqa: S603
     except (subprocess.CalledProcessError, OSError) as ex:
         # CalledProcessError: ffmpeg rejected a piece or the join. OSError:
         # ffmpeg is not installed or could not be launched
@@ -535,7 +535,7 @@ def splice_files(
     return output_file
 
 
-def path_uri(path: Union[str, Path]) -> str:
+def path_uri(path: str | Path) -> str:
     """Renders a filesystem path as a file:// URI so terminals link it."""
 
     # only whitespace gets percent-encoded. Terminals sniff URLs out of
@@ -706,10 +706,10 @@ def rotate_log(log_file: Path) -> None:
 
 def configure_root_logger(
     level: str,
-    log_file: Optional[Path] = None,
-    log_handler: Optional[LogHandlerChoice] = LogHandlerChoice.AUTO,
+    log_file: Path | None = None,
+    log_handler: LogHandlerChoice | None = LogHandlerChoice.AUTO,
     log_file_handler: LogFileHandlerChoice = LogFileHandlerChoice.JSON,
-    file_level: Optional[str] = None,
+    file_level: str | None = None,
 ):
     root_logger = logging.getLogger()
     if len(root_logger.handlers) == 0:
@@ -769,9 +769,9 @@ def configure_root_logger(
 
 class FFmpeg:
     command: str
-    process: Optional[subprocess.Popen] = None
+    process: subprocess.Popen | None = None
 
-    _stderr_poll: Optional[select.poll] = None
+    _stderr_poll: select.poll | None = None
 
     # whether a stop waits for ffmpeg to finalize its output. A worker
     # whose outputs carry no trailer turns it off
@@ -788,7 +788,7 @@ class FFmpeg:
         # own process group so a stop signals the whole subtree: a child
         # of a wrapper command would otherwise hold the stderr pipe open
         # after the direct process is gone, stalling communicate()
-        self.process = subprocess.Popen(  # nosec
+        self.process = subprocess.Popen(  # noqa: S603
             ffmpeg_args, stderr=subprocess.PIPE, start_new_session=True
         )
 
@@ -821,11 +821,9 @@ class FFmpeg:
         if self.process is None:
             return
 
-        try:
-            os.killpg(self.process.pid, signal_num)
-        except ProcessLookupError:
+        with contextlib.suppress(ProcessLookupError):
             # the whole group already exited
-            pass
+            os.killpg(self.process.pid, signal_num)
 
     def stop_ffmpeg(self) -> None:
         if self.process is None:
@@ -868,11 +866,11 @@ class FFmpeg:
 
         self.process = None
 
-    def read_errors(self) -> List[str]:
+    def read_errors(self) -> list[str]:
         if self.process is None or self._stderr_poll is None:
             return []
 
-        lines: List[str] = []
+        lines: list[str] = []
         while self._stderr_poll.poll(0.1):
             stderr = self.process.stderr
             if stderr is None:

@@ -1,13 +1,16 @@
+from __future__ import annotations
+
 import logging
 import os
 import re
 import signal
 import sys
 import time
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, Iterator, List, Optional, Tuple, Type
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import psutil
@@ -59,7 +62,7 @@ class FakeWorker(Worker):
         self.stopped = False
         self.sxm_status_queue = None
         self.hls_stream_queue = None
-        self.spawn_kwargs: Dict[str, Any] = {}
+        self.spawn_kwargs: dict[str, Any] = {}
 
     def full_stop(self, wait_time: float = 3.0) -> None:
         self.stopped = True
@@ -177,11 +180,11 @@ def test_log_file_handler_rejects_rich_and_auto(
     ],
 )
 def test_resolve_log_destinations_matrix(
-    log_file: Optional[Path],
+    log_file: Path | None,
     quiet: bool,
     log_handler: LogHandlerChoice,
     log_file_handler: LogFileHandlerChoice,
-    expected: Tuple[Optional[LogHandlerChoice], LogFileHandlerChoice],
+    expected: tuple[LogHandlerChoice | None, LogFileHandlerChoice],
 ) -> None:
     """Test _resolve_log_destinations across handler combinations."""
 
@@ -214,7 +217,7 @@ def test_resolve_log_destinations_rejects_quiet_rich() -> None:
     ],
 )
 def test_resolve_log_levels(
-    verbose: bool, log_file_verbose: Optional[bool], expected: Tuple[bool, bool]
+    verbose: bool, log_file_verbose: bool | None, expected: tuple[bool, bool]
 ) -> None:
     """Test _resolve_log_levels."""
 
@@ -229,7 +232,7 @@ def test_resolve_log_levels(
         ("23:59", (23, 59)),
     ],
 )
-def test_parse_stream_reset_time(value: str, expected: Tuple[int, int]) -> None:
+def test_parse_stream_reset_time(value: str, expected: tuple[int, int]) -> None:
     """Test _parse_stream_reset_time."""
 
     assert _parse_stream_reset_time(value) == expected
@@ -569,9 +572,9 @@ def test_docs_player_class_example(
 ) -> None:
     """Test main running the player class example from the docs."""
 
-    specs: List[Tuple[Type[BaseWorker], str, dict]] = []
+    specs: list[tuple[type[BaseWorker], str, dict]] = []
 
-    def collect_specs(klass: Type[BasePlayer], **kwargs: Any) -> int:
+    def collect_specs(klass: type[BasePlayer], **kwargs: Any) -> int:
         # asks the player for its workers the way `_supervise` does, inside
         # the command's click context, and starts none of them
         worker_runner = Runner(None, False)
@@ -684,7 +687,7 @@ def test_rebase_paths_requires_output_folder(
 @pytest.fixture(name="supervisor")
 def supervisor_fixture(
     monkeypatch: pytest.MonkeyPatch,
-) -> Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]]:
+) -> tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]]:
     """
     In-process stand-ins for the supervision flow: no processes are spawned,
     `check_dead_workers` returns whatever the test seeded, and `create_worker`
@@ -695,11 +698,11 @@ def supervisor_fixture(
         "sxm.player.runner.configure_root_logger", lambda *args, **kwargs: None
     )
     fake_runner = Runner(log_file=None, debug=False)
-    created: List[FakeWorker] = []
-    dead: Dict[str, Any] = {}
+    created: list[FakeWorker] = []
+    dead: dict[str, Any] = {}
 
     def fake_create_worker(
-        worker_class: Type[BaseWorker], name: str, *args: object, **kwargs: Any
+        worker_class: type[BaseWorker], name: str, *args: object, **kwargs: Any
     ) -> FakeWorker:
         worker = FakeWorker(name)
         worker.spawn_kwargs = kwargs
@@ -714,7 +717,7 @@ def supervisor_fixture(
 
 
 def test_start_archive_streams_fixed_ports_derive_from_proxy_port(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     tmp_path: Path,
 ) -> None:
     """Test start_archive_streams deriving fixed ports from the proxy port."""
@@ -744,7 +747,7 @@ def test_start_archive_streams_fixed_ports_derive_from_proxy_port(
 
 
 def test_start_archive_streams_auto_mode_lets_recorders_pick_ports(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     tmp_path: Path,
 ) -> None:
     """Test start_archive_streams letting recorders pick ports with --port 0."""
@@ -772,7 +775,7 @@ def test_start_archive_streams_auto_mode_lets_recorders_pick_ports(
 
 
 def test_start_archive_streams_defaults_stream_reset_time(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     tmp_path: Path,
 ) -> None:
     """Test start_archive_streams defaulting the stream reset time."""
@@ -794,7 +797,7 @@ def test_start_archive_streams_defaults_stream_reset_time(
 
 
 def test_start_archive_streams_honors_stream_reset_time(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     tmp_path: Path,
 ) -> None:
     """Test start_archive_streams with a stream reset time."""
@@ -814,7 +817,7 @@ def test_start_archive_streams_honors_stream_reset_time(
     assert [worker.spawn_kwargs["stream_reset_at"] for worker in created] == [(4, 30)]
 
 
-def _event_loop_kwargs() -> Dict[str, Any]:
+def _event_loop_kwargs() -> dict[str, Any]:
     # the kwargs `main` forwards into event_loop from its locals: the SXM
     # connect params plus the fields the handlers consume
     return {
@@ -830,7 +833,7 @@ def _event_loop_kwargs() -> Dict[str, Any]:
 
 
 def test_check_workers_resets_sxm_when_server_dies(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers resetting SXM when the server worker dies."""
 
@@ -852,7 +855,7 @@ def test_check_workers_resets_sxm_when_server_dies(
 
 
 def test_check_workers_tears_down_stream_when_hls_dies(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers tearing down the stream when the HLS worker dies."""
 
@@ -878,7 +881,7 @@ def test_check_workers_tears_down_stream_when_hls_dies(
 
 
 def test_check_workers_tears_down_one_channel_when_scoped_hls_dies(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers tearing down one channel when its recorder dies."""
 
@@ -907,7 +910,7 @@ def test_check_workers_tears_down_one_channel_when_scoped_hls_dies(
 
 
 def test_check_workers_leaves_scoped_pipeline_when_sxm_is_down(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers leaving a channel's pipeline while SXM is down."""
 
@@ -933,7 +936,7 @@ def test_check_workers_leaves_scoped_pipeline_when_sxm_is_down(
 
 
 def test_check_workers_restarts_scoped_archiver_from_spec(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers restarting a scoped archiver from its spec."""
 
@@ -949,7 +952,7 @@ def test_check_workers_restarts_scoped_archiver_from_spec(
 
 
 def test_check_workers_leaves_dead_player_to_check_player(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers leaving a dead player worker to check_player."""
 
@@ -968,7 +971,7 @@ def test_check_workers_leaves_dead_player_to_check_player(
 
 
 def test_check_workers_restarts_other_workers_from_spec(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers restarting other workers from their spec."""
 
@@ -986,7 +989,7 @@ def test_check_workers_restarts_other_workers_from_spec(
 
 
 def test_spawn_sxm_worker_records_credentials(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test spawn_sxm_worker passing the connection parameters to the worker."""
 
@@ -1007,7 +1010,7 @@ def test_spawn_sxm_worker_records_credentials(
 
 
 def test_event_loop_spawns_sxm_worker_when_disconnected(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test event_loop spawning the SXM worker when disconnected."""
@@ -1025,7 +1028,7 @@ def test_event_loop_spawns_sxm_worker_when_disconnected(
 
 
 def test_event_loop_does_not_duplicate_sxm_worker_after_slow_startup(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test event_loop not duplicating the SXM worker after a slow startup."""
@@ -1037,7 +1040,7 @@ def test_event_loop_does_not_duplicate_sxm_worker_after_slow_startup(
     fake_runner, state, created, _ = supervisor
 
     def slow_create_worker(
-        worker_class: Type[BaseWorker], name: str, *args: object, **kwargs: Any
+        worker_class: type[BaseWorker], name: str, *args: object, **kwargs: Any
     ) -> FakeWorker:
         time.sleep(1.5)
         worker = FakeWorker(name)
@@ -1056,7 +1059,7 @@ def test_event_loop_does_not_duplicate_sxm_worker_after_slow_startup(
 
 
 def test_event_loop_failed_spawn_enters_cooldown(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1079,8 +1082,8 @@ def test_event_loop_failed_spawn_enters_cooldown(
 
 
 def test_event_loop_marks_client_started_on_channels(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
-    xm_channels_response: List[dict],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
+    xm_channels_response: list[dict],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test event_loop marking the client started when channels arrive."""
@@ -1120,8 +1123,8 @@ def test_event_loop_marks_client_started_on_channels(
 
 
 def test_event_loop_survives_failed_worker_spawn(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
-    xm_channels_response: List[dict],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
+    xm_channels_response: list[dict],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1134,7 +1137,7 @@ def test_event_loop_survives_failed_worker_spawn(
     original_create_worker = fake_runner.create_worker
 
     def fail_hls_spawn(
-        worker_class: Type[BaseWorker], name: str, *args: Any, **kwargs: Any
+        worker_class: type[BaseWorker], name: str, *args: Any, **kwargs: Any
     ) -> Worker:
         if name == HLSWorker.NAME:
             raise RuntimeError("no ffmpeg")
@@ -1155,9 +1158,9 @@ def test_event_loop_survives_failed_worker_spawn(
 
 
 def test_event_loop_does_not_error_on_spawn_failure_during_shutdown(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: List[dict],
+    xm_channels_response: list[dict],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test event_loop staying quiet on a spawn failure during shutdown."""
@@ -1166,7 +1169,7 @@ def test_event_loop_does_not_error_on_spawn_failure_during_shutdown(
     fake_runner, state, _, _ = supervisor
 
     def fail_hls_spawn(
-        worker_class: Type[HLSWorker], name: str, *args: object, **kwargs: object
+        worker_class: type[HLSWorker], name: str, *args: object, **kwargs: object
     ) -> None:
         raise RuntimeError("died during startup (exitcode -2)")
 
@@ -1186,7 +1189,7 @@ def test_event_loop_does_not_error_on_spawn_failure_during_shutdown(
 
 
 def test_check_player_shuts_down_when_player_missing(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test check_player shutting down when the player is missing."""
@@ -1204,10 +1207,10 @@ def test_check_player_shuts_down_when_player_missing(
 
 
 def _player_with_status(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
     status: str,
-) -> Tuple[Runner, PlayerState]:
+) -> tuple[Runner, PlayerState]:
     # registers a player worker whose process reports the given psutil
     # status; psutil is patched at the cli import site so no real process
     # is looked up
@@ -1228,7 +1231,7 @@ def _player_with_status(
 
 
 def test_check_player_keeps_running_while_player_alive(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test check_player keeping the runner up while the player is alive."""
@@ -1244,7 +1247,7 @@ def test_check_player_keeps_running_while_player_alive(
 
 
 def test_check_player_shuts_down_when_player_process_dead(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1264,7 +1267,7 @@ def test_check_player_shuts_down_when_player_process_dead(
 
 
 def test_check_player_runs_until_all_players_stop(
-    supervisor: Tuple[Runner, PlayerState, List[FakeWorker], Dict[str, Any]],
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test check_player running until every player stops."""

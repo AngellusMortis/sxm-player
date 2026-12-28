@@ -10,6 +10,8 @@ CLI-speed lookups use (`cache`). Public names are re-exported from
 the top-level `sxm` package.
 """
 
+from __future__ import annotations
+
 from sxm.api.audio import (
     episode_filename,
     m4a_file_command,

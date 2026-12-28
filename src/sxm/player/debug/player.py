@@ -1,4 +1,4 @@
-from typing import List, Optional, Tuple, Type
+from __future__ import annotations
 
 from sxm.player.models import PlayerState
 from sxm.player.players.base import BasePlayer
@@ -10,7 +10,7 @@ class DebugPlayer(BasePlayer):
     @staticmethod
     def get_worker_args(
         runner: Runner, state: PlayerState, **kwargs
-    ) -> Optional[List[Tuple[Type[BaseWorker], str, dict]]]:
+    ) -> list[tuple[type[BaseWorker], str, dict]] | None:
         # DebugWorker is only None when the debug module failed to import,
         # in which case DebugPlayer is never reached
         return [(DebugWorker, "debug", {})]  # type: ignore[ty:invalid-explicit-return]

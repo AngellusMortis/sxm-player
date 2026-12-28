@@ -1,11 +1,14 @@
 """Tests for on-demand shows and episodes: client modules and payloads."""
 
+from __future__ import annotations
+
 import asyncio
 import base64
 import json
 import pathlib
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, Callable, Dict, List, NoReturn, Optional, Union, cast
+from typing import Any, NoReturn, cast
 
 import httpx
 import pytest
@@ -23,7 +26,7 @@ from sxm.models import QualitySize, XMChannel
 SAMPLE_DIR = pathlib.Path(__file__).parent / "sample_data"
 
 
-def sample_json(name: str) -> Dict[str, Any]:
+def sample_json(name: str) -> dict[str, Any]:
     return json.loads((SAMPLE_DIR / name).read_text())
 
 
@@ -36,15 +39,10 @@ class FakeSession:
     # the response (or callable) the test wired in
     def __init__(
         self,
-        request_response: Optional[
-            Union[
-                httpx.Response,
-                Callable[[str, str, Optional[Dict[str, Any]]], httpx.Response],
-            ]
-        ] = None,
-        get_response: Optional[
-            Union[httpx.Response, Callable[[str], httpx.Response]]
-        ] = None,
+        request_response: httpx.Response
+        | Callable[[str, str, dict[str, Any] | None], httpx.Response]
+        | None = None,
+        get_response: httpx.Response | Callable[[str], httpx.Response] | None = None,
     ) -> None:
         self.request_response = request_response
         self.get_response = get_response
@@ -54,9 +52,9 @@ class FakeSession:
         self,
         method: str,
         path: str,
-        json_body: Optional[Dict[str, Any]] = None,
+        json_body: dict[str, Any] | None = None,
         max_attempts: int = 3,
-    ) -> Optional[httpx.Response]:
+    ) -> httpx.Response | None:
         self.calls.append(("request", method, path, json_body))
         if callable(self.request_response):
             # `ty` cannot rule out a callable `httpx.Response` subclass
@@ -64,8 +62,8 @@ class FakeSession:
         return self.request_response
 
     async def get(
-        self, url: str, params: Optional[Dict[str, Any]] = None
-    ) -> Optional[httpx.Response]:
+        self, url: str, params: dict[str, Any] | None = None
+    ) -> httpx.Response | None:
         self.calls.append(("get", url))
         if callable(self.get_response):
             # `ty` cannot rule out a callable `httpx.Response` subclass
@@ -74,22 +72,17 @@ class FakeSession:
 
 
 def fake_session(
-    request_response: Optional[
-        Union[
-            httpx.Response,
-            Callable[[str, str, Optional[Dict[str, Any]]], httpx.Response],
-        ]
-    ] = None,
-    get_response: Optional[
-        Union[httpx.Response, Callable[[str], httpx.Response]]
-    ] = None,
+    request_response: httpx.Response
+    | Callable[[str, str, dict[str, Any] | None], httpx.Response]
+    | None = None,
+    get_response: httpx.Response | Callable[[str], httpx.Response] | None = None,
 ) -> Any:  # noqa: ANN401
     # the SXM session helpers are annotated for SXMSession; Any lets the
     # stand-in flow through their signatures
     return FakeSession(request_response=request_response, get_response=get_response)
 
 
-def first_item(search: Dict[str, Any], entity_type: str) -> Dict[str, Any]:
+def first_item(search: dict[str, Any], entity_type: str) -> dict[str, Any]:
     for set_ in search["container"]["sets"]:
         for item in set_.get("items") or []:
             if (item.get("entity") or {}).get("type") == entity_type:
@@ -248,7 +241,7 @@ def test_page_entities_and_entity_read_the_page_shape() -> None:
 
 
 def test_filter_items_by_channel_matches_upstream_titles(
-    channels_response: List[dict],
+    channels_response: list[dict],
 ) -> None:
     """Test filter_items_by_channel matching upstream channel titles."""
 
@@ -352,17 +345,17 @@ def test_get_page_returns_none_on_failures() -> None:
     assert asyncio.run(shows.get_episode_page(session, "x")) is None
 
 
-def _decode_view_query(path: str) -> Dict[str, Dict[str, Any]]:
+def _decode_view_query(path: str) -> dict[str, dict[str, Any]]:
     encoded = path.split("q=")[1][2:]
     encoded += "=" * (-len(encoded) % 4)
     return json.loads(base64.urlsafe_b64decode(encoded))
 
 
-def _channel_item(entity_id: str, entity_type: str) -> Dict[str, Dict[str, str]]:
+def _channel_item(entity_id: str, entity_type: str) -> dict[str, dict[str, str]]:
     return {"entity": {"id": entity_id, "type": entity_type}}
 
 
-def _channel_set(set_id: str, items: List[dict], total: int) -> Dict[str, Any]:
+def _channel_set(set_id: str, items: list[dict], total: int) -> dict[str, Any]:
     return {
         "id": set_id,
         "items": items,
@@ -370,7 +363,7 @@ def _channel_set(set_id: str, items: List[dict], total: int) -> Dict[str, Any]:
     }
 
 
-def _channel_container(container_id: str, *sets: Dict[str, Any]) -> Dict[str, Any]:
+def _channel_container(container_id: str, *sets: dict[str, Any]) -> dict[str, Any]:
     return {"id": container_id, "sets": list(sets)}
 
 
@@ -441,7 +434,7 @@ def test_channel_catalog_paginates_partial_sets() -> None:
     }
 
     def request_response(
-        method: str, path: str, _body: Optional[Dict[str, Any]]
+        method: str, path: str, _body: dict[str, Any] | None
     ) -> httpx.Response:
         if "/containers/" in path:
             return httpx.Response(200, json=container)
@@ -522,7 +515,7 @@ def test_channel_catalog_returns_none_when_pagination_fails() -> None:
     }
 
     def request_response(
-        method: str, path: str, _body: Optional[Dict[str, Any]]
+        method: str, path: str, _body: dict[str, Any] | None
     ) -> httpx.Response:
         if "/containers/" in path:
             return httpx.Response(503)
@@ -757,7 +750,7 @@ def test_client_get_show_and_episodes() -> None:
     assert episodes == shows.page_entities(page, "episode-audio")
 
 
-def test_client_get_channel_shows_and_episodes(channels_response: List[dict]) -> None:
+def test_client_get_channel_shows_and_episodes(channels_response: list[dict]) -> None:
     """Test SXMClientAsync.get_channel_shows and get_channel_episodes."""
 
     channels = [XMChannel.from_dict(raw) for raw in channels_response]
@@ -798,7 +791,7 @@ def test_client_get_episode_tunes_for_metadata() -> None:
     tune = sample_json("episode_tune.json")
 
     def request_response(
-        method: str, path: str, _body: Optional[Dict[str, Any]]
+        method: str, path: str, _body: dict[str, Any] | None
     ) -> httpx.Response:
         if path.startswith(shows.EPISODE_PAGE_PATH.split("{")[0]):
             return httpx.Response(200, json=page)

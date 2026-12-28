@@ -1,5 +1,7 @@
 """Top-level package for sxm.player."""
 
+from __future__ import annotations
+
 # the root package is the public API surface. It re-exports the documented
 # building blocks (players, workers, the supervised runtime, the event
 # queue, the shared state and archive metadata models, and the shutdown

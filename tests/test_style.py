@@ -1,8 +1,9 @@
 """Checks that keep the test suite in one style."""
 
+from __future__ import annotations
+
 import ast
 from pathlib import Path
-from typing import List, Optional, Union
 
 import pytest
 
@@ -10,10 +11,10 @@ TESTS_DIR = Path(__file__).parent
 MODULES = sorted(TESTS_DIR.rglob("*.py"))
 
 # a module-level function, plain or async
-FunctionNode = Union[ast.FunctionDef, ast.AsyncFunctionDef]
+FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
 
-def _fixture_decorator(function: FunctionNode) -> Optional[ast.expr]:
+def _fixture_decorator(function: FunctionNode) -> ast.expr | None:
     for decorator in function.decorator_list:
         target = decorator.func if isinstance(decorator, ast.Call) else decorator
         if isinstance(target, ast.Attribute) and target.attr == "fixture":
@@ -21,7 +22,7 @@ def _fixture_decorator(function: FunctionNode) -> Optional[ast.expr]:
     return None
 
 
-def _registered_name(decorator: ast.expr) -> Optional[str]:
+def _registered_name(decorator: ast.expr) -> str | None:
     if not isinstance(decorator, ast.Call):
         return None
     for keyword in decorator.keywords:
@@ -45,8 +46,8 @@ def _has_test_docstring(function: FunctionNode) -> bool:
     )
 
 
-def _style_problems(module: Path) -> List[str]:
-    problems: List[str] = []
+def _style_problems(module: Path) -> list[str]:
+    problems: list[str] = []
     for node in ast.parse(module.read_text()).body:
         if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
             problems.append(f"{node.name}: a test is a function, not a class")

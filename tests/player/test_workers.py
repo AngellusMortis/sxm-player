@@ -1,21 +1,17 @@
+from __future__ import annotations
+
 import logging
 import os
 import pathlib
 import signal
 import tempfile
 import time
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, tzinfo
 from multiprocessing import Event
 from typing import (
     Any,
-    Callable,
-    Dict,
-    Iterator,
-    List,
-    Optional,
-    Tuple,
     TypeVar,
-    Union,
 )
 
 import httpx
@@ -158,7 +154,7 @@ def runtime_fixture() -> Iterator[Runtime]:
     rt.event_queue.safe_close()
 
 
-def _event(msg: Union[bool, str]) -> EventMessage:
+def _event(msg: bool | str) -> EventMessage:
     return EventMessage("test-src", EventTypes.SXM_STATUS, msg)
 
 
@@ -464,8 +460,8 @@ def test_hls_looped_worker_reacts_to_stream_events(
     clock: FakeClock,
     queues: Callable[[], Queue],
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: List[dict],
-    xm_live_channel: Dict[str, Any],
+    xm_channels_response: list[dict],
+    xm_live_channel: dict[str, Any],
 ) -> None:
     """Test HLSLoopedWorker reacting to stream events."""
 
@@ -483,11 +479,11 @@ def test_hls_looped_worker_reacts_to_stream_events(
             pass
 
         @property
-        def state_stream_data(self) -> Tuple[Optional[str], Optional[str]]:
+        def state_stream_data(self) -> tuple[str | None, str | None]:
             return self._state.stream_data
 
         @property
-        def live_id(self) -> Optional[str]:
+        def live_id(self) -> str | None:
             if self._state.live is None:
                 return None
             return self._state.live.guid
@@ -640,10 +636,10 @@ def test_ffmpeg_stop_kills_child_and_is_safe_twice(
 
 
 def _record_signals(
-    worker: Union[CLIPlayerWorker, HLSWorker], monkeypatch: pytest.MonkeyPatch
-) -> List[int]:
+    worker: CLIPlayerWorker | HLSWorker, monkeypatch: pytest.MonkeyPatch
+) -> list[int]:
     # records the signals a worker sends its ffmpeg while still sending them
-    signals: List[int] = []
+    signals: list[int] = []
     send = worker._signal_ffmpeg
 
     def recording_send(signal_num: int) -> None:
@@ -909,7 +905,7 @@ def _retention_archiver(
     runtime: Runtime,
     queues: Callable[[], Queue],
     tmp_path: pathlib.Path,
-    live: Dict[str, Any],
+    live: dict[str, Any],
 ) -> ArchiveWorker:
     """An archiver whose channel has an airing-but-unspliced show, with a
     20-minute-old stream file so a chunk gets made and pruning runs."""
@@ -959,7 +955,7 @@ def test_archiver_keeps_old_chunks_a_pending_show_needs(
     runtime: Runtime,
     queues: Callable[[], Queue],
     tmp_path: pathlib.Path,
-    xm_live_channel: Dict[str, Any],
+    xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ArchiveWorker keeping old chunks a pending show needs."""
 
@@ -981,7 +977,7 @@ def test_archiver_deletes_old_chunks_once_a_show_is_processed(
     runtime: Runtime,
     queues: Callable[[], Queue],
     tmp_path: pathlib.Path,
-    xm_live_channel: Dict[str, Any],
+    xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ArchiveWorker deleting old chunks once a show is processed."""
 
@@ -1020,7 +1016,7 @@ def test_archiver_prunes_unparseable_old_files_even_with_pending_shows(
     runtime: Runtime,
     queues: Callable[[], Queue],
     tmp_path: pathlib.Path,
-    xm_live_channel: Dict[str, Any],
+    xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ArchiveWorker pruning unparseable old files with shows pending."""
 
@@ -1037,11 +1033,11 @@ def test_archiver_prunes_unparseable_old_files_even_with_pending_shows(
 
 
 class FakeResponse:
-    def __init__(self, is_error: bool, payload: Optional[List[dict]] = None) -> None:
+    def __init__(self, is_error: bool, payload: list[dict] | None = None) -> None:
         self.is_error = is_error
         self._payload = payload
 
-    def json(self) -> Optional[List[dict]]:
+    def json(self) -> list[dict] | None:
         return self._payload
 
 
@@ -1136,7 +1132,7 @@ def _build_hls_worker(
     runtime: Runtime,
     queues: Callable[[], Queue],
     name: str = "hls",
-    stream_folder: Optional[pathlib.Path] = None,
+    stream_folder: pathlib.Path | None = None,
     **kwargs: Any,
 ) -> HLSWorker:
     # an in-process HLS recorder; the ffmpeg launch is always patched out
@@ -1426,7 +1422,7 @@ class _FakeLocalTime(datetime):
 
     # returns the pinned plain `datetime` where `datetime.now` promises `Self`
     @classmethod
-    def now(cls, tz: Optional[tzinfo] = None) -> datetime:  # type: ignore[ty:incompatible-method-override]
+    def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[ty:incompatible-method-override]
         value = cls.now_value
         return value if tz is None else value.astimezone(tz)
 
@@ -1438,8 +1434,8 @@ def _drive_reset_worker(
     tmp_path: pathlib.Path,
     *,
     name: str = "hls_octane",
-    now: Optional[datetime] = None,
-) -> Tuple[HLSWorker, pathlib.Path, List[str]]:
+    now: datetime | None = None,
+) -> tuple[HLSWorker, pathlib.Path, list[str]]:
     # a started scoped recorder with an existing stream buffer; ffmpeg's
     # lifecycle is recorded instead of run so the reset can be observed
     stream_folder = tmp_path / "streams"
@@ -1634,7 +1630,7 @@ def _run_archiver_once(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     audio_format: AudioFormat,
-) -> List[str]:
+) -> list[str]:
     # drives one shared-archiver pass over a stream file old enough to
     # hold a full chunk, with the ffmpeg splice replaced by a byte writer
     # that records the chunk filename it was handed
@@ -1684,9 +1680,9 @@ def _run_archiver_capture(
     monkeypatch: pytest.MonkeyPatch,
     *,
     mtime_age: int = 35 * 60,
-    anchor: Optional[Tuple[float, float]] = None,
-    precreate: Tuple[int, ...] = (),
-) -> Tuple[List[Tuple[str, int, int]], float]:
+    anchor: tuple[float, float] | None = None,
+    precreate: tuple[int, ...] = (),
+) -> tuple[list[tuple[str, int, int]], float]:
     # drives one archiver pass, recording the (filename, start, end) of
     # every splice it requests; optional anchor and pre-created chunks
     # exercise the restarted-recorder and already-archived paths

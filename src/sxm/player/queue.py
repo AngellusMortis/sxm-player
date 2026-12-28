@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 import multiprocessing.queues as mpq
 import time
@@ -5,7 +7,7 @@ from enum import Enum, auto
 from multiprocessing import get_context
 from queue import Empty, Full
 from threading import Thread
-from typing import Any, List, Optional
+from typing import Any
 
 DEFAULT_POLLING_TIMEOUT = 0.02
 JOIN_THREAD_TIMEOUT = 1.0
@@ -31,11 +33,11 @@ class EventTypes(Enum):
 class EventMessage:
     id: float
     msg_src: str
-    msg_relay: Optional[str]
+    msg_relay: str | None
     msg_type: EventTypes
     msg: Any
 
-    def __init__(self, msg_src, msg_type, msg, msg_relay: Optional[str] = None):
+    def __init__(self, msg_src, msg_type, msg, msg_relay: str | None = None):
         self.id = time.monotonic()
         self.msg_src = msg_src
         self.msg_relay = msg_relay
@@ -58,8 +60,8 @@ class Queue(mpq.Queue):
         super().__init__(*args, **kwargs, ctx=ctx)
 
     def safe_get(
-        self, timeout: Optional[float] = DEFAULT_POLLING_TIMEOUT
-    ) -> Optional[EventMessage]:
+        self, timeout: float | None = DEFAULT_POLLING_TIMEOUT
+    ) -> EventMessage | None:
         try:
             if timeout is None:
                 return self.get(block=False)
@@ -96,7 +98,7 @@ class Queue(mpq.Queue):
         happens on shutdown paths.
         """
 
-        counted: List[int] = []
+        counted: list[int] = []
 
         def _count() -> None:
             try:

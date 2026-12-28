@@ -1,11 +1,11 @@
 """Shared audio helpers: ffmpeg command lines, bitrates and download names."""
 
-from typing import Dict, List, Optional
+from __future__ import annotations
 
 from sxm.models import QualitySize
 
 # libmp3lame bitrate for each stream quality the proxy can serve
-MP3_BITRATES: Dict[QualitySize, str] = {
+MP3_BITRATES: dict[QualitySize, str] = {
     QualitySize.SMALL_64k: "64k",
     QualitySize.MEDIUM_128k: "128k",
     QualitySize.LARGE_256k: "256k",
@@ -43,7 +43,7 @@ def _parse_bitrate(bitrate: str) -> int:
     return int(text)
 
 
-def estimate_mp3_size(duration_ms: Optional[int], bitrate: str) -> Optional[int]:
+def estimate_mp3_size(duration_ms: int | None, bitrate: str) -> int | None:
     """
     Estimates the byte size of a CBR MP3 transcode of an episode
 
@@ -67,7 +67,7 @@ def estimate_mp3_size(duration_ms: Optional[int], bitrate: str) -> Optional[int]
     )
 
 
-def estimate_m4a_size(aac_bytes: Optional[int]) -> Optional[int]:
+def estimate_m4a_size(aac_bytes: int | None) -> int | None:
     """
     Estimates the byte size of the fragmented M4A remux of decrypted AAC
 
@@ -82,13 +82,13 @@ def estimate_m4a_size(aac_bytes: Optional[int]) -> Optional[int]:
     return aac_bytes + aac_bytes // M4A_SIZE_FRACTION_DIVISOR + M4A_SIZE_CONTAINER_SLACK
 
 
-def mp3_bitrate(quality: Optional[QualitySize]) -> str:
+def mp3_bitrate(quality: QualitySize | None) -> str:
     """libmp3lame bitrate matching a stream quality (128k when unknown)"""
 
     return MP3_BITRATES.get(quality, "128k")
 
 
-def mp3_stream_args(bitrate: str) -> List[str]:
+def mp3_stream_args(bitrate: str) -> list[str]:
     """
     ffmpeg argv transcoding piped ADTS AAC to an MP3 stream on stdout
 
@@ -114,7 +114,7 @@ def mp3_stream_args(bitrate: str) -> List[str]:
     ]
 
 
-def m4a_stream_args() -> List[str]:
+def m4a_stream_args() -> list[str]:
     """
     ffmpeg argv losslessly remuxing piped ADTS AAC into an M4A stream
 
@@ -146,7 +146,7 @@ def m4a_stream_args() -> List[str]:
     ]
 
 
-def m4a_file_command(path: str, progress: bool = False) -> List[str]:
+def m4a_file_command(path: str, progress: bool = False) -> list[str]:
     """
     ffmpeg argv losslessly remuxing piped ADTS AAC into an M4A file
 
@@ -177,7 +177,7 @@ def m4a_file_command(path: str, progress: bool = False) -> List[str]:
     ]
 
 
-def mp3_file_command(bitrate: str, path: str, progress: bool = False) -> List[str]:
+def mp3_file_command(bitrate: str, path: str, progress: bool = False) -> list[str]:
     """
     ffmpeg argv transcoding piped ADTS AAC into an MP3 file
 

@@ -6,6 +6,8 @@ and the supervised player in `sxm.player`; this module re-exports the
 client's public surface so `from sxm import SXMClient` keeps working.
 """
 
+from __future__ import annotations
+
 from sxm.api import (
     DOCS_URL,
     OPENAPI_URL,

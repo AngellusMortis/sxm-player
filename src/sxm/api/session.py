@@ -1,8 +1,10 @@
 """Session with SXM's edge-gateway API: login, authorized requests and clock sync."""
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
-import datetime
+import datetime as dt
 import logging
 import time
 
@@ -12,9 +14,9 @@ try:
     from asyncio.exceptions import CancelledError
 except ImportError:
     from concurrent.futures import CancelledError
+from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
-from typing import Callable, Dict, Optional, Tuple
 
 import httpx
 from fake_useragent import UserAgent
@@ -71,7 +73,7 @@ class SXMSession:
         self,
         username: str,
         password: str,
-        user_agent: Optional[str] = None,
+        user_agent: str | None = None,
         *,
         metronome: bool = True,
     ):
@@ -89,20 +91,22 @@ class SXMSession:
 
         # session token and whether it is an authenticated one
         # (the anonymous kind can browse the catalog but not play anything)
-        self._token: Optional[str] = None
+        self._token: str | None = None
         self._token_expiry = 0.0
         self._authenticated = False
         # monotonic time of the last login
         self._login_time = 0.0
 
         # None until the metronome task's first measurement completes
-        self._offset: Optional[datetime.timedelta] = None
+        self._offset: dt.timedelta | None = None
         self._metronome_enabled = metronome
-        self._metronome_task: Optional[asyncio.Task[None]] = None
+        self._metronome_task: asyncio.Task[None] | None = None
 
-        self._http: Optional[httpx.AsyncClient] = None
+        self._http: httpx.AsyncClient | None = None
         # event loop `_http` last made a request on
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        # close task kept alive while `__del__` runs on a live loop
+        self._close_task: asyncio.Task[None] | None = None
         self.open()
 
     def __del__(self):
@@ -116,7 +120,7 @@ class SXMSession:
             loop = asyncio.get_event_loop()
             if loop.is_running():
                 # collected inside async code: finish cleanup on the live loop
-                loop.create_task(coro)  # noqa: RUF006
+                self._close_task = loop.create_task(coro)
             else:
                 loop.run_until_complete(coro)
         except Exception:
@@ -142,7 +146,7 @@ class SXMSession:
         )
 
     @property
-    def offset(self) -> Optional[datetime.timedelta]:
+    def offset(self) -> dt.timedelta | None:
         """Latest clock offset measured by the metronome background task"""
         return self._offset
 
@@ -210,8 +214,8 @@ class SXMSession:
     async def get(
         self,
         url: str,
-        params: Optional[dict] = None,
-        headers: Optional[Dict[str, str]] = None,
+        params: dict | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """
         Gets a url that takes no SXM login, such as a presigned stream url
@@ -230,9 +234,9 @@ class SXMSession:
         self,
         method: str,
         path: str,
-        json_body: Optional[dict] = None,
+        json_body: dict | None = None,
         max_attempts: int = 3,
-    ) -> Optional[httpx.Response]:
+    ) -> httpx.Response | None:
         """
         Makes an authenticated request to the edge-gateway api
 
@@ -275,7 +279,7 @@ class SXMSession:
         _LOGGER.warning("Gave up on edge-gateway request to %s", path)
         return None
 
-    async def get_offset(self) -> Optional[datetime.timedelta]:
+    async def get_offset(self) -> dt.timedelta | None:
         """
         Measures the drift between the edge-gateway metronome clock and
         the server's HTTP `Date` response header
@@ -289,8 +293,8 @@ class SXMSession:
             return None
 
         try:
-            metronome_time = datetime.datetime.fromtimestamp(
-                response.json()["time"] / 1000.0, tz=datetime.UTC
+            metronome_time = dt.datetime.fromtimestamp(
+                response.json()["time"] / 1000.0, tz=dt.UTC
             )
             header_time = parsedate_to_datetime(response.headers["Date"])
             return metronome_time - header_time
@@ -298,7 +302,7 @@ class SXMSession:
             _LOGGER.warning("Could not parse the metronome response")
             return None
 
-    async def _get_token(self, max_attempts: int = 3) -> Optional[str]:
+    async def _get_token(self, max_attempts: int = 3) -> str | None:
         """Returns the session token, logging in when it is missing or lapsing"""
 
         if (
@@ -319,7 +323,7 @@ class SXMSession:
         _LOGGER.error("Unable to get an edge-gateway session token")
         return None
 
-    async def _authenticate(self) -> Tuple[Optional[str], float, bool]:
+    async def _authenticate(self) -> tuple[str | None, float, bool]:
         """
         Runs the edge-gateway device/identity/session auth chain and
         returns `(token, expiry_epoch, authenticated)`
@@ -364,7 +368,7 @@ class SXMSession:
             return None, 0.0, False
 
         anon_data = json_object(response)
-        token: Optional[str] = anon_data.get("accessToken")
+        token: str | None = anon_data.get("accessToken")
         if token is None:
             _LOGGER.warning("Edge-gateway anonymous session returned no token")
             return None, 0.0, False

@@ -1,9 +1,10 @@
+from __future__ import annotations
+
 import ctypes
 import functools
 import signal
 import time
 from multiprocessing import sharedctypes
-from typing import Optional
 
 # how often SharedFlag.wait polls the shared byte: short enough that
 # waiters react quickly, rare enough not to burn CPU
@@ -39,7 +40,7 @@ class SharedFlag:
     def is_set(self) -> bool:
         return bool(self._flag.value)
 
-    def wait(self, timeout: Optional[float] = None) -> bool:
+    def wait(self, timeout: float | None = None) -> bool:
         deadline = None if timeout is None else time.monotonic() + timeout
         while not self.is_set():
             remaining = deadline - time.monotonic() if deadline else None

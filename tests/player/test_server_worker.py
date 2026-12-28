@@ -1,19 +1,13 @@
+from __future__ import annotations
+
 import asyncio
 import logging
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from multiprocessing import Event
 from time import monotonic
 from types import SimpleNamespace
 from typing import (
     Any,
-    AsyncGenerator,
-    Awaitable,
-    Callable,
-    Dict,
-    Iterator,
-    List,
-    Optional,
-    Tuple,
-    Type,
 )
 
 import pytest
@@ -56,11 +50,11 @@ class FakeAsyncClient:
             raise self.authentication_error
         self.authenticated = True
 
-    async def get_channels(self, xtra_channels: bool) -> List[dict]:
+    async def get_channels(self, xtra_channels: bool) -> list[dict]:
         self.channel_calls.append(xtra_channels)
         return self.channels
 
-    async def get_offset(self) -> Optional[float]:
+    async def get_offset(self) -> float | None:
         value = self.offsets.pop(0)
         if isinstance(value, Exception):
             raise value
@@ -88,7 +82,7 @@ class Runtime:
         self.event_queue = Queue()
 
     def build(
-        self, worker_class: Type[ServerWorker], *lead_args: Any, **kwargs: Any
+        self, worker_class: type[ServerWorker], *lead_args: Any, **kwargs: Any
     ) -> ServerWorker:
         # mirrors how Runner.worker_wrapper builds workers: lead args
         # first, base-worker arguments as keywords
@@ -112,7 +106,7 @@ def runtime_fixture() -> Iterator[Runtime]:
 
 def _build_server_worker(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
-) -> Tuple[ServerWorker, FakeSXMClient]:
+) -> tuple[ServerWorker, FakeSXMClient]:
     """ServerWorker with the SXM client patched out; returns the worker
     alongside the fake client it was handed."""
 
@@ -148,8 +142,8 @@ class FakeRequest:
 
 def _track(
     worker: ServerWorker,
-    handler: Callable[[FakeRequest], Awaitable[Optional[web.Response]]],
-) -> Callable[[FakeRequest], Awaitable[Optional[web.Response]]]:
+    handler: Callable[[FakeRequest], Awaitable[web.Response | None]],
+) -> Callable[[FakeRequest], Awaitable[web.Response | None]]:
     # `FakeRequest` stands in for `web.Request` on both sides of the wrapper
     return worker._wrap_with_stream_tracking(handler)  # type: ignore[ty:invalid-argument-type, ty:invalid-explicit-return]
 
@@ -222,7 +216,7 @@ def test_describe_user_agent_parses_each_string_once(
     # segments for hours never repeats the ua_parser work
     parses = []
 
-    def fake_parse(user_agent: str) -> Dict[str, Dict[str, str]]:
+    def fake_parse(user_agent: str) -> dict[str, dict[str, str]]:
         parses.append(user_agent)
         return {
             "user_agent": {"family": "Widget", "major": "3"},
@@ -819,7 +813,7 @@ def test_server_worker_resolves_guid_segment_paths_to_catalog_ids(
     runtime: Runtime,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: List[dict],
+    xm_channels_response: list[dict],
 ) -> None:
     """Test ServerWorker resolving guid segment paths to catalog ids."""
 
@@ -859,7 +853,7 @@ def test_server_worker_playlist_polls_renew_guid_attributed_segment_stream(
     runtime: Runtime,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: List[dict],
+    xm_channels_response: list[dict],
 ) -> None:
     """Test ServerWorker playlist polls renewing a guid-attributed stream."""
 
@@ -1300,13 +1294,13 @@ def test_server_worker_run_serves_the_proxy_until_terminated(
 
     def fake_make_apis(
         client: FakeAsyncClient,
-        precache: Optional[bool] = None,
-        on_segment: Optional[Callable[[str, float, str], None]] = None,
-    ) -> Dict[str, object]:
+        precache: bool | None = None,
+        on_segment: Callable[[str, float, str], None] | None = None,
+    ) -> dict[str, object]:
         handlers.append((client, precache, on_segment))
 
         class FakeHandler:
-            def routes_for(self, prefix: str) -> List[ProxyRoute]:
+            def routes_for(self, prefix: str) -> list[ProxyRoute]:
                 return []
 
         return {"channels": FakeHandler()}

@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 import os
 import pathlib
 from datetime import UTC, datetime, timedelta
 from time import monotonic
-from typing import ClassVar, Dict, List, Optional, Set, Tuple, cast
+from typing import ClassVar, cast
 
 from sxm.player.models import DBEpisode
 from sxm.player.queue import EventMessage, EventTypes
@@ -45,14 +47,14 @@ class ArchiveWorker(HLSLoopedWorker):
 
     stream_folder: str
     archive_folder: str
-    channel_id: Optional[str] = None
-    last_size: ClassVar[Dict[str, int]] = {}
+    channel_id: str | None = None
+    last_size: ClassVar[dict[str, int]] = {}
     # consecutive no-growth passes per stream file, keyed like last_size;
     # a growth observation clears the entry
-    stalled_passes: ClassVar[Dict[str, int]] = {}
+    stalled_passes: ClassVar[dict[str, int]] = {}
     # locked chunk grids, channel -> (recorder spawn, position-0 creation
     # time); ClassVar to mirror last_size's shared-instance behavior
-    _chunk_plans: ClassVar[Dict[str, Tuple[float, datetime]]] = {}
+    _chunk_plans: ClassVar[dict[str, tuple[float, datetime]]] = {}
 
     _delay: float = ARCHIVE_CHUNK.total_seconds()
 
@@ -61,9 +63,9 @@ class ArchiveWorker(HLSLoopedWorker):
         stream_folder: str,
         archive_folder: str,
         *args,
-        channel_id: Optional[str] = None,
+        channel_id: str | None = None,
         audio_format: AudioFormat = AudioFormat.M4A,
-        processed_folder: Optional[str] = None,
+        processed_folder: str | None = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -97,7 +99,7 @@ class ArchiveWorker(HLSLoopedWorker):
         )
 
     @property
-    def _channel(self) -> Optional[str]:
+    def _channel(self) -> str | None:
         """Channel this archiver watches: its own scope, or the shared one."""
 
         return self.channel_id or self._state.stream_channel
@@ -133,7 +135,7 @@ class ArchiveWorker(HLSLoopedWorker):
             f"archived: deleted files: {deleted}, archived files: {archived}"
         )
 
-    def _process_file(self, abs_path) -> Tuple[int, int]:
+    def _process_file(self, abs_path) -> tuple[int, int]:
         archived = 0
         deleted = 0
 
@@ -183,7 +185,7 @@ class ArchiveWorker(HLSLoopedWorker):
         self.stalled_passes.pop(abs_path, None)
         return True
 
-    def _chunk_window(self, archive_file: str) -> Optional[Tuple[datetime, datetime]]:
+    def _chunk_window(self, archive_file: str) -> tuple[datetime, datetime] | None:
         """A chunk name's time span: `channel.<start>.<end>.<ext>`."""
 
         file_parts = archive_file.split(".")
@@ -196,7 +198,7 @@ class ArchiveWorker(HLSLoopedWorker):
             return None
         return (start, end)
 
-    def _pending_show_windows(self) -> List[Tuple[datetime, datetime]]:
+    def _pending_show_windows(self) -> list[tuple[datetime, datetime]]:
         """
         Time spans of shows the processor cannot splice yet.
 
@@ -210,14 +212,14 @@ class ArchiveWorker(HLSLoopedWorker):
         if live is None:
             return []
 
-        done_guids: Set[str] = set()
+        done_guids: set[str] = set()
         if self._state.db is not None:
             done_guids = {
                 cast(str, episode.guid)
                 for episode in self._state.db.query(DBEpisode).all()
             }
 
-        windows: List[Tuple[datetime, datetime]] = []
+        windows: list[tuple[datetime, datetime]] = []
         for marker in live.episode_markers:
             if marker.guid in done_guids:
                 continue

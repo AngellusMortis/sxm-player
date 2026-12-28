@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Tuple, Type
+from typing import Any
 
 import pytest
 
@@ -36,21 +38,21 @@ class FakeWorker(Worker):
     def __init__(self, name: str) -> None:
         self.name = name
         self.stopped = False
-        self.hls_stream_queue: Optional[Queue] = None
+        self.hls_stream_queue: Queue | None = None
         self.spawn_kwargs: dict = {}
 
     def full_stop(self, wait_time: float = STOP_WAIT_SECS) -> None:
         self.stopped = True
 
 
-def _make_runner(monkeypatch: pytest.MonkeyPatch) -> Tuple[Runner, List[FakeWorker]]:
+def _make_runner(monkeypatch: pytest.MonkeyPatch) -> tuple[Runner, list[FakeWorker]]:
     monkeypatch.setattr(
         "sxm.player.runner.configure_root_logger", lambda *args, **kwargs: None
     )
     runner = Runner(log_file=None, debug=False)
 
     def fake_create_worker(
-        worker_class: Type[BaseWorker], name: str, *args: object, **kwargs: Any
+        worker_class: type[BaseWorker], name: str, *args: object, **kwargs: Any
     ) -> FakeWorker:
         worker = FakeWorker(name)
         worker.spawn_kwargs = kwargs
@@ -58,7 +60,7 @@ def _make_runner(monkeypatch: pytest.MonkeyPatch) -> Tuple[Runner, List[FakeWork
         created.append(worker)
         return worker
 
-    created: List[FakeWorker] = []
+    created: list[FakeWorker] = []
     monkeypatch.setattr(runner, "create_worker", fake_create_worker)
     return runner, created
 
@@ -135,7 +137,7 @@ def test_reset_sxm_resets_state_even_without_worker(
     assert state.sxm_running is False
 
 
-def _stderr(lines: List[str]) -> EventMessage:
+def _stderr(lines: list[str]) -> EventMessage:
     return EventMessage("hls_octane", EventTypes.HLS_STDERROR_LINES, lines)
 
 
@@ -532,7 +534,7 @@ def test_legacy_kill_broadcast_skips_scoped_workers(
     # pipeline: HLSStatusSubscriber stops on any KILL it receives
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
-    queues: List[Queue] = []
+    queues: list[Queue] = []
     shared = FakeWorker("archiver")
     shared.channel_id = None
     shared.hls_stream_queue = Queue()
@@ -557,7 +559,7 @@ def test_legacy_kill_broadcast_skips_scoped_workers(
 
 
 def test_metadata_routes_to_matching_scoped_workers(
-    monkeypatch: pytest.MonkeyPatch, xm_live_channel: Dict[str, Any]
+    monkeypatch: pytest.MonkeyPatch, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test handle_update_metadata_event routing metadata to matching scoped workers."""
 
@@ -569,7 +571,7 @@ def test_metadata_routes_to_matching_scoped_workers(
     )
     runner, _ = _make_runner(monkeypatch)
 
-    queues: List[Queue] = []
+    queues: list[Queue] = []
     targets = {}
     for name, channel_id in (
         ("archiver", None),

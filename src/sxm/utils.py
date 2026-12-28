@@ -1,10 +1,12 @@
 """Helpers shared across the sxm package."""
 
+from __future__ import annotations
+
 import asyncio
-import datetime
+import datetime as dt
 import time
 import urllib.parse
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 
@@ -35,7 +37,7 @@ def json_object(response: httpx.Response) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def parse_time(value: str) -> datetime.datetime:
+def parse_time(value: str) -> dt.datetime:
     """
     Parses one of SXM's ISO timestamps, reading one with no offset as UTC
 
@@ -46,13 +48,13 @@ def parse_time(value: str) -> datetime.datetime:
 
     """
 
-    dt = datetime.datetime.fromisoformat(value)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.UTC)
-    return dt
+    parsed = dt.datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.UTC)
+    return parsed
 
 
-def parse_timestamp(value: Any) -> Optional[float]:
+def parse_timestamp(value: Any) -> float | None:
     """Parses one of SXM's ISO timestamps into an epoch timestamp, if readable"""
 
     if not isinstance(value, str):
@@ -63,7 +65,7 @@ def parse_timestamp(value: Any) -> Optional[float]:
         return None
 
 
-def parse_expiry(value: Optional[str]) -> float:
+def parse_expiry(value: str | None) -> float:
     """Parses one of SXM's ISO expiry times into an epoch timestamp"""
 
     expiry = parse_timestamp(value)
@@ -77,8 +79,8 @@ def parse_expiry(value: Optional[str]) -> float:
 def format_time(timestamp: float) -> str:
     """Formats an epoch timestamp as the millisecond ISO time SXM uses"""
 
-    dt = datetime.datetime.fromtimestamp(timestamp, tz=datetime.UTC)
-    return f"{dt:%Y-%m-%dT%H:%M:%S}.{dt.microsecond // 1000:03d}Z"
+    parsed = dt.datetime.fromtimestamp(timestamp, tz=dt.UTC)
+    return f"{parsed:%Y-%m-%dT%H:%M:%S}.{parsed.microsecond // 1000:03d}Z"
 
 
 def redact_url(url: str) -> str:

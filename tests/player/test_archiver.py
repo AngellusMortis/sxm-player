@@ -3,11 +3,12 @@ ArchiveWorker chunk-grid behavior: names must stay stable while the
 stream anchor jitters, and only a sustained anchor movement may rebase
 them. The ffmpeg splice is patched out; its calls are inspected."""
 
+from __future__ import annotations
+
 from datetime import UTC, datetime, timedelta
 from multiprocessing import Event
 from pathlib import Path
 from time import monotonic
-from typing import List, Tuple
 
 import pytest
 
@@ -27,7 +28,7 @@ RECORDED = 1300.0
 
 def _build_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Tuple[ArchiveWorker, List[Tuple[str, str, int, int]]]:
+) -> tuple[ArchiveWorker, list[tuple[str, str, int, int]]]:
     splice_calls = []
 
     def fake_splice(input_file: str, output_file: str, start: int, end: int) -> str:
@@ -77,14 +78,14 @@ def _anchor(worker: ArchiveWorker, spawn: float, phi: float = PHI) -> None:
     worker._state.set_stream_anchor(("octane", phi, spawn))
 
 
-def _archive_names(tmp_path: Path) -> List[str]:
+def _archive_names(tmp_path: Path) -> list[str]:
     folder = tmp_path / "archive" / "octane"
     if not folder.exists():
         return []
     return sorted(path.name for path in folder.iterdir())
 
 
-def _windows(names: List[str]) -> list:
+def _windows(names: list[str]) -> list:
     """Parsed `(start, end)` radio-time windows of archive chunk names."""
 
     parsed = []

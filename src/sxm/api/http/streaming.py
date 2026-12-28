@@ -1,5 +1,7 @@
 """Shared continuous-stream helpers for the HTTP API's audio routes."""
 
+from __future__ import annotations
+
 import contextlib
 import logging
 import shutil
@@ -12,19 +14,12 @@ from asyncio import (
     wait_for,
 )
 from asyncio import subprocess as async_subprocess
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from concurrent.futures import TimeoutError as AsyncTimeoutError
 from http import HTTPStatus
 from pathlib import Path
 from time import monotonic
 from typing import (
-    AsyncIterator,
-    Awaitable,
-    Callable,
-    Dict,
-    Iterator,
-    Optional,
-    Sequence,
-    Tuple,
     cast,
 )
 from urllib.parse import quote
@@ -94,7 +89,7 @@ async def _spawn_transcoder(*args: str) -> async_subprocess.Process:
     )
 
 
-def parse_byte_range(header: str, size: int) -> Optional[Tuple[int, int]]:
+def parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
     """
     Parses one HTTP `Range` header against a file's `size`
 
@@ -169,17 +164,17 @@ class StreamingMixin:
     """
 
     _sxm: SXMClientAsync
-    _icy_titles: Dict[str, Tuple[float, str]]
+    _icy_titles: dict[str, tuple[float, str]]
 
     def _stream_headers(
         self,
         request: web.Request,
         name: str,
-        genre: Optional[str],
+        genre: str | None,
         content_type: str,
         *,
         icy: bool = True,
-    ) -> Dict[str, str]:
+    ) -> dict[str, str]:
         """
         Builds the headers a continuous stream answers with
 
@@ -276,7 +271,7 @@ class StreamingMixin:
         request: web.Request,
         *,
         name: str,
-        genre: Optional[str],
+        genre: str | None,
         content_type: str,
         title_key: str,
         fetch_title: TitleFetcher,
@@ -313,7 +308,7 @@ class StreamingMixin:
         request: web.Request,
         *,
         name: str,
-        genre: Optional[str],
+        genre: str | None,
         title_key: str,
         fetch_title: TitleFetcher,
         fallback_title: str,
@@ -342,13 +337,13 @@ class StreamingMixin:
         request: web.Request,
         *,
         name: str,
-        genre: Optional[str],
+        genre: str | None,
         title_key: str,
         fetch_title: TitleFetcher,
         fallback_title: str,
         audio_factory: AudioFactory,
-        filename: Optional[str] = None,
-        content_length: Optional[int] = None,
+        filename: str | None = None,
+        content_length: int | None = None,
     ) -> web.StreamResponse:
         """
         Serves a live-transcoded MP3 stream to one listener
@@ -381,10 +376,10 @@ class StreamingMixin:
         request: web.Request,
         *,
         name: str,
-        genre: Optional[str],
+        genre: str | None,
         audio_factory: AudioFactory,
-        filename: Optional[str] = None,
-        content_length: Optional[int] = None,
+        filename: str | None = None,
+        content_length: int | None = None,
     ) -> web.StreamResponse:
         """
         Serves an episode's AAC audio losslessly remuxed into M4A (MP4)
@@ -417,14 +412,14 @@ class StreamingMixin:
         request: web.Request,
         *,
         name: str,
-        genre: Optional[str],
+        genre: str | None,
         content_type: str,
         label: str,
         command: Sequence[str],
         audio_factory: AudioFactory,
-        filename: Optional[str] = None,
-        icy: Optional[Tuple[str, TitleFetcher, str]] = None,
-        content_length: Optional[int] = None,
+        filename: str | None = None,
+        icy: tuple[str, TitleFetcher, str] | None = None,
+        content_length: int | None = None,
         pad_box: bool = False,
     ) -> web.StreamResponse:
         """

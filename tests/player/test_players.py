@@ -1,4 +1,6 @@
-from typing import Any, List, Optional, Tuple, Type
+from __future__ import annotations
+
+from typing import Any
 
 import click
 import pytest
@@ -36,8 +38,8 @@ def test_cli_player_params() -> None:
 
 
 def _cli_player_specs(
-    channel_id: Tuple[str, ...], filename: Optional[str], **kwargs: Any
-) -> Tuple[Optional[List[Tuple[Type[BaseWorker], str, dict]]], PlayerState]:
+    channel_id: tuple[str, ...], filename: str | None, **kwargs: Any
+) -> tuple[list[tuple[type[BaseWorker], str, dict]] | None, PlayerState]:
     # builds the CLIPlayer specs for the given meta values the way the
     # command's `map_extra_args` would have stashed them
     state = PlayerState()

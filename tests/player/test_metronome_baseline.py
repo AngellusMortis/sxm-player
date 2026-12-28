@@ -13,11 +13,13 @@ display). The offsets and skews it measures are printed, in seconds, so
 the actual magnitudes can be eyeballed on every live run.
 """
 
+from __future__ import annotations
+
 import asyncio
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 import pytest
 
@@ -65,7 +67,7 @@ def _read_env_file(path: Path) -> dict:
     return values
 
 
-def _find_credentials() -> Optional[Tuple[str, str]]:
+def _find_credentials() -> tuple[str, str] | None:
     # set by .bin/test.sh --no-sxm-creds: report no credentials even when the
     # env vars or the repo .env file are present, so live tests skip
     if os.environ.get("SXM_NO_CREDS"):
@@ -90,7 +92,7 @@ HAS_SXM_CREDENTIALS = _find_credentials() is not None
 
 async def _probe_live_pair(
     username: str, password: str
-) -> Tuple[Optional[timedelta], Dict[str, Any], datetime, datetime]:
+) -> tuple[timedelta | None, dict[str, Any], datetime, datetime]:
     """
     Measures the metronome offset and fetches live metadata in one burst,
     bracketing the fetch with wall-clock reads so the comparison window is

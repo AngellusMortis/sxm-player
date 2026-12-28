@@ -1,8 +1,9 @@
 """HTTP routes for on-demand show search and detail."""
 
+from __future__ import annotations
+
 import logging
 from http import HTTPStatus
-from typing import List, Optional
 
 from aiohttp import web
 
@@ -56,7 +57,7 @@ class ShowsRequestHandler(BaseRequestHandler):
                     status=HTTPStatus.BAD_REQUEST,
                 )
 
-        items: Optional[List[dict]] = None
+        items: list[dict] | None = None
         try:
             if query:
                 items = await self._sxm.search_shows(query)

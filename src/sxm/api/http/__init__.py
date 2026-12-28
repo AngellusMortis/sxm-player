@@ -7,11 +7,13 @@ and the unprefixed `key` handler into one aiohttp application.
 `run_http_server` are the public entry points.
 """
 
+from __future__ import annotations
+
 import contextlib
 import logging
 import sys
+from collections.abc import Awaitable, Callable
 from http import HTTPStatus
-from typing import Awaitable, Callable, Dict, List, Optional
 
 from aiohttp import web
 
@@ -51,7 +53,7 @@ log = logging.getLogger(__name__)
 
 # URL prefix each handler is mounted under: the handlers own their relative
 # routes, the package decides where each API lives
-HANDLER_PREFIXES: Dict[str, str] = {
+HANDLER_PREFIXES: dict[str, str] = {
     "key": "/key",
     "channels": "/api/channels",
     "shows": "/api/shows",
@@ -63,8 +65,8 @@ HANDLER_PREFIXES: Dict[str, str] = {
 def make_apis(
     sxm: SXMClientAsync,
     precache: bool = True,
-    on_segment: Optional[Callable[[str, float, str], None]] = None,
-) -> Dict[str, BaseRequestHandler]:
+    on_segment: Callable[[str, float, str], None] | None = None,
+) -> dict[str, BaseRequestHandler]:
     """
     Creates the HTTP API handlers sharing one `SXMClientAsync`
 
@@ -104,7 +106,7 @@ async def _root_redirect(_request: web.Request) -> web.StreamResponse:
 
 
 def make_http_dispatcher(
-    apis: Dict[str, BaseRequestHandler],
+    apis: dict[str, BaseRequestHandler],
 ) -> Callable[[web.Request], Awaitable[web.StreamResponse]]:
     """
     Wraps the API handlers into one aiohttp request handler
@@ -115,9 +117,9 @@ def make_http_dispatcher(
     `apis` does not supply one.
     """
 
-    handlers: Dict[str, BaseRequestHandler] = dict(apis)
+    handlers: dict[str, BaseRequestHandler] = dict(apis)
     handlers.setdefault("docs", DocsRequestHandler())
-    routes: List[ProxyRoute] = []
+    routes: list[ProxyRoute] = []
     for name, handler in handlers.items():
         routes.extend(handler.routes_for(HANDLER_PREFIXES[name]))
 
@@ -136,7 +138,7 @@ def make_http_dispatcher(
 def make_http_application(
     sxm: SXMClientAsync,
     precache: bool = True,
-    on_segment: Optional[Callable[[str, float, str], None]] = None,
+    on_segment: Callable[[str, float, str], None] | None = None,
 ) -> web.Application:
     """
     Creates and returns the aiohttp application serving the full proxy API
@@ -152,7 +154,7 @@ def make_http_application(
     app.router.add_get("/api/", _root_redirect)
 
     apis = make_apis(sxm, precache=precache, on_segment=on_segment)
-    handlers: Dict[str, BaseRequestHandler] = {
+    handlers: dict[str, BaseRequestHandler] = {
         **apis,
         "docs": DocsRequestHandler(),
     }
@@ -169,7 +171,7 @@ def make_http_application(
     return app
 
 
-def proxy_match(path: str) -> Optional[ProxyMatch]:
+def proxy_match(path: str) -> ProxyMatch | None:
     """
     Matches a request path against the proxy's route table
 
@@ -205,8 +207,8 @@ def proxy_match(path: str) -> Optional[ProxyMatch]:
 def run_http_server(
     sxm: SXMClient,
     port: int,
-    ip="0.0.0.0",  # nosec
-    logger: Optional[logging.Logger] = None,
+    ip="0.0.0.0",  # noqa: S104
+    logger: logging.Logger | None = None,
     precache: bool = True,
 ) -> None:
     """

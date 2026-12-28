@@ -1,6 +1,7 @@
+from __future__ import annotations
+
 import shlex
 import time
-from typing import Optional
 
 from ..queue import EventMessage, EventTypes
 from ..utils import FFmpeg, ffmpeg_audio_options, path_uri
@@ -11,9 +12,9 @@ FFMPEG_HLS_COMMAND = "ffmpeg -nostdin -y -loglevel fatal -i {} {} {}"
 
 
 class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
-    channel_id: Optional[str]
+    channel_id: str | None
     stream_protocol: str
-    direct_url: Optional[str]
+    direct_url: str | None
 
     _event_cooldown: float = 0
 
@@ -21,8 +22,8 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
         self,
         filename: str,
         *args,
-        channel_id: Optional[str] = None,
-        stream_url: Optional[str] = None,
+        channel_id: str | None = None,
+        stream_url: str | None = None,
         stream_protocol: str = "udp",
         **kwargs,
     ):
@@ -48,7 +49,7 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
         )
 
     @property
-    def _playback_url(self) -> Optional[str]:
+    def _playback_url(self) -> str | None:
         if self.direct_url is not None:
             return self.direct_url
         return self._state.stream_url

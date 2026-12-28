@@ -14,10 +14,11 @@ import textwrap
 import threading
 import time
 from collections import deque
+from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Deque, Iterator, List, NoReturn, Optional, Set, Tuple, Union
+from typing import NoReturn, Self
 
 import click
 import typer
@@ -178,11 +179,11 @@ def _wants_json(output: OutputChoice) -> bool:
     return output == OutputChoice.JSON
 
 
-def _emit_json(payload: Union[dict, list]) -> None:
+def _emit_json(payload: dict | list) -> None:
     typer.echo(json.dumps(payload, indent=2))
 
 
-def _emit_lineup_csv(raw_channels: List[dict]) -> None:
+def _emit_lineup_csv(raw_channels: list[dict]) -> None:
     """Print the lineup as CSV, one channel per row in lineup order."""
 
     buffer = io.StringIO()
@@ -211,8 +212,8 @@ def _fail(message: str, output: OutputChoice) -> NoReturn:
 
 
 def _resolve_channel_filter(
-    sxm: SXMClient, channel_id: Optional[str], output: OutputChoice
-) -> Optional[XMChannel]:
+    sxm: SXMClient, channel_id: str | None, output: OutputChoice
+) -> XMChannel | None:
     """Resolves the optional `--channel-id` filter to an XMChannel"""
 
     if channel_id is None:
@@ -223,9 +224,7 @@ def _resolve_channel_filter(
     return channel
 
 
-def _resolve_credentials(
-    username: Optional[str], password: Optional[str]
-) -> Tuple[str, str]:
+def _resolve_credentials(username: str | None, password: str | None) -> tuple[str, str]:
     """Prompts for whichever credential the options left unset"""
 
     if username is None:
@@ -235,7 +234,7 @@ def _resolve_credentials(
     return username, password
 
 
-def _group_options(group: click.Group) -> Tuple[Set[str], Set[str]]:
+def _group_options(group: click.Group) -> tuple[set[str], set[str]]:
     """
     Splits a group's own options into value-taking names and flags
 
@@ -244,8 +243,8 @@ def _group_options(group: click.Group) -> Tuple[Set[str], Set[str]]:
     `=`-joined value
     """
 
-    value_takers: Set[str] = set()
-    flags: Set[str] = set()
+    value_takers: set[str] = set()
+    flags: set[str] = set()
     for param in group.params:
         if isinstance(param, click.Option):
             opts = list(param.opts) + list(param.secondary_opts)
@@ -256,7 +255,7 @@ def _group_options(group: click.Group) -> Tuple[Set[str], Set[str]]:
     return value_takers, flags
 
 
-def _first_positional_token(group: click.Group, args: List[str]) -> Optional[str]:
+def _first_positional_token(group: click.Group, args: list[str]) -> str | None:
     """
     Finds the first bare token of a group invocation
 
@@ -288,7 +287,7 @@ def _first_positional_token(group: click.Group, args: List[str]) -> Optional[str
     return None
 
 
-def _hoist_group_options(group: click.Group, args: List[str]) -> List[str]:
+def _hoist_group_options(group: click.Group, args: list[str]) -> list[str]:
     """
     Moves the group's own options in front of the first positional
 
@@ -300,8 +299,8 @@ def _hoist_group_options(group: click.Group, args: List[str]) -> List[str]:
     """
 
     value_takers, flags = _group_options(group)
-    hoisted: List[str] = []
-    rest: List[str] = []
+    hoisted: list[str] = []
+    rest: list[str] = []
 
     index = 0
     while index < len(args):
@@ -351,7 +350,7 @@ class ChannelsGroup(TyperGroup):
     subcommand's name.
     """
 
-    def parse_args(self, ctx: click.Context, args: List[str]) -> List[str]:
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         first = _first_positional_token(self, args)
         if first in self.commands:
             arguments = [
@@ -372,10 +371,10 @@ channels_app = typer.Typer(cls=ChannelsGroup)
 @channels_app.callback(invoke_without_command=True)
 def channels(
     ctx: typer.Context,
-    channel_id: Optional[str] = typer.Argument(
+    channel_id: str | None = typer.Argument(
         None, help="SXM channel to show; without one, lists the whole lineup"
     ),
-    channel_type: Optional[str] = typer.Option(
+    channel_type: str | None = typer.Option(
         None,
         "--channel-type",
         help=(
@@ -383,13 +382,13 @@ def channels(
             "(e.g. music, music--rock, in-library)"
         ),
     ),
-    sort: Optional[str] = typer.Option(
+    sort: str | None = typer.Option(
         None,
         "--sort",
         help="Sort order for the lineup (e.g. ALPHABETICAL_ASC, RECENTLY_PLAYED)",
     ),
-    username: Optional[str] = OPTION_USERNAME_OPTIONAL,
-    password: Optional[str] = OPTION_PASSWORD_OPTIONAL,
+    username: str | None = OPTION_USERNAME_OPTIONAL,
+    password: str | None = OPTION_PASSWORD_OPTIONAL,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
@@ -509,7 +508,7 @@ def _print_record(payload: dict) -> None:
     console.print(table)
 
 
-def _format_duration(duration_ms: Optional[int]) -> str:
+def _format_duration(duration_ms: int | None) -> str:
     """Formats a millisecond duration as `minutes:seconds`"""
 
     if duration_ms is None:
@@ -518,7 +517,7 @@ def _format_duration(duration_ms: Optional[int]) -> str:
     return f"{seconds // 60}:{seconds % 60:02d}"
 
 
-def _format_aired(aired_at_ms: Optional[int]) -> str:
+def _format_aired(aired_at_ms: int | None) -> str:
     """Formats an epoch-millisecond air time as a UTC date"""
 
     if aired_at_ms is None:
@@ -527,7 +526,7 @@ def _format_aired(aired_at_ms: Optional[int]) -> str:
     return aired.strftime("%Y-%m-%d")
 
 
-def _print_show_table(payloads: List[dict]) -> None:
+def _print_show_table(payloads: list[dict]) -> None:
     """Prints show payloads as a table"""
 
     console = Console(highlight=False)
@@ -537,7 +536,7 @@ def _print_show_table(payloads: List[dict]) -> None:
     console.print(table)
 
 
-def _print_episode_table(payloads: List[dict]) -> None:
+def _print_episode_table(payloads: list[dict]) -> None:
     """Prints episode payloads as a table"""
 
     console = Console(highlight=False)
@@ -559,16 +558,16 @@ shows_app = typer.Typer(cls=ChannelsGroup)
 @shows_app.callback(invoke_without_command=True)
 def shows(
     ctx: typer.Context,
-    show_id: Optional[str] = typer.Argument(
+    show_id: str | None = typer.Argument(
         None, help="SXM show to show; use `sxm shows search` to find one"
     ),
-    channel_id: Optional[str] = typer.Option(
+    channel_id: str | None = typer.Option(
         None,
         "--channel-id",
         help="List one channel's shows (name, id, number, or GUID)",
     ),
-    username: Optional[str] = OPTION_USERNAME_OPTIONAL,
-    password: Optional[str] = OPTION_PASSWORD_OPTIONAL,
+    username: str | None = OPTION_USERNAME_OPTIONAL,
+    password: str | None = OPTION_PASSWORD_OPTIONAL,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
@@ -623,7 +622,7 @@ def shows(
 @shows_app.command("search")
 def shows_search(
     query: str = typer.Argument(..., help="Search query"),
-    channel_id: Optional[str] = typer.Option(
+    channel_id: str | None = typer.Option(
         None,
         "--channel-id",
         help="Only list shows for this channel (name, id, number, or GUID)",
@@ -661,11 +660,9 @@ episodes_app = typer.Typer(cls=ChannelsGroup)
 @episodes_app.callback(invoke_without_command=True)
 def episodes(
     ctx: typer.Context,
-    episode_id: Optional[str] = typer.Argument(None, help="SXM episode to show"),
-    show: Optional[str] = typer.Option(
-        None, "--show", help="Lists one show's episodes"
-    ),
-    channel_id: Optional[str] = typer.Option(
+    episode_id: str | None = typer.Argument(None, help="SXM episode to show"),
+    show: str | None = typer.Option(None, "--show", help="Lists one show's episodes"),
+    channel_id: str | None = typer.Option(
         None,
         "--channel-id",
         help=(
@@ -673,8 +670,8 @@ def episodes(
             "list the channel's episodes on its own"
         ),
     ),
-    username: Optional[str] = OPTION_USERNAME_OPTIONAL,
-    password: Optional[str] = OPTION_PASSWORD_OPTIONAL,
+    username: str | None = OPTION_USERNAME_OPTIONAL,
+    password: str | None = OPTION_PASSWORD_OPTIONAL,
     verbose: bool = OPTION_VERBOSE,
     quiet: bool = OPTION_QUIET,
     quality: QualitySize = OPTION_QUALITY,
@@ -737,7 +734,7 @@ def episodes(
 @episodes_app.command("search")
 def episodes_search(
     query: str = typer.Argument(..., help="Search query"),
-    channel_id: Optional[str] = typer.Option(
+    channel_id: str | None = typer.Option(
         None,
         "--channel-id",
         help="Only list episodes for this channel (name, id, number, or GUID)",
@@ -811,7 +808,7 @@ def _remove_partial_download(path: pathlib.Path) -> None:
         )
 
 
-def _format_seconds(seconds: Optional[float]) -> str:
+def _format_seconds(seconds: float | None) -> str:
     """Formats an audio time in seconds as `m:ss` or `h:mm:ss`"""
 
     if seconds is None or seconds < 0:
@@ -870,17 +867,17 @@ class _DownloadProgress:
     when enabled, so piped or JSON output is left untouched.
     """
 
-    def __init__(self, enabled: bool, total: Optional[float], description: str):
+    def __init__(self, enabled: bool, total: float | None, description: str):
         self._enabled = enabled
         self._total = total
         self._description = description
-        self._progress: Optional[Progress] = None
-        self._task_id: Optional[TaskID] = None
+        self._progress: Progress | None = None
+        self._task_id: TaskID | None = None
         self._completed = 0.0
         self._bytes = 0
-        self._started_at: Optional[float] = None
+        self._started_at: float | None = None
 
-    def __enter__(self) -> _DownloadProgress:  # noqa: PYI034
+    def __enter__(self) -> Self:
         if self._enabled:
             console = Console(stderr=True, highlight=False)
             console.print(self._description)
@@ -942,7 +939,7 @@ class _DownloadProgress:
             self.set_completed(self._total)
 
 
-def _parse_ffmpeg_progress_line(line: str) -> Optional[float]:
+def _parse_ffmpeg_progress_line(line: str) -> float | None:
     """
     Parses one `ffmpeg -progress` line into elapsed audio seconds
 
@@ -971,8 +968,8 @@ def _parse_ffmpeg_progress_line(line: str) -> Optional[float]:
 
 
 def _episode_audio_seconds(
-    segments: List[StreamSegment], duration_ms: Optional[int]
-) -> Optional[float]:
+    segments: list[StreamSegment], duration_ms: int | None
+) -> float | None:
     """
     Total audio seconds of an episode's segments
 
@@ -991,7 +988,7 @@ def _episode_audio_seconds(
 
 def _download_segment(
     sxm: SXMClient, episode_id: str, segment: StreamSegment, fallback: float
-) -> Tuple[bytes, float]:
+) -> tuple[bytes, float]:
     """Fetches and decrypts one episode segment with its audio seconds"""
 
     if segment.key_id is None:
@@ -1021,9 +1018,9 @@ DOWNLOAD_PREFETCH = 4
 def _iter_download_audio(
     sxm: SXMClient,
     episode_id: str,
-    segments: List[StreamSegment],
-    total_seconds: Optional[float] = None,
-) -> Iterator[Tuple[bytes, float]]:
+    segments: list[StreamSegment],
+    total_seconds: float | None = None,
+) -> Iterator[tuple[bytes, float]]:
     """
     Yields an episode's decrypted audio with its duration in seconds
 
@@ -1041,7 +1038,7 @@ def _iter_download_audio(
     fallback = total_seconds / len(segments) if total_seconds else 0.0
     source = iter(segments)
     with ThreadPoolExecutor(max_workers=DOWNLOAD_PREFETCH) as executor:
-        pending: Deque[Future] = deque()
+        pending: deque[Future] = deque()
 
         def submit_next() -> None:
             segment = next(source, None)
@@ -1062,9 +1059,9 @@ def _iter_download_audio(
 
 def _write_audio_file(
     path: pathlib.Path,
-    command: Optional[List[str]],
-    audio_chunks: Iterator[Tuple[bytes, float]],
-    progress: Optional[_DownloadProgress] = None,
+    command: list[str] | None,
+    audio_chunks: Iterator[tuple[bytes, float]],
+    progress: _DownloadProgress | None = None,
 ) -> None:
     """
     Writes an episode's decrypted audio to `path`
@@ -1087,17 +1084,17 @@ def _write_audio_file(
         return
 
     if progress is not None:
-        process = subprocess.Popen(
+        process = subprocess.Popen(  # noqa: S603
             command,
             stdin=subprocess.PIPE,
             stderr=subprocess.PIPE,
             stdout=subprocess.PIPE,
         )
     else:
-        process = subprocess.Popen(
+        process = subprocess.Popen(  # noqa: S603
             command, stdin=subprocess.PIPE, stderr=subprocess.PIPE
         )
-    stderr_chunks: List[bytes] = []
+    stderr_chunks: list[bytes] = []
 
     def drain_stderr() -> None:
         stderr = process.stderr
@@ -1109,7 +1106,7 @@ def _write_audio_file(
 
     holder = {"seconds": 0.0}
     holder_lock = threading.Lock()
-    progress_reader: Optional[threading.Thread] = None
+    progress_reader: threading.Thread | None = None
     if progress is not None and process.stdout is not None:
         stdout = process.stdout
 
@@ -1176,8 +1173,8 @@ def _write_audio_file(
 @episodes_app.command("download")
 def episodes_download(
     episode_id: str = typer.Argument(..., help="SXM episode to download"),
-    audio_format: Optional[DownloadFormat] = OPTION_DOWNLOAD_FORMAT,
-    output_file: Optional[str] = typer.Option(
+    audio_format: DownloadFormat | None = OPTION_DOWNLOAD_FORMAT,
+    output_file: str | None = typer.Option(
         None,
         "--output-file",
         help="Write to this path (default: a filename from the episode title)",
@@ -1228,7 +1225,7 @@ def episodes_download(
     part_path = path.parent / f".{path.name}.part"
     progress_enabled = not _wants_json(output)
     if audio_format is DownloadFormat.AAC:
-        command: Optional[List[str]] = None
+        command: list[str] | None = None
     elif audio_format is DownloadFormat.MP3:
         command = mp3_file_command(
             mp3_bitrate(quality), str(part_path), progress=progress_enabled
@@ -1279,7 +1276,7 @@ app.add_typer(shows_app, name="shows")
 app.add_typer(episodes_app, name="episodes")
 
 
-def main(args: Optional[List[str]] = None) -> None:
+def main(args: list[str] | None = None) -> None:
     """
     Entrypoint for the SXM CLI; `args` defaults to sys.argv[1:], so callers
     (the sxm.player module alias) can dispatch into a subcommand directly.

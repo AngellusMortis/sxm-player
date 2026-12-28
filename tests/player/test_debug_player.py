@@ -1,6 +1,9 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple, Type
+from typing import Any
 
 import pytest
 
@@ -45,14 +48,14 @@ class Harness:
     runner: Runner
     state: PlayerState
     debug: DebugWorker
-    created: List[Tuple[str, Dict[str, Any]]]
-    kwargs: Dict[str, Any]
+    created: list[tuple[str, dict[str, Any]]]
+    kwargs: dict[str, Any]
 
     def __init__(self, runner: Runner, state: PlayerState, debug: DebugWorker) -> None:
         self.runner = runner
         self.state = state
         self.debug = debug
-        self.created: List[Tuple[str, Dict[str, Any]]] = []
+        self.created: list[tuple[str, dict[str, Any]]] = []
         self.kwargs = {
             "runner": runner,
             "state": state,
@@ -91,7 +94,7 @@ def debug_harness_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
     harness = Harness(runner, state, debug)
 
     def fake_create_worker(
-        worker_class: Type[BaseWorker], name: str, *args: object, **kwargs: Any
+        worker_class: type[BaseWorker], name: str, *args: object, **kwargs: Any
     ) -> FakeWorker:
         worker = FakeWorker(name)
         runner.workers[name] = worker
@@ -108,7 +111,7 @@ def debug_harness_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
         queue.safe_close()
 
 
-def _register_observer(runner: Runner, name: str) -> Tuple[FakeWorker, Queue, Queue]:
+def _register_observer(runner: Runner, name: str) -> tuple[FakeWorker, Queue, Queue]:
     """A worker entry with real subscriber queues, so relayed events are
     observable instead of vanishing into a None queue."""
 
@@ -122,7 +125,7 @@ def _register_observer(runner: Runner, name: str) -> Tuple[FakeWorker, Queue, Qu
 
 
 # an event's payload is whatever its sender put in it
-def _get_msg(queue: Queue, msg_type: EventTypes) -> Optional[Any]:  # noqa: ANN401
+def _get_msg(queue: Queue, msg_type: EventTypes) -> Any | None:  # noqa: ANN401
     """Drops unrelated relayed events and returns the payload of the
     first event matching `msg_type` (None when absent)."""
 
@@ -133,7 +136,7 @@ def _get_msg(queue: Queue, msg_type: EventTypes) -> Optional[Any]:  # noqa: ANN4
 
 
 def test_debug_update_channels_populates_state_and_relays(
-    debug_harness: Harness, xm_channels_response: List[dict]
+    debug_harness: Harness, xm_channels_response: list[dict]
 ) -> None:
     """Test DebugWorker.update_channels populating state and relaying the channels."""
 
@@ -148,7 +151,7 @@ def test_debug_update_channels_populates_state_and_relays(
 
 
 def test_debug_trigger_starts_hls_for_valid_channel(
-    debug_harness: Harness, xm_channels_response: List[dict]
+    debug_harness: Harness, xm_channels_response: list[dict]
 ) -> None:
     """Test DebugWorker.trigger_hls starting an HLS worker for a valid channel."""
 
@@ -163,7 +166,7 @@ def test_debug_trigger_starts_hls_for_valid_channel(
 
 
 def test_debug_trigger_invalid_channel_creates_nothing(
-    debug_harness: Harness, xm_channels_response: List[dict]
+    debug_harness: Harness, xm_channels_response: list[dict]
 ) -> None:
     """Test DebugWorker.trigger_hls creating nothing for an invalid channel."""
 
@@ -179,7 +182,7 @@ def test_debug_trigger_invalid_channel_creates_nothing(
 
 
 def test_debug_trigger_relays_start_to_requesting_src(
-    debug_harness: Harness, xm_channels_response: List[dict]
+    debug_harness: Harness, xm_channels_response: list[dict]
 ) -> None:
     """Test DebugWorker.trigger_hls relaying the stream start to a subscribed source."""
 
@@ -201,7 +204,7 @@ def test_debug_trigger_relays_start_to_requesting_src(
 
 
 def test_debug_trigger_without_subscribed_src_only_warns(
-    debug_harness: Harness, xm_channels_response: List[dict]
+    debug_harness: Harness, xm_channels_response: list[dict]
 ) -> None:
     """Test DebugWorker.trigger_hls re-triggering without a subscribed source."""
 
@@ -220,7 +223,7 @@ def test_debug_trigger_without_subscribed_src_only_warns(
 
 
 def test_debug_hls_started_spawns_archive_and_processor(
-    debug_harness: Harness, xm_channels_response: List[dict], tmp_path: Path
+    debug_harness: Harness, xm_channels_response: list[dict], tmp_path: Path
 ) -> None:
     """Test DebugWorker.hls_started spawning the archiver and processor."""
 
@@ -243,8 +246,8 @@ def test_debug_hls_started_spawns_archive_and_processor(
 
 def test_debug_metadata_updates_state_and_relays(
     debug_harness: Harness,
-    xm_channels_response: List[dict],
-    xm_live_channel: Dict[str, Any],
+    xm_channels_response: list[dict],
+    xm_live_channel: dict[str, Any],
 ) -> None:
     """Test DebugWorker.update_metadata updating state and relaying the metadata."""
 
@@ -381,7 +384,7 @@ def test_debug_events_are_gated_on_verbose(
 
 
 def test_debug_kill_tears_down_stream(
-    debug_harness: Harness, xm_channels_response: List[dict]
+    debug_harness: Harness, xm_channels_response: list[dict]
 ) -> None:
     """Test DebugWorker.kill_hls tearing down the stream workers."""
 
@@ -404,8 +407,8 @@ def test_debug_kill_tears_down_stream(
 
 def test_debug_full_connect_and_stream_cycle(
     debug_harness: Harness,
-    xm_channels_response: List[dict],
-    xm_live_channel: Dict[str, Any],
+    xm_channels_response: list[dict],
+    xm_live_channel: dict[str, Any],
 ) -> None:
     """Test DebugWorker driving a full connect and stream cycle."""
 

@@ -4,7 +4,7 @@ import base64
 import json
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 
 from pydantic import BaseModel, PrivateAttr
 
@@ -56,7 +56,7 @@ def _image_url(key: str, width: int, height: int) -> str:
     return EDGE_IMAGE_BASE + encoded.decode()
 
 
-def _marker_fields(data: dict, time_key: str) -> Dict[str, Any]:
+def _marker_fields(data: dict, time_key: str) -> dict[str, Any]:
     """Reads the fields every marker shares out of a timeline entry"""
 
     time = parse_time(data[time_key])
@@ -69,7 +69,7 @@ def _marker_fields(data: dict, time_key: str) -> Dict[str, Any]:
     }
 
 
-def _timeline_entries(entries: Any, time_key: str) -> List[dict]:
+def _timeline_entries(entries: Any, time_key: str) -> list[dict]:
     """
     Picks the timeline entries a marker can be made from
 
@@ -186,11 +186,11 @@ class XMImage(BaseModel):
     # what the image is and its shape, such as `logo_aspect_1x1`
     name: str
     url: str
-    width: Optional[int] = None
-    height: Optional[int] = None
+    width: int | None = None
+    height: int | None = None
 
     @staticmethod
-    def from_images(data: Optional[dict]) -> List[XMImage]:
+    def from_images(data: dict | None) -> list[XMImage]:
         """
         Reads an SXM image set into one `XMImage` per kind and aspect
 
@@ -199,7 +199,7 @@ class XMImage(BaseModel):
         one is used when there is one
         """
 
-        images: List[XMImage] = []
+        images: list[XMImage] = []
         for kind, aspects in (data or {}).items():
             for aspect, variants in (aspects or {}).items():
                 if not variants:
@@ -241,7 +241,7 @@ class XMMarker(BaseModel):
 class XMShow(BaseModel):
     guid: str
     title: str
-    arts: List[XMImage]
+    arts: list[XMImage]
     # ... plus many unused
 
     @staticmethod
@@ -287,8 +287,8 @@ class XMArtist(BaseModel):
 
 
 class XMAlbum(BaseModel):
-    title: Optional[str] = None
-    arts: List[XMImage]
+    title: str | None = None
+    arts: list[XMImage]
 
     @staticmethod
     def from_dict(data: dict) -> XMAlbum:
@@ -302,11 +302,11 @@ class XMAlbum(BaseModel):
 
 class XMCut(BaseModel):
     title: str
-    artists: List[XMArtist]
+    artists: list[XMArtist]
 
     @staticmethod
     def from_dict(data: dict) -> XMCut:
-        artists: List[XMArtist] = []
+        artists: list[XMArtist] = []
         if data.get("artistName"):
             artists.append(XMArtist(name=data["artistName"]))
 
@@ -314,7 +314,7 @@ class XMCut(BaseModel):
 
 
 class XMSong(XMCut):
-    album: Optional[XMAlbum] = None
+    album: XMAlbum | None = None
 
     @staticmethod
     def from_dict(data: dict) -> XMSong:
@@ -357,14 +357,14 @@ class XMChannel(BaseModel):
     # internet-only channel with no satellite broadcast
     ip_only: bool
     channel_number: int
-    images: List[XMImage]
-    genre: Optional[str] = None
+    images: list[XMImage]
+    genre: str | None = None
     # streaming-only shuffle channel (XTRA), plays curated clips
     # instead of a live broadcast; playback uses the tune/peek flow
     is_xtra: bool = False
     # ... plus many unused
 
-    _normalized_names: Optional[Tuple[str, ...]] = PrivateAttr(None)
+    _normalized_names: tuple[str, ...] | None = PrivateAttr(None)
 
     @staticmethod
     def from_dict(data: dict):
@@ -403,7 +403,7 @@ class XMChannel(BaseModel):
         return f"#{self.channel_number} {self.name}"
 
     @property
-    def normalized_names(self) -> Tuple[str, ...]:
+    def normalized_names(self) -> tuple[str, ...]:
         """
         Returns every lowercase lookup value `get_channel` can match
         against for this channel: name, id, guid, channel number, the
@@ -432,11 +432,11 @@ class XMLiveChannel(BaseModel):
     """See `tests/sample_data/live_update.json` for sample"""
 
     guid: str
-    episode_markers: List[XMEpisodeMarker]
-    cut_markers: List[XMCutMarker]
+    episode_markers: list[XMEpisodeMarker]
+    cut_markers: list[XMCutMarker]
     # ... plus many unused
 
-    _song_cuts: Optional[List[XMCutMarker]] = PrivateAttr(None)
+    _song_cuts: list[XMCutMarker] | None = PrivateAttr(None)
 
     @staticmethod
     def from_dict(
@@ -449,27 +449,27 @@ class XMLiveChannel(BaseModel):
         )
 
     @staticmethod
-    def _get_episodes(episodes) -> List[XMEpisodeMarker]:
+    def _get_episodes(episodes) -> list[XMEpisodeMarker]:
 
-        episode_markers: List[XMEpisodeMarker] = [
+        episode_markers: list[XMEpisodeMarker] = [
             XMEpisodeMarker.from_dict(episode)
             for episode in _timeline_entries(episodes, "startTimestamp")
         ]
 
-        return XMLiveChannel.sort_markers(episode_markers)  # type: ignore
+        return XMLiveChannel.sort_markers(episode_markers)  # type: ignore[ty:invalid-argument-type, ty:invalid-explicit-return]
 
     @staticmethod
-    def _get_cuts(items) -> List[XMCutMarker]:
+    def _get_cuts(items) -> list[XMCutMarker]:
 
-        cut_markers: List[XMCutMarker] = [
+        cut_markers: list[XMCutMarker] = [
             XMCutMarker.from_dict(item)
             for item in _timeline_entries(items, "timestamp")
         ]
 
-        return XMLiveChannel.sort_markers(cut_markers)  # type: ignore
+        return XMLiveChannel.sort_markers(cut_markers)  # type: ignore[ty:invalid-argument-type, ty:invalid-explicit-return]
 
     @property
-    def song_cuts(self) -> List[XMCutMarker]:
+    def song_cuts(self) -> list[XMCutMarker]:
         """Returns a list of all `XMCut` objects that are for songs"""
 
         if self._song_cuts is not None:
@@ -481,16 +481,16 @@ class XMLiveChannel(BaseModel):
         return self._song_cuts
 
     @staticmethod
-    def sort_markers(markers: List[XMMarker]) -> List[XMMarker]:
+    def sort_markers(markers: list[XMMarker]) -> list[XMMarker]:
         """Sorts a list of `XMMarker` objects"""
         return sorted(markers, key=lambda x: x.time)
 
     def _latest_marker(
-        self, marker_attr: str, now: Optional[datetime] = None
-    ) -> Union[XMMarker, None]:
+        self, marker_attr: str, now: datetime | None = None
+    ) -> XMMarker | None:
         """Returns the latest `XMMarker` based on type relative to now"""
 
-        markers: Optional[List[XMMarker]] = getattr(self, marker_attr)
+        markers: list[XMMarker] | None = getattr(self, marker_attr)
         if markers is None:
             return None
 
@@ -505,9 +505,7 @@ class XMLiveChannel(BaseModel):
             latest = marker
         return latest
 
-    def get_latest_episode(
-        self, now: Optional[datetime] = None
-    ) -> Union[XMEpisodeMarker, None]:
+    def get_latest_episode(self, now: datetime | None = None) -> XMEpisodeMarker | None:
         """
         Returns the latest `XMEpisodeMarker` based
         on type relative to now
@@ -517,11 +515,9 @@ class XMLiveChannel(BaseModel):
         now : Optional[datetime]
 
         """
-        return self._latest_marker("episode_markers", now)  # type: ignore
+        return self._latest_marker("episode_markers", now)  # type: ignore[ty:invalid-explicit-return]
 
-    def get_latest_cut(
-        self, now: Optional[datetime] = None
-    ) -> Union[XMCutMarker, None]:
+    def get_latest_cut(self, now: datetime | None = None) -> XMCutMarker | None:
         """
         Returns the latest `XMCutMarker` based
         on type relative to now
@@ -531,11 +527,9 @@ class XMLiveChannel(BaseModel):
         now : Optional[datetime]
 
         """
-        return self._latest_marker("cut_markers", now)  # type: ignore
+        return self._latest_marker("cut_markers", now)  # type: ignore[ty:invalid-explicit-return]
 
-    def get_latest_song(
-        self, now: Optional[datetime] = None
-    ) -> Union[XMCutMarker, None]:
+    def get_latest_song(self, now: datetime | None = None) -> XMCutMarker | None:
         """
         Returns the latest `XMCutMarker` that is a song based
         on type relative to now
@@ -545,4 +539,4 @@ class XMLiveChannel(BaseModel):
         now : Optional[datetime]
 
         """
-        return self._latest_marker("song_cuts", now)  # type: ignore
+        return self._latest_marker("song_cuts", now)  # type: ignore[ty:invalid-explicit-return]

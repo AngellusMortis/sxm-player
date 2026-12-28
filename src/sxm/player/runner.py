@@ -5,7 +5,7 @@ import logging
 import time
 from multiprocessing import Process, current_process
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
+from typing import Any, Self, TypeVar
 
 import psutil
 
@@ -40,7 +40,7 @@ STARTUP_POLL_SECS = 0.1
 
 # how to spawn a worker again from scratch: (class, args, kwargs). Queues are
 # deliberately absent -- create_worker builds fresh ones for the new process
-WorkerSpec = Tuple[Type[BaseWorker], Tuple[Any, ...], Dict[str, Any]]
+WorkerSpec = tuple[type[BaseWorker], tuple[Any, ...], dict[str, Any]]
 
 
 def _sleep_secs(max_sleep, end_time=999_999_999_999_999.9):
@@ -49,18 +49,18 @@ def _sleep_secs(max_sleep, end_time=999_999_999_999_999.9):
 
 
 def worker_wrapper(
-    worker_class: Type[BaseWorker],
+    worker_class: type[BaseWorker],
     log_level: str,
     file_log_level: str,
-    log_file: Optional[Path],
-    log_handler: Optional[LogHandlerChoice],
+    log_file: Path | None,
+    log_handler: LogHandlerChoice | None,
     log_file_handler: LogFileHandlerChoice,
     startup_event: SharedFlag,
     shutdown_event: SharedFlag,
     local_shutdown_event: SharedFlag,
     event_queue: Queue,
-    sxm_status_queue: Optional[Queue],
-    hls_stream_queue: Optional[Queue],
+    sxm_status_queue: Queue | None,
+    hls_stream_queue: Queue | None,
     name: str,
     *args,
     **kwargs,
@@ -92,27 +92,27 @@ class Worker:
     local_shutdown_event: SharedFlag
     process: Process
     name: str
-    sxm_status_queue: Optional[Queue] = None
-    hls_stream_queue: Optional[Queue] = None
-    spec: Optional[WorkerSpec] = None
+    sxm_status_queue: Queue | None = None
+    hls_stream_queue: Queue | None = None
+    spec: WorkerSpec | None = None
     # channel a channel-scoped worker (hls_<id>, archiver_<id>, ...) is
     # bound to; None for shared workers. Handlers use it to route
     # channel-scoped events (metadata, kill) to the right workers
-    channel_id: Optional[str] = None
+    channel_id: str | None = None
 
     def __init__(
         self,
         logger: logging.Logger,
         log_level: str,
         file_log_level: str,
-        log_file: Optional[Path],
-        log_handler: Optional[LogHandlerChoice],
+        log_file: Path | None,
+        log_handler: LogHandlerChoice | None,
         log_file_handler: LogFileHandlerChoice,
-        worker_class: Type[BaseWorker],
+        worker_class: type[BaseWorker],
         shutdown_event: SharedFlag,
         event_queue: Queue,
-        sxm_status_queue: Optional[Queue],
-        hls_stream_queue: Optional[Queue],
+        sxm_status_queue: Queue | None,
+        hls_stream_queue: Queue | None,
         name: str,
         debug: bool,
         *args,
@@ -166,7 +166,7 @@ class Worker:
             self.terminate()
             raise RuntimeError(f"Process {name} failed to startup: {detail}")
 
-    def _wait_for_startup(self, timeout: float) -> Tuple[bool, str]:
+    def _wait_for_startup(self, timeout: float) -> tuple[bool, str]:
         """
         Waits for the worker's startup ("ready") event, watching for the
         process dying first.
@@ -238,22 +238,22 @@ RunnerType = TypeVar("RunnerType", bound="Runner")
 
 
 class Runner:
-    workers: Dict[str, Worker]
-    queues: List[Queue]
+    workers: dict[str, Worker]
+    queues: list[Queue]
     shutdown_event: SharedFlag
     event_queue: Queue
     log: logging.Logger
     log_level: str
     file_log_level: str
-    log_file: Optional[Path]
-    log_handler: Optional[LogHandlerChoice]
+    log_file: Path | None
+    log_handler: LogHandlerChoice | None
     log_file_handler: LogFileHandlerChoice
 
     def __init__(
         self,
-        log_file: Optional[Path],
+        log_file: Path | None,
         debug: bool,
-        log_handler: Optional[LogHandlerChoice] = LogHandlerChoice.AUTO,
+        log_handler: LogHandlerChoice | None = LogHandlerChoice.AUTO,
         log_file_handler: LogFileHandlerChoice = LogFileHandlerChoice.JSON,
         log_file_debug: bool = False,
     ):
@@ -262,7 +262,7 @@ class Runner:
         self.shutdown_event = SharedFlag()
         self.event_queue = self.create_queue()
         self._next_check = 0.0
-        self._restarts: Dict[str, float] = {}
+        self._restarts: dict[str, float] = {}
 
         log_level = "INFO"
         if debug:
@@ -291,9 +291,7 @@ class Runner:
         self.log_handler = log_handler
         self.log_file_handler = log_file_handler
 
-    def __enter__(self) -> Runner:  # noqa: PYI034
-        # "Runner" as a string annotation (not Self): typing_extensions is
-        # pinned below 4.0 in the frozen dependency set, and `Self` is 4.0+
+    def __enter__(self) -> Self:
         init_signals(
             self.shutdown_event, default_signal_handler, default_signal_handler
         )
@@ -312,7 +310,7 @@ class Runner:
         # -- Don't eat exceptions that reach here.
         return not exc_type
 
-    def stop_workers(self) -> Tuple[int, int]:
+    def stop_workers(self) -> tuple[int, int]:
         self.shutdown_event.set()
         end_time = time.monotonic() + STOP_WAIT_SECS
         num_terminated = 0
@@ -323,7 +321,7 @@ class Runner:
             join_secs = _sleep_secs(STOP_WAIT_SECS, end_time)
             worker.process.join(join_secs)
 
-        still_running: Dict[str, Worker] = {}
+        still_running: dict[str, Worker] = {}
         while len(self.workers.keys()) > 0:
             first_key = next(iter(self.workers.keys()))
             worker = self.workers.pop(first_key)
@@ -337,7 +335,7 @@ class Runner:
         self.workers = still_running
         return num_failed, num_terminated
 
-    def stop_worker(self, worker) -> Tuple[int, int, bool]:
+    def stop_worker(self, worker) -> tuple[int, int, bool]:
         terminated = 0
         failed = 0
         running = False
@@ -388,11 +386,11 @@ class Runner:
         return queue
 
     def create_worker(
-        self, worker_class: Type[BaseWorker], name: str, *args, **kwargs
+        self, worker_class: type[BaseWorker], name: str, *args, **kwargs
     ) -> Worker:
 
-        sxm_status_queue: Optional[Queue] = None
-        hls_stream_queue: Optional[Queue] = None
+        sxm_status_queue: Queue | None = None
+        hls_stream_queue: Queue | None = None
         if issubclass(worker_class, SXMStatusSubscriber):
             sxm_status_queue = self.create_queue()
 
@@ -437,7 +435,7 @@ class Runner:
         self.log.info(f"rotated the log file: {path_uri(self.log_file)}")
         return True
 
-    def check_dead_workers(self) -> Dict[str, Optional[WorkerSpec]]:
+    def check_dead_workers(self) -> dict[str, WorkerSpec | None]:
         """
         Reaps dead workers, releasing their queues and pruning them from
         the registry; returns the spawn specs of the reaped workers so the
@@ -449,7 +447,7 @@ class Runner:
             return {}
         self._next_check = now + DEAD_CHECK_INTERVAL
 
-        dead: Dict[str, Optional[WorkerSpec]] = {}
+        dead: dict[str, WorkerSpec | None] = {}
         for name, worker in list(self.workers.items()):
             if worker.process.is_alive():
                 continue

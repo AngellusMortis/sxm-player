@@ -1,28 +1,14 @@
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 import logging
 import os
 import threading
 import time
+from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable, Iterator
 from concurrent.futures import Future
 from http import HTTPStatus
-from typing import (
-    Any,
-    AsyncGenerator,
-    Callable,
-    Coroutine,
-    Dict,
-    Iterable,
-    Iterator,
-    List,
-    Optional,
-    Set,
-    Tuple,
-    TypeVar,
-    Union,
-    cast,
-)
+from typing import Any, Self, TypeVar, cast
 
 import anyio
 import httpx
@@ -67,8 +53,8 @@ class _SyncLoop:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._portal: Optional[BlockingPortal] = None
-        self._pid: Optional[int] = None
+        self._portal: BlockingPortal | None = None
+        self._pid: int | None = None
 
     def _ensure(self) -> BlockingPortal:
         pid = os.getpid()
@@ -110,10 +96,10 @@ class _SyncLoop:
 _sync_loop = _SyncLoop()
 
 
-def _drain(generator: AsyncGenerator[dict, None]) -> Iterator[dict]:  # noqa: UP043
+def _drain(generator: AsyncGenerator[dict]) -> Iterator[dict]:
     """Drives an async generator from sync code, on the sync client's loop"""
 
-    async def step() -> Tuple[bool, Optional[dict]]:
+    async def step() -> tuple[bool, dict | None]:
         try:
             return True, await generator.asend(None)
         except StopAsyncIteration:
@@ -174,37 +160,37 @@ class SXMClientAsync:
     favorite_channels : Dict[str, XMChannel]
         The same guid-keyed dict, filtered down to the channels saved to
         the account's library
-    offset : Optional[datetime.timedelta]
+    offset : Optional[dt.timedelta]
         Latest clock offset measured by the metronome background
         task; None until the first measurement completes
 
     """
 
-    last_renew: Optional[float]
-    update_handler: Optional[Callable[[dict], None]]
+    last_renew: float | None
+    update_handler: Callable[[dict], None] | None
     update_interval: int
     stream_quality: QualitySize
 
-    _channels: Optional[Dict[str, XMChannel]]
+    _channels: dict[str, XMChannel] | None
     _use_primary: bool
     # HTTP session with SXM and the login behind its requests
     _session: SXMSession
     # linear playback state, keyed by channel guid
-    _linear_states: Dict[str, LinearPlaybackState]
+    _linear_states: dict[str, LinearPlaybackState]
     # XTRA playback state, keyed by channel guid
-    _xtra_states: Dict[str, XtraPlaybackState]
+    _xtra_states: dict[str, XtraPlaybackState]
     # on-demand episode playback state, keyed by episode guid
-    _episode_states: Dict[str, EpisodePlaybackState]
+    _episode_states: dict[str, EpisodePlaybackState]
     # AES-128 keys for stream segments, keyed by key id
-    _playback_keys: Dict[str, bytes]
+    _playback_keys: dict[str, bytes]
 
     def __init__(
         self,
         username: str,
         password: str,
         quality: QualitySize = QualitySize.LARGE_256k,
-        user_agent: Optional[str] = None,
-        update_handler: Optional[Callable[[dict], None]] = None,
+        user_agent: str | None = None,
+        update_handler: Callable[[dict], None] | None = None,
         *,
         channel_cache: bool = False,
         _metronome: bool = True,
@@ -233,10 +219,10 @@ class SXMClientAsync:
 
         # lineup map of channel guid -> XMChannel, insertion-ordered
         # by channel number, built once after the catalog first loads
-        self._channels: Optional[Dict[str, XMChannel]] = None
+        self._channels: dict[str, XMChannel] | None = None
         # flat lookup of every channel's `normalized_names` key to the
         # channel's guid, built once after the channel list first loads
-        self._channel_lookup: Optional[Dict[str, str]] = None
+        self._channel_lookup: dict[str, str] | None = None
         self._use_primary = True
 
         # monotonic time live channel data was last refreshed, and the
@@ -247,8 +233,7 @@ class SXMClientAsync:
         # hook function to call whenever the playlist updates
         self.update_handler = update_handler
 
-    # typing.Self needs py3.11+ or a typing_extensions dependency
-    async def __aenter__(self) -> SXMClientAsync:  # noqa: PYI034
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -268,16 +253,16 @@ class SXMClientAsync:
         return self._session.is_logged_in
 
     @property
-    def offset(self) -> Optional[datetime.timedelta]:
+    def offset(self) -> dt.timedelta | None:
         """Latest clock offset measured by the metronome background task"""
         return self._session.offset
 
     @property
-    async def channels(self) -> Dict[str, XMChannel]:
+    async def channels(self) -> dict[str, XMChannel]:
         """Cached channel lineup as a dict keyed by channel `guid`"""
         return await self._load_channels()
 
-    async def _load_channels(self) -> Dict[str, XMChannel]:
+    async def _load_channels(self) -> dict[str, XMChannel]:
         if self._channels is not None:
             return self._channels
 
@@ -306,11 +291,11 @@ class SXMClientAsync:
         return self._channels
 
     @property
-    async def favorite_channels(self) -> Dict[str, XMChannel]:
+    async def favorite_channels(self) -> dict[str, XMChannel]:
         """Favorite channels as a dict keyed by channel `guid`"""
         return await self._load_favorite_channels()
 
-    async def _load_favorite_channels(self) -> Dict[str, XMChannel]:
+    async def _load_favorite_channels(self) -> dict[str, XMChannel]:
         return {
             guid: channel
             for guid, channel in (await self._load_channels()).items()
@@ -330,7 +315,7 @@ class SXMClientAsync:
         library = await self.get_channels(
             xtra_channels=True, channel_type=ChannelType.IN_LIBRARY
         )
-        favorites: Set[str] = {channel["entity"].get("id") for channel in library}
+        favorites: set[str] = {channel["entity"].get("id") for channel in library}
         for channel in channels:
             channel.is_favorite = channel.guid in favorites
 
@@ -378,9 +363,7 @@ class SXMClientAsync:
         stop=stop_after_attempt(5),
         wait=wait_exponential(multiplier=0.25, exp_base=2, max=2),
     )
-    async def get_playlist(
-        self, channel_id: str, use_cache: bool = True
-    ) -> Union[str, None]:
+    async def get_playlist(self, channel_id: str, use_cache: bool = True) -> str | None:
         """
         Gets playlist of HLS stream urls for given channel ID
 
@@ -427,9 +410,7 @@ class SXMClientAsync:
         wait=wait_fixed(1),
         stop=stop_after_attempt(5),
     )
-    async def get_segment(
-        self, path: str, channel: Optional[str] = None
-    ) -> Union[bytes, None]:
+    async def get_segment(self, path: str, channel: str | None = None) -> bytes | None:
         """
         Gets raw HLS segment for given path
 
@@ -459,8 +440,8 @@ class SXMClientAsync:
 
         """
 
-        url: Optional[str] = None
-        state: Optional[Union[LinearPlaybackState, XtraPlaybackState]] = None
+        url: str | None = None
+        state: LinearPlaybackState | XtraPlaybackState | None = None
         if path.startswith("xtra/"):
             state, url = xtra.segment_url(
                 self._xtra_states, path, self._channel_guid(channel)
@@ -486,9 +467,7 @@ class SXMClientAsync:
 
         return None
 
-    def segment_air_time(
-        self, path: str, channel: Optional[str] = None
-    ) -> Optional[float]:
+    def segment_air_time(self, path: str, channel: str | None = None) -> float | None:
         """
         Gets the wall-clock epoch a playlist segment airs at
 
@@ -538,9 +517,9 @@ class SXMClientAsync:
         self,
         max_attempts: int = 5,
         xtra_channels: bool = False,
-        channel_type: Optional[ChannelTypeFilter] = None,
-        sort: Optional[ChannelSortFilter] = None,
-    ) -> List[dict]:
+        channel_type: ChannelTypeFilter | None = None,
+        sort: ChannelSortFilter | None = None,
+    ) -> list[dict]:
         """
         Gets raw list of channel dictionaries from SXM, using the unified
         channel catalog that backs the SXM web player. Each channel dict
@@ -606,9 +585,9 @@ class SXMClientAsync:
     async def get_xtra_channels(
         self,
         max_attempts: int = 5,
-        channel_type: Optional[ChannelTypeFilter] = None,
-        sort: Optional[ChannelSortFilter] = None,
-    ) -> List[dict]:
+        channel_type: ChannelTypeFilter | None = None,
+        sort: ChannelSortFilter | None = None,
+    ) -> list[dict]:
         """
         Gets raw list of XTRA (shuffle) channel dictionaries from SXM.
         Each channel dict can be passed into `XMChannel.from_dict` to turn
@@ -629,9 +608,9 @@ class SXMClientAsync:
         self,
         max_attempts: int = 5,
         xtra_channels: bool = False,
-        channel_type: Optional[ChannelTypeFilter] = None,
-        sort: Optional[ChannelSortFilter] = None,
-    ) -> AsyncGenerator[dict, None]:  # noqa: UP043
+        channel_type: ChannelTypeFilter | None = None,
+        sort: ChannelSortFilter | None = None,
+    ) -> AsyncGenerator[dict]:
         """
         Yields raw channel dictionaries from SXM, fetching lazily page
         by page. Each channel dict can be passed into `XMChannel.from_dict`
@@ -678,9 +657,9 @@ class SXMClientAsync:
     async def iter_xtra_channels(
         self,
         max_attempts: int = 5,
-        channel_type: Optional[ChannelTypeFilter] = None,
-        sort: Optional[ChannelSortFilter] = None,
-    ) -> AsyncGenerator[dict, None]:  # noqa: UP043
+        channel_type: ChannelTypeFilter | None = None,
+        sort: ChannelSortFilter | None = None,
+    ) -> AsyncGenerator[dict]:
         """
         Yields raw XTRA (shuffle) channel dictionaries from SXM
 
@@ -705,7 +684,7 @@ class SXMClientAsync:
             # see `iter_channels`: close the inner generator explicitly
             await iterator.aclose()
 
-    def _channel_guid(self, name: Optional[str]) -> Optional[str]:
+    def _channel_guid(self, name: str | None) -> str | None:
         """
         Resolves a channel name, id, guid or number to its guid
 
@@ -730,7 +709,7 @@ class SXMClientAsync:
 
         return self._channel_lookup.get(name.lower())
 
-    async def get_channel(self, name: str) -> Union[XMChannel, None]:
+    async def get_channel(self, name: str) -> XMChannel | None:
         """
         Retrieves a specific channel from `self.channels`
 
@@ -750,7 +729,7 @@ class SXMClientAsync:
             return None
         return channels.get(guid)
 
-    async def get_now_playing(self, channel: XMChannel) -> Union[Dict[str, Any], None]:
+    async def get_now_playing(self, channel: XMChannel) -> dict[str, Any] | None:
         """
         Gets raw dictionary of live channel data: the show airing on the
         channel and the cuts (songs, links, ads) played over the last few
@@ -772,7 +751,7 @@ class SXMClientAsync:
             return None
         return await now_playing.get_live_update(self._session, channel)
 
-    async def search_shows(self, query: str) -> Optional[List[dict]]:
+    async def search_shows(self, query: str) -> list[dict] | None:
         """
         Searches SXM's on-demand catalog for shows
 
@@ -785,7 +764,7 @@ class SXMClientAsync:
             return None
         return shows.search_entities(response, "show")
 
-    async def search_episodes(self, query: str) -> Optional[List[dict]]:
+    async def search_episodes(self, query: str) -> list[dict] | None:
         """
         Searches SXM's on-demand catalog for tunable episodes
 
@@ -798,7 +777,7 @@ class SXMClientAsync:
             return None
         return shows.search_entities(response, "episode-audio")
 
-    async def get_channel_shows(self, channel: XMChannel) -> Optional[List[dict]]:
+    async def get_channel_shows(self, channel: XMChannel) -> list[dict] | None:
         """
         Gets the shows SXM's channel page lists for a channel
 
@@ -811,7 +790,7 @@ class SXMClientAsync:
             self._session, channel_type, channel.guid, "show"
         )
 
-    async def get_channel_episodes(self, channel: XMChannel) -> Optional[List[dict]]:
+    async def get_channel_episodes(self, channel: XMChannel) -> list[dict] | None:
         """
         Gets the episodes SXM's channel page lists for a channel
 
@@ -825,7 +804,7 @@ class SXMClientAsync:
             self._session, channel_type, channel.guid, "episode-audio"
         )
 
-    async def get_show(self, show_id: str) -> Optional[dict]:
+    async def get_show(self, show_id: str) -> dict | None:
         """
         Gets one on-demand show's entity, or None when SXM does not know it
         """
@@ -833,7 +812,7 @@ class SXMClientAsync:
         page = await shows.get_show_page(self._session, show_id)
         return shows.page_entity(page)
 
-    async def get_show_episodes(self, show_id: str) -> Optional[List[dict]]:
+    async def get_show_episodes(self, show_id: str) -> list[dict] | None:
         """
         Gets the episodes a show's page lists, or None on an SXM failure
         """
@@ -843,7 +822,7 @@ class SXMClientAsync:
             return None
         return shows.page_entities(page, "episode-audio")
 
-    async def get_episode(self, episode_id: str) -> Optional[dict]:
+    async def get_episode(self, episode_id: str) -> dict | None:
         """
         Gets one on-demand episode's entity and tuned playback metadata
 
@@ -861,7 +840,7 @@ class SXMClientAsync:
         metadata = await episode.ensure_tuned(self._session, state, episode_id)
         return {"entity": entity, "metadata": metadata}
 
-    async def get_episode_playlist(self, episode_id: str) -> Optional[str]:
+    async def get_episode_playlist(self, episode_id: str) -> str | None:
         """
         Gets an on-demand episode's playlist, rewritten for the proxy
 
@@ -874,7 +853,7 @@ class SXMClientAsync:
             self._session, state, episode_id, quality=self.stream_quality
         )
 
-    async def get_episode_segment(self, episode_id: str, name: str) -> Optional[bytes]:
+    async def get_episode_segment(self, episode_id: str, name: str) -> bytes | None:
         """Gets one on-demand episode segment's bytes, or None on failure"""
 
         state = self._episode_states.setdefault(episode_id, EpisodePlaybackState())
@@ -888,7 +867,7 @@ class SXMClientAsync:
 
     async def get_episode_segment_range(
         self, episode_id: str, name: str, range_header: str
-    ) -> Optional[Tuple[bytes, int]]:
+    ) -> tuple[bytes, int] | None:
         """
         Gets part of one on-demand episode segment and its full size
 
@@ -904,7 +883,7 @@ class SXMClientAsync:
             )
         return await episode.get_segment_range(self._session, state, name, range_header)
 
-    async def get_playback_key(self, key_id: str) -> Union[bytes, None]:
+    async def get_playback_key(self, key_id: str) -> bytes | None:
         """
         Gets the AES-128 key a stream's segments are encrypted with
 
@@ -922,7 +901,7 @@ class SXMClientAsync:
             self._playback_keys[key_id] = key
         return self._playback_keys[key_id]
 
-    async def get_offset(self) -> Optional[datetime.timedelta]:
+    async def get_offset(self) -> dt.timedelta | None:
         """
         Measures the drift between the edge-gateway metronome clock and
         the server's HTTP `Date` response header.
@@ -948,7 +927,7 @@ class SXMClientAsync:
 
     async def _get_linear_playlist(
         self, channel: XMChannel, use_cache: bool
-    ) -> Union[str, None]:
+    ) -> str | None:
         """Builds the live-edge playlist for a linear channel"""
 
         state = self._linear_states.setdefault(channel.guid, LinearPlaybackState())
@@ -982,7 +961,7 @@ class SXMClientAsync:
         self,
         state: LinearPlaybackState,
         channel: XMChannel,
-        live: Optional[dict],
+        live: dict | None,
     ) -> None:
         """
         Hands live channel data to `update_handler` after a tune (which
@@ -1049,7 +1028,7 @@ class SXMClient:
     favorite_channels : Dict[str, XMChannel]
         The same guid-keyed dict, filtered down to the channels saved to
         the account's library
-    offset : Optional[datetime.timedelta]
+    offset : Optional[dt.timedelta]
         Clock offset from the underlying async client's metronome, if it
         ever ran one. The sync client never runs a metronome task; call
         `get_offset()` to measure the offset on demand
@@ -1061,8 +1040,8 @@ class SXMClient:
         username: str,
         password: str,
         quality: QualitySize = QualitySize.LARGE_256k,
-        user_agent: Optional[str] = None,
-        update_handler: Optional[Callable[[dict], None]] = None,
+        user_agent: str | None = None,
+        update_handler: Callable[[dict], None] | None = None,
         *,
         channel_cache: bool = False,
     ):
@@ -1083,15 +1062,14 @@ class SXMClient:
 
         return _sync_loop.run(coro)
 
-    # typing.Self needs py3.11+ or a typing_extensions dependency
-    def __enter__(self) -> SXMClient:  # noqa: PYI034
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         self.close_session()
 
     @property
-    def last_renew(self) -> Optional[float]:
+    def last_renew(self) -> float | None:
         return self.async_client.last_renew
 
     @property
@@ -1099,7 +1077,7 @@ class SXMClient:
         return self.async_client.password
 
     @property
-    def update_handler(self) -> Optional[Callable[[dict], None]]:
+    def update_handler(self) -> Callable[[dict], None] | None:
         return self.async_client.update_handler
 
     @property
@@ -1119,17 +1097,17 @@ class SXMClient:
         return self.async_client.is_logged_in
 
     @property
-    def offset(self) -> Optional[datetime.timedelta]:
+    def offset(self) -> dt.timedelta | None:
         """Clock offset from the async client's metronome, if it ran one"""
         return self.async_client.offset
 
     @property
-    def channels(self) -> Dict[str, XMChannel]:
+    def channels(self) -> dict[str, XMChannel]:
         """Cached channel lineup as a dict keyed by channel `guid`"""
         return self._run(self.async_client._load_channels())
 
     @property
-    def favorite_channels(self) -> Dict[str, XMChannel]:
+    def favorite_channels(self) -> dict[str, XMChannel]:
         """Favorite channels as a dict keyed by channel `guid`"""
         return self._run(self.async_client._load_favorite_channels())
 
@@ -1146,23 +1124,19 @@ class SXMClient:
     def authenticate(self) -> bool:
         return self._run(self.async_client.authenticate())
 
-    def get_playlist(self, channel_id: str, use_cache: bool = True) -> Union[str, None]:
+    def get_playlist(self, channel_id: str, use_cache: bool = True) -> str | None:
         return self._run(
             self.async_client.get_playlist(channel_id=channel_id, use_cache=use_cache)
         )
 
-    def get_segment(
-        self, path: str, channel: Optional[str] = None
-    ) -> Union[bytes, None]:
+    def get_segment(self, path: str, channel: str | None = None) -> bytes | None:
         return self._run(self.async_client.get_segment(path=path, channel=channel))
 
-    def segment_air_time(
-        self, path: str, channel: Optional[str] = None
-    ) -> Optional[float]:
+    def segment_air_time(self, path: str, channel: str | None = None) -> float | None:
         # pure state lookup, no I/O: no event loop needed
         return self.async_client.segment_air_time(path=path, channel=channel)
 
-    def get_offset(self) -> Optional[datetime.timedelta]:
+    def get_offset(self) -> dt.timedelta | None:
         """Sync counterpart of `SXMClientAsync.get_offset`; see there"""
         return self._run(self.async_client.get_offset())
 
@@ -1170,9 +1144,9 @@ class SXMClient:
         self,
         max_attempts: int = 5,
         xtra_channels: bool = False,
-        channel_type: Optional[ChannelTypeFilter] = None,
-        sort: Optional[ChannelSortFilter] = None,
-    ) -> List[dict]:
+        channel_type: ChannelTypeFilter | None = None,
+        sort: ChannelSortFilter | None = None,
+    ) -> list[dict]:
         """Sync counterpart of `SXMClientAsync.get_channels`; see there"""
 
         return self._run(
@@ -1187,9 +1161,9 @@ class SXMClient:
     def get_xtra_channels(
         self,
         max_attempts: int = 5,
-        channel_type: Optional[ChannelTypeFilter] = None,
-        sort: Optional[ChannelSortFilter] = None,
-    ) -> List[dict]:
+        channel_type: ChannelTypeFilter | None = None,
+        sort: ChannelSortFilter | None = None,
+    ) -> list[dict]:
         """Sync counterpart of `SXMClientAsync.get_xtra_channels`; see there"""
 
         return self._run(
@@ -1202,8 +1176,8 @@ class SXMClient:
         self,
         max_attempts: int = 5,
         xtra_channels: bool = False,
-        channel_type: Optional[ChannelTypeFilter] = None,
-        sort: Optional[ChannelSortFilter] = None,
+        channel_type: ChannelTypeFilter | None = None,
+        sort: ChannelSortFilter | None = None,
     ) -> Iterator[dict]:
         """
         Yields raw channel dictionaries from SXM, fetching lazily page
@@ -1221,8 +1195,8 @@ class SXMClient:
     def iter_xtra_channels(
         self,
         max_attempts: int = 5,
-        channel_type: Optional[ChannelTypeFilter] = None,
-        sort: Optional[ChannelSortFilter] = None,
+        channel_type: ChannelTypeFilter | None = None,
+        sort: ChannelSortFilter | None = None,
     ) -> Iterator[dict]:
         """
         Yields raw XTRA (shuffle) channel dictionaries from SXM. Sync
@@ -1234,69 +1208,69 @@ class SXMClient:
             self.async_client.iter_xtra_channels(max_attempts, channel_type, sort)
         )
 
-    def get_playback_key(self, key_id: str) -> Union[bytes, None]:
+    def get_playback_key(self, key_id: str) -> bytes | None:
         """Sync counterpart of `SXMClientAsync.get_playback_key`; see there"""
 
         return self._run(self.async_client.get_playback_key(key_id=key_id))
 
-    def search_shows(self, query: str) -> Optional[List[dict]]:
+    def search_shows(self, query: str) -> list[dict] | None:
         """Sync counterpart of `SXMClientAsync.search_shows`; see there"""
 
         return self._run(self.async_client.search_shows(query))
 
-    def search_episodes(self, query: str) -> Optional[List[dict]]:
+    def search_episodes(self, query: str) -> list[dict] | None:
         """Sync counterpart of `SXMClientAsync.search_episodes`; see there"""
 
         return self._run(self.async_client.search_episodes(query))
 
-    def get_channel_shows(self, channel: XMChannel) -> Optional[List[dict]]:
+    def get_channel_shows(self, channel: XMChannel) -> list[dict] | None:
         """Sync counterpart of `SXMClientAsync.get_channel_shows`; see there"""
 
         return self._run(self.async_client.get_channel_shows(channel))
 
-    def get_channel_episodes(self, channel: XMChannel) -> Optional[List[dict]]:
+    def get_channel_episodes(self, channel: XMChannel) -> list[dict] | None:
         """Sync counterpart of `SXMClientAsync.get_channel_episodes`; see there"""
 
         return self._run(self.async_client.get_channel_episodes(channel))
 
-    def get_show(self, show_id: str) -> Optional[dict]:
+    def get_show(self, show_id: str) -> dict | None:
         """Sync counterpart of `SXMClientAsync.get_show`; see there"""
 
         return self._run(self.async_client.get_show(show_id))
 
-    def get_show_episodes(self, show_id: str) -> Optional[List[dict]]:
+    def get_show_episodes(self, show_id: str) -> list[dict] | None:
         """Sync counterpart of `SXMClientAsync.get_show_episodes`; see there"""
 
         return self._run(self.async_client.get_show_episodes(show_id))
 
-    def get_episode(self, episode_id: str) -> Optional[dict]:
+    def get_episode(self, episode_id: str) -> dict | None:
         """Sync counterpart of `SXMClientAsync.get_episode`; see there"""
 
         return self._run(self.async_client.get_episode(episode_id))
 
-    def get_episode_playlist(self, episode_id: str) -> Optional[str]:
+    def get_episode_playlist(self, episode_id: str) -> str | None:
         """Sync counterpart of `SXMClientAsync.get_episode_playlist`; see there"""
 
         return self._run(self.async_client.get_episode_playlist(episode_id))
 
-    def get_episode_segment(self, episode_id: str, name: str) -> Optional[bytes]:
+    def get_episode_segment(self, episode_id: str, name: str) -> bytes | None:
         """Sync counterpart of `SXMClientAsync.get_episode_segment`; see there"""
 
         return self._run(self.async_client.get_episode_segment(episode_id, name))
 
     def get_episode_segment_range(
         self, episode_id: str, name: str, range_header: str
-    ) -> Optional[Tuple[bytes, int]]:
+    ) -> tuple[bytes, int] | None:
         """Sync counterpart of `SXMClientAsync.get_episode_segment_range`"""
 
         return self._run(
             self.async_client.get_episode_segment_range(episode_id, name, range_header)
         )
 
-    def get_channel(self, name: str) -> Union[XMChannel, None]:
+    def get_channel(self, name: str) -> XMChannel | None:
         return self._run(self.async_client.get_channel(name))
 
-    def get_now_playing(self, channel: XMChannel) -> Union[Dict[str, Any], None]:
+    def get_now_playing(self, channel: XMChannel) -> dict[str, Any] | None:
         return self._run(self.async_client.get_now_playing(channel))
 
     def close_session(self):

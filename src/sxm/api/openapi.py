@@ -20,7 +20,9 @@ The spec is served at `OPENAPI_URL` and browsable through Swagger UI at
 internet access — so do the streams it documents).
 """
 
-from typing import Any, Dict, Optional
+from __future__ import annotations
+
+from typing import Any
 
 from sxm.models import XMChannel
 
@@ -84,7 +86,7 @@ def spec_path(route_path: str) -> str:
     return _ROUTE_PARAM_RE.sub(lambda match: "{" + match.group(1) + "}", route_path)
 
 
-def _path_param(name: str, description: str) -> Dict[str, Any]:
+def _path_param(name: str, description: str) -> dict[str, Any]:
     """Builds one required string path parameter"""
 
     return {
@@ -96,14 +98,14 @@ def _path_param(name: str, description: str) -> Dict[str, Any]:
     }
 
 
-def _channel_param() -> Dict[str, Any]:
+def _channel_param() -> dict[str, Any]:
     return _path_param(
         "channel_id",
         "Channel name, url id (`octane`), channel number, or GUID",
     )
 
 
-def _query_param(name: str, description: str, required: bool = False) -> Dict[str, Any]:
+def _query_param(name: str, description: str, required: bool = False) -> dict[str, Any]:
     """Builds one string query parameter"""
 
     return {
@@ -115,7 +117,7 @@ def _query_param(name: str, description: str, required: bool = False) -> Dict[st
     }
 
 
-def _icy_param() -> Dict[str, Any]:
+def _icy_param() -> dict[str, Any]:
     """Builds the opt-in `Icy-MetaData` request header parameter"""
 
     return {
@@ -127,7 +129,7 @@ def _icy_param() -> Dict[str, Any]:
     }
 
 
-def _range_param() -> Dict[str, Any]:
+def _range_param() -> dict[str, Any]:
     """Builds the optional single byte-range request header parameter"""
 
     return {
@@ -139,7 +141,7 @@ def _range_param() -> Dict[str, Any]:
     }
 
 
-def _file_response_headers() -> Dict[str, Any]:
+def _file_response_headers() -> dict[str, Any]:
     """Builds the length and range headers a finite audio file answers with"""
 
     return {
@@ -158,7 +160,7 @@ def _file_response_headers() -> Dict[str, Any]:
     }
 
 
-def _icy_response_headers() -> Dict[str, Any]:
+def _icy_response_headers() -> dict[str, Any]:
     """Builds the ICY headers a continuous stream answers with"""
 
     return {
@@ -181,7 +183,7 @@ def _icy_response_headers() -> Dict[str, Any]:
     }
 
 
-def _json_response(description: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+def _json_response(description: str, schema: dict[str, Any]) -> dict[str, Any]:
     """Builds an `application/json` response"""
 
     return {
@@ -191,11 +193,11 @@ def _json_response(description: str, schema: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _binary_response(
-    content_type: str, description: str, headers: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
+    content_type: str, description: str, headers: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Builds a non-JSON response whose body is raw bytes or text"""
 
-    response: Dict[str, Any] = {
+    response: dict[str, Any] = {
         "description": description,
         "content": {content_type: {"schema": {"type": "string", "format": "binary"}}},
     }
@@ -204,7 +206,7 @@ def _binary_response(
     return response
 
 
-def _empty_response(description: str) -> Dict[str, Any]:
+def _empty_response(description: str) -> dict[str, Any]:
     """Builds a response that carries no body"""
 
     return {"description": description}
@@ -247,7 +249,7 @@ def _to_openapi_30(node: Any) -> Any:
     return node
 
 
-def _components() -> Dict[str, Any]:
+def _components() -> dict[str, Any]:
     """
     Builds the schema components out of the shared pydantic payload models
 
@@ -256,7 +258,7 @@ def _components() -> Dict[str, Any]:
     spec promises is what the payloads serialize.
     """
 
-    schemas: Dict[str, Any] = {}
+    schemas: dict[str, Any] = {}
     for model in (
         XMChannel,
         NowPlayingPayload,
@@ -278,7 +280,7 @@ def _components() -> Dict[str, Any]:
     return {"schemas": schemas}
 
 
-def build_openapi_spec() -> Dict[str, Any]:
+def build_openapi_spec() -> dict[str, Any]:
     """Builds the OpenAPI 3.0 document describing the proxy's routes"""
 
     return {

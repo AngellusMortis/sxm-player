@@ -1,5 +1,7 @@
 """Module entrypoint for sxm."""
 
+from __future__ import annotations
+
 from dotenv import find_dotenv, load_dotenv
 
 from sxm.cli import main as cli_main

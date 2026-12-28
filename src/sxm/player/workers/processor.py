@@ -1,10 +1,12 @@
+from __future__ import annotations
+
 import json
 import logging
 import os
 import pathlib
 from datetime import UTC, datetime, timedelta
 from time import monotonic
-from typing import ClassVar, Dict, List, Optional, Tuple, Union
+from typing import ClassVar
 
 from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
 from sxm.player.models import DBEpisode, DBSong
@@ -56,14 +58,14 @@ class ProcessorWorker(HLSLoopedWorker):
 
     NAME = "processor"
 
-    channel_id: Optional[str] = None
+    channel_id: str | None = None
 
     # probed durations of archive chunks, keyed by path: a chunk file is
     # immutable once written, so one probe serves the worker's lifetime
-    _archive_durations: ClassVar[Dict[str, float]] = {}
+    _archive_durations: ClassVar[dict[str, float]] = {}
     # consecutive too-small splice attempts per cut guid, to tell a
     # transient one (retry) from a permanent one (stop retrying)
-    _splice_too_small: ClassVar[Dict[str, int]] = {}
+    _splice_too_small: ClassVar[dict[str, int]] = {}
 
     _delay: float = ARCHIVE_CHUNK.total_seconds()
 
@@ -72,8 +74,8 @@ class ProcessorWorker(HLSLoopedWorker):
         processed_folder: str,
         archive_folder: str,
         *args,
-        channel_id: Optional[str] = None,
-        stream_folder: Optional[str] = None,
+        channel_id: str | None = None,
+        stream_folder: str | None = None,
         audio_format: AudioFormat = AudioFormat.M4A,
         **kwargs,
     ):
@@ -89,8 +91,8 @@ class ProcessorWorker(HLSLoopedWorker):
 
         # known-unrecoverable cut guids for the current channel, loaded from
         # and persisted to `.splice_failures.json` beside the spliced files
-        self._known_splice_failures: Optional[Dict[str, float]] = None
-        self._splice_failures_path: Optional[str] = None
+        self._known_splice_failures: dict[str, float] | None = None
+        self._splice_failures_path: str | None = None
 
         # first loop runs in 90 seconds, then every ARCHIVE_CHUNK — ~30
         # seconds after each Archiver pass, once its chunks are complete
@@ -109,12 +111,12 @@ class ProcessorWorker(HLSLoopedWorker):
         )
 
     @property
-    def _channel(self) -> Optional[str]:
+    def _channel(self) -> str | None:
         """Channel this processor splices: its own scope, or the shared one."""
 
         return self.channel_id or self._state.stream_channel
 
-    def _cut_pads(self) -> Tuple[timedelta, timedelta, timedelta]:
+    def _cut_pads(self) -> tuple[timedelta, timedelta, timedelta]:
         """
         Splice geometry for the processor's channel.
 
@@ -132,7 +134,7 @@ class ProcessorWorker(HLSLoopedWorker):
             return (timedelta(), XTRA_HEAD_PAD, XTRA_TAIL_PAD)
         return (METADATA_LEAD, CUT_PADDING, CUT_TAIL_PADDING)
 
-    def _stream_file(self) -> Optional[str]:
+    def _stream_file(self) -> str | None:
         """The channel's continuous stream file, if there is one."""
 
         if self.stream_folder is None:
@@ -184,7 +186,7 @@ class ProcessorWorker(HLSLoopedWorker):
             .strip()
         )
 
-    def _archive_duration(self, archive_file: str) -> Optional[float]:
+    def _archive_duration(self, archive_file: str) -> float | None:
         """A chunk's real play time, or None when it cannot be measured."""
 
         if archive_file in self._archive_durations:
@@ -197,7 +199,7 @@ class ProcessorWorker(HLSLoopedWorker):
             self._archive_durations[archive_file] = duration
         return duration
 
-    def _splice_failures(self) -> Optional[Dict[str, float]]:
+    def _splice_failures(self) -> dict[str, float] | None:
         """
         Known-unrecoverable cut guids for the current channel, lazily
         loaded from the per-channel state file (None when channel-less)."""
@@ -225,7 +227,7 @@ class ProcessorWorker(HLSLoopedWorker):
 
     def _record_splice_failure(
         self,
-        cut: Union[XMCutMarker, XMEpisodeMarker],
+        cut: XMCutMarker | XMEpisodeMarker,
         reason: str,
         level: int = logging.WARNING,
     ) -> None:
@@ -259,8 +261,8 @@ class ProcessorWorker(HLSLoopedWorker):
         os.replace(temp_path, path)
 
     def _resolve_splice(
-        self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
-    ) -> Optional[tuple]:
+        self, archives: dict[str, str], cut: XMCutMarker | XMEpisodeMarker
+    ) -> tuple | None:
         """
         Picks the media sources and splice windows for a cut.
 
@@ -322,10 +324,10 @@ class ProcessorWorker(HLSLoopedWorker):
 
     def _resolve_archive_splice(
         self,
-        archives: Dict[str, str],
-        cut: Union[XMCutMarker, XMEpisodeMarker],
+        archives: dict[str, str],
+        cut: XMCutMarker | XMEpisodeMarker,
         predates_stream_file: bool = False,
-    ) -> Optional[tuple]:
+    ) -> tuple | None:
         """
         Builds the per-chunk windows covering a cut's padded span.
 
@@ -395,15 +397,15 @@ class ProcessorWorker(HLSLoopedWorker):
 
     def _archive_windows(
         self,
-        selected: List[tuple],
+        selected: list[tuple],
         start: datetime,
         end: datetime,
-        cut: Union[XMCutMarker, XMEpisodeMarker],
+        cut: XMCutMarker | XMEpisodeMarker,
         lead: timedelta,
         has_later: bool = False,
         has_chunks: bool = True,
         predates_stream_file: bool = False,
-    ) -> Optional[tuple]:
+    ) -> tuple | None:
         """
         Maps the selected chunks onto their slices of a padded span.
 
@@ -416,9 +418,9 @@ class ProcessorWorker(HLSLoopedWorker):
         and logged at info rather than warning.
         """
 
-        windows: List[tuple] = []
-        out_ext: Optional[str] = None
-        prev_effective_end: Optional[datetime] = None
+        windows: list[tuple] = []
+        out_ext: str | None = None
+        prev_effective_end: datetime | None = None
 
         for named_start, named_end, archive_file in selected:
             duration = self._archive_duration(archive_file)
@@ -524,10 +526,10 @@ class ProcessorWorker(HLSLoopedWorker):
 
     def _splice_cut(
         self,
-        cut: Union[XMCutMarker, XMEpisodeMarker],
-        windows: List[tuple],
+        cut: XMCutMarker | XMEpisodeMarker,
+        windows: list[tuple],
         out_ext: str,
-    ) -> Optional[tuple]:
+    ) -> tuple | None:
         """
         Splices a cut out of its media windows and builds its DB row.
 
@@ -570,7 +572,7 @@ class ProcessorWorker(HLSLoopedWorker):
             folder = os.path.join(folder, album_or_show)
 
         pathlib.Path(folder).mkdir(exist_ok=True, parents=True)
-        path: Optional[str] = os.path.join(folder, filename)
+        path: str | None = os.path.join(folder, filename)
         self._log.debug(f"{cut.duration}: {path_uri(path)}")
         if path is not None:
             for source, splice_start_seconds, splice_end_seconds in windows:
@@ -606,7 +608,7 @@ class ProcessorWorker(HLSLoopedWorker):
         # rows store paths relative to the processed folder so the
         # catalog keeps resolving wherever the output tree lives
         db_path = os.path.relpath(path, self.processed_folder)
-        db_item: Union[DBSong, DBEpisode]
+        db_item: DBSong | DBEpisode
         if isinstance(cut, XMEpisodeMarker):
             db_item = DBEpisode(
                 guid=cut.guid,
@@ -635,7 +637,7 @@ class ProcessorWorker(HLSLoopedWorker):
         return (db_item, is_song)
 
     def _process_cut(
-        self, archives: Dict[str, str], cut: Union[XMCutMarker, XMEpisodeMarker]
+        self, archives: dict[str, str], cut: XMCutMarker | XMEpisodeMarker
     ) -> bool:
         """
         Processes `archives` to splice out an
@@ -669,8 +671,8 @@ class ProcessorWorker(HLSLoopedWorker):
 
     def _process_cuts(
         self,
-        archives: Dict[str, str],
-        cuts: Union[List[XMCutMarker], List[XMEpisodeMarker]],
+        archives: dict[str, str],
+        cuts: list[XMCutMarker] | list[XMEpisodeMarker],
     ) -> int:
         """
         Processes `archives` to splice out any
@@ -692,7 +694,7 @@ class ProcessorWorker(HLSLoopedWorker):
                 # scan keeps skipping it without another word
                 continue
 
-            db_item: Union[DBSong, DBEpisode, None] = None
+            db_item: DBSong | DBEpisode | None = None
             if isinstance(cut, XMEpisodeMarker):
                 db_item = (
                     self._state.db.query(DBEpisode).filter_by(guid=cut.guid).first()
@@ -712,7 +714,7 @@ class ProcessorWorker(HLSLoopedWorker):
             if db_item is not None:
                 continue
 
-            title: Optional[str] = None
+            title: str | None = None
             if isinstance(cut, XMEpisodeMarker):
                 title = cut.episode.title
             elif isinstance(cut.cut, XMSong):

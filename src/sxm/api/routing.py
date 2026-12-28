@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from http import HTTPStatus
 from typing import (
     Any,
-    Awaitable,
-    Callable,
-    Dict,
-    List,
     NamedTuple,
-    Optional,
 )
 
 from aiohttp import web
@@ -48,7 +44,7 @@ def compile_route_pattern(path: str) -> re.Pattern[str]:
     a url.
     """
 
-    parts: List[str] = []
+    parts: list[str] = []
     cursor = 0
     for match in _ROUTE_PARAM_RE.finditer(path):
         parts.append(re.escape(path[cursor : match.start()]))
@@ -111,7 +107,7 @@ class ProxyMatch(NamedTuple):
     """The route a request path matched, with the captured path params"""
 
     kind: str
-    params: Dict[str, str]
+    params: dict[str, str]
 
 
 class BaseRequestHandler:
@@ -127,12 +123,12 @@ class BaseRequestHandler:
     """
 
     # the compiled route table, collected once per class
-    _route_table: Optional[List[_RouteSpec]] = None
+    _route_table: list[_RouteSpec] | None = None
 
     def __init__(self) -> None:
         # the route table in definition order (see `route`): canonical
         # routes first, catch-alls last
-        self.routes: List[ProxyRoute] = [
+        self.routes: list[ProxyRoute] = [
             ProxyRoute(
                 spec.method,
                 spec.path,
@@ -144,12 +140,12 @@ class BaseRequestHandler:
         ]
 
     @classmethod
-    def _route_specs(cls) -> List[_RouteSpec]:
+    def _route_specs(cls) -> list[_RouteSpec]:
         """Collects the class's route table in definition order (once)"""
 
         table = cls.__dict__.get("_route_table")
         if not table:
-            collected: List[_RouteSpec] = []
+            collected: list[_RouteSpec] = []
             for value in vars(cls).values():
                 spec = getattr(value, "_route_spec", None)
                 if spec is not None:
@@ -158,12 +154,12 @@ class BaseRequestHandler:
             cls._route_table = table
         return table
 
-    def routes_for(self, prefix: str = "") -> List[ProxyRoute]:
+    def routes_for(self, prefix: str = "") -> list[ProxyRoute]:
         """Returns this handler's routes mounted under a url prefix"""
 
         if not prefix:
             return list(self.routes)
-        mounted: List[ProxyRoute] = []
+        mounted: list[ProxyRoute] = []
         for route_ in self.routes:
             path = prefix + route_.path
             mounted.append(
@@ -177,7 +173,7 @@ class BaseRequestHandler:
             )
         return mounted
 
-    def match(self, path: str) -> Optional[ProxyMatch]:
+    def match(self, path: str) -> ProxyMatch | None:
         """
         Matches a request path against the route table
 

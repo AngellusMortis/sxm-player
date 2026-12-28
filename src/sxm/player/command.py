@@ -1,8 +1,10 @@
+from __future__ import annotations
+
+import contextlib
 import importlib
 import inspect
 import pathlib
 import tomllib
-from typing import List, Optional, Type, Union
 
 import click
 import typer
@@ -35,7 +37,7 @@ class ConfigCommandClass(TyperCommand):
         if isinstance(raw_player_class, str) and raw_player_class.startswith("-"):
             del options["player_class"]
 
-        extra_args: List[str] = []
+        extra_args: list[str] = []
         # resolve PLAYER_CLASS wherever it came from — the raw parse for a
         # positional, its envvar, or the config-file default map — so the
         # player's own options register however the class was chosen
@@ -101,13 +103,13 @@ class ConfigCommandClass(TyperCommand):
                 err=True,
             )
 
-    def map_extra_args(self, context, extra_args: List[str]):
+    def map_extra_args(self, context, extra_args: list[str]):
         for arg in extra_args:
             if arg in context.params:
                 param = context.params.pop(arg)
                 context.meta[arg] = param
 
-    def get_player_class(self, context, options) -> Optional[Type[BasePlayer]]:
+    def get_player_class(self, context, options) -> type[BasePlayer] | None:
         player_param = None
         player_class = None
 
@@ -122,17 +124,15 @@ class ConfigCommandClass(TyperCommand):
             player_param.expose_value = True
         return player_class
 
-    def get_config_file(self, args: list) -> Optional[str]:
+    def get_config_file(self, args: list) -> str | None:
         config_file = None
         index = -1
 
-        try:
+        with contextlib.suppress(ValueError):
             index = args.index("-c")
-        except ValueError:
-            try:
+        if index == -1:
+            with contextlib.suppress(ValueError):
                 index = args.index("--config-file")
-            except ValueError:
-                pass
 
         index += 1
         if index != 0 and len(args) > index:
@@ -171,7 +171,7 @@ def _get_module(class_name):
     return (module_path, class_name)
 
 
-def validate_player(value: Union[str, Type[BasePlayer]]):
+def validate_player(value: str | type[BasePlayer]):
     if value is None or (not isinstance(value, str) and issubclass(value, BasePlayer)):
         return value
 

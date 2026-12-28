@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import pkgutil
 
 import sxm.player
@@ -24,7 +26,10 @@ def test_public_surface_matches_all() -> None:
     # catches names leaking into the public surface without being declared:
     # anything importable from `sxm.player` that is not underscore-prefixed
     # must be either an intentional re-export or a real submodule
-    actual = {name for name in dir(sxm.player) if not name.startswith("_")}
+    # (`annotations` is the `__future__` feature flag, not an export)
+    actual = {name for name in dir(sxm.player) if not name.startswith("_")} - {
+        "annotations"
+    }
     stray = actual - set(sxm.player.__all__) - SUBMODULES
 
     assert stray == set()

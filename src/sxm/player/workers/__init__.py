@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from sxm.player.workers.cli import CLIPlayerWorker
 from sxm.player.workers.hls import HLSWorker
 from sxm.player.workers.processor import ProcessorWorker

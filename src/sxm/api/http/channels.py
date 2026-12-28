@@ -1,13 +1,15 @@
 """HTTP routes for linear channels: lineup, live metadata and streams."""
 
+from __future__ import annotations
+
 import contextlib
 import json
 import logging
 from asyncio import Task, get_event_loop, sleep
 from collections import deque
+from collections.abc import AsyncIterator, Callable
 from http import HTTPStatus
 from time import monotonic
-from typing import AsyncIterator, Callable, Deque, Dict, List, Optional, Tuple
 
 # ty's stubs miss asyncio's CancelledError re-export; import it from the
 # exceptions submodule instead (py3.8+), falling back to where py3.7 keeps it
@@ -53,7 +55,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         self,
         sxm: SXMClientAsync,
         precache: bool = True,
-        on_segment: Optional[Callable[[str, float, str], None]] = None,
+        on_segment: Callable[[str, float, str], None] | None = None,
     ):
         super().__init__()
 
@@ -61,12 +63,12 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         self._precache = precache
         self._on_segment = on_segment
 
-        self._aac_cache: Dict[str, bytes] = {}
-        self._playlist_cache: Dict[str, str] = {}
-        self._active_channel_id: Optional[str] = None
-        self._cache_task: Optional[Task[None]] = None
+        self._aac_cache: dict[str, bytes] = {}
+        self._playlist_cache: dict[str, str] = {}
+        self._active_channel_id: str | None = None
+        self._cache_task: Task[None] | None = None
         # last fetched ICY title per channel: monotonic stamp + title
-        self._icy_titles: Dict[str, Tuple[float, str]] = {}
+        self._icy_titles: dict[str, tuple[float, str]] = {}
 
     async def cleanup(self) -> None:
         """Stops the precache loop and drops the cached data"""
@@ -90,7 +92,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
     # ------------------------------------------------------------------
 
     def _set_active(
-        self, channel_id: Optional[str], initial_playlist: Optional[str] = None
+        self, channel_id: str | None, initial_playlist: str | None = None
     ) -> None:
         # cancel the previous channel's precache loop before starting a new one
         self._active_channel_id = channel_id
@@ -105,7 +107,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             )
 
     async def _cache_playlist_chunks(
-        self, channel_id: str, end: float, playlist: List[str]
+        self, channel_id: str, end: float, playlist: list[str]
     ) -> None:
         for item in playlist:
             if monotonic() >= end:
@@ -122,13 +124,13 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
                 self._aac_cache[item] = data
             await sleep(1)
 
-    async def _cache_playlist(self, channel_id: str, playlist: List[str]) -> None:
+    async def _cache_playlist(self, channel_id: str, playlist: list[str]) -> None:
         start = monotonic() - 3
 
         while self._active_channel_id == channel_id:
             await self._cache_playlist_chunks(channel_id, start + 5, playlist)
 
-            new_playlist: Optional[str] = None
+            new_playlist: str | None = None
             while new_playlist is None and self._active_channel_id == channel_id:
                 new_playlist = await self._sxm.get_playlist(channel_id)
                 if new_playlist is None:
@@ -142,9 +144,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             playlist = new_playlist.split("\n")
             start = monotonic()
 
-    async def _fetch_segment(
-        self, segment_path: str, channel_id: str
-    ) -> Optional[bytes]:
+    async def _fetch_segment(self, segment_path: str, channel_id: str) -> bytes | None:
         """Fetches a segment, treating lapsed stream urls as a missing one"""
 
         try:
@@ -156,7 +156,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
 
     async def _get_playlist_chunk(
         self, segment_path: str, channel_id: str
-    ) -> Optional[bytes]:
+    ) -> bytes | None:
         if segment_path in self._aac_cache:
             data = self._aac_cache[segment_path]
             del self._aac_cache[segment_path]
@@ -165,9 +165,9 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
 
         return data
 
-    async def _get_playlist(self, channel_id: str) -> Optional[str]:
+    async def _get_playlist(self, channel_id: str) -> str | None:
         if channel_id in self._playlist_cache:
-            playlist: Optional[str] = self._playlist_cache[channel_id]
+            playlist: str | None = self._playlist_cache[channel_id]
             del self._playlist_cache[channel_id]
         else:
             playlist = await self._sxm.get_playlist(channel_id)
@@ -306,9 +306,9 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         not replay audio.
         """
 
-        stream_keys: Dict[str, bytes] = {}
-        sent: Deque[str] = deque(maxlen=STREAM_REMEMBERED_SEGMENTS)
-        last_seq: Optional[int] = None
+        stream_keys: dict[str, bytes] = {}
+        sent: deque[str] = deque(maxlen=STREAM_REMEMBERED_SEGMENTS)
+        last_seq: int | None = None
 
         while True:
             playlist = await self._get_playlist(channel_id)

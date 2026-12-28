@@ -1,11 +1,13 @@
 """XTRA (shuffle) channel playback: clips stitched into a live-style playlist."""
 
+from __future__ import annotations
+
 import bisect
 import logging
 import re
 import time
 from collections import deque
-from typing import Awaitable, Callable, Dict, List, Optional, Tuple
+from collections.abc import Awaitable, Callable
 
 import httpx
 
@@ -36,9 +38,9 @@ QUALITY_VARIANTS = {
 KEY_RE = re.compile(r"/playback/key/v1/([0-9a-f-]+)")
 
 # what the client's `update_handler` is, if it has one
-UpdateHandler = Optional[Callable[[dict], None]]
+UpdateHandler = Callable[[dict], None] | None
 # fetches the AES-128 key for a key id, None when SXM has none
-KeyGetter = Callable[[str], Awaitable[Optional[bytes]]]
+KeyGetter = Callable[[str], Awaitable[bytes | None]]
 
 
 class XtraPlaybackState:
@@ -52,27 +54,27 @@ class XtraPlaybackState:
 
     def __init__(self):
         self.pending: deque = deque()
-        self.segments: List[dict] = []
+        self.segments: list[dict] = []
         # end offset (seconds from timeline start) of each segment
-        self.ends: List[float] = []
+        self.ends: list[float] = []
         # base url of the variant playlist each clip's segments live under,
         # keyed by clip stream id
-        self.bases: Dict[str, str] = {}
+        self.bases: dict[str, str] = {}
         self.target_duration: int = 10
-        self.sequence_token: Optional[str] = None
-        self.source_context_id: Optional[str] = None
+        self.sequence_token: str | None = None
+        self.source_context_id: str | None = None
         self.tuned = False
         # monotonic time the stitched timeline starts at
-        self.epoch: Optional[float] = None
+        self.epoch: float | None = None
         # wall-clock epoch matching `epoch`, set with it
-        self.epoch_wall: Optional[float] = None
+        self.epoch_wall: float | None = None
         # per appended clip: id, track item (or None), start offset in the
         # stitched timeline and duration in seconds
-        self.clips: List[dict] = []
+        self.clips: list[dict] = []
         # clips already handed to `update_handler` as live channel data
         self.notified_clips: int = 0
         # offset of each segment in the stitched timeline, keyed by path
-        self.segment_starts: Dict[str, float] = {}
+        self.segment_starts: dict[str, float] = {}
 
     @property
     def total_duration(self) -> float:
@@ -151,10 +153,10 @@ class XtraPlaybackState:
 
 
 def segment_url(
-    states: Dict[str, XtraPlaybackState],
+    states: dict[str, XtraPlaybackState],
     path: str,
-    channel: Optional[str] = None,
-) -> Tuple[Optional[XtraPlaybackState], Optional[str]]:
+    channel: str | None = None,
+) -> tuple[XtraPlaybackState | None, str | None]:
     """
     Resolves an `xtra/` segment path from a playlist to the state of the
     channel it belongs to and the url SXM serves it at
@@ -184,7 +186,7 @@ def segment_url(
     return None, None
 
 
-def _track_item(stream: dict) -> Optional[dict]:
+def _track_item(stream: dict) -> dict | None:
     """Returns a clip's first whole-track item, if it has one"""
 
     xtra = stream.get("metadata") or {}
@@ -202,7 +204,7 @@ def _track_item(stream: dict) -> Optional[dict]:
 
 def _live_payload(
     channel: XMChannel, state: XtraPlaybackState, first: int
-) -> Optional[dict]:
+) -> dict | None:
     """
     Builds a live channel data payload for the clips appended since `first`
 
@@ -247,8 +249,8 @@ async def get_playlist(
     *,
     quality: QualitySize,
     update_handler: UpdateHandler,
-    get_key: Optional[KeyGetter] = None,
-) -> Optional[str]:
+    get_key: KeyGetter | None = None,
+) -> str | None:
     """
     Builds a live-style sliding-window playlist for an XTRA channel
 
@@ -354,7 +356,7 @@ async def _peek(
     state: XtraPlaybackState,
     channel: XMChannel,
     update_handler: UpdateHandler,
-) -> Optional[int]:
+) -> int | None:
     """
     Requests the next clip in the queue, which rotates the sequence token
     that chains the peek after it
@@ -395,7 +397,7 @@ async def _peek(
 
 async def _held_seconds(
     session: SXMSession, url: str, key: bytes, index: int
-) -> Optional[float]:
+) -> float | None:
     """Fetches one clip segment and measures the audio it holds"""
 
     try:
@@ -424,9 +426,9 @@ async def _measure_clip(
     session: SXMSession,
     base: str,
     key_id: str,
-    segments: List[Tuple[float, str]],
+    segments: list[tuple[float, str]],
     get_key: KeyGetter,
-) -> Optional[List[float]]:
+) -> list[float] | None:
     """
     Works out how much audio each segment of a clip holds
 
@@ -460,7 +462,7 @@ async def _append_stream(
     state: XtraPlaybackState,
     stream: dict,
     quality: QualitySize,
-    get_key: Optional[KeyGetter] = None,
+    get_key: KeyGetter | None = None,
 ) -> bool:
     """
     Fetches one clip's manifests and appends its segments to the stitched
@@ -529,7 +531,7 @@ async def _append_stream(
     key_id = key_match.group(1) if key_match else stream_id
 
     lines = res.text.split("\n")
-    segments: List[Tuple[float, str]] = []
+    segments: list[tuple[float, str]] = []
     for i, line in enumerate(lines):
         if not line.startswith("#EXTINF:") or i + 1 >= len(lines):
             continue
@@ -585,7 +587,7 @@ async def _ensure_buffer(
     channel: XMChannel,
     quality: QualitySize,
     update_handler: UpdateHandler,
-    get_key: Optional[KeyGetter] = None,
+    get_key: KeyGetter | None = None,
 ) -> bool:
     """
     Extends the stitched timeline out to the buffering horizon, pulling

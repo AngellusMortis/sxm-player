@@ -1,8 +1,9 @@
 """Live channel data for linear channels: the show on air and the cuts played."""
 
+from __future__ import annotations
+
 import logging
 import time
-from typing import List, Optional
 
 import httpx
 
@@ -20,7 +21,7 @@ LIVE_UPDATE_LOOKAHEAD = 100
 LOOKAROUND_URL = "https://lookaround-cache-prod.streaming.siriusxm.com/playbackservices/v1/live/lookAround"
 
 
-async def get_live_update(session: SXMSession, channel: XMChannel) -> Optional[dict]:
+async def get_live_update(session: SXMSession, channel: XMChannel) -> dict | None:
     """
     Asks SXM for a linear channel's live timeline
 
@@ -54,7 +55,7 @@ async def get_live_update(session: SXMSession, channel: XMChannel) -> Optional[d
 
 async def complete_timeline(
     session: SXMSession, channel: XMChannel, live: dict
-) -> Optional[dict]:
+) -> dict | None:
     """
     Completes a linear channel's live timeline, or returns None when there
     is nothing on it
@@ -73,7 +74,7 @@ async def complete_timeline(
     return data
 
 
-async def _get_lookaround_items(session: SXMSession, channel: XMChannel) -> List[dict]:
+async def _get_lookaround_items(session: SXMSession, channel: XMChannel) -> list[dict]:
     """Gets a channel's cuts from the lookAround feed as timeline items"""
 
     try:

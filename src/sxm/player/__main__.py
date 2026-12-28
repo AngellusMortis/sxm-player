@@ -1,5 +1,7 @@
 """Module entrypoint for sxm.player; an alias of the `sxm player` command."""
 
+from __future__ import annotations
+
 import sys
 
 from sxm.cli import main

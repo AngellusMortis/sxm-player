@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 import base64
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any
 from unittest.mock import patch
 
 from sxm import (
@@ -111,7 +113,7 @@ def test_get_channel_name_variants(sxm_client: SXMClient) -> None:
         assert channel.guid == TURBO_GUID
 
 
-def test_live_channel(live_update_response: Dict[str, Any]) -> None:
+def test_live_channel(live_update_response: dict[str, Any]) -> None:
     """Test XMLiveChannel.from_dict parsing the latest cut and its song."""
 
     channel = XMLiveChannel.from_dict(live_update_response)
@@ -143,7 +145,7 @@ def test_live_channel(live_update_response: Dict[str, Any]) -> None:
     assert (art.name, art.width, art.height) == ("tile_aspect_1x1", 450, 450)
 
 
-def test_live_channel_get_latest_song(live_update_response: Dict[str, Any]) -> None:
+def test_live_channel_get_latest_song(live_update_response: dict[str, Any]) -> None:
     """Test XMLiveChannel.get_latest_song across song and non-song cuts."""
 
     channel = XMLiveChannel.from_dict(live_update_response)
@@ -174,7 +176,7 @@ def test_live_channel_get_latest_song(live_update_response: Dict[str, Any]) -> N
 
 
 def test_live_channel_song_without_album_name(
-    live_update_response: Dict[str, Any],
+    live_update_response: dict[str, Any],
 ) -> None:
     """Test XMLiveChannel.from_dict on a song with art but no album name."""
 
@@ -189,7 +191,7 @@ def test_live_channel_song_without_album_name(
     assert len(unnamed.album.arts) == 1
 
 
-def test_live_channel_markers(live_update_response: Dict[str, Any]) -> None:
+def test_live_channel_markers(live_update_response: dict[str, Any]) -> None:
     """Test XMLiveChannel markers sorted by time and picked relative to now."""
 
     channel = XMLiveChannel.from_dict(live_update_response)
@@ -215,7 +217,7 @@ def test_live_channel_markers(live_update_response: Dict[str, Any]) -> None:
     assert channel.get_latest_cut(now=cut_times[-1]) is channel.cut_markers[-2]
 
 
-def test_live_channel_episode(live_update_response: Dict[str, Any]) -> None:
+def test_live_channel_episode(live_update_response: dict[str, Any]) -> None:
     """Test XMLiveChannel.get_latest_episode returning the episode and its show."""
 
     channel = XMLiveChannel.from_dict(live_update_response)
@@ -362,7 +364,7 @@ def test_channel_details(sxm_client: SXMClient) -> None:
     assert howard.genre is None
 
 
-def test_channel_flags(channels_response: List[dict]) -> None:
+def test_channel_flags(channels_response: list[dict]) -> None:
     """Test XMChannel.from_dict reading is_available and is_favorite."""
 
     raw = channels_response[0]

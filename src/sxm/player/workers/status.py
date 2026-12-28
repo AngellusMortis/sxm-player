@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import httpx
 
 from ..queue import EventMessage, EventTypes
@@ -26,7 +28,7 @@ class StatusWorker(SXMLoopedWorker):
 
         super().__init__(*args, **kwargs)
 
-        if ip == "0.0.0.0":  # nosec
+        if ip == "0.0.0.0":  # noqa: S104
             ip = "127.0.0.1"
 
         self._ip = ip

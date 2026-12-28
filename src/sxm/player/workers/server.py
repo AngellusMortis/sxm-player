@@ -4,17 +4,11 @@ import asyncio
 import contextlib
 import logging
 import re
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from functools import lru_cache
 from time import monotonic
 from typing import (
     Any,
-    AsyncIterator,
-    Awaitable,
-    Callable,
-    Coroutine,
-    Dict,
-    Optional,
-    Tuple,
 )
 
 from aiohttp import web
@@ -106,7 +100,7 @@ def _describe_user_agent(user_agent: str) -> str:
     return ", ".join(bits) or user_agent or "unknown client"
 
 
-def _channel_from_segment_path(segment_path: str) -> Optional[str]:
+def _channel_from_segment_path(segment_path: str) -> str | None:
     """
     Channel embedded in a live HLS segment path.
 
@@ -162,36 +156,36 @@ class ServerWorker(InterruptableWorker):
     # channel each client most recently tuned, from its playlist requests;
     # a last-resort fallback for segment fetches whose name is not
     # known. Keyed by IP and user agent so clients sharing an IP stay distinct
-    _playlist_channels: Dict[Tuple[str, str], str]
+    _playlist_channels: dict[tuple[str, str], str]
     # segment path -> (channel, monotonic of the playlist that carried it).
     # Most segment paths carry no channel of their own (stitched xtra paths,
     # token-style live paths), so serving a playlist records the channels
     # its segments belong to; live paths that embed their channel are parsed
     # straight from the path instead
-    _segment_channels: Dict[str, Tuple[str, float]]
+    _segment_channels: dict[str, tuple[str, float]]
     # (IP, user agent, channel) -> pending disconnect timer for that stream.
     # Each segment fetch or playlist poll extends the stream's disconnect
     # deadline, so the timer only fires once the client stops fetching
     # entirely
-    _active_streams: Dict[Tuple[str, str, str], asyncio.Task[None]]
+    _active_streams: dict[tuple[str, str, str], asyncio.Task[None]]
     # (IP, user agent, channel) -> monotonic time the stream's disconnect
     # timer fires. Deadlines only ever extend: a playlist poll renews at a
     # longer window than the segment touch that follows it by ~40ms, and
     # rescheduling on the shorter window would let a normal fetch-gap
     # (~12s with upstream latency jitter) fire a bogus disconnect
-    _stream_deadlines: Dict[Tuple[str, str, str], float]
+    _stream_deadlines: dict[tuple[str, str, str], float]
     # lowercased channel key (guid, id, name, number) -> catalog channel
     # id. Live segment paths name their channel by guid while playlists and
     # continuous-stream files use the id, so every channel key is folded
     # onto the catalog id before use: one physical stream gets one key and
     # the logs show the catalog id
-    _channel_name_map: Dict[str, str]
+    _channel_name_map: dict[str, str]
     # channel -> (radio epoch, monotonic time) of the last anchor broadcast.
     # A segment's air time is only shipped when its implied drift from the
     # last broadcast exceeds a second, so a steady stream does not spam
     # anchors while a genuine discontinuity (re-tune, upstream re-sync)
     # re-anchors the stream file
-    _last_anchors: Dict[str, Tuple[float, float]]
+    _last_anchors: dict[str, tuple[float, float]]
 
     def __init__(
         self,
@@ -245,7 +239,7 @@ class ServerWorker(InterruptableWorker):
     def _index_channels(self, channels: list) -> None:
         """Builds the channel-key lookup from the raw SXM catalog."""
 
-        name_map: Dict[str, str] = {}
+        name_map: dict[str, str] = {}
         for raw_channel in channels or []:
             channel = XMChannel.from_dict(raw_channel)
             for name in channel.normalized_names:
@@ -300,7 +294,7 @@ class ServerWorker(InterruptableWorker):
             if now - seen > SEGMENT_CHANNEL_TTL_SECONDS:
                 del self._segment_channels[segment]
 
-    def _segment_channel(self, segment_path: str) -> Optional[str]:
+    def _segment_channel(self, segment_path: str) -> str | None:
         """Channel whose playlist most recently carried the segment."""
 
         entry = self._segment_channels.get(segment_path)
@@ -343,7 +337,7 @@ class ServerWorker(InterruptableWorker):
         self._touch_stream(stream, nominal * DISCONNECT_AFTER_SEGMENTS)
 
     def _touch_stream(
-        self, stream: Tuple[str, str, str], disconnect_after: float
+        self, stream: tuple[str, str, str], disconnect_after: float
     ) -> None:
         """
         Extends a stream's disconnect deadline, never shortens it.
@@ -371,7 +365,7 @@ class ServerWorker(InterruptableWorker):
         )
 
     def _on_segment_air(
-        self, segment_path: str, radio_epoch: float, channel_id: Optional[str] = None
+        self, segment_path: str, radio_epoch: float, channel_id: str | None = None
     ) -> None:
         """
         Ships a stream-file anchor for a served segment when it moved.
@@ -413,7 +407,7 @@ class ServerWorker(InterruptableWorker):
             )
         )
 
-    def _disconnect_stream(self, stream: Tuple[str, str, str]) -> None:
+    def _disconnect_stream(self, stream: tuple[str, str, str]) -> None:
         # a late timer firing after a shutdown teardown must not re-add or
         # re-log the stream
         self._stream_deadlines.pop(stream, None)
@@ -427,7 +421,7 @@ class ServerWorker(InterruptableWorker):
         )
 
     async def _stream_disconnect_timer(
-        self, stream: Tuple[str, str, str], disconnect_after: float
+        self, stream: tuple[str, str, str], disconnect_after: float
     ) -> None:
         """Declares a stream stopped once the client goes quiet."""
 
@@ -610,7 +604,7 @@ class ServerWorker(InterruptableWorker):
                 )
             ),
         )
-        try:
+        with contextlib.suppress(KeyboardInterrupt, TerminateInterrupt):
             web.run_app(
                 app,
                 host=self._ip,
@@ -618,5 +612,3 @@ class ServerWorker(InterruptableWorker):
                 access_log=request_logger,
                 print=None,
             )
-        except (KeyboardInterrupt, TerminateInterrupt):
-            pass

@@ -1,10 +1,11 @@
 """On-demand episode playback: tuning, playlists, segments and decryption."""
 
+from __future__ import annotations
+
 import logging
 import re
 import time
 import urllib.parse
-from typing import Optional, Tuple
 
 import httpx
 
@@ -36,19 +37,19 @@ class EpisodePlaybackState:
 
     def __init__(self):
         # master playlist url from the last tune
-        self.master_url: Optional[str] = None
+        self.master_url: str | None = None
         # variant playlist url resolved for the stream quality
-        self.variant_url: Optional[str] = None
+        self.variant_url: str | None = None
         # directory the variant playlist's segments live under
-        self.directory: Optional[str] = None
+        self.directory: str | None = None
         # epoch time the tuned urls lapse at
         self.valid_until: float = 0.0
         # monotonic time of the last tune attempt
-        self.last_tune: Optional[float] = None
+        self.last_tune: float | None = None
         # last rewritten playlist served, kept so an outage can degrade to it
-        self.playlist: Optional[str] = None
+        self.playlist: str | None = None
         # the episode metadata that rides along with the tune
-        self.metadata: Optional[dict] = None
+        self.metadata: dict | None = None
 
     @property
     def can_retune(self) -> bool:
@@ -62,7 +63,7 @@ class EpisodePlaybackState:
 
 async def ensure_tuned(
     session: SXMSession, state: EpisodePlaybackState, episode_id: str
-) -> Optional[dict]:
+) -> dict | None:
     """
     Tunes an episode when its stream urls are missing or lapsing
 
@@ -92,7 +93,7 @@ async def _tune(
         stream = {}
         entries = []
 
-    primary: Optional[dict] = None
+    primary: dict | None = None
     for entry in entries or []:
         if not entry.get("url"):
             continue
@@ -114,7 +115,7 @@ async def _tune(
     state.playlist = None
 
 
-async def _fetch_text(session: SXMSession, url: str) -> Optional[str]:
+async def _fetch_text(session: SXMSession, url: str) -> str | None:
     """Fetches a playlist url as text, logging failures"""
 
     try:
@@ -133,11 +134,11 @@ async def _fetch_text(session: SXMSession, url: str) -> Optional[str]:
     return res.text
 
 
-def _select_variant(master: str, quality: QualitySize) -> Optional[str]:
+def _select_variant(master: str, quality: QualitySize) -> str | None:
     """Picks the variant playlist for the stream quality out of a master"""
 
     token = f"_{QUALITY_VARIANTS[quality]}_"
-    variant: Optional[str] = None
+    variant: str | None = None
     for raw_line in master.split("\n"):
         line = raw_line.strip()
         if not line or line.startswith("#"):
@@ -157,7 +158,7 @@ async def get_playlist(
     state: EpisodePlaybackState,
     episode_id: str,
     quality: QualitySize,
-) -> Optional[str]:
+) -> str | None:
     """
     Fetches an episode's variant playlist, rewritten for the proxy
 
@@ -202,7 +203,7 @@ async def get_playlist(
 
 async def get_segment(
     session: SXMSession, state: EpisodePlaybackState, name: str
-) -> Optional[bytes]:
+) -> bytes | None:
     """Fetches one episode segment from the variant playlist's directory"""
 
     if state.directory is None:
@@ -227,7 +228,7 @@ async def get_segment(
     return res.content
 
 
-def _total_size(response: httpx.Response) -> Optional[int]:
+def _total_size(response: httpx.Response) -> int | None:
     """Reads a segment's full ciphertext size off a ranged response"""
 
     content_range = response.headers.get("Content-Range")
@@ -248,7 +249,7 @@ async def get_segment_range(
     state: EpisodePlaybackState,
     name: str,
     range_header: str,
-) -> Optional[Tuple[bytes, int]]:
+) -> tuple[bytes, int] | None:
     """
     Fetches part of one episode segment and its full ciphertext size
 

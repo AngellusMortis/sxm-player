@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import logging
 import os
@@ -7,7 +9,7 @@ import subprocess
 from datetime import datetime
 from multiprocessing import current_process
 from pathlib import Path
-from typing import Any, List, Tuple, cast
+from typing import Any, cast
 
 import pytest
 import structlog
@@ -180,7 +182,7 @@ class _FakeStream:
         return self._tty
 
 
-def _isolated_root() -> Tuple[logging.Logger, List[logging.Handler]]:
+def _isolated_root() -> tuple[logging.Logger, list[logging.Handler]]:
     """Detaches the root logger's handlers so configure_root_logger installs its own."""
 
     root = logging.getLogger()
@@ -865,7 +867,7 @@ def test_splice_file_options_follow_the_input_and_output_containers(
     # ADTS unfiltered
     calls = []
 
-    def fake_run(args: List[str], check: bool, stderr: int) -> None:
+    def fake_run(args: list[str], check: bool, stderr: int) -> None:
         calls.append(args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
@@ -917,7 +919,7 @@ def test_splice_files_joins_pieces_with_the_concat_demuxer(
     calls = []
     joins = []
 
-    def fake_run(args: List[str], check: bool, stderr: int) -> None:
+    def fake_run(args: list[str], check: bool, stderr: int) -> None:
         calls.append(args)
         if "concat" in args:
             list_file = args[args.index("-i") + 1]
@@ -959,7 +961,7 @@ def test_splice_files_returns_none_when_a_piece_fails(
 
     # a failed piece or join surfaces as None, not an exception, and the
     # temp dir still gets cleaned up
-    def failing_run(args: List[str], check: bool, stderr: int) -> None:
+    def failing_run(args: list[str], check: bool, stderr: int) -> None:
         raise subprocess.CalledProcessError(1, args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", failing_run)
@@ -979,7 +981,7 @@ def test_splice_file_passes_a_quoted_path_as_one_argument(
     # the argv list carries the whole path as a single argument
     calls = []
 
-    def fake_run(args: List[str], check: bool, stderr: int) -> None:
+    def fake_run(args: list[str], check: bool, stderr: int) -> None:
         calls.append(args)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", fake_run)
@@ -1000,7 +1002,7 @@ def test_splice_file_drops_an_output_with_no_media(
 
     # ffmpeg exits 0 for a window past the end of its input and leaves
     # a container with no audio in it
-    def empty_run(args: List[str], check: bool, stderr: int) -> None:
+    def empty_run(args: list[str], check: bool, stderr: int) -> None:
         Path(args[-1]).write_bytes(b"x" * 258)
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", empty_run)
@@ -1019,7 +1021,7 @@ def test_splice_file_logs_why_ffmpeg_failed(
 ) -> None:
     """Test splice_file logging the reason ffmpeg gave for a failure."""
 
-    def failing_run(args: List[str], check: bool, stderr: int) -> None:
+    def failing_run(args: list[str], check: bool, stderr: int) -> None:
         assert stderr == subprocess.PIPE
         raise subprocess.CalledProcessError(
             1, args, stderr=b"Error opening input: End of file\n"
@@ -1038,7 +1040,7 @@ def test_splice_file_logs_a_missing_ffmpeg(
 ) -> None:
     """Test splice_file logging the launch error when ffmpeg is missing."""
 
-    def failing_run(args: List[str], check: bool, stderr: int) -> None:
+    def failing_run(args: list[str], check: bool, stderr: int) -> None:
         raise FileNotFoundError(2, "No such file or directory", args[0])
 
     monkeypatch.setattr("sxm.player.utils.subprocess.run", failing_run)
@@ -1061,7 +1063,7 @@ def test_probe_duration_passes_a_quoted_path_as_one_argument(
     class _Result:
         stdout = b"12.5\n"
 
-    def fake_run(args: List[str], **kwargs: Any) -> _Result:
+    def fake_run(args: list[str], **kwargs: Any) -> _Result:
         calls.append((args, kwargs))
         return _Result()
 

@@ -1,7 +1,9 @@
 """HLS playlist parsing and AES-128 segment decryption helpers."""
 
+from __future__ import annotations
+
 import re
-from typing import List, NamedTuple, Optional
+from typing import NamedTuple
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -40,9 +42,9 @@ class StreamSegment(NamedTuple):
 
     seq: int
     uri: str
-    key_id: Optional[str]
-    iv: Optional[bytes]
-    duration: Optional[float] = None
+    key_id: str | None
+    iv: bytes | None
+    duration: float | None = None
 
 
 def _segment_padding(last_block: bytes) -> int:
@@ -138,7 +140,7 @@ def _decrypt_prefix(data: bytes, key: bytes, iv: bytes) -> bytes:
     return decryptor.update(data[:usable])
 
 
-def _last_plain_block(suffix: bytes, key: bytes) -> Optional[bytes]:
+def _last_plain_block(suffix: bytes, key: bytes) -> bytes | None:
     """Decrypts a ciphertext's final block from its last two blocks"""
 
     if len(suffix) < 32:
@@ -150,7 +152,7 @@ def _last_plain_block(suffix: bytes, key: bytes) -> Optional[bytes]:
 
 def segment_audio_length(
     prefix: bytes, suffix: bytes, total_size: int, key: bytes, iv: bytes
-) -> Optional[int]:
+) -> int | None:
     """
     Works out how many decrypted audio bytes one segment yields
 
@@ -196,7 +198,7 @@ def decrypt_segment(segment: StreamSegment, data: bytes, key: bytes) -> bytes:
     return plain[find_adts(plain) :]
 
 
-def parse_stream_playlist(text: str) -> List[StreamSegment]:
+def parse_stream_playlist(text: str) -> list[StreamSegment]:
     """
     Collects a served playlist's segments in play order
 
@@ -208,10 +210,10 @@ def parse_stream_playlist(text: str) -> List[StreamSegment]:
     """
 
     seq = 0
-    key_id: Optional[str] = None
-    iv: Optional[bytes] = None
-    duration: Optional[float] = None
-    segments: List[StreamSegment] = []
+    key_id: str | None = None
+    iv: bytes | None = None
+    duration: float | None = None
+    segments: list[StreamSegment] = []
 
     for raw_line in text.split("\n"):
         line = raw_line.strip()

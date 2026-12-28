@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 import json
 import os
 import pathlib
-from typing import Any, Dict, List
+from typing import Any
 
 # typer's rich rendering enables terminal mode when CI env vars such as
 # GITHUB_ACTIONS are set, which injects ANSI escapes into CliRunner-captured
@@ -44,19 +46,19 @@ def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(name="xm_channels_response")
-def xm_channels_response_fixture() -> List[dict]:
+def xm_channels_response_fixture() -> list[dict]:
     with open(SAMPLE_DIR / "xm_channels.json") as json_file:
         return json.load(json_file)
 
 
 @pytest.fixture(name="xm_live_channel_response")
-def xm_live_channel_response_fixture() -> Dict[str, Any]:
+def xm_live_channel_response_fixture() -> dict[str, Any]:
     with open(SAMPLE_DIR / "xm_live_channel.json") as json_file:
         return json.load(json_file)
 
 
 @pytest.fixture(name="xm_live_channel")
-def xm_live_channel_fixture(xm_live_channel_response: Dict[str, Any]) -> Dict[str, Any]:
+def xm_live_channel_fixture(xm_live_channel_response: dict[str, Any]) -> dict[str, Any]:
     # the edge live update is a flat timeline, fed to update_live whole
     return xm_live_channel_response
 

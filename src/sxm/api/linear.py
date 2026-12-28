@@ -1,10 +1,13 @@
 """Linear (live broadcast) channel playback: tuning, playlists and segment urls."""
 
+from __future__ import annotations
+
 import logging
 import re
 import time
 import urllib.parse
-from typing import Callable, Dict, List, Optional, Tuple, cast
+from collections.abc import Callable
+from typing import cast
 
 import httpx
 
@@ -37,28 +40,28 @@ class LinearPlaybackState:
     def __init__(self):
         # master playlist urls from the last tune, keyed by stream name,
         # which is either primary or secondary
-        self.masters: Dict[str, str] = {}
+        self.masters: dict[str, str] = {}
         # variant playlist url resolved for each stream, same keys
-        self.variants: Dict[str, str] = {}
+        self.variants: dict[str, str] = {}
         # epoch time the tuned urls lapse at
         self.valid_until = 0.0
         # monotonic time of the last tune attempt
-        self.last_tune: Optional[float] = None
+        self.last_tune: float | None = None
         # last playlist served, kept so an outage can degrade to it
-        self.playlist: Optional[str] = None
+        self.playlist: str | None = None
         # wall-clock epoch each served segment airs at, keyed by the
         # segment path the proxy hands out (the PDT timestamps of the
         # last trim, carried on for segments SXM dated implicitly)
-        self.pdt: Dict[str, float] = {}
+        self.pdt: dict[str, float] = {}
         # monotonic time live channel data was last refreshed
-        self.last_update: Optional[float] = None
+        self.last_update: float | None = None
         # whether a failover moved this channel off the client's stream
         self.failed_over = False
         # name of the stream the last playlist came from
-        self.stream: Optional[str] = None
+        self.stream: str | None = None
         # served media sequence and air time of that playlist's newest
         # segment, which the other stream picks up from after a switch
-        self.edge: Optional[Tuple[int, Optional[float]]] = None
+        self.edge: tuple[int, float | None] | None = None
         # what a served playlist's media sequence is ahead of SXM's by
         self.sequence_offset = 0
 
@@ -82,7 +85,7 @@ class LinearPlaybackState:
         self.sequence_offset = 0
 
     def continue_sequence(
-        self, name: str, first: int, clocks: List[Optional[float]]
+        self, name: str, first: int, clocks: list[float | None]
     ) -> int:
         """
         Gets what to add to a playlist's media sequence numbers
@@ -123,8 +126,8 @@ class LinearPlaybackState:
 
 
 def segment_url(
-    states: Dict[str, LinearPlaybackState], path: str
-) -> Tuple[Optional[LinearPlaybackState], Optional[str]]:
+    states: dict[str, LinearPlaybackState], path: str
+) -> tuple[LinearPlaybackState | None, str | None]:
     """
     Resolves a `live/` segment path from a playlist to the state of the
     channel it belongs to and the url SXM serves it at
@@ -150,7 +153,7 @@ async def get_playlist(
     quality: QualitySize,
     use_primary: bool,
     use_cache: bool,
-) -> Tuple[Optional[str], Optional[dict], bool]:
+) -> tuple[str | None, dict | None, bool]:
     """
     Fetches a linear channel's live-edge playlist, tuning the channel first
     when its stream urls are missing or lapsing
@@ -161,7 +164,7 @@ async def get_playlist(
     the fetch failed over to the other stream
     """
 
-    live: Optional[dict] = None
+    live: dict | None = None
     lapsing = time.time() >= state.valid_until - RETUNE_MARGIN
     if not use_cache or not state.masters or (lapsing and state.can_retune):
         live = await _tune(session, state, channel)
@@ -182,7 +185,7 @@ async def get_playlist(
 
 async def _tune(
     session: SXMSession, state: LinearPlaybackState, channel: XMChannel
-) -> Optional[dict]:
+) -> dict | None:
     """
     Tunes a linear channel and stores its stream urls
 
@@ -202,8 +205,8 @@ async def _tune(
         stream = {}
         entries = []
 
-    masters: Dict[str, str] = {}
-    expiries: List[float] = []
+    masters: dict[str, str] = {}
+    expiries: list[float] = []
     for entry in entries or []:
         if not entry.get("url"):
             continue
@@ -230,7 +233,7 @@ async def _fetch_playlist(
     channel: XMChannel,
     quality: QualitySize,
     use_primary: bool,
-) -> Tuple[Optional[str], bool]:
+) -> tuple[str | None, bool]:
     """
     Fetches the selected stream's playlist, failing over to the other
 
@@ -262,7 +265,7 @@ async def _fetch_stream(
     channel: XMChannel,
     name: str,
     quality: QualitySize,
-) -> Optional[str]:
+) -> str | None:
     """Fetches one stream's live playlist and rewrites it for the proxy"""
 
     url = state.variants.get(name)
@@ -321,7 +324,7 @@ async def _fetch_stream(
 
 async def _get_variant_url(
     session: SXMSession, url: str, quality: QualitySize
-) -> Optional[str]:
+) -> str | None:
     """Picks the variant playlist for the stream quality out of a master"""
 
     try:
@@ -342,7 +345,7 @@ async def _get_variant_url(
         return None
 
     wanted = re.compile(rf"(?<![0-9A-Za-z]){QUALITY_VARIANTS[quality]}(?![0-9A-Za-z])")
-    variant: Optional[str] = None
+    variant: str | None = None
     for raw_line in res.text.split("\n"):
         line = raw_line.strip()
         if not line or line.startswith("#"):
@@ -379,8 +382,8 @@ def _implicit_iv(key: str) -> bool:
 def _trim_playlist(
     text: str,
     prefix: str,
-    sequence_offset: Optional[Callable[[int, List[Optional[float]]], int]] = None,
-) -> Tuple[Optional[str], Dict[str, float]]:
+    sequence_offset: Callable[[int, list[float | None]], int] | None = None,
+) -> tuple[str | None, dict[str, float]]:
     """
     Cuts a linear playlist down to its live edge and points it at the proxy
 
@@ -400,15 +403,15 @@ def _trim_playlist(
 
     """
 
-    header: List[str] = []
-    segments: List[dict] = []
+    header: list[str] = []
+    segments: list[dict] = []
     media_sequence = 0
-    discontinuity_sequence: Optional[int] = None
-    key: Optional[str] = None
+    discontinuity_sequence: int | None = None
+    key: str | None = None
     # wall-clock time of the upcoming segment, tracked so the first segment
     # served still carries a date-time once the one SXM tagged is trimmed
-    clock: Optional[float] = None
-    tags: List[str] = []
+    clock: float | None = None
+    tags: list[str] = []
     duration = 0.0
 
     for raw_line in text.split("\n"):
@@ -470,7 +473,7 @@ def _trim_playlist(
         )
 
     key = None
-    pdt: Dict[str, float] = {}
+    pdt: dict[str, float] = {}
     for sequence, segment in enumerate(kept, first_sequence):
         segment_key = segment["key"]
         if offset and segment_key is not None and _implicit_iv(segment_key):

@@ -13,7 +13,9 @@ raw AES-128 decryption key a playlist's `#EXT-X-KEY` line names, which
 has no JSON shape and no CLI counterpart.
 """
 
-from typing import Any, List, Optional
+from __future__ import annotations
+
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -40,10 +42,10 @@ class NowPlayingPayload(BaseModel):
     # the channel's `id` (its url name, like `octane`), not its guid
     channel_id: str
     title: str
-    artist: Optional[str] = None
-    album: Optional[str] = None
-    show_title: Optional[str] = None
-    images: List[XMImage] = []
+    artist: str | None = None
+    album: str | None = None
+    show_title: str | None = None
+    images: list[XMImage] = []
     # epoch milliseconds at which the cut started airing
     played_at_ms: int
 
@@ -53,10 +55,10 @@ class ShowPayload(BaseModel):
 
     guid: str
     title: str
-    short_title: Optional[str] = None
-    description: Optional[str] = None
-    channel: Optional[str] = None
-    images: List[XMImage] = []
+    short_title: str | None = None
+    description: str | None = None
+    channel: str | None = None
+    images: list[XMImage] = []
 
 
 class EpisodePayload(BaseModel):
@@ -64,23 +66,23 @@ class EpisodePayload(BaseModel):
 
     guid: str
     title: str
-    short_title: Optional[str] = None
-    description: Optional[str] = None
-    show: Optional[str] = None
-    channel: Optional[str] = None
-    images: List[XMImage] = []
-    duration_ms: Optional[int] = None
-    aired_at_ms: Optional[int] = None
-    expires_at_ms: Optional[int] = None
+    short_title: str | None = None
+    description: str | None = None
+    show: str | None = None
+    channel: str | None = None
+    images: list[XMImage] = []
+    duration_ms: int | None = None
+    aired_at_ms: int | None = None
+    expires_at_ms: int | None = None
 
 
 class ShowDetailPayload(ShowPayload):
     """A show along with its latest episodes"""
 
-    episodes: List[EpisodePayload] = []
+    episodes: list[EpisodePayload] = []
 
 
-def channels_payload(raw_channels: List[dict]) -> List[dict]:
+def channels_payload(raw_channels: list[dict]) -> list[dict]:
     """
     Builds the lineup payload out of raw SXM catalog entries
 
@@ -97,7 +99,7 @@ def channel_payload(channel: XMChannel) -> dict:
     return channel.model_dump()
 
 
-def now_playing_payload(channel: XMChannel, data: dict) -> Optional[dict]:
+def now_playing_payload(channel: XMChannel, data: dict) -> dict | None:
     """
     Builds the now-playing payload for a channel's live data
 
@@ -143,7 +145,7 @@ def _entity(raw: dict) -> dict:
     return entity if isinstance(entity, dict) else raw
 
 
-def _text(texts: dict, key: str, field: str = "default") -> Optional[str]:
+def _text(texts: dict, key: str, field: str = "default") -> str | None:
     """Reads one default/short text out of an SXM texts block, if present"""
 
     block = texts.get(key)
@@ -153,7 +155,7 @@ def _text(texts: dict, key: str, field: str = "default") -> Optional[str]:
     return value if isinstance(value, str) else None
 
 
-def _iso_to_ms(value: Any) -> Optional[int]:
+def _iso_to_ms(value: Any) -> int | None:
     """Converts one of SXM's ISO timestamps into epoch milliseconds"""
 
     timestamp = parse_timestamp(value)
@@ -240,7 +242,7 @@ def episode_payload(raw: dict) -> dict:
     return _episode_model(raw).model_dump()
 
 
-def show_detail_payload(entity: dict, episodes: List[dict]) -> dict:
+def show_detail_payload(entity: dict, episodes: list[dict]) -> dict:
     """Builds a show payload along with its list of episode payloads"""
 
     show = _show_model(entity)

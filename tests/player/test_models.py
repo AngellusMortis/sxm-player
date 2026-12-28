@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 import pytest
 from sqlalchemy.orm.session import Session
@@ -35,7 +37,7 @@ def _xtra_item(guid: str, index: int) -> dict:
     }
 
 
-def _xtra_payload(channel_guid: str, items: List[dict]) -> dict:
+def _xtra_payload(channel_guid: str, items: list[dict]) -> dict:
     """A live payload carrying only the clips in `items`."""
 
     return {
@@ -67,7 +69,7 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
 
 
 @pytest.fixture(name="state")
-def state_fixture(xm_channels_response: List[dict]) -> PlayerState:
+def state_fixture(xm_channels_response: list[dict]) -> PlayerState:
     player_state = PlayerState()
     player_state.update_channels(xm_channels_response)
     return player_state
@@ -87,7 +89,7 @@ def test_initial_state() -> None:
     assert player_state.can_connect
 
 
-def test_channels_from_update(xm_channels_response: List[dict]) -> None:
+def test_channels_from_update(xm_channels_response: list[dict]) -> None:
     """Test PlayerState.update_channels building the channel list."""
 
     player_state = PlayerState()
@@ -98,7 +100,7 @@ def test_channels_from_update(xm_channels_response: List[dict]) -> None:
     assert player_state.is_connected
 
 
-def test_update_channels_clears_stream(xm_channels_response: List[dict]) -> None:
+def test_update_channels_clears_stream(xm_channels_response: list[dict]) -> None:
     """Test PlayerState.update_channels clearing the stream data."""
 
     player_state = PlayerState()
@@ -206,7 +208,7 @@ def test_clear_stream_timing_drops_spawn_and_anchor_per_channel() -> None:
     assert player_state.get_stream_spawn("nitro") == 150.0
 
 
-def test_update_live(state: PlayerState, xm_live_channel: Dict[str, Any]) -> None:
+def test_update_live(state: PlayerState, xm_live_channel: dict[str, Any]) -> None:
     """Test PlayerState.update_live with a live channel payload."""
 
     state.update_live(xm_live_channel)
@@ -223,7 +225,7 @@ def test_update_live(state: PlayerState, xm_live_channel: Dict[str, Any]) -> Non
 
 
 def test_update_live_preserves_start_time(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.update_live keeping the start time once running."""
 
@@ -237,7 +239,7 @@ def test_update_live_preserves_start_time(
 
 
 def test_raw_live_roundtrip(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.get_raw_live round-tripping through set_raw_live."""
 
@@ -323,7 +325,7 @@ def test_cooldown_ladder(clock: FakeClock) -> None:
 
 
 def test_failures_reset_after_quiet_period(
-    clock: FakeClock, xm_channels_response: List[dict]
+    clock: FakeClock, xm_channels_response: list[dict]
 ) -> None:
     """Test PlayerState resetting its failure count after a quiet period."""
 
@@ -344,7 +346,7 @@ def test_failures_reset_after_quiet_period(
 
 
 def test_update_live_without_payload_resets_clock(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.update_live resetting the clock without a payload."""
 
@@ -358,7 +360,7 @@ def test_update_live_without_payload_resets_clock(
 
 
 def test_radio_time_uses_wall_clock_without_offset(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.radio_time using the wall clock without an offset."""
 
@@ -371,7 +373,7 @@ def test_radio_time_uses_wall_clock_without_offset(
 
 
 def test_update_live_reset_returns_clean_tuple(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.update_live reset leaving a clean raw live tuple."""
 
@@ -387,7 +389,7 @@ def test_update_live_reset_returns_clean_tuple(
 
 
 def test_update_live_reset_returns_clean_tuple_without_offset(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.update_live reset leaving a clean tuple without an offset."""
 
@@ -399,7 +401,7 @@ def test_update_live_reset_returns_clean_tuple_without_offset(
 
 
 def test_set_raw_live_none_clears_live_state(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.set_raw_live clearing the live state for an empty tuple."""
 
@@ -503,7 +505,7 @@ def test_xtra_accumulation_resets_when_the_channel_changes(state: PlayerState) -
 
 
 def test_linear_payloads_replace_the_timeline(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.update_live replacing the timeline for linear payloads."""
 
@@ -520,7 +522,7 @@ def test_linear_payloads_replace_the_timeline(
 
 
 def test_update_offset_shifts_both_clock_reads_equally(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.update_offset shifting both clock reads equally."""
 
@@ -543,7 +545,7 @@ def test_update_offset_shifts_both_clock_reads_equally(
 
 
 def test_raw_live_roundtrip_ships_server_offset(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.get_raw_live carrying the server offset."""
 
@@ -558,7 +560,7 @@ def test_raw_live_roundtrip_ships_server_offset(
 
 
 def test_set_raw_live_accepts_legacy_three_slot_tuple(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.set_raw_live accepting a legacy three-slot tuple."""
 
@@ -571,7 +573,7 @@ def test_set_raw_live_accepts_legacy_three_slot_tuple(
 
 
 def test_update_offset_is_read_into_radio_time(
-    state: PlayerState, xm_live_channel: Dict[str, Any]
+    state: PlayerState, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test PlayerState.radio_time applying an offset set after the anchor."""
 
@@ -610,7 +612,7 @@ def test_state_db_lazily_created_under_processed_folder(tmp_path: Path) -> None:
     db.close()
 
 
-def _song_kwargs(**overrides: datetime) -> Dict[str, Any]:
+def _song_kwargs(**overrides: datetime) -> dict[str, Any]:
     kwargs = {
         "guid": "song-guid",
         "title": "Test Song",
@@ -625,7 +627,7 @@ def _song_kwargs(**overrides: datetime) -> Dict[str, Any]:
     return kwargs
 
 
-def _episode_kwargs(**overrides: datetime) -> Dict[str, Any]:
+def _episode_kwargs(**overrides: datetime) -> dict[str, Any]:
     kwargs = {
         "guid": "episode-guid",
         "title": "Test Episode",

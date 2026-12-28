@@ -18,6 +18,8 @@ Skipped unless SXM credentials are available (environment or the repo's
 `.env`; the values themselves never enter pytest's fixture display).
 """
 
+from __future__ import annotations
+
 import contextlib
 import json
 import os
@@ -26,11 +28,11 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import timedelta
 from multiprocessing import Event
 from pathlib import Path
-from typing import Callable, Optional, cast
+from typing import cast
 
 import psutil
 import pytest
@@ -117,7 +119,7 @@ class _PlayerRun:
     def tail(self, lines: int) -> list:
         return self.read_log().splitlines()[-lines:]
 
-    def stop(self, strict: bool = True) -> Optional[int]:
+    def stop(self, strict: bool = True) -> int | None:
         """SIGTERMs the player and waits for a graceful exit."""
 
         if self.proc.poll() is not None:
@@ -141,7 +143,7 @@ class _PlayerRun:
 
 
 @contextlib.contextmanager
-def _player_run(args: list, output_folder: Path) -> Generator[_PlayerRun, None, None]:  # noqa: UP043
+def _player_run(args: list, output_folder: Path) -> Generator[_PlayerRun]:
     run = _PlayerRun(args, output_folder)
     try:
         yield run

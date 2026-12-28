@@ -1,8 +1,9 @@
 """Requests linear and XTRA playback share: tuning a channel and fetching keys."""
 
+from __future__ import annotations
+
 import base64
 import logging
-from typing import Optional
 
 from sxm.models import XMChannel
 from sxm.utils import json_object
@@ -15,7 +16,7 @@ _LOGGER = logging.getLogger(__name__)
 KEY_LENGTH = 16
 
 
-async def tune_source(session: SXMSession, channel: XMChannel) -> Optional[dict]:
+async def tune_source(session: SXMSession, channel: XMChannel) -> dict | None:
     """Tunes a channel and returns the raw `tuneSource` response"""
 
     if channel.is_xtra:
@@ -58,7 +59,7 @@ async def tune_source(session: SXMSession, channel: XMChannel) -> Optional[dict]
     return data
 
 
-async def get_key(session: SXMSession, key_id: str) -> Optional[bytes]:
+async def get_key(session: SXMSession, key_id: str) -> bytes | None:
     """Fetches the AES-128 key a stream's segments are encrypted with"""
 
     response = await session.request("GET", f"/playback/key/v1/{key_id}")

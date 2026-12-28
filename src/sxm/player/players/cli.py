@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import os
 import textwrap
+from collections.abc import Iterable
 from pathlib import Path
-from typing import ClassVar, Iterable, List, Optional, Tuple, Type, Union
+from typing import ClassVar
 
 import click
 import typer
@@ -12,13 +15,13 @@ from sxm.player.runner import Runner
 from sxm.player.utils import MP3_BITRATE, AudioFormat
 from sxm.player.workers import BaseWorker, CLIPlayerWorker
 
-WorkerSpec = Tuple[Type[BaseWorker], str, dict]
+WorkerSpec = tuple[type[BaseWorker], str, dict]
 
 
 class CLIPlayer(BasePlayer):
     """Records one or more channels directly from the SXM proxy."""
 
-    params: ClassVar[List[click.Parameter]] = [
+    params: ClassVar[list[click.Parameter]] = [
         Option(
             "--channel-id",
             required=True,
@@ -36,7 +39,7 @@ class CLIPlayer(BasePlayer):
     ]
 
     @staticmethod
-    def get_params() -> List[click.Parameter]:
+    def get_params() -> list[click.Parameter]:
         return CLIPlayer.params
 
     @staticmethod
@@ -46,7 +49,7 @@ class CLIPlayer(BasePlayer):
         host: str = "127.0.0.1",
         port: int = 9999,
         **kwargs,
-    ) -> Optional[List[WorkerSpec]]:
+    ) -> list[WorkerSpec] | None:
         """
         Builds the worker specs for the requested channels.
 
@@ -65,7 +68,7 @@ class CLIPlayer(BasePlayer):
         context = click.get_current_context()
 
         channels = CLIPlayer._normalize_channels(context.meta["channel_id"])
-        filename: Optional[str] = context.meta["filename"]
+        filename: str | None = context.meta["filename"]
 
         if len(channels) > 1 and filename is not None:
             raise click.UsageError(
@@ -101,7 +104,7 @@ class CLIPlayer(BasePlayer):
                 )
             ]
 
-        specs: List[WorkerSpec] = []
+        specs: list[WorkerSpec] = []
         for channel in channels:
             if len(channels) == 1:
                 name = "cli_player"
@@ -123,7 +126,7 @@ class CLIPlayer(BasePlayer):
         return specs
 
     @staticmethod
-    def _normalize_channels(value: Union[str, Iterable[str]]) -> List[str]:
+    def _normalize_channels(value: str | Iterable[str]) -> list[str]:
         """
         Flattens the `--channel-id` value into a deduplicated channel list.
 
