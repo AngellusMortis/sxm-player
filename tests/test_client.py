@@ -1,4 +1,5 @@
-"""End-to-end tests for the public SXM clients against a fake SXM server.
+"""
+End-to-end tests for the public SXM clients against a fake SXM server.
 
 The fake server serves the same response shapes as the SXM edge-gateway
 API (sessions, the unified channel catalog, linear and XTRA playback,
@@ -112,6 +113,7 @@ SEGMENT_BODY = b"segment-bytes"
 
 def edge_time(timestamp: float, zulu: bool = True) -> str:
     # the millisecond ISO time SXM stamps its payloads and playlists with
+    """Format a timestamp as an edge-gateway time string."""
     stamp = datetime.fromtimestamp(timestamp, tz=UTC).isoformat(timespec="milliseconds")
     return stamp.replace("+00:00", "Z") if zulu else stamp
 
@@ -119,6 +121,7 @@ def edge_time(timestamp: float, zulu: bool = True) -> str:
 def encrypted_adts(frames: int, index: int) -> bytes:
     # an XTRA clip segment: 44.1 kHz stereo ADTS frames, AES-128-CBC
     # encrypted with the fake server's key and the segment index as the IV
+    """Build an encrypted ADTS frame payload."""
     frame = bytes([0xFF, 0xF1, 0x50, 0x80, 0x02, 0x1F, 0xFC]) + bytes(9)
     plain = frame * frames
     pad = 16 - len(plain) % 16
@@ -129,15 +132,18 @@ def encrypted_adts(frames: int, index: int) -> bytes:
 
 
 def segment_paths(playlist: str | None) -> list[str]:
+    """Extract segment paths from a playlist."""
     assert playlist is not None
     return [line for line in playlist.split("\n") if line.endswith(".aac")]
 
 
 def slugs(channels: Iterable[dict[str, Any]]) -> list[str]:
+    """Extract channel slugs from a catalog page."""
     return [channel["entity"]["texts"]["slug"]["default"] for channel in channels]
 
 
 def is_xtra(channel: dict[str, Any]) -> bool:
+    """Report whether a channel entry is an XTRA channel."""
     return bool(channel["entity"]["type"] == "channel-xtra")
 
 
@@ -160,14 +166,17 @@ class FakeClock:
         self._start = _time.time()
 
     def monotonic(self) -> float:
+        """Return the current fake monotonic time."""
         return 1000.0 + self.elapsed
 
     def time(self) -> float:
+        """Return the current fake wall-clock time."""
         return self._start + self.elapsed
 
 
 class FakeSXM:
-    """Fake SXM edge-gateway API and stream CDN backed by sample fixtures.
+    """
+    Fake SXM edge-gateway API and stream CDN backed by sample fixtures.
 
     Supports the minimum surface the clients exercise: the device,
     identity and session chain behind a login, the unified channel
@@ -270,9 +279,11 @@ class FakeSXM:
         self.user_agents = []
 
     def count(self, path: str) -> int:
+        """Count requests to a path."""
         return self.requests.count(path)
 
     def handler(self, request: httpx.Request) -> httpx.Response:  # noqa: C901, PLR0911, PLR0912
+        """Record a request and dispatch it to the fake server."""
         self.requests.append(request.url.path)
         self.urls.append(str(request.url))
         self.user_agents.append(request.headers.get("user-agent"))
@@ -355,7 +366,7 @@ class FakeSXM:
         return httpx.Response(404)
 
     def _playback_response(self, request: httpx.Request) -> httpx.Response:  # noqa: PLR0911
-        """Serves the playback endpoints, which want the authenticated session."""
+        """Serve the playback endpoints, which want the authenticated session."""
         path = request.url.path
         token = self._bearer(request)
         if token == "anon-token":
@@ -399,7 +410,7 @@ class FakeSXM:
         return httpx.Response(404)
 
     def _cdn_response(self, request: httpx.Request) -> httpx.Response:
-        """Serves everything that lives outside the edge-gateway api."""
+        """Serve everything that lives outside the edge-gateway api."""
         path = request.url.path
 
         if path == LOOKAROUND_PATH:
@@ -452,7 +463,7 @@ class FakeSXM:
         return json.loads(base64.urlsafe_b64decode(padded))
 
     def _browse_page_response(self, request: httpx.Request) -> httpx.Response:
-        """Serves one page of the unified channel catalog."""
+        """Serve one page of the unified channel catalog."""
         view = self._decode_browse_query(request.url.params["q"])
 
         self.filters_seen.append(view.get("filter", {}).get("one", {}).get("filterId"))
@@ -498,7 +509,7 @@ class FakeSXM:
         )
 
     def _linear_response(self, guid: str) -> dict[str, Any]:
-        """Builds a linear tune response with freshly signed stream urls."""
+        """Build a linear tune response with freshly signed stream urls."""
         self.signature_counter += 1
         signature = f"sig-{self.signature_counter:04d}"
         base = f"{LIVE_URL}/v1/{signature}"
@@ -545,7 +556,7 @@ class FakeSXM:
         }
 
     def _stream_response(self, request: httpx.Request) -> httpx.Response:
-        """Serves a linear stream's playlists and segments."""
+        """Serve a linear stream's playlists and segments."""
         # /v1/<signature>/<channel>/enc/... is the primary stream and
         # /v1/<signature>/sec-1/AAC_Data/<channel>/... the secondary one
         parts = request.url.path.strip("/").split("/")
@@ -561,7 +572,7 @@ class FakeSXM:
     def _media_response(
         self, request: httpx.Request, secondary: bool
     ) -> httpx.Response:
-        """Serves a master playlist, a segment playlist or a segment."""
+        """Serve a master playlist, a segment playlist or a segment."""
         path = request.url.path
         name = path.rsplit("/", 1)[1]
 
@@ -582,7 +593,7 @@ class FakeSXM:
 
     @staticmethod
     def _master_playlist(path: str, secondary: bool) -> bytes:
-        """Builds the master playlist SXM serves for a linear stream."""
+        """Build the master playlist SXM serves for a linear stream."""
         if secondary:
             slug = path.strip("/").split("/")[4]
             lines = ["#EXTM3U", "#EXT-X-ALLOW-CACHE:NO", "#EXT-X-VERSION:3"]
@@ -610,7 +621,7 @@ class FakeSXM:
         return ("\n".join(lines) + "\n").encode()
 
     def _segment_playlist(self, secondary: bool) -> bytes:
-        """Builds the live playlist SXM serves for a linear stream."""
+        """Build the live playlist SXM serves for a linear stream."""
 
         def starts_at(sequence: int) -> float:
             return LIVE_START + LIVE_SEGMENT_SECONDS * (sequence - LIVE_SEQUENCE)
@@ -650,7 +661,8 @@ class FakeSXM:
         return ("\n".join(lines) + "\n").encode()
 
     def _xtra_response(self, count: int) -> dict[str, Any]:
-        """Builds a tune/peek response queueing `count` new clips.
+        """
+        Build a tune/peek response queueing `count` new clips.
 
         `xtra_clips` scripts the clip ids of upcoming responses instead,
         one list of ids per response (for a rotation repeating clip ids)
@@ -711,7 +723,7 @@ class FakeSXM:
         }
 
     def _clip_response(self, request: httpx.Request) -> httpx.Response:
-        """Serves XTRA clip manifests and segments."""
+        """Serve XTRA clip manifests and segments."""
         path = request.url.path
         parts = path.strip("/").split("/")
         sid = parts[1]
@@ -759,6 +771,7 @@ T = TypeVar("T")
 
 
 def run(coro: Coroutine[Any, Any, T]) -> T:  # noqa: UP047
+    """Run a coroutine to completion."""
     return asyncio.run(coro)
 
 
@@ -770,6 +783,7 @@ class LoopBoundTransport(httpx.MockTransport):
         self.loop = None
 
     def claim_loop(self) -> None:
+        """Claim the running event loop for the fake server."""
         loop = asyncio.get_running_loop()
         if self.loop is None:
             self.loop = loop
@@ -789,6 +803,7 @@ class LoopBoundTransport(httpx.MockTransport):
 
 def attach_fake(client: SXMClientAsync, fake: FakeSXM) -> SXMClientAsync:
     # every HTTP session the client opens is served by the fake server
+    """Attach the fake SXM server to a client."""
     client._session.factory = lambda: httpx.AsyncClient(
         transport=LoopBoundTransport(fake.handler)
     )
@@ -799,6 +814,7 @@ def attach_fake(client: SXMClientAsync, fake: FakeSXM) -> SXMClientAsync:
 def make_async_client(
     fake: FakeSXM, update_handler: MagicMock | None = None
 ) -> SXMClientAsync:
+    """Build an async client wired to the fake server."""
     return attach_fake(
         SXMClientAsync(
             "user",
@@ -813,6 +829,7 @@ def make_async_client(
 def make_sync_client(
     fake: FakeSXM, update_handler: MagicMock | None = None
 ) -> SXMClient:
+    """Build a sync client wired to the fake server."""
     client = SXMClient(
         "user",
         "password",
@@ -826,6 +843,7 @@ def make_sync_client(
 def make_cached_client(fake: FakeSXM) -> SXMClientAsync:
     # a client with the on-disk lineup cache switched on, the way the CLI
     # commands build one
+    """Build a cached client wired to the fake server."""
     return attach_fake(
         SXMClientAsync(
             "user",
@@ -841,6 +859,7 @@ def make_cached_client(fake: FakeSXM) -> SXMClientAsync:
 def fake_sxm_fixture(
     channels_response: list[dict[str, Any]], live_update_response: dict[str, Any]
 ) -> FakeSXM:
+    """Provide a fake SXM server for the client tests."""
     return FakeSXM(channels_response, live_update_response)
 
 
@@ -849,6 +868,7 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch, fake_sxm: FakeSXM) -> FakeClo
     # the package only reads time.monotonic()/time.time(), so swapping the
     # module its code sees lets a test move its clock by hand; the fake
     # server stamps stream url expiries from the same clock
+    """Provide a fake clock for the client tests."""
     fake_clock = FakeClock()
     for module in CLOCK_MODULES:
         monkeypatch.setattr(f"{module}.time", fake_clock)
@@ -3199,7 +3219,9 @@ def test_failover_moves_only_the_failing_channel(fake_sxm: FakeSXM) -> None:
 
 
 def _secondary_playlist(first_sequence: int, segments_ahead: int) -> bytes:
-    """A secondary-stream playlist with its own numbering, running
+    """
+    Build a secondary-stream playlist with its own numbering.
+
     `segments_ahead` segments later than the fake primary stream.
     """
     lines = [

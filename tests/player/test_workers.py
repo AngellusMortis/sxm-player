@@ -1,3 +1,5 @@
+"""Tests for the player workers."""
+
 from __future__ import annotations
 
 import logging
@@ -63,20 +65,25 @@ HANG_UNTIL_KILLED = "sh -c 'sleep 30 & wait'"
 class FakeClock:
     # worker loops tick off time.monotonic()/time.sleep(); a fake module
     # lets the in-process tests run the loops instantly and deterministically
+    """Fake clock with controllable monotonic time and sleep."""
+
     def __init__(self) -> None:
         self.now = 100.0
 
     def monotonic(self) -> float:
+        """Return the current fake monotonic time."""
         value = self.now
         self.now += 1
         return value
 
     def sleep(self, seconds: float) -> None:
+        """Advance the fake clock by at least one second."""
         self.now += max(seconds, 1)
 
 
 @pytest.fixture(name="clock")
 def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    """Provide a fake clock for the worker tests."""
     fake = FakeClock()
     monkeypatch.setattr(worker_base, "time", fake)
     return fake
@@ -86,6 +93,7 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
 def no_signal_installation_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # BaseWorker.start() installs SIGINT/SIGTERM handlers; running workers
     # in-process must not take over the pytest process's signals
+    """Disable signal installation for the worker tests."""
     monkeypatch.setattr(worker_base, "init_signals", lambda *_args, **_kwargs: None)
 
 
@@ -96,6 +104,7 @@ def queues_fixture() -> Iterator[Callable[[], Queue]]:
     # safe_close() because a queue holding an event no one drained can
     # wedge its feeder mid-write, and an unbounded join_thread() in this
     # teardown would hang the whole pytest session
+    """Build event queues and track them for cleanup."""
     created = []
 
     def factory() -> Queue:
@@ -114,6 +123,7 @@ def eastern_tz_fixture() -> Iterator[None]:
     # pin the machine to a non-UTC zone so tests that compare local and
     # UTC timestamps fail deterministically everywhere, not just on hosts
     # that happen to run in a US timezone
+    """Set the timezone to US Eastern for the worker tests."""
     original = os.environ.get("TZ")
     os.environ["TZ"] = "America/New_York"
     time.tzset()
@@ -130,6 +140,8 @@ WorkerType = TypeVar("WorkerType", bound=BaseWorker)
 
 # in-process stand-in for what `Runner` hands a spawned worker
 class Runtime:
+    """Build workers in-process for the worker tests."""
+
     def __init__(self) -> None:
         self.startup_event = Event()
         self.shutdown_event = Event()
@@ -142,6 +154,7 @@ class Runtime:
         # mirrors how Runner.worker_wrapper builds workers: lead args
         # first, base-worker arguments as keywords so subscriber workers
         # can declare their own parameters ahead of them
+        """Build a worker with the fake runtime wired in."""
         return worker_class(
             *lead_args,
             startup_event=self.startup_event,
@@ -154,6 +167,7 @@ class Runtime:
 
 @pytest.fixture(name="runtime")
 def runtime_fixture() -> Iterator[Runtime]:
+    """Provide a fresh runtime for the worker tests."""
     rt = Runtime()
     yield rt
 
@@ -914,7 +928,9 @@ def _retention_archiver(
     tmp_path: pathlib.Path,
     live: dict[str, Any],
 ) -> ArchiveWorker:
-    """An archiver whose channel has an airing-but-unspliced show, with a
+    """
+    Build an archiver whose channel has an airing-but-unspliced show.
+
     20-minute-old stream file so a chunk gets made and pruning runs.
     """
     stream_folder = tmp_path / "streams"
@@ -939,7 +955,7 @@ def _retention_archiver(
 def _aged_chunk(
     channel_folder: pathlib.Path, name: str, hours_old: float = 26
 ) -> pathlib.Path:
-    """A chunk past the 24h drop-off, aged by modification time."""
+    """Build a chunk past the 24h drop-off, aged by modification time."""
     chunk = channel_folder / name
     chunk.write_bytes(b"aged")
     now = time.time()
@@ -948,7 +964,7 @@ def _aged_chunk(
 
 
 def _show_chunk_name(marker: XMEpisodeMarker) -> str:
-    """A chunk name whose window covers the show's entire padded span."""
+    """Build a chunk name whose window covers the show's entire padded span."""
     return (
         f"octane.{create_fs_datetime(marker.time - timedelta(hours=1))}"
         f".{create_fs_datetime(marker.time + marker.duration + timedelta(hours=1))}"
@@ -1035,6 +1051,8 @@ def test_archiver_prunes_unparseable_old_files_even_with_pending_shows(
 
 
 class FakeResponse:
+    """Fake HTTP response returning a canned JSON payload."""
+
     def __init__(
         self, is_error: bool, payload: list[dict[str, Any]] | None = None
     ) -> None:
@@ -1042,6 +1060,7 @@ class FakeResponse:
         self._payload = payload
 
     def json(self) -> list[dict[str, Any]] | None:
+        """Return the canned JSON payload."""
         return self._payload
 
 

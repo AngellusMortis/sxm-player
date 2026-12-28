@@ -1,3 +1,5 @@
+"""Shared fixtures for the player tests."""
+
 from __future__ import annotations
 
 import json
@@ -25,6 +27,7 @@ SAMPLE_DIR = BASE_DIR / "sample_data"
 def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # the CLI options read SXM_* env vars; never let the developer's shell
     # leak credentials or config into the tests
+    """Remove SXM credentials from the environment."""
     for var in [
         "SXM_USERNAME",
         "SXM_PASSWORD",
@@ -47,12 +50,14 @@ def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(name="xm_channels_response")
 def xm_channels_response_fixture() -> list[dict[str, Any]]:
+    """Load the sample XM channels response fixture."""
     with (SAMPLE_DIR / "xm_channels.json").open() as json_file:
         return json.load(json_file)
 
 
 @pytest.fixture(name="xm_live_channel_response")
 def xm_live_channel_response_fixture() -> dict[str, Any]:
+    """Load the sample XM live channel response fixture."""
     with (SAMPLE_DIR / "xm_live_channel.json").open() as json_file:
         return json.load(json_file)
 
@@ -60,6 +65,7 @@ def xm_live_channel_response_fixture() -> dict[str, Any]:
 @pytest.fixture(name="xm_live_channel")
 def xm_live_channel_fixture(xm_live_channel_response: dict[str, Any]) -> dict[str, Any]:
     # the edge live update is a flat timeline, fed to update_live whole
+    """Build an XM live channel from the sample response."""
     return xm_live_channel_response
 
 
@@ -70,6 +76,7 @@ def app_fixture(monkeypatch: pytest.MonkeyPatch) -> typer.Typer:
     # option names with an ellipsis (e.g. `--log-file-han…`) and wraps panel
     # text mid-token, breaking the CLI tests' substring assertions. Pin a
     # wide width so panels render without wrapping.
+    """Build the player CLI app with a wide terminal."""
     monkeypatch.setenv("COLUMNS", "200")
 
     # mirrors the `sxm player` command registration in sxm.cli (the extra

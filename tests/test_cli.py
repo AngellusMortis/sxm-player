@@ -1,3 +1,5 @@
+"""Tests for the sxm CLI."""
+
 from __future__ import annotations
 
 import csv
@@ -44,6 +46,7 @@ DOCS_DATA_DIR = pathlib.Path(__file__).parent.parent / "docs" / "_data"
 def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # the CLI options read SXM_* env vars; never let the developer's shell
     # leak credentials or config into the tests
+    """Remove SXM credentials from the environment."""
     for var in [
         "SXM_USERNAME",
         "SXM_PASSWORD",
@@ -67,6 +70,7 @@ def plain_cli_output_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # typer force-styles help output when GITHUB_ACTIONS et al. are set and
     # Rich wraps it to the captured 80-column terminal; pin plain unwrapped
     # text so output assertions hold on dev machines and CI alike
+    """Force plain, uncolored CLI output."""
     for var in ["GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS"]:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("COLUMNS", "200")
@@ -79,11 +83,13 @@ def isolated_channel_cache_fixture(
     # the CLI builds its client with channel_cache=True, so its commands
     # read and write the on-disk lineup cache; point the cache at the
     # test's tmp dir so tests start cold and never touch the developer's
+    """Isolate the channel cache in a temporary directory."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
 
 
 @pytest.fixture(name="app")
 def app_fixture() -> Typer:
+    """Provide the CLI app for the tests."""
     return cli_app
 
 
@@ -97,11 +103,13 @@ def _mock_cli_client(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(name="xm_channels")
 def xm_channels_fixture(channels_response: list[dict[str, Any]]) -> list[XMChannel]:
+    """Build XM channels from the sample response."""
     return [XMChannel.from_dict(channel) for channel in channels_response]
 
 
 @pytest.fixture(name="octane_channel")
 def octane_channel_fixture(xm_channels: list[XMChannel]) -> XMChannel:
+    """Provide the Octane channel from the sample lineup."""
     return next(channel for channel in xm_channels if channel.id == "octane")
 
 
@@ -906,6 +914,7 @@ SAMPLE_DIR = pathlib.Path(__file__).parent / "sample_data"
 
 
 def sample_json(name: str) -> dict[str, Any]:
+    """Load a sample JSON fixture by name."""
     return json.loads((SAMPLE_DIR / name).read_text())
 
 
@@ -1578,6 +1587,7 @@ def _wire_episode_download(client: MagicMock, payloads: list[bytes]) -> bytes:
 
 class FakePopen:
     # stands in for the ffmpeg process an episode download spawns
+    """Fake subprocess returning canned output."""
 
     last: FakePopen | None = None
 
@@ -1600,29 +1610,36 @@ class FakePopen:
         FakePopen.last = self
 
     def write(self, data: bytes) -> None:
+        """Record written bytes."""
         self.written.extend(data)
 
     def close(self) -> None:
+        """Mark the process closed."""
         self.closed = True
         # emulate ffmpeg finishing the target file when its stdin closes
         self.target.write_bytes(bytes(self.written))
 
     def read(self, *_args: object) -> bytes:
+        """Return no remaining output."""
         return b""
 
     def poll(self) -> int | None:
+        """Return the exit code once closed, else none."""
         return self.returncode if self.closed else None
 
     def wait(self, _timeout: float | None = None) -> int:
+        """Return the recorded exit code."""
         return self.returncode
 
     def kill(self) -> None:
+        """Mark the process killed."""
         self.killed = True
         self.returncode = -9
 
 
 class FailingPopen(FakePopen):
     # an ffmpeg that exits non-zero without writing its target
+    """Fake subprocess that fails with an exit code."""
 
     def __init__(
         self,
@@ -2149,6 +2166,7 @@ def test_write_audio_file_advances_progress_per_aac_segment(
 
 class ProgressPopen(FakePopen):
     # an ffmpeg that reports its progress on stdout as -progress lines
+    """Fake subprocess reporting progress output."""
 
     def __init__(
         self,

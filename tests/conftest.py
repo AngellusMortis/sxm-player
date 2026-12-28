@@ -1,3 +1,5 @@
+"""Shared fixtures for the client tests."""
+
 from __future__ import annotations
 
 import asyncio
@@ -18,6 +20,7 @@ SAMPLE_DIR = BASE_DIR / "sample_data"
 # loop, so hand each test a fresh one for late-GC'd clients' teardown.
 @pytest.fixture(name="event_loop", autouse=True)
 def event_loop_fixture() -> None:
+    """Provide a fresh event loop for async tests."""
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     # deliberately not closed: clients GC'd after the test close their
@@ -28,12 +31,14 @@ def event_loop_fixture() -> None:
 # every one is marked as entitled so the sample mirrors no real account
 @pytest.fixture(name="channels_response")
 def channels_response_fixture() -> list[dict[str, Any]]:
+    """Load the sample channels response fixture."""
     with (SAMPLE_DIR / "channels.json").open() as json_file:
         return json.load(json_file)
 
 
 @pytest.fixture(name="live_update_response")
 def live_update_response_fixture() -> dict[str, Any]:
+    """Load the sample live-update response fixture."""
     with (SAMPLE_DIR / "live_update.json").open() as json_file:
         return json.load(json_file)
 
@@ -42,6 +47,7 @@ def live_update_response_fixture() -> dict[str, Any]:
 def sxm_client_fixture(
     channels_response: list[dict[str, Any]], live_update_response: dict[str, Any]
 ) -> SXMClient:
+    """Build a client logged in with the sample credentials."""
     sxm = SXMClient("user", "password")
     get_channels = MagicMock(return_value=channels_response)
 

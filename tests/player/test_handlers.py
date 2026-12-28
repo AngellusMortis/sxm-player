@@ -1,3 +1,5 @@
+"""Tests for the music event handlers."""
+
 from __future__ import annotations
 
 from datetime import timedelta
@@ -34,7 +36,9 @@ if TYPE_CHECKING:
 
 
 class FakeWorker(Worker):
-    """In-process Worker stand-in: no process is spawned, `full_stop`
+    """
+    In-process Worker stand-in.
+
     only flips a flag the tests can observe.
     """
 

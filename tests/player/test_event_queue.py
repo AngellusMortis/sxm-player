@@ -1,3 +1,5 @@
+"""Tests for the event queue."""
+
 from __future__ import annotations
 
 import os
@@ -23,6 +25,7 @@ def make_queue_fixture() -> Iterator[Callable[..., Queue]]:
     # safe_close() because a queue holding an event no one drained can
     # wedge its feeder mid-write, and an unbounded join_thread() in this
     # teardown would hang the whole pytest session
+    """Build event queues and track them for cleanup."""
     created = []
 
     def factory(**kwargs: int) -> Queue:

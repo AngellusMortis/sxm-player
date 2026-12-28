@@ -1,3 +1,5 @@
+"""Tests for the sxm models."""
+
 from __future__ import annotations
 
 import base64

@@ -1,3 +1,5 @@
+"""Tests for the runner supervision."""
+
 from __future__ import annotations
 
 import logging
@@ -24,6 +26,8 @@ if TYPE_CHECKING:
 class SleepyWorker(InterruptableWorker):
     # stands in for the real workers: runs until told to shut down, and
     # pushes one event onto the shared queue before idling
+    """Worker that sleeps on stop, exercising the kill path."""
+
     NAME = "sleepy_worker"
 
     @override
@@ -37,6 +41,8 @@ class SleepyWorker(InterruptableWorker):
 class StubbornWorker(InterruptableWorker):
     # never watches its shutdown event, so it only dies once the signal
     # handler's repeated-SIGTERM interrupt fires
+    """Worker that ignores the first stop signal."""
+
     NAME = "stubborn_worker"
 
     @override
@@ -48,6 +54,8 @@ class StubbornWorker(InterruptableWorker):
 class UnkillableWorker(InterruptableWorker):
     # ignores SIGTERM entirely: only the SIGKILL escalation reaches it,
     # standing in for a worker wedged inside a blocking cleanup
+    """Worker that never dies, exercising the force path."""
+
     NAME = "unkillable_worker"
 
     @override
@@ -62,6 +70,8 @@ class UnkillableWorker(InterruptableWorker):
 
 class CrashingWorker(InterruptableWorker):
     # dies right after signalling startup, like a worker whose setup fails
+    """Worker that crashes during startup."""
+
     NAME = "crashing_worker"
 
     @override
@@ -73,6 +83,8 @@ class CrashingWorker(InterruptableWorker):
 class DyingStartupWorker(InterruptableWorker):
     # overrides start() so the startup event never fires, like a worker
     # that dies while authenticating
+    """Worker that dies right after starting."""
+
     NAME = "dying_startup_worker"
 
     @override
@@ -85,6 +97,8 @@ class DyingStartupWorker(InterruptableWorker):
 class WedgedStartupWorker(InterruptableWorker):
     # overrides start() so the startup event never fires, like a worker
     # hung inside its own setup; the short timeout bounds the test
+    """Worker that wedges during startup."""
+
     NAME = "wedged_startup_worker"
     STARTUP_TIMEOUT = 0.5
 
@@ -97,6 +111,8 @@ class WedgedStartupWorker(InterruptableWorker):
 
 class QuietStatusWorker(SXMLoopedWorker):
     # drains its status feed and exits on the first loop tick
+    """Worker that stays quiet on status checks."""
+
     NAME = "quiet_status_worker"
 
     @override
@@ -105,6 +121,8 @@ class QuietStatusWorker(SXMLoopedWorker):
 
 
 class QuietStreamWorker(HLSLoopedWorker):
+    """Worker that stays quiet on stream checks."""
+
     NAME = "quiet_stream_worker"
 
     @override
@@ -127,6 +145,7 @@ def _wait_until_dead(process: Process, timeout: float = 5.0) -> bool:
 def no_signals_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # Runner.__enter__ installs SIGINT/SIGTERM handlers; the in-process
     # context-manager tests must not take over the pytest process's signals
+    """Disable signal installation for the runner tests."""
     monkeypatch.setattr("sxm.player.runner.init_signals", lambda *_a, **_k: None)
 
 

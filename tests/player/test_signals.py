@@ -1,3 +1,5 @@
+"""Tests for signal handling."""
+
 from __future__ import annotations
 
 import multiprocessing

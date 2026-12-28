@@ -1,3 +1,5 @@
+"""Tests for the server worker."""
+
 from __future__ import annotations
 
 import asyncio
@@ -34,7 +36,9 @@ if TYPE_CHECKING:
 
 
 class FakeAsyncClient:
-    """Stands in for the async SXM client the proxy serves: auth and
+    """
+    Stand in for the async SXM client the proxy serves.
+
     channel fetches are recorded, offset polls return queued values (None,
     a float, or an exception to raise), and the session close is recorded.
     """
@@ -49,27 +53,33 @@ class FakeAsyncClient:
         self.closed = False
 
     async def authenticate(self) -> None:
+        """Record an authentication call."""
         self.auth_loop = asyncio.get_running_loop()
         if self.authentication_error is not None:
             raise self.authentication_error
         self.authenticated = True
 
     async def get_channels(self, xtra_channels: bool) -> list[dict[str, Any]]:
+        """Record a channel fetch and return the queued channels."""
         self.channel_calls.append(xtra_channels)
         return self.channels
 
     async def get_offset(self) -> float | None:
+        """Return the next queued offset value."""
         value = self.offsets.pop(0)
         if isinstance(value, Exception):
             raise value
         return value  # type: ignore[ty:unsound-return]  # offsets holds float | None | Exception
 
     async def close(self) -> None:
+        """Mark the client closed."""
         self.closed = True
 
 
 class FakeSXMClient:
-    """Stands in for the sync SXM client: construction parameters are
+    """
+    Stand in for the sync SXM client.
+
     recorded and the async client is faked; nothing touches the network.
     """
 
@@ -80,6 +90,8 @@ class FakeSXMClient:
 
 # in-process stand-in for what `Runner` hands a spawned worker
 class Runtime:
+    """Build workers in-process for the server worker tests."""
+
     def __init__(self) -> None:
         self.startup_event = Event()
         self.shutdown_event = Event()
@@ -91,6 +103,7 @@ class Runtime:
     ) -> ServerWorker:
         # mirrors how Runner.worker_wrapper builds workers: lead args
         # first, base-worker arguments as keywords
+        """Build a worker with the fake runtime wired in."""
         return worker_class(
             *lead_args,
             startup_event=self.startup_event,
@@ -103,6 +116,7 @@ class Runtime:
 
 @pytest.fixture(name="runtime")
 def runtime_fixture() -> Iterator[Runtime]:
+    """Provide a fresh runtime for the server worker tests."""
     rt = Runtime()
     yield rt
 
@@ -112,7 +126,9 @@ def runtime_fixture() -> Iterator[Runtime]:
 def _build_server_worker(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[ServerWorker, FakeSXMClient]:
-    """ServerWorker with the SXM client patched out; returns the worker
+    """
+    Build a ServerWorker with the SXM client patched out.
+
     alongside the fake client it was handed.
     """
     created = []

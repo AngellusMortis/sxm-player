@@ -1,3 +1,5 @@
+"""Tests for the player utilities."""
+
 from __future__ import annotations
 
 import json

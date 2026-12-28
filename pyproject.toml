@@ -165,7 +165,6 @@ max-returns = 7
 "tests/**/*.py" = [
     "FBT",     # test helpers pass booleans positionally to the APIs under test
     "ARG",     # fixture params keep their fixture names (socket_enabled, tmp_path, ...)
-    "D",       # test functions stay one-liners; docstrings land with the D pass
     "SLF001",  # tests poke privates to assert on internals (180 hits)
     "PLR2004", # fixture thresholds are magic values by design (182 hits)
     "S",       # tests use subprocess/os paths to drive the real binaries (2519 hits)

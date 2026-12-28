@@ -1,3 +1,5 @@
+"""Tests for the processor worker."""
+
 from __future__ import annotations
 
 import copy
@@ -42,7 +44,9 @@ def _build_worker(
     channels: list[dict[str, Any]],
     **kwargs: Any,
 ) -> tuple[ProcessorWorker, SpliceCalls]:
-    """In-process `ProcessorWorker` driven through `loop()` with the
+    """
+    Build an in-process `ProcessorWorker` driven through `loop()`.
+
     ffmpeg splice replaced by a synthetic-byte writer whose calls are
     recorded for the tests to inspect.
     """
@@ -81,7 +85,9 @@ def _build_worker(
 def _write_archive(
     tmp_path: Path, start: datetime, end: datetime, ext: str = "mp3"
 ) -> Path:
-    """One archive segment; content is irrelevant because the ffmpeg
+    """
+    Write one archive segment.
+
     splice is patched out in these tests.
     """
     folder = tmp_path / "archive" / "octane"
@@ -99,7 +105,9 @@ def _cut_marker_dicts(live: dict[str, Any]) -> list[dict[str, Any]]:
 def _with_song_markers(
     live: dict[str, Any], markers: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """Live copy with the cut items reduced to `markers`, so a test can
+    """
+    Build a live copy with the cut items reduced to `markers`.
+
     splice a synthetic marker into otherwise-real fixture data.
     """
     data = copy.deepcopy(live)
@@ -126,7 +134,9 @@ def _episode_by_show(live: XMLiveChannel, show_title: str) -> XMEpisodeMarker:
 def _with_episode_arts(
     live: dict[str, Any], show_title: str, show_images: dict[str, Any]
 ) -> dict[str, Any]:
-    """Live copy with the named show's episode art replaced, so a test
+    """
+    Build a live copy with the named show's episode art replaced.
+
     controls the art lineup the episode thumbnail picker walks.
     """
     data = copy.deepcopy(live)
@@ -585,7 +595,7 @@ def test_loop_keeps_the_archive_container_for_output(
 
 
 def _stream_cut() -> XMCutMarker:
-    """A synthetic song cut with a stable air time and duration."""
+    """Build a synthetic song cut with a stable air time and duration."""
     when = datetime(2021, 7, 15, 1, tzinfo=UTC)
     return XMCutMarker(
         guid="stream-cut-guid",
@@ -601,7 +611,7 @@ def _write_stream_file(
     audio_format: AudioFormat = AudioFormat.M4A,
     channel: str = "octane",
 ) -> Path:
-    """The continuous stream file a recorder writes for `channel`."""
+    """Write the continuous stream file a recorder writes for `channel`."""
     streams = tmp_path / "streams"
     streams.mkdir(exist_ok=True)
     ext = audio_format.stream_ext
@@ -889,7 +899,9 @@ def test_resolve_splice_falls_back_to_the_archive_for_predates_cuts(
 
 
 def _predates_archives(tmp_path: Path, cut: XMCutMarker) -> tuple[Path, dict[str, str]]:
-    """Archive set holding `cut`, with the stream anchor pointing past
+    """
+    Build an archive set holding `cut`.
+
     the cut so splices resolve against the archive.
     """
     archive = _write_archive(
@@ -1015,7 +1027,7 @@ def test_resolve_splice_falls_back_to_named_window_when_chunk_unreadable(
 
 
 def _archives_for(*paths: Path) -> dict[str, Any]:
-    """Resolver input built from written archive chunks."""
+    """Build resolver input from written archive chunks."""
     archives = {}
     for path in paths:
         archive_key = ".".join(path.name.split(".")[1:3])
@@ -1024,7 +1036,7 @@ def _archives_for(*paths: Path) -> dict[str, Any]:
 
 
 def _show_cut(xm_live_channel: dict[str, Any]) -> XMEpisodeMarker:
-    """A synthetic show cut with a stable air time and duration."""
+    """Build a synthetic show cut with a stable air time and duration."""
     when = datetime(2021, 7, 15, 1, tzinfo=UTC)
     marker = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
     return marker.model_copy(
@@ -1556,7 +1568,9 @@ def test_loop_skips_cuts_past_a_chunks_real_end(
 
 
 def _write_headless_archive(tmp_path: Path, cut: XMCutMarker) -> Path:
-    """An archive that starts after the cut's padded head, so the cut's
+    """
+    Write an archive that starts after the cut's padded head.
+
     head can never be spliced.
     """
     return _write_archive(

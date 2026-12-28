@@ -97,10 +97,12 @@ class FakeChannel:
         self.fields = fields
 
     def model_dump(self) -> dict[str, Any]:
+        """Return the fake channel fields as a dict."""
         return dict(self.fields)
 
 
 def fake_channel(**overrides: bool | str) -> FakeChannel:
+    """Build a fake channel with the given overrides."""
     return FakeChannel(**overrides)
 
 
@@ -120,6 +122,7 @@ def stub_request(
     # the handlers only read `request.path`, `request.query`, the optional
     # `request.headers` and `request.query_string`, so a namespace stands in
     # for a real aiohttp request without sockets
+    """Build a stub aiohttp request."""
     return cast(
         "web.Request",
         SimpleNamespace(
@@ -137,6 +140,8 @@ def fetch(
     # the handlers only read `request.path`, `request.query` and the
     # optional `request.headers`, so a namespace stands in for a real
     # aiohttp request without sockets
+    """Fetch a stream through the handler and return the response."""
+
     async def scenario() -> web.StreamResponse:
         return await handler(stub_request(path, query=query, headers=headers))
 
@@ -152,10 +157,13 @@ async def _fast_sleep(_delay: float) -> None:
 
 
 def playlist_calls(stub: StubSXM, channel_id: str) -> list[_Call]:
+    """Return the playlist calls for a channel."""
     return [c for c in stub.get_playlist.await_args_list if c.args[0] == channel_id]
 
 
 def by_path(mapping: dict[str, T]) -> Callable[..., T]:  # noqa: UP047
+    """Look up a stub by request path."""
+
     def lookup(key: str, **_kwargs: object) -> T:
         return mapping[key]
 
@@ -168,18 +176,21 @@ def isolate_cache_fixture(
 ) -> pathlib.Path:
     # episode audio files are cached on disk; keep every test off the real
     # XDG cache directory and hand back the temp root so tests can inspect it
+    """Isolate the lineup cache in a temporary directory."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     return tmp_path
 
 
 @pytest.fixture(name="stub_sxm")
 def stub_sxm_fixture() -> StubSXM:
+    """Provide a stub SXM client for the HTTP tests."""
     return StubSXM()
 
 
 @pytest.fixture(name="channels_handler")
 def channels_handler_fixture(stub_sxm: StubSXM) -> ChannelsRequestHandler:
     # `make_apis` types every handler as `BaseRequestHandler`
+    """Provide the channels HTTP handler."""
     return _make_apis(stub_sxm, precache=False)["channels"]  # type: ignore[ty:invalid-explicit-return]
 
 
@@ -187,6 +198,7 @@ def channels_handler_fixture(stub_sxm: StubSXM) -> ChannelsRequestHandler:
 def handler_fixture(
     stub_sxm: StubSXM,
 ) -> Callable[[web.Request], Awaitable[web.StreamResponse]]:
+    """Provide an HTTP handler for the tests."""
     apis = _make_apis(stub_sxm, precache=False)
     return make_http_dispatcher({**apis, "docs": DocsRequestHandler()})
 
@@ -197,6 +209,7 @@ STREAM_IV = bytes(range(16, 32))
 
 
 def encrypt_segment(payload: bytes, iv: bytes = STREAM_IV) -> bytes:
+    """Encrypt a segment payload for a test playlist."""
     pad = 16 - len(payload) % 16
     encryptor = Cipher(algorithms.AES(STREAM_KEY), modes.CBC(iv)).encryptor()
     return encryptor.update(payload + bytes([pad]) * pad) + encryptor.finalize()
@@ -205,6 +218,7 @@ def encrypt_segment(payload: bytes, iv: bytes = STREAM_IV) -> bytes:
 def adts_frames(count: int, frame_len: int = 400) -> bytes:
     # each frame is a 7-byte adts header whose length field spans the same
     # bytes the sync finder reads
+    """Build ADTS frames for an encrypted segment."""
     header = bytearray([0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC])
     header[3] = (header[3] & 0xFC) | ((frame_len >> 11) & 0x03)
     header[4] = (frame_len >> 3) & 0xFF
@@ -215,6 +229,7 @@ def adts_frames(count: int, frame_len: int = 400) -> bytes:
 def stream_playlist(
     uris: list[str], iv_hex: str | None = None, media_sequence: int = 100
 ) -> str:
+    """Build a stream playlist for the tests."""
     key_line = '#EXT-X-KEY:METHOD=AES-128,URI="/key/stream-key"'
     if iv_hex is not None:
         key_line += f",IV=0x{iv_hex}"
@@ -224,6 +239,7 @@ def stream_playlist(
 
 def encrypted_segments(payloads: list[bytes]) -> tuple[list[str], dict[str, bytes]]:
     # `payloads` become consecutively numbered live segments
+    """Build encrypted segment URIs for a playlist."""
     uris = [f"live/guid/primary/{i}.aac" for i in range(len(payloads))]
     segments = {
         uri: encrypt_segment(payload)
@@ -236,6 +252,7 @@ def serve_segments(
     stub_sxm: StubSXM, payloads: list[bytes], iv_hex: str | None = None
 ) -> list[str]:
     # wires the stub client so a stream of these payloads is playable
+    """Serve encrypted segments through a handler."""
     if iv_hex is None:
         iv_hex = STREAM_IV.hex()
     uris, segments = encrypted_segments(payloads)
@@ -249,6 +266,7 @@ class FakeStreamResponse:
     # stands in for aiohttp's StreamResponse, recording what the handler
     # writes and dropping the connection with drop_error after
     # writes_limit writes, where 0 drops it before the response starts
+    """Fake aiohttp stream response recording writes."""
 
     writes_limit: int | None = None
     drop_error: type[Exception] = ConnectionResetError
@@ -261,13 +279,15 @@ class FakeStreamResponse:
         self.chunks: list[bytes] = []
 
     def enable_chunked_encoding(self) -> None:
-        pass
+        """Accept chunked encoding without doing anything."""
 
     async def prepare(self, _request: web.Request) -> None:
+        """Prepare the response, failing when the write budget is spent."""
         if self.writes_limit == 0:
             raise self.drop_error
 
     async def write(self, data: bytes) -> None:
+        """Write to the fake stdin, failing when broken."""
         self.chunks.append(data)
         if self.writes_limit is not None and len(self.chunks) >= self.writes_limit:
             raise self.drop_error
@@ -283,11 +303,13 @@ class CancelingSleep:
     # stands in for sleep, passing the first `budget` calls through and
     # cancelling the caller on the next one, which is how a stream loop
     # test ends
+    """Sleep that cancels after a budget of calls."""
 
     def __init__(self, budget: int) -> None:
         self.budget = budget
 
     async def __call__(self, _delay: float) -> None:
+        """Sleep once, then cancel when the budget runs out."""
         if self.budget <= 0:
             raise CancelledError
         self.budget -= 1
@@ -306,6 +328,7 @@ def run_stream(
 ) -> FakeStreamResponse:
     # runs one stream request until the sleep budget runs out, returning
     # the fake response the handler wrote to
+    """Run a stream handler against a fake response."""
     FakeStreamResponse.writes_limit = writes_limit
     FakeStreamResponse.drop_error = drop_error
 
@@ -328,6 +351,7 @@ def run_middleware(
     path: str, handler_stub: AsyncMock, query_string: str = ""
 ) -> web.StreamResponse:
     # invokes the middleware directly with a namespace request
+    """Run middleware against a stub request."""
     return asyncio.run(
         trailing_slash_middleware(
             stub_request(path, query_string=query_string), handler_stub
@@ -337,6 +361,7 @@ def run_middleware(
 
 def handled_stub() -> AsyncMock:
     # a next-handlers stand-in returning an identifiable response
+    """Return a stub handler answering handled."""
     return AsyncMock(return_value=web.Response(text="handled"))
 
 
@@ -977,6 +1002,7 @@ ICY_HEADERS = {"Icy-MetaData": "1"}
 
 def expected_icy_block(stream_title: str) -> bytes:
     # one length byte counting 16-byte units, then the padded title
+    """Build the expected ICY metadata block for a stream title."""
     meta = f"StreamTitle='{stream_title}';".encode()
     units = (len(meta) + 15) // 16
     return bytes([units]) + meta.ljust(units * 16, b"\x00")
@@ -1070,6 +1096,7 @@ def test_stream_icy_title_is_fetched_once_within_ttl(
 
 class FakeStdin:
     # stands in for the transcoder's stdin, recording what is piped in
+    """Fake stdin that can break mid-write."""
 
     def __init__(self) -> None:
         self.written: list[bytes] = []
@@ -1077,30 +1104,36 @@ class FakeStdin:
         self.broken = False
 
     def write(self, data: bytes) -> None:
+        """Write to the fake stdin, failing when broken."""
         if self.broken:
             raise BrokenPipeError
         self.written.append(data)
 
     async def drain(self) -> None:
+        """Drain the fake stdin, failing when broken."""
         if self.broken:
             raise BrokenPipeError
 
     def close(self) -> None:
+        """Close the fake stdin."""
         self.closed = True
 
 
 class FakeReader:
     # stands in for a process pipe, handing out its chunks then EOF
+    """Fake reader yielding canned chunks."""
 
     def __init__(self, chunks: Sequence[bytes]) -> None:
         self.chunks = list(chunks)
 
     async def read(self, _size: int = -1) -> bytes:
+        """Return the next canned chunk, or empty bytes."""
         return self.chunks.pop(0) if self.chunks else b""
 
 
 class FakeTranscoder:
     # stands in for the ffmpeg process a live.mp3 request spawns
+    """Fake ffmpeg transcoder yielding canned chunks."""
 
     def __init__(self, chunks: Sequence[bytes] = ()) -> None:
         self.stdin = FakeStdin()
@@ -1112,21 +1145,25 @@ class FakeTranscoder:
         self.killed = False
 
     def terminate(self) -> None:
+        """Mark the transcoder terminated."""
         self.terminated = True
         # a polite transcoder exits on SIGTERM
         self.returncode = 0
 
     def kill(self) -> None:
+        """Mark the transcoder killed."""
         self.killed = True
         self.returncode = -9
 
     async def wait(self) -> int | None:
+        """Return the recorded exit code."""
         return self.returncode
 
 
 @contextlib.contextmanager
 def ffmpeg_installed() -> Generator[None]:
     # tests fake an installed ffmpeg; only the no-ffmpeg test opts out
+    """Patch shutil.which to report ffmpeg installed."""
     with patch("sxm.api.http.streaming.shutil.which", return_value="/usr/bin/ffmpeg"):
         yield
 
@@ -1135,6 +1172,7 @@ def patch_transcoder(
     proc: FakeTranscoder,
 ) -> contextlib.AbstractContextManager[AsyncMock]:
     # wires a fake transcoder in place of a real ffmpeg spawn
+    """Patch the transcoder factory for a test."""
     return patch(
         "sxm.api.http.streaming._spawn_transcoder", AsyncMock(return_value=proc)
     )
@@ -1397,10 +1435,11 @@ def test_m4a_stream_dead_transcoder_503(
 
 class StopFeedError(Exception):
     # raised by a patched sleep to end the feeder's infinite loop
-    pass
+    """Error raised when a feed stops."""
 
 
 async def stop_sleep(_delay: float) -> None:
+    """Raise StopFeedError to stop the feed."""
     raise StopFeedError
 
 
@@ -2118,6 +2157,7 @@ SAMPLE_DIR = pathlib.Path(__file__).parent / "sample_data"
 
 # a sample holds the JSON SXM answered with, an object or a list
 def sample_json(name: str) -> Any:  # noqa: ANN401
+    """Load a sample JSON fixture by name."""
     return json.loads((SAMPLE_DIR / name).read_text())
 
 
@@ -2595,6 +2635,7 @@ def test_episode_segment_failure_503(
 
 def encrypted_range(data: bytes, range_header: str) -> tuple[bytes, int]:
     # emulates the upstream CDN's single byte-range response
+    """Parse a byte-range header into an encrypted range."""
     spec = range_header[len("bytes=") :]
     start_text, end_text = spec.split("-", 1)
     if start_text == "":
@@ -2607,6 +2648,7 @@ def encrypted_range(data: bytes, range_header: str) -> tuple[bytes, int]:
 
 
 def wire_episode_segments(stub_sxm: StubSXM, payloads: list[bytes]) -> dict[str, bytes]:
+    """Wire episode segments into a stub SXM client."""
     page = sample_json("episode_page.json")
     stub_sxm.get_episode.return_value = {"entity": page["page"]["entity"]}
     uris = [f"episode-{i}.aac" for i in range(len(payloads))]
@@ -2635,6 +2677,7 @@ def wire_episode_segments(stub_sxm: StubSXM, payloads: list[bytes]) -> dict[str,
 
 
 def wire_episode_audio(stub_sxm: StubSXM, payload: bytes) -> dict[str, bytes]:
+    """Wire episode audio into a stub SXM client."""
     return wire_episode_segments(stub_sxm, [payload])
 
 

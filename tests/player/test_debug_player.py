@@ -1,3 +1,5 @@
+"""Tests for the debug player."""
+
 from __future__ import annotations
 
 from datetime import timedelta
@@ -26,7 +28,9 @@ if TYPE_CHECKING:
 
 
 class FakeWorker(Worker):
-    """In-process Worker stand-in: no process is spawned, `full_stop`
+    """
+    In-process Worker stand-in.
+
     only flips a flag the tests can observe.
     """
 
@@ -46,7 +50,9 @@ class FakeWorker(Worker):
 
 
 class Harness:
-    """A main-loop view of the debug player: the debug worker's trigger
+    """
+    Main-loop view of the debug player.
+
     helpers push real events onto the runner's queue, and `pump` feeds
     them through the production dispatcher with the same kwargs
     `cli.event_loop` passes its handlers.
@@ -85,6 +91,7 @@ class Harness:
 
 @pytest.fixture(name="debug_harness")
 def debug_harness_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
+    """Build a debug player harness wired to a runner queue."""
     monkeypatch.setattr(
         "sxm.player.runner.configure_root_logger", lambda *_args, **_kwargs: None
     )
@@ -118,7 +125,9 @@ def debug_harness_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
 
 
 def _register_observer(runner: Runner, name: str) -> tuple[FakeWorker, Queue, Queue]:
-    """A worker entry with real subscriber queues, so relayed events are
+    """
+    Register a worker entry with real subscriber queues.
+
     observable instead of vanishing into a None queue.
     """
     hls_queue = runner.create_queue()
@@ -132,7 +141,9 @@ def _register_observer(runner: Runner, name: str) -> tuple[FakeWorker, Queue, Qu
 
 # an event's payload is whatever its sender put in it
 def _get_msg(queue: Queue, msg_type: EventTypes) -> Any | None:  # noqa: ANN401
-    """Drops unrelated relayed events and returns the payload of the
+    """
+    Drop unrelated relayed events.
+
     first event matching `msg_type` (None when absent).
     """
     for event in queue.drain():

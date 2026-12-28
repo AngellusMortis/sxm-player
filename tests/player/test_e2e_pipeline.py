@@ -82,7 +82,8 @@ pytestmark = [
 def clean_sxm_env_fixture() -> None:
     # shadow the conftest scrub: the live pipeline needs real credentials
     # from the environment or the repo's `.env`
-    return None
+    """Remove SXM credentials from the environment."""
+    return
 
 
 def _free_port() -> int:
@@ -164,7 +165,7 @@ def _fail(run: _PlayerRun, message: str) -> None:
 def _wait_until(
     run: _PlayerRun, predicate: Callable[[], bool], timeout: float, description: str
 ) -> None:
-    """Polls until `predicate` holds, failing fast if the player dies."""
+    """Poll until `predicate` holds, failing fast if the player dies."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if run.proc.poll() is not None:
@@ -247,7 +248,9 @@ def _ffprobe(path: Path) -> dict[str, Any]:
 
 
 def _splice_catalog_song(output: Path, chunk: Path) -> Path:
-    """Drives the real processor over the real chunk and returns the spliced
+    """
+    Drive the real processor over the real chunk.
+
     song, with a cut anchored safely inside the chunk's time window.
     """
     parts = chunk.name.split(".")

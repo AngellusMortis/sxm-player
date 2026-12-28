@@ -30,16 +30,20 @@ SAMPLE_DIR = pathlib.Path(__file__).parent / "sample_data"
 
 
 def sample_json(name: str) -> dict[str, Any]:
+    """Load a sample JSON fixture by name."""
     return json.loads((SAMPLE_DIR / name).read_text())
 
 
 def sample_text(name: str) -> str:
+    """Load a sample text fixture by name."""
     return (SAMPLE_DIR / name).read_text()
 
 
 class FakeSession:
     # minimal SXMSession stand-in: records every call and answers with
     # the response (or callable) the test wired in
+    """Fake session recording requests for the shows tests."""
+
     def __init__(
         self,
         request_response: httpx.Response
@@ -58,6 +62,7 @@ class FakeSession:
         json_body: dict[str, Any] | None = None,
         _max_attempts: int = 3,
     ) -> httpx.Response | None:
+        """Record a request and return a canned response."""
         self.calls.append(("request", method, path, json_body))
         if callable(self.request_response):
             # `ty` cannot rule out a callable `httpx.Response` subclass
@@ -67,6 +72,7 @@ class FakeSession:
     async def get(
         self, url: str, _params: dict[str, Any] | None = None
     ) -> httpx.Response | None:
+        """Record a GET and return a canned response."""
         self.calls.append(("get", url))
         if callable(self.get_response):
             # `ty` cannot rule out a callable `httpx.Response` subclass
@@ -82,10 +88,12 @@ def fake_session(
 ) -> Any:  # noqa: ANN401
     # the SXM session helpers are annotated for SXMSession; Any lets the
     # stand-in flow through their signatures
+    """Provide a fake session for the shows tests."""
     return FakeSession(request_response=request_response, get_response=get_response)
 
 
 def first_item(search: dict[str, Any], entity_type: str) -> dict[str, Any]:
+    """Return the first item of a canned response."""
     for set_ in search["container"]["sets"]:
         for item in set_.get("items") or []:
             if (item.get("entity") or {}).get("type") == entity_type:
@@ -95,6 +103,7 @@ def first_item(search: dict[str, Any], entity_type: str) -> dict[str, Any]:
 
 
 def epoch_ms(iso_stamp: str) -> int:
+    """Return epoch milliseconds for a timestamp."""
     stamp = datetime.fromisoformat(iso_stamp)
     return int(stamp.astimezone(UTC).timestamp() * 1000)
 
@@ -697,6 +706,7 @@ def test_get_segment_requires_a_resolved_directory_and_rejects_traversal() -> No
 
 
 def make_client(session: FakeSession) -> SXMClientAsync:
+    """Build a client wired to the fake session."""
     client = SXMClientAsync("user", "password")
     # the fake session replaces the real one before any request is made
     cast("Any", client)._session = session

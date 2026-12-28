@@ -1,7 +1,9 @@
 """
-ArchiveWorker chunk-grid behavior: names must stay stable while the
-stream anchor jitters, and only a sustained anchor movement may rebase
-them. The ffmpeg splice is patched out; its calls are inspected.
+ArchiveWorker chunk-grid behavior.
+
+Names must stay stable while the stream anchor jitters, and only a
+sustained anchor movement may rebase them. The ffmpeg splice is patched
+out; its calls are inspected.
 """
 
 from __future__ import annotations
@@ -66,7 +68,9 @@ def _build_worker(
 
 
 def _write_stream_file(tmp_path: Path, size: int = 4096) -> None:
-    """The rolling buffer the archiver splices from; a growing size keeps
+    """
+    Write the rolling buffer the archiver splices from.
+
     the stalled-buffer kill from firing between passes.
     """
     stream = tmp_path / "streams" / "octane.aac"
@@ -75,7 +79,9 @@ def _write_stream_file(tmp_path: Path, size: int = 4096) -> None:
 
 
 def _anchor(worker: ArchiveWorker, spawn: float, phi: float = PHI) -> None:
-    """Seeds the worker state with a stream anchor: position 0 sits at
+    """
+    Seed the worker state with a stream anchor.
+
     radio time `phi`, `RECORDED` seconds after the recorder spawned.
     """
     worker._state.set_stream_anchor(("octane", phi, spawn))
@@ -89,7 +95,7 @@ def _archive_names(tmp_path: Path) -> list[str]:
 
 
 def _windows(names: list[str]) -> list[Any]:
-    """Parsed `(start, end)` radio-time windows of archive chunk names."""
+    """Parse `(start, end)` radio-time windows of archive chunk names."""
     parsed = []
     for name in names:
         parts = name.split(".")

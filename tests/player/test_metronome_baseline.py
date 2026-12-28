@@ -53,7 +53,8 @@ ENV_FILE = Path(__file__).parent.parent.parent / ".env"
 def clean_sxm_env_fixture() -> None:
     # shadow the conftest scrub: the live check needs real credentials
     # from the environment or the repo's `.env`
-    return None
+    """Remove SXM credentials from the environment."""
+    return
 
 
 def _read_env_file(path: Path) -> dict[str, Any]:
@@ -94,7 +95,8 @@ async def _probe_live_pair(
     username: str, password: str
 ) -> tuple[timedelta | None, dict[str, Any], datetime, datetime]:
     """
-    Measures the metronome offset and fetches live metadata in one burst,
+    Measure the metronome offset and fetch live metadata in one burst.
+
     bracketing the fetch with wall-clock reads so the comparison window is
     known.
     """

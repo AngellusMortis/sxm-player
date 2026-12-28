@@ -1,3 +1,5 @@
+"""Tests for the player models."""
+
 from __future__ import annotations
 
 import logging
@@ -22,7 +24,8 @@ XTRA_CHANNEL_GUID = "54bb62a4-c098-0866-12db-bb2f4e149a3d"
 
 
 def _xtra_item(guid: str, index: int) -> dict[str, Any]:
-    """A whole-track clip item shaped like sxm-client's XTRA payloads.
+    """
+    Build a whole-track clip item shaped like sxm-client's XTRA payloads.
 
     Each clip starts 180s after the last, so timestamps stay strictly
     ordered and the parsed markers keep their merge order.
@@ -39,7 +42,7 @@ def _xtra_item(guid: str, index: int) -> dict[str, Any]:
 
 
 def _xtra_payload(channel_guid: str, items: list[dict[str, Any]]) -> dict[str, Any]:
-    """A live payload carrying only the clips in `items`."""
+    """Build a live payload carrying only the clips in `items`."""
     return {
         "id": channel_guid,
         "type": "channel-xtra",
@@ -51,15 +54,19 @@ def _xtra_payload(channel_guid: str, items: list[dict[str, Any]]) -> dict[str, A
 class FakeClock:
     # PlayerState drives its cooldown/backoff ladder off time.monotonic();
     # a fake module lets the tests pin the clock instead of sleeping
+    """Fake clock returning a controllable monotonic time."""
+
     def __init__(self) -> None:
         self.now = 100.0
 
     def monotonic(self) -> float:
+        """Return the current fake monotonic time."""
         return self.now
 
 
 @pytest.fixture(name="clock")
 def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    """Provide a fake clock for the state tests."""
     fake = FakeClock()
 
     import sxm.player.models  # noqa: PLC0415
@@ -70,6 +77,7 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
 
 @pytest.fixture(name="state")
 def state_fixture(xm_channels_response: list[dict[str, Any]]) -> PlayerState:
+    """Provide a fresh player state."""
     player_state = PlayerState()
     player_state.update_channels(xm_channels_response)
     return player_state

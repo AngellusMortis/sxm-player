@@ -1,3 +1,5 @@
+"""Tests for the player CLI."""
+
 from __future__ import annotations
 
 import logging
@@ -57,7 +59,9 @@ EXAMPLES_DIR = Path(__file__).parent.parent.parent / "docs" / "_examples"
 
 
 class FakeWorker(Worker):
-    """In-process Worker stand-in for the supervision flow: no process is
+    """
+    In-process Worker stand-in for the supervision flow.
+
     spawned, `full_stop` only flips a flag the tests can observe.
     """
 
@@ -546,6 +550,7 @@ def test_player_class_from_config_file_registers_params(
 @pytest.fixture(name="docs_player_class")
 def docs_player_class_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     # the docs have the reader put the example's folder on the import path
+    """Make the docs player class example importable."""
     monkeypatch.syspath_prepend(str(EXAMPLES_DIR))
 
     yield "my_player.MyPlayer"
@@ -676,7 +681,8 @@ def supervisor_fixture(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]]:
     """
-    In-process stand-ins for the supervision flow: no processes are spawned,
+    In-process stand-ins for the supervision flow.
+
     `check_dead_workers` returns whatever the test seeded, and `create_worker`
     records FakeWorker spawns instead of building real ones.
     """
