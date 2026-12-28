@@ -82,7 +82,7 @@ def route(
     pattern = compile_route_pattern(path)
 
     def decorator(func: Any) -> Any:  # noqa: ANN401
-        func._route_spec = _RouteSpec(method, path, kind, pattern, func, func.__name__)
+        func.route_spec = _RouteSpec(method, path, kind, pattern, func, func.__name__)
         return func
 
     return decorator
@@ -138,18 +138,18 @@ class BaseRequestHandler:
                 spec.pattern,
                 getattr(self, spec.name),
             )
-            for spec in type(self)._route_specs()
+            for spec in type(self).route_specs()
         ]
 
     @classmethod
-    def _route_specs(cls) -> list[_RouteSpec]:
+    def route_specs(cls) -> list[_RouteSpec]:
         """Collects the class's route table in definition order (once)"""
 
         table = cls.__dict__.get("_route_table")
         if not table:
             collected: list[_RouteSpec] = []
             for value in vars(cls).values():
-                spec = getattr(value, "_route_spec", None)
+                spec = getattr(value, "route_spec", None)
                 if spec is not None:
                     collected.append(spec)
             table = collected

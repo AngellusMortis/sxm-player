@@ -72,10 +72,10 @@ class SignalObject:
 
 
 def interrupt_signal_handler(
-    signal_object: SignalObject,
+    _signal_object: SignalObject,
     exception_class: type[BaseException],
-    signal_num: int,
-    current_stack_frame: object,
+    _signal_num: int,
+    _current_stack_frame: object,
 ) -> Never:
     raise exception_class()
 
@@ -83,8 +83,8 @@ def interrupt_signal_handler(
 def default_signal_handler(
     signal_object: SignalObject,
     exception_class: type[BaseException],
-    signal_num: int,
-    current_stack_frame: object,
+    _signal_num: int,
+    _current_stack_frame: object,
 ) -> None:
     signal_object.terminate_called += 1
     signal_object.shutdown_event.set()

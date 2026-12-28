@@ -140,7 +140,7 @@ def _extract_live_channel_data(data: dict) -> dict | None:
 
 
 def handle_update_channels_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+    event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
     """event.msg == `PlayerState.get_raw_channels()`"""
 
@@ -150,7 +150,7 @@ def handle_update_channels_event(
 
 
 def handle_reset_sxm_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+    _event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
     """event.msg == None"""
 
@@ -244,7 +244,7 @@ def handle_trigger_hls_stream_event(
 
 
 def handle_kill_hls_stream_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+    event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
     """event.msg == None (shared stream) or channel_id (scoped pipeline)"""
 
@@ -403,7 +403,7 @@ def handle_hls_stream_started_event(
 
 
 def handle_update_metadata_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+    event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
     """event.msg == (state.get_raw_live())"""
 
@@ -425,7 +425,7 @@ def handle_update_metadata_event(
 
 
 def handle_update_offset_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+    event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
     """event.msg == metronome offset (timedelta) from the server worker"""
 
@@ -437,7 +437,7 @@ def handle_update_offset_event(
 
 
 def handle_update_stream_anchor_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+    event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
     """
     event.msg == (channel, radio_epoch, measure_mono) from the server.
@@ -467,7 +467,7 @@ def handle_update_stream_anchor_event(
 
 
 def handle_hls_stderror_lines_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+    event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
     """event.msg == lines: List[str]"""
 
@@ -483,7 +483,7 @@ def handle_hls_stderror_lines_event(
 
 
 def handle_debug_start_player_event(
-    event: EventMessage, runner: Runner, state: PlayerState, **kwargs: Any
+    event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
     """
     event.msg ==
@@ -515,7 +515,7 @@ def handle_debug_start_player_event(
 
 
 def handle_debug_stop_player_event(
-    event: EventMessage, runner: Runner, **kwargs: Any
+    event: EventMessage, runner: Runner, **_kwargs: Any
 ) -> None:
     """event.msg == player_name: str"""
 

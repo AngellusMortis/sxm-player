@@ -425,7 +425,7 @@ class ServerWorker(InterruptableWorker):
         await asyncio.sleep(disconnect_after)
         self._disconnect_stream(stream)
 
-    async def _sxm_client_ctx(self, app: web.Application) -> AsyncIterator[None]:
+    async def _sxm_client_ctx(self, _app: web.Application) -> AsyncIterator[None]:
         """
         aiohttp cleanup context that authenticates the SXM session, ships
         the startup channel list, runs the metronome offset poller

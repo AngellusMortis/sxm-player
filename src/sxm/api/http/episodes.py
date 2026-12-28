@@ -148,7 +148,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
         return web.json_response([episode_payload(item) for item in items])
 
     @route("GET", "/{episode_id}/", kind="episode")
-    async def _episode(self, request: web.Request, episode_id: str) -> web.Response:
+    async def _episode(self, _request: web.Request, episode_id: str) -> web.Response:
         try:
             data = await self._sxm.get_episode(episode_id)
         except Exception:  # noqa: BLE001
@@ -160,7 +160,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
 
     @route("GET", "/{episode_id}/stream.m3u8", kind="episode-playlist")
     async def _episode_playlist(
-        self, request: web.Request, episode_id: str
+        self, _request: web.Request, episode_id: str
     ) -> web.Response:
         try:
             playlist = await self._sxm.get_episode_playlist(episode_id)
@@ -273,7 +273,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
 
     @route("GET", "/{episode_id}/{tail:.+[^/]}", kind="episode-segment")
     async def _episode_segment(
-        self, request: web.Request, episode_id: str, tail: str
+        self, _request: web.Request, episode_id: str, tail: str
     ) -> web.Response:
         try:
             data = await self._sxm.get_episode_segment(episode_id, tail)

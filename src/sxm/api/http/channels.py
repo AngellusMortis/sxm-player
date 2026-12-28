@@ -208,7 +208,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
 
     @route("GET", "/{channel_id}/", kind="channel")
-    async def _channel(self, request: web.Request, channel_id: str) -> web.Response:
+    async def _channel(self, _request: web.Request, channel_id: str) -> web.Response:
         channel = await self._sxm.get_channel(channel_id)
 
         if channel is None:
@@ -217,7 +217,9 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         return web.json_response(channel_payload(channel))
 
     @route("GET", "/{channel_id}/now-playing/", kind="now-playing")
-    async def _now_playing(self, request: web.Request, channel_id: str) -> web.Response:
+    async def _now_playing(
+        self, _request: web.Request, channel_id: str
+    ) -> web.Response:
         channel = await self._sxm.get_channel(channel_id)
         if channel is None:
             return web.Response(status=HTTPStatus.NOT_FOUND)
@@ -255,7 +257,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         )
 
     @route("GET", "/{channel_id}/live.m3u8", kind="playlist")
-    async def _playlist(self, request: web.Request, channel_id: str) -> web.Response:
+    async def _playlist(self, _request: web.Request, channel_id: str) -> web.Response:
         if await self._sxm.get_channel(channel_id) is None:
             # an unknown channel is a permanent miss, not a service failure
             return web.Response(status=HTTPStatus.NOT_FOUND)
@@ -432,7 +434,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
 
     @route("GET", "/{channel_id}/{tail:.+[^/]}", kind="segment")
     async def _segment(
-        self, request: web.Request, channel_id: str, tail: str
+        self, _request: web.Request, channel_id: str, tail: str
     ) -> web.Response:
         # the channel id in the URL names the channel requesting the
         # segment; the tail is the raw SXM segment path. XTRA paths are

@@ -43,7 +43,7 @@ class CLIPlayer(BasePlayer):
 
     @staticmethod
     def get_worker_args(
-        runner: Runner,
+        runner: Runner,  # noqa: ARG004
         state: PlayerState,
         host: str = "127.0.0.1",
         port: int = 9999,

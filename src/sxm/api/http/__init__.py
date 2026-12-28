@@ -197,7 +197,7 @@ def proxy_match(path: str) -> ProxyMatch | None:
         if not path.startswith(prefix):
             continue
         relative = path[len(prefix) :]
-        for spec in cls._route_specs():
+        for spec in cls.route_specs():
             found = spec.pattern.match(relative)
             if found is not None:
                 return ProxyMatch(spec.kind, found.groupdict())

@@ -73,7 +73,7 @@ class ShowsRequestHandler(BaseRequestHandler):
         return web.json_response([show_payload(item) for item in items])
 
     @route("GET", "/{show_id}/", kind="show")
-    async def _show(self, request: web.Request, show_id: str) -> web.Response:
+    async def _show(self, _request: web.Request, show_id: str) -> web.Response:
         try:
             entity = await self._sxm.get_show(show_id)
         except Exception:  # noqa: BLE001

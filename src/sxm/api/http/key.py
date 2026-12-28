@@ -22,7 +22,7 @@ class KeyRequestHandler(BaseRequestHandler):
         self._sxm = sxm
 
     @route("GET", "/{key_id}/", kind="key")
-    async def _playback_key(self, request: web.Request, key_id: str) -> web.Response:
+    async def _playback_key(self, _request: web.Request, key_id: str) -> web.Response:
         # segments are AES-128 encrypted with keys fetched by the id in
         # the playlist's `#EXT-X-KEY` URI
         key = await self._sxm.get_playback_key(key_id)

@@ -859,7 +859,7 @@ class _DownloadSpeedColumn(ProgressColumn):
         super().__init__()
         self._progress = progress
 
-    def render(self, task: Task) -> Text:
+    def render(self, task: Task) -> Text:  # noqa: ARG002
         return Text(self._progress.speed_text())
 
 

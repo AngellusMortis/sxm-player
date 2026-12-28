@@ -20,7 +20,7 @@ class DocsRequestHandler(BaseRequestHandler):
     """
 
     @route("GET", "/", kind="docs")
-    async def _docs_ui(self, request: web.Request) -> web.Response:
+    async def _docs_ui(self, _request: web.Request) -> web.Response:
         """Serves the Swagger UI page"""
 
         return web.Response(
@@ -30,7 +30,7 @@ class DocsRequestHandler(BaseRequestHandler):
         )
 
     @route("GET", "/openapi.json", kind="openapi")
-    async def _openapi_spec(self, request: web.Request) -> web.Response:
+    async def _openapi_spec(self, _request: web.Request) -> web.Response:
         """Serves the OpenAPI description"""
 
         return web.Response(

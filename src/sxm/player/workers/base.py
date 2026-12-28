@@ -51,8 +51,8 @@ class BaseWorker:
         local_shutdown_event: SharedFlag,
         event_queue: Queue,
         name: str = "worker",
-        *args: Any,
-        **kwargs: Any,
+        *_args: Any,
+        **_kwargs: Any,
     ) -> None:
         self._log = logging.getLogger(f"sxm.player.{name}")
 

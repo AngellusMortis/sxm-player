@@ -272,7 +272,7 @@ def _parse_stream_reset_time(value: str) -> tuple[int, int]:
 
 def main(
     ctx: typer.Context,
-    config_file: Path | None = OPTION_CONFIG_FILE,
+    config_file: Path | None = OPTION_CONFIG_FILE,  # noqa: ARG001
     log_file: Path | None = OPTION_LOG_FILE,
     log_handler: LogHandlerChoice = OPTION_LOG_HANDLER,
     log_file_handler: LogFileHandlerChoice = OPTION_LOG_FILE_HANDLER,
@@ -485,7 +485,7 @@ def spawn_sxm_worker(
     password: str,
     quality: QualitySize,
     precache: bool,
-    **kwargs: Any,
+    **kwargs: Any,  # noqa: ARG001
 ) -> None:
     runner.create_worker(
         ServerWorker,

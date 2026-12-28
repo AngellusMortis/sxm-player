@@ -266,9 +266,9 @@ class SXMClientAsync:
     @property
     async def channels(self) -> dict[str, XMChannel]:
         """Cached channel lineup as a dict keyed by channel `guid`"""
-        return await self._load_channels()
+        return await self.load_channels()
 
-    async def _load_channels(self) -> dict[str, XMChannel]:
+    async def load_channels(self) -> dict[str, XMChannel]:
         if self._channels is not None:
             return self._channels
 
@@ -299,12 +299,12 @@ class SXMClientAsync:
     @property
     async def favorite_channels(self) -> dict[str, XMChannel]:
         """Favorite channels as a dict keyed by channel `guid`"""
-        return await self._load_favorite_channels()
+        return await self.load_favorite_channels()
 
-    async def _load_favorite_channels(self) -> dict[str, XMChannel]:
+    async def load_favorite_channels(self) -> dict[str, XMChannel]:
         return {
             guid: channel
-            for guid, channel in (await self._load_channels()).items()
+            for guid, channel in (await self.load_channels()).items()
             if channel.is_favorite
         }
 
@@ -705,7 +705,7 @@ class SXMClientAsync:
         # the lookup maps every normalized name to a channel guid, and the
         # guid then resolves through the current lineup, so the cache can
         # never hold a stale channel object; it is built lazily (not in
-        # `_load_channels`) so it also works for clients whose channel
+        # `load_channels`) so it also works for clients whose channel
         # list was seeded some other way
         if self._channel_lookup is None:
             self._channel_lookup = {}
@@ -1116,12 +1116,12 @@ class SXMClient:
     @property
     def channels(self) -> dict[str, XMChannel]:
         """Cached channel lineup as a dict keyed by channel `guid`"""
-        return self._run(self.async_client._load_channels())
+        return self._run(self.async_client.load_channels())
 
     @property
     def favorite_channels(self) -> dict[str, XMChannel]:
         """Favorite channels as a dict keyed by channel `guid`"""
-        return self._run(self.async_client._load_favorite_channels())
+        return self._run(self.async_client.load_favorite_channels())
 
     @property
     def primary(self) -> bool:

@@ -17,7 +17,9 @@ class BasePlayer:
 
     @staticmethod
     def get_worker_args(
-        runner: Runner, state: PlayerState, **kwargs: Any
+        runner: Runner,  # noqa: ARG004
+        state: PlayerState,  # noqa: ARG004
+        **_kwargs: Any,
     ) -> list[tuple[type[BaseWorker], str, dict]] | None:
         """
         Returns one (worker class, worker name, worker kwargs) spec per
