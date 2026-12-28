@@ -540,6 +540,7 @@ class XMLiveChannel(BaseModel):
         Parameters
         ----------
         now : Optional[datetime]
+            Reference time to search relative to, or None for now.
 
         """
         return self._latest_marker("episode_markers", now)  # type: ignore[ty:invalid-explicit-return]
@@ -553,6 +554,7 @@ class XMLiveChannel(BaseModel):
         Parameters
         ----------
         now : Optional[datetime]
+            Reference time to search relative to, or None for now.
 
         """
         return self._latest_marker("cut_markers", now)  # type: ignore[ty:invalid-explicit-return]
@@ -566,6 +568,7 @@ class XMLiveChannel(BaseModel):
         Parameters
         ----------
         now : Optional[datetime]
+            Reference time to search relative to, or None for now.
 
         """
         return self._latest_marker("song_cuts", now)  # type: ignore[ty:invalid-explicit-return]

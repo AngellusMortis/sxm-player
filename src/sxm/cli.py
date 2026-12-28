@@ -231,11 +231,16 @@ def _resolve_channel_filter(
 
 
 def _resolve_credentials(username: str | None, password: str | None) -> tuple[str, str]:
-    """Prompts for whichever credential the options left unset."""
+    """
+    Prompt for whichever credential the options left unset.
+
+    Prompts go to stderr so a `--output json` run piped to `jq` still
+    parses cleanly when credentials are prompted for.
+    """
     if username is None:
-        username = typer.prompt("Username")
+        username = typer.prompt("Username", err=True)
     if password is None:
-        password = typer.prompt("Password", hide_input=True)
+        password = typer.prompt("Password", hide_input=True, err=True)
     return username, password
 
 
@@ -646,7 +651,7 @@ def shows_search(
     if channel is not None:
         items = filter_items_by_channel(items, channel)
 
-    payloads = [show_payload(item) for item in items]  # type: ignore[union-attr]
+    payloads = [show_payload(item) for item in items]
     if _wants_json(output):
         _emit_json(payloads)
         return
@@ -757,7 +762,7 @@ def episodes_search(
         _fail("Could not search SXM for episodes", output)
     if channel is not None:
         items = filter_items_by_channel(items, channel)
-    payloads = [episode_payload(item) for item in items]  # type: ignore[union-attr]
+    payloads = [episode_payload(item) for item in items]
     if _wants_json(output):
         _emit_json(payloads)
         return

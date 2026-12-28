@@ -63,7 +63,8 @@ def _style_problems(module: Path) -> list[str]:
         registered = _registered_name(decorator)
         if registered is None or node.name != f"{registered}_fixture":
             problems.append(
-                f'{node.name}: a fixture is `<name>_fixture`, registered with name="<name>"'
+                f"{node.name}: a fixture is `<name>_fixture`, "
+                'registered with name="<name>"'
             )
     return problems
 

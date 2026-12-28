@@ -118,20 +118,21 @@ explicit-preview-rules = true
 extend-select = [
     "D213", # multi-line summary on the second line
     "D413", # blank line after the last section
+    "D417", # every parameter documented
 ]
-# NOTE: D417 (every parameter documented) is held back with the other D rules
-# until the docstring pass that goes with the planned docs rewrite, and the
-# DOC201/202/402/403/501/502 docstring-lint rules are held back for the same
-# reason; the legacy docstrings need real Returns/Parameters sections first
+# NOTE: the DOC201/202/402/403/501/502 docstring-lint rules are held back
+# until the docstring pass that goes with the planned docs rewrite; the
+# legacy docstrings need real Returns/Parameters sections first
 ignore = [
-    "D202",   # prefer empty line after docstring
     "D203",   # incompatible with D211
     "D212",   # incompatible with D213
     "COM812", # incompatible ruff format
-    "ISC001", # incompatible ruff format
-    "FIX002", # do not enforce, to track work inline
-    "TD",     # do not enforce, to track work inline
     "CPY001", # no copyright markers in files
+    "FIX001", # do not enforce, to track work inline
+    "FIX002", # do not enforce, to track work inline
+    "FIX003", # do not enforce, to track work inline
+    "FIX004", # do not enforce, to track work inline
+    "TD",     # do not enforce, to track work inline
 ]
 
 [tool.ruff.lint.flake8-annotations]
@@ -154,16 +155,11 @@ max-complexity = 15
 [tool.ruff.lint.pylint]
 max-args = 13
 max-branches = 14
-max-positional-args = 13
 max-returns = 7
-max-statements = 50
 
 [tool.ruff.lint.per-file-ignores]
 # The debug worker exists to drop into an interactive debugger.
 "src/sxm/player/debug/**" = ["T100"]
-# Command line entry points print their output.
-"**/__main__.py" = ["T201"]
-"src/**/cli.py" = ["T201"]
 # docs/ is loaded by module path (zensical.extensions.macros), not as a package.
 "docs/**/*.py" = ["INP001"]
 "tests/**/*.py" = [
@@ -172,9 +168,7 @@ max-statements = 50
     "D",       # test functions stay one-liners; docstrings land with the D pass
     "SLF001",  # tests poke privates to assert on internals (180 hits)
     "PLR2004", # fixture thresholds are magic values by design (182 hits)
-    "RUF029",  # no unused-loop-variable hits; kept for the fixture loops that only assert
     "S",       # tests use subprocess/os paths to drive the real binaries (2519 hits)
-    "E501",    # long fixture data lines (1 hit)
     "DTZ",     # test fixtures build naive datetimes to match the naive src/ wall-clock timing (9 hits)
 ]
 # the live baseline check prints the measured magnitudes for eyeballing
@@ -188,7 +182,6 @@ include = ["src/sxm", "tests"]
 
 [tool.ty.rules]
 all = "error"
-import-not-found = "ignore"
 
 [tool.rumdl]
 # reads admonitions, `:::` blocks, snippet includes and 4-space nested lists

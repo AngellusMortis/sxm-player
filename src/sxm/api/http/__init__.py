@@ -228,6 +228,12 @@ def run_http_server(
     ----------
     port : int
         Port number to bind SXM Proxy server on
+    sxm : SXMClient
+        Authenticated client used to fetch channel data.
+    logger : Optional[logging.Logger]
+        Logger to report server events to, or None for a default.
+    precache : bool
+        Whether to pre-fetch the channel lineup at startup.
     ip : str
         IP address to bind SXM Proxy server on
 
