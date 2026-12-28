@@ -166,7 +166,7 @@ def playlist_calls(stub: StubSXM, channel_id: str) -> List[_Call]:
     return [c for c in stub.get_playlist.await_args_list if c.args[0] == channel_id]
 
 
-def by_path(mapping: Dict[str, T]) -> Callable[..., T]:
+def by_path(mapping: Dict[str, T]) -> Callable[..., T]:  # noqa: UP047
     def lookup(key: str, **_kwargs: object) -> T:
         return mapping[key]
 
@@ -1177,7 +1177,7 @@ class FakeTranscoder:
 
 
 @contextlib.contextmanager
-def ffmpeg_installed() -> Generator[None, None, None]:
+def ffmpeg_installed() -> Generator[None, None, None]:  # noqa: UP043
     # tests fake an installed ffmpeg; only the no-ffmpeg test opts out
     with patch("sxm.api.http.streaming.shutil.which", return_value="/usr/bin/ffmpeg"):
         yield

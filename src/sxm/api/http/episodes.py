@@ -536,7 +536,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
         last_index: int,
         start: int,
         end: int,
-    ) -> AsyncGenerator[bytes, None]:
+    ) -> AsyncGenerator[bytes, None]:  # noqa: UP043
         """Yields the decrypted audio for one global byte span of an episode"""
 
         for index in range(first_index, last_index + 1):

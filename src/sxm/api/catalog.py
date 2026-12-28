@@ -150,7 +150,7 @@ async def iter_channels(
     max_attempts: int,
     channel_type: Optional[ChannelTypeFilter],
     sort: Optional[ChannelSortFilter],
-) -> AsyncGenerator[dict, None]:
+) -> AsyncGenerator[dict, None]:  # noqa: UP043
     """
     Walks the catalog page by page, yielding its raw channel dictionaries
 

@@ -108,7 +108,7 @@ class _SyncLoop:
 _sync_loop = _SyncLoop()
 
 
-def _drain(generator: AsyncGenerator[dict, None]) -> Iterator[dict]:
+def _drain(generator: AsyncGenerator[dict, None]) -> Iterator[dict]:  # noqa: UP043
     """Drives an async generator from sync code, on the sync client's loop"""
 
     async def step() -> Tuple[bool, Optional[dict]]:
@@ -629,7 +629,7 @@ class SXMClientAsync:
         xtra_channels: bool = False,
         channel_type: Optional[ChannelTypeFilter] = None,
         sort: Optional[ChannelSortFilter] = None,
-    ) -> AsyncGenerator[dict, None]:
+    ) -> AsyncGenerator[dict, None]:  # noqa: UP043
         """
         Yields raw channel dictionaries from SXM, fetching lazily page
         by page. Each channel dict can be passed into `XMChannel.from_dict`
@@ -678,7 +678,7 @@ class SXMClientAsync:
         max_attempts: int = 5,
         channel_type: Optional[ChannelTypeFilter] = None,
         sort: Optional[ChannelSortFilter] = None,
-    ) -> AsyncGenerator[dict, None]:
+    ) -> AsyncGenerator[dict, None]:  # noqa: UP043
         """
         Yields raw XTRA (shuffle) channel dictionaries from SXM
 

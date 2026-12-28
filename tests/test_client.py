@@ -762,7 +762,7 @@ class FakeSXM:
 T = TypeVar("T")
 
 
-def run(coro: Coroutine[Any, Any, T]) -> T:
+def run(coro: Coroutine[Any, Any, T]) -> T:  # noqa: UP047
     return asyncio.run(coro)
 
 

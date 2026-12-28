@@ -141,7 +141,7 @@ class _PlayerRun:
 
 
 @contextlib.contextmanager
-def _player_run(args: list, output_folder: Path) -> Generator[_PlayerRun, None, None]:
+def _player_run(args: list, output_folder: Path) -> Generator[_PlayerRun, None, None]:  # noqa: UP043
     run = _PlayerRun(args, output_folder)
     try:
         yield run
