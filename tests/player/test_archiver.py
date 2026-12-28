@@ -12,7 +12,7 @@ from time import monotonic
 
 import pytest
 
-from sxm.player.queue import EventTypes, Queue
+from sxm.player.event_queue import EventTypes, Queue
 from sxm.player.utils import from_fs_datetime
 from sxm.player.workers.archiver import (
     ARCHIVE_DROPOFF,

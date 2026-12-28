@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sxm.player.event_queue import EventMessage, EventTypes, Queue
+
 # the root package is the public API surface. It re-exports the documented
 # building blocks (players, workers, the supervised runtime, the event
 # queue, the shared state and archive metadata models, and the shutdown
@@ -9,7 +11,6 @@ from __future__ import annotations
 # dev-only `debug/` classes stay in their subpackages.
 from sxm.player.models import DBEpisode, DBSong, Episode, PlayerState, Song
 from sxm.player.players import BasePlayer, CLIPlayer, Option
-from sxm.player.queue import EventMessage, EventTypes, Queue
 from sxm.player.runner import Runner
 from sxm.player.signals import TerminateInterrupt
 from sxm.player.workers import (

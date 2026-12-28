@@ -14,6 +14,7 @@ from asyncio import (
     wait_for,
 )
 from asyncio import subprocess as async_subprocess
+from asyncio.exceptions import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from concurrent.futures import TimeoutError as AsyncTimeoutError
 from http import HTTPStatus
@@ -23,13 +24,6 @@ from typing import (
     cast,
 )
 from urllib.parse import quote
-
-# ty's stubs miss asyncio's CancelledError re-export; import it from the
-# exceptions submodule instead (py3.8+), falling back to where py3.7 keeps it
-try:
-    from asyncio.exceptions import CancelledError
-except ImportError:
-    from concurrent.futures import CancelledError
 
 from aiohttp import web
 

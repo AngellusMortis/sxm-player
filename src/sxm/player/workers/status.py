@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import httpx
 
-from ..queue import EventMessage, EventTypes
+from ..event_queue import EventMessage, EventTypes
 from .base import SXMLoopedWorker
 
 __all__ = ["StatusWorker"]

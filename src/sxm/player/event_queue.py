@@ -12,7 +12,7 @@ from typing import Any
 DEFAULT_POLLING_TIMEOUT = 0.02
 JOIN_THREAD_TIMEOUT = 1.0
 
-logger = logging.getLogger("sxm.player.queue")
+logger = logging.getLogger("sxm.player.event_queue")
 
 
 class EventTypes(Enum):

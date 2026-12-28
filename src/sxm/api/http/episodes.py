@@ -6,18 +6,12 @@ import asyncio
 import bisect
 import contextlib
 import logging
+from asyncio.exceptions import CancelledError
 from collections.abc import AsyncGenerator, AsyncIterator
 from http import HTTPStatus
 from typing import (
     NamedTuple,
 )
-
-# ty's stubs miss asyncio's CancelledError re-export; import it from the
-# exceptions submodule instead (py3.8+), falling back to where py3.7 keeps it
-try:
-    from asyncio.exceptions import CancelledError
-except ImportError:
-    from concurrent.futures import CancelledError
 
 from aiohttp import web
 

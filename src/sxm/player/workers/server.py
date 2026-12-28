@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import re
+from asyncio.exceptions import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from functools import lru_cache
 from time import monotonic
@@ -26,16 +27,9 @@ from sxm.api.http import proxy_match
 from sxm.api.routing import trailing_slash_middleware
 from sxm.api.session import METRONOME_INTERVAL
 
-from ..queue import EventMessage, EventTypes
+from ..event_queue import EventMessage, EventTypes
 from ..signals import TerminateInterrupt
 from .base import InterruptableWorker
-
-# ty's stubs miss asyncio's CancelledError re-export; import it from the
-# exceptions submodule instead (py3.8+), falling back to where py3.7 keeps it
-try:
-    from asyncio.exceptions import CancelledError
-except ImportError:
-    from concurrent.futures import CancelledError  # type: ignore[assignment]
 
 __all__ = ["ServerWorker"]
 
@@ -586,8 +580,6 @@ class ServerWorker(InterruptableWorker):
         """Runs SXM proxy server"""
 
         request_logger = logging.getLogger("sxm.player.server.request")
-        # aiohttp 3.7 guards `print` with `if print:`; its annotation predates that
-        request_logger._info = request_logger.info  # type: ignore[ty:missing-attribute]
         request_logger.info = request_logger.debug
 
         app = web.Application(middlewares=[trailing_slash_middleware])

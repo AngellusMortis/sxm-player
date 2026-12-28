@@ -9,8 +9,8 @@ import pytest
 
 from sxm.player.cli import handle_event
 from sxm.player.debug.worker import DebugWorker
+from sxm.player.event_queue import EventTypes, Queue
 from sxm.player.models import PlayerState
-from sxm.player.queue import EventTypes, Queue
 from sxm.player.runner import STOP_WAIT_SECS, Runner, Worker
 from sxm.player.signals import SharedFlag
 from sxm.player.workers import (

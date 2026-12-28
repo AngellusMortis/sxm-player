@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from bdb import BdbQuit
 
-from sxm.player.queue import EventMessage, EventTypes
+from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.workers.base import InterruptableWorker
 
 __all__ = ["DebugWorker"]

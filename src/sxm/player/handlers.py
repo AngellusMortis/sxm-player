@@ -4,8 +4,8 @@ import os
 import re
 from time import monotonic
 
+from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import PlayerState
-from sxm.player.queue import EventMessage, EventTypes
 from sxm.player.runner import Runner, Worker
 from sxm.player.utils import AudioFormat
 from sxm.player.workers import (

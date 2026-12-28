@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from sxm.player.queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes
+from sxm.player.event_queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes
 from sxm.player.runner import RESTART_COOLDOWN, Runner
 from sxm.player.workers import (
     HLSLoopedWorker,

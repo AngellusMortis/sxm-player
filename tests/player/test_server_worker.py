@@ -17,7 +17,7 @@ from sxm import QualitySize
 from sxm.api import ProxyRoute
 from sxm.api.session import METRONOME_INTERVAL
 from sxm.player import TerminateInterrupt
-from sxm.player.queue import EventTypes, Queue
+from sxm.player.event_queue import EventTypes, Queue
 from sxm.player.workers import ServerWorker
 from sxm.player.workers.server import (
     DISCONNECT_AFTER_SEGMENTS,

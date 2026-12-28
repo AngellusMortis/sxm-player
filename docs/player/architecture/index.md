@@ -52,7 +52,7 @@ flowchart TD
 
 ## Events
 
-Every cross-process signal is an `EventMessage` pushed onto one of a worker's queues (`sxm.player.queue`). Two subscription traits decide who receives what: an **SXM status subscriber** cares about connection health, an **HLS status subscriber** cares about the recorded stream.
+Every cross-process signal is an `EventMessage` pushed onto one of a worker's queues (`sxm.player.event_queue`). Two subscription traits decide who receives what: an **SXM status subscriber** cares about connection health, an **HLS status subscriber** cares about the recorded stream.
 
 | Event                                      | Emitted by                     | Meaning                                                    |
 | ------------------------------------------ | ------------------------------ | ---------------------------------------------------------- |

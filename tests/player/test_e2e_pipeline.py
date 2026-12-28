@@ -37,8 +37,8 @@ from typing import cast
 import psutil
 import pytest
 
+from sxm.player.event_queue import Queue
 from sxm.player.models import DBSong
-from sxm.player.queue import Queue
 from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,

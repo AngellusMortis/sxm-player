@@ -6,8 +6,8 @@ from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import ClassVar, cast
 
+from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import DBEpisode
-from sxm.player.queue import EventMessage, EventTypes
 from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,

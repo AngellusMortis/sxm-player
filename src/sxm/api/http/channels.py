@@ -6,17 +6,11 @@ import contextlib
 import json
 import logging
 from asyncio import Task, get_event_loop, sleep
+from asyncio.exceptions import CancelledError
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 from http import HTTPStatus
 from time import monotonic
-
-# ty's stubs miss asyncio's CancelledError re-export; import it from the
-# exceptions submodule instead (py3.8+), falling back to where py3.7 keeps it
-try:
-    from asyncio.exceptions import CancelledError
-except ImportError:
-    from concurrent.futures import CancelledError
 
 from aiohttp import web
 

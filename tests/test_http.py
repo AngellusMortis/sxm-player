@@ -1446,13 +1446,13 @@ def test_m4a_stream_dead_transcoder_503(
 # ----------------------------------------------------------------------
 
 
-class StopFeed(Exception):
+class StopFeedError(Exception):
     # raised by a patched sleep to end the feeder's infinite loop
     pass
 
 
 async def stop_sleep(_delay: float) -> None:
-    raise StopFeed
+    raise StopFeedError
 
 
 def test_feed_transcoder_pipes_decrypted_audio(
@@ -1465,7 +1465,10 @@ def test_feed_transcoder_pipes_decrypted_audio(
     proc = FakeTranscoder()
 
     async def scenario() -> None:
-        with patch("sxm.api.http.channels.sleep", stop_sleep), pytest.raises(StopFeed):
+        with (
+            patch("sxm.api.http.channels.sleep", stop_sleep),
+            pytest.raises(StopFeedError),
+        ):
             # the fake transcoder stands in for the ffmpeg `Process`
             await channels_handler._feed_transcoder(
                 proc,  # type: ignore[ty:invalid-argument-type]

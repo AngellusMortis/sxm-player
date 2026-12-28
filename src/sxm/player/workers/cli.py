@@ -3,7 +3,7 @@ from __future__ import annotations
 import shlex
 import time
 
-from ..queue import EventMessage, EventTypes
+from ..event_queue import EventMessage, EventTypes
 from ..utils import FFmpeg, ffmpeg_audio_options, path_uri
 from .base import ComboLoopedWorker
 

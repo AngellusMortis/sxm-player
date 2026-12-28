@@ -9,7 +9,7 @@ from typing import Any, Self, TypeVar
 
 import psutil
 
-from sxm.player.queue import Queue
+from sxm.player.event_queue import Queue
 from sxm.player.signals import (
     SharedFlag,
     default_signal_handler,

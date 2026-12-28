@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from sxm.player.event_queue import EventMessage, EventTypes, Queue
 from sxm.player.handlers import (
     handle_hls_stderror_lines_event,
     handle_hls_stream_started_event,
@@ -18,7 +19,6 @@ from sxm.player.handlers import (
     handle_update_stream_anchor_event,
 )
 from sxm.player.models import PlayerState
-from sxm.player.queue import EventMessage, EventTypes, Queue
 from sxm.player.runner import STOP_WAIT_SECS, Runner, Worker
 from sxm.player.workers import (
     ArchiveWorker,

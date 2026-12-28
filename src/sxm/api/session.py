@@ -7,13 +7,7 @@ import contextlib
 import datetime as dt
 import logging
 import time
-
-# ty's stubs miss asyncio's CancelledError re-export; import it from the
-# exceptions submodule instead (py3.8+), falling back to where py3.7 keeps it
-try:
-    from asyncio.exceptions import CancelledError
-except ImportError:
-    from concurrent.futures import CancelledError
+from asyncio.exceptions import CancelledError
 from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus

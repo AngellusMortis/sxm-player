@@ -20,8 +20,8 @@ import pytest
 import sxm.player.workers.base as worker_base
 from sxm.models import XMEpisodeMarker, XMLiveChannel
 from sxm.player import TerminateInterrupt
+from sxm.player.event_queue import EventMessage, EventTypes, Queue
 from sxm.player.models import DBEpisode
-from sxm.player.queue import EventMessage, EventTypes, Queue
 from sxm.player.signals import SharedFlag
 from sxm.player.utils import (
     MP3_BITRATE,

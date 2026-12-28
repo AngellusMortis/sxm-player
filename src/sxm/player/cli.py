@@ -14,9 +14,9 @@ import typer
 from sxm import QualitySize
 from sxm.player import handlers
 from sxm.player.command import validate_player
+from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import PlayerState
 from sxm.player.players import BasePlayer
-from sxm.player.queue import EventMessage, EventTypes
 from sxm.player.runner import Runner, WorkerSpec
 from sxm.player.utils import (
     ACTIVE_PROCESS_STATUSES,

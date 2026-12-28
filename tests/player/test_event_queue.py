@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 
 import pytest
 
-from sxm.player.queue import EventMessage, EventTypes, Queue
+from sxm.player.event_queue import EventMessage, EventTypes, Queue
 
 
 def _message(msg: str = "hello") -> EventMessage:

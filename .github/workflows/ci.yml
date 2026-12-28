@@ -46,7 +46,7 @@ jobs:
 
             - name: 🧹 Ruff format check
               # format targets the package floor (py311), not the lint
-              # target (py314): py314 rewrites parenthesized `except`
+              # target (py315): py315 rewrites parenthesized `except`
               # tuples to the 3.14-only unparenthesized form
               run: uv run --no-sync ruff format --target-version py311 --check .
 

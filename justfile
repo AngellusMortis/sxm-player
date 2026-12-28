@@ -19,7 +19,7 @@ install:
 lint:
     uv run --no-sync ruff check --fix .
     # ruff format targets the package floor (py311) via --target-version, not
-    # the lint target (py314): py314 would rewrite parenthesized `except`
+    # the lint target (py315): py315 would rewrite parenthesized `except`
     # tuples to the 3.14-only unparenthesized form, breaking the floor.
     uv run --no-sync ruff format --target-version py311 .
     uv run --no-sync rumdl check --fix .
@@ -78,7 +78,7 @@ ffmpeg CHANNEL="octane" FORMAT="hls" *ARGS:
 
 # Serve the docs site with live reload (extra args pass through: `just docs --port 8000`)
 # zensical and the API-reference toolchain need py3.11+, so they run in an
-# isolated uvx environment instead of the frozen py3.9 dev toolchain;
+# isolated uvx environment instead of the dev toolchain;
 # mkdocstrings reads the sources from the repo root (paths option), not a wheel
 docs *ARGS:
     uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python zensical serve {{ ARGS }}

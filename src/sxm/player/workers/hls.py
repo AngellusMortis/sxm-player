@@ -7,7 +7,7 @@ import tempfile
 import time
 from datetime import date, datetime
 
-from ..queue import EventMessage, EventTypes
+from ..event_queue import EventMessage, EventTypes
 from ..utils import (
     AudioFormat,
     FFmpeg,

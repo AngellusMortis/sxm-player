@@ -13,8 +13,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from sxm.models import XMArtist, XMCutMarker, XMEpisodeMarker, XMLiveChannel, XMSong
+from sxm.player.event_queue import Queue
 from sxm.player.models import DBEpisode, DBSong
-from sxm.player.queue import Queue
 from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,

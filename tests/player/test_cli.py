@@ -30,9 +30,9 @@ from sxm.player.cli import (
     spawn_sxm_worker,
     start_archive_streams,
 )
+from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import DBSong, PlayerState
 from sxm.player.players import BasePlayer
-from sxm.player.queue import EventMessage, EventTypes
 from sxm.player.runner import Runner, Worker
 from sxm.player.utils import (
     LogFileHandlerChoice,

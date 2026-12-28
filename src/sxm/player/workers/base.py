@@ -4,8 +4,8 @@ import logging
 import time
 from datetime import datetime, timedelta
 
+from ..event_queue import EventMessage, EventTypes, Queue
 from ..models import PlayerState
-from ..queue import EventMessage, EventTypes, Queue
 from ..signals import (
     SharedFlag,
     TerminateInterrupt,
