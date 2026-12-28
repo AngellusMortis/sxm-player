@@ -6,7 +6,7 @@ import base64
 import json
 import logging
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sxm.models import (
     ChannelSort,
@@ -61,10 +61,10 @@ ChannelTypeFilter = (
 ChannelSortFilter = ChannelSort | str
 
 
-def is_xtra(channel: dict) -> bool:
+def is_xtra(channel: dict[str, Any]) -> bool:
     """Whether a raw channel dictionary is an XTRA (shuffle) channel"""
 
-    return channel["entity"].get("type") == "channel-xtra"
+    return bool(channel["entity"].get("type") == "channel-xtra")
 
 
 def _enum_value(value: Enum | str | None) -> str | None:
@@ -77,7 +77,7 @@ def _enum_value(value: Enum | str | None) -> str | None:
     return str(value)
 
 
-def encode_query(view_input: dict) -> str:
+def encode_query(view_input: dict[str, Any]) -> str:
     """Encodes a browse ViewInput payload into the `q` url parameter"""
 
     encoded = base64.urlsafe_b64encode(
@@ -93,7 +93,7 @@ async def _fetch_page(
     channel_type: ChannelTypeFilter | None,
     sort: ChannelSortFilter | None,
     attempts_left: int,
-) -> tuple[list[dict], int] | None:
+) -> tuple[list[dict[str, Any]], int] | None:
     """
     Fetches one page of the catalog and returns `(items, total_lineup_size)`,
     or None when SXM did not serve it; `attempts_left` is the retry budget
@@ -102,14 +102,14 @@ async def _fetch_page(
 
     # pagination and sort only take effect inside the per-set input, and
     # SXM silently ignores the top-level offset
-    set_input: dict = {
+    set_input: dict[str, Any] = {
         "pagination": {"offset": {"setItemsOffset": offset, "setItemsLimit": limit}}
     }
     sort_id = _enum_value(sort)
     if sort_id is not None:
         set_input["sort"] = {"sortId": sort_id}
 
-    view_input: dict = {
+    view_input: dict[str, Any] = {
         "pagination": {"offset": {"setItemsLimit": limit}},
         "deviceCapabilities": {"supportsDownloads": False},
         "sets": {BROWSE_ALL_CHANNELS_SET_ID: set_input},
@@ -156,7 +156,7 @@ async def iter_channels(
     max_attempts: int,
     channel_type: ChannelTypeFilter | None,
     sort: ChannelSortFilter | None,
-) -> AsyncGenerator[dict]:
+) -> AsyncGenerator[dict[str, Any]]:
     """
     Walks the catalog page by page, yielding its raw channel dictionaries
 

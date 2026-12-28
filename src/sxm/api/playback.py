@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sxm.utils import json_object
 
@@ -20,7 +20,7 @@ _LOGGER = logging.getLogger(__name__)
 KEY_LENGTH = 16
 
 
-async def tune_source(session: SXMSession, channel: XMChannel) -> dict | None:
+async def tune_source(session: SXMSession, channel: XMChannel) -> dict[str, Any] | None:
     """Tunes a channel and returns the raw `tuneSource` response"""
 
     if channel.is_xtra:

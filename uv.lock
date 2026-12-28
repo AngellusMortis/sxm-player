@@ -1714,6 +1714,7 @@ dependencies = [
     { name = "rich" },
     { name = "tenacity" },
     { name = "typer" },
+    { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
@@ -1766,6 +1767,7 @@ requires-dist = [
     { name = "structlog", marker = "extra == 'player'" },
     { name = "tenacity" },
     { name = "typer", specifier = "<0.26" },
+    { name = "typing-extensions" },
     { name = "ua-parser", marker = "extra == 'player'" },
 ]
 provides-extras = ["player"]

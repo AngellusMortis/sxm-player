@@ -17,6 +17,7 @@ from typing import (
 
 import httpx
 import pytest
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 import sxm.player.workers.base as worker_base
 from sxm.models import XMEpisodeMarker, XMLiveChannel
@@ -199,6 +200,7 @@ def test_base_worker_start_runs_and_flags_startup(runtime: Runtime) -> None:
     """Test BaseWorker.start running the worker and flagging startup."""
 
     class RunningWorker(BaseWorker):
+        @override
         def run(self) -> None:
             self.ran = True
             self.shutdown_event.set()
@@ -258,14 +260,17 @@ def test_looped_worker_lifecycle(runtime: Runtime, clock: FakeClock) -> None:
             self.seen = []
             super().__init__(*args, **kwargs)
 
+        @override
         def setup(self) -> None:
             self.seen.append("setup")
 
+        @override
         def loop(self) -> None:
             self.seen.append("loop")
             if self.seen.count("loop") >= 3:
                 self.shutdown_event.set()
 
+        @override
         def cleanup(self) -> None:
             self.seen.append("cleanup")
 
@@ -288,6 +293,7 @@ def test_evented_worker_dispatches_queued_events_in_order(
             super().__init__(*args, **kwargs)
             self._event_queues = [inbox]
 
+        @override
         def _handle_event(self, event: EventMessage) -> None:
             self.handled.append(event.msg)
             # the worker pulls one event per loop pass, so shut down once
@@ -295,6 +301,7 @@ def test_evented_worker_dispatches_queued_events_in_order(
             if len(self.handled) >= 2:
                 self.local_shutdown_event.set()
 
+        @override
         def loop(self) -> None:
             pass
 
@@ -326,10 +333,12 @@ def test_evented_worker_contains_exceptions(
             super().__init__(*args, **kwargs)
             self._event_queues = [inbox]
 
+        @override
         def _handle_event(self, event: EventMessage) -> None:
             msg = "boom"
             raise ValueError(msg)
 
+        @override
         def cleanup(self) -> None:
             self.cleaned_up = True
 
@@ -359,9 +368,11 @@ def test_evented_worker_cleans_up_and_releases_queue_on_interrupt(
             super().__init__(*args, **kwargs)
             self._event_queues = []
 
+        @override
         def loop(self) -> None:
             raise KeyboardInterrupt
 
+        @override
         def cleanup(self) -> None:
             self.cleaned_up = True
 
@@ -403,6 +414,7 @@ def test_evented_worker_first_loop_ignores_clock_epoch(
             super().__init__(*args, **kwargs)
             self._event_queues = [inbox]
 
+        @override
         def _handle_event(
             self, event: EventMessage
         ) -> None:  # a shutdown event queued before start guarantees the run loop
@@ -410,6 +422,7 @@ def test_evented_worker_first_loop_ignores_clock_epoch(
             # test instead of hanging it
             self.local_shutdown_event.set()
 
+        @override
         def loop(self) -> None:
             self.loops += 1
 
@@ -432,6 +445,7 @@ def test_sxm_looped_worker_tracks_status(
     status_queue = queues()
 
     class StatusWorker(SXMLoopedWorker):
+        @override
         def _handle_event(self, event: EventMessage) -> None:
             super()._handle_event(event)
             # the unsubscribed event is seeded last, so every subscribed
@@ -439,6 +453,7 @@ def test_sxm_looped_worker_tracks_status(
             if event.msg_type != EventTypes.SXM_STATUS:
                 self.local_shutdown_event.set()
 
+        @override
         def loop(self) -> None:
             pass
 
@@ -467,7 +482,7 @@ def test_hls_looped_worker_reacts_to_stream_events(
     clock: FakeClock,
     queues: Callable[[], Queue],
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test HLSLoopedWorker reacting to stream events."""
@@ -475,6 +490,7 @@ def test_hls_looped_worker_reacts_to_stream_events(
     stream_queue = queues()
 
     class StreamWorker(HLSLoopedWorker):
+        @override
         def _handle_event(self, event: EventMessage) -> None:
             super()._handle_event(event)
             # the KILL event is seeded last, so shutting down on it proves
@@ -482,6 +498,7 @@ def test_hls_looped_worker_reacts_to_stream_events(
             if event.msg_type == EventTypes.KILL_HLS_STREAM:
                 self.local_shutdown_event.set()
 
+        @override
         def loop(self) -> None:
             pass
 
@@ -543,6 +560,7 @@ def test_combo_looped_worker_subscribes_to_both_feeds(
     class ComboWorker(ComboLoopedWorker):
         # ComboLoopedWorker leaves _handle_event abstract (real workers like
         # CLIPlayerWorker implement it), so a minimal dispatcher stands in
+        @override
         def _handle_event(self, event: EventMessage) -> None:
             if event.msg_type == EventTypes.SXM_STATUS:
                 self._state.sxm_running = event.msg
@@ -553,6 +571,7 @@ def test_combo_looped_worker_subscribes_to_both_feeds(
                     f"Unknown event received: {event.msg_src}, {event.msg_type}"
                 )
 
+        @override
         def loop(self) -> None:
             pass
 
@@ -1040,11 +1059,13 @@ def test_archiver_prunes_unparseable_old_files_even_with_pending_shows(
 
 
 class FakeResponse:
-    def __init__(self, is_error: bool, payload: list[dict] | None = None) -> None:
+    def __init__(
+        self, is_error: bool, payload: list[dict[str, Any]] | None = None
+    ) -> None:
         self.is_error = is_error
         self._payload = payload
 
-    def json(self) -> list[dict] | None:
+    def json(self) -> list[dict[str, Any]] | None:
         return self._payload
 
 
@@ -1430,6 +1451,7 @@ class _FakeLocalTime(datetime):
     now_value = datetime(2026, 12, 17, 4, 0)
 
     # returns the pinned plain `datetime` where `datetime.now` promises `Self`
+    @override
     @classmethod
     def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[ty:incompatible-method-override]
         value = cls.now_value

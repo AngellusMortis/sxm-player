@@ -93,7 +93,7 @@ def find_adts(data: bytes) -> int:
     for i in range(limit):
         if data[i] != ADTS_SYNC_BYTE or (data[i + 1] & 0xF6) != ADTS_SYNC_MASK:
             continue
-        frame_len = (
+        frame_len: int = (
             (data[i + 3] & 0x03) << 11 | data[i + 4] << 3 | (data[i + 5] & 0xE0) >> 5
         )
         next_frame = i + frame_len
@@ -122,14 +122,14 @@ def adts_duration(data: bytes) -> float:
     """
 
     position = find_adts(data)
-    seconds = 0.0
+    seconds: float = 0.0
     while position + ADTS_HEADER_BYTES <= len(data):
         if (
             data[position] != ADTS_SYNC_BYTE
             or (data[position + 1] & 0xF6) != ADTS_SYNC_MASK
         ):
             break
-        rate_index = (data[position + 2] >> 2) & 0x0F
+        rate_index: int = int(data[position + 2] >> 2) & 0x0F
         frame_len = (
             (data[position + 3] & 0x03) << 11
             | data[position + 4] << 3
@@ -138,8 +138,8 @@ def adts_duration(data: bytes) -> float:
         if frame_len < ADTS_HEADER_BYTES or rate_index >= len(ADTS_SAMPLE_RATES):
             break
         # a frame carries one to four blocks of 1024 samples
-        blocks = (data[position + 6] & 0x03) + 1
-        seconds += blocks * ADTS_FRAME_SAMPLES / ADTS_SAMPLE_RATES[rate_index]
+        blocks: int = int(data[position + 6] & 0x03) + 1
+        seconds += blocks * ADTS_FRAME_SAMPLES / float(ADTS_SAMPLE_RATES[rate_index])
         position += frame_len
     return seconds
 
@@ -237,7 +237,7 @@ def parse_stream_playlist(text: str) -> list[StreamSegment]:
             seq = int(line.split(":", 1)[1])
         elif line.startswith("#EXT-X-KEY:"):
             match = KEY_ID_RE.search(line)
-            key_id = match.group(1) if match else None
+            key_id = str(match.group(1)) if match is not None else None
             match = KEY_IV_RE.search(line)
             if match is None:
                 iv = None

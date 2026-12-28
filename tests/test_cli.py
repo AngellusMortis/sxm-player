@@ -15,6 +15,7 @@ import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from typer.main import get_command
 from typer.testing import CliRunner
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm import __main__ as sxm_main
 from sxm.api import StreamSegment
@@ -95,7 +96,7 @@ def _mock_cli_client(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(name="xm_channels")
-def xm_channels_fixture(channels_response: list[dict]) -> list[XMChannel]:
+def xm_channels_fixture(channels_response: list[dict[str, Any]]) -> list[XMChannel]:
     return [XMChannel.from_dict(channel) for channel in channels_response]
 
 
@@ -255,7 +256,7 @@ def test_docs_cli_defaults(app: Typer, command_name: str) -> None:
 
 
 def test_channels_lineup(
-    app: Typer, channels_response: list[dict], monkeypatch: pytest.MonkeyPatch
+    app: Typer, channels_response: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels lineup as a rich table."""
 
@@ -283,7 +284,7 @@ def test_channels_lineup(
 
 
 def test_channels_lineup_json(
-    app: Typer, channels_response: list[dict], monkeypatch: pytest.MonkeyPatch
+    app: Typer, channels_response: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels lineup as json."""
 
@@ -303,7 +304,7 @@ def test_channels_lineup_json(
 
 
 def test_channels_lineup_filters(
-    app: Typer, channels_response: list[dict], monkeypatch: pytest.MonkeyPatch
+    app: Typer, channels_response: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels lineup with --channel-type and --sort."""
 
@@ -340,7 +341,7 @@ def test_channels_lineup_filters(
 
 
 def test_channels_lineup_defaults_to_json_when_piped(
-    app: Typer, channels_response: list[dict], monkeypatch: pytest.MonkeyPatch
+    app: Typer, channels_response: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels lineup defaulting to json when piped."""
 
@@ -357,7 +358,7 @@ def test_channels_lineup_defaults_to_json_when_piped(
 
 
 def test_channels_lineup_csv(
-    app: Typer, channels_response: list[dict], monkeypatch: pytest.MonkeyPatch
+    app: Typer, channels_response: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test channels lineup as csv."""
 
@@ -1693,6 +1694,7 @@ class FailingPopen(FakePopen):
         self.returncode = 1
         self.stderr = io.BytesIO(b"boom")
 
+    @override
     def close(self) -> None:
         self.closed = True
 
@@ -1995,7 +1997,7 @@ def test_episodes_download_removes_partial_file_on_failure(
             count = calls["count"]
         if count == 2:
             return None
-        return original(_episode_id, name)
+        return original(_episode_id, name)  # type: ignore[ty:unsound-return]  # side_effect original is Any
 
     client.get_episode_segment.side_effect = flaky
     _install_client(monkeypatch, client)

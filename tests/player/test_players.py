@@ -39,7 +39,7 @@ def test_cli_player_params() -> None:
 
 def _cli_player_specs(
     channel_id: tuple[str, ...], filename: str | None, **kwargs: Any
-) -> tuple[list[tuple[type[BaseWorker], str, dict]] | None, PlayerState]:
+) -> tuple[list[tuple[type[BaseWorker], str, dict[str, Any]]] | None, PlayerState]:
     # builds the CLIPlayer specs for the given meta values the way the
     # command's `map_extra_args` would have stashed them
     state = PlayerState()

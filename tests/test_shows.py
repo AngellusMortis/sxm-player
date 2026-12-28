@@ -245,7 +245,7 @@ def test_page_entities_and_entity_read_the_page_shape() -> None:
 
 
 def test_filter_items_by_channel_matches_upstream_titles(
-    channels_response: list[dict],
+    channels_response: list[dict[str, Any]],
 ) -> None:
     """Test filter_items_by_channel matching upstream channel titles."""
 
@@ -359,7 +359,9 @@ def _channel_item(entity_id: str, entity_type: str) -> dict[str, dict[str, str]]
     return {"entity": {"id": entity_id, "type": entity_type}}
 
 
-def _channel_set(set_id: str, items: list[dict], total: int) -> dict[str, Any]:
+def _channel_set(
+    set_id: str, items: list[dict[str, Any]], total: int
+) -> dict[str, Any]:
     return {
         "id": set_id,
         "items": items,
@@ -755,7 +757,9 @@ def test_client_get_show_and_episodes() -> None:
     assert episodes == shows.page_entities(page, "episode-audio")
 
 
-def test_client_get_channel_shows_and_episodes(channels_response: list[dict]) -> None:
+def test_client_get_channel_shows_and_episodes(
+    channels_response: list[dict[str, Any]],
+) -> None:
     """Test SXMClientAsync.get_channel_shows and get_channel_episodes."""
 
     channels = [XMChannel.from_dict(raw) for raw in channels_response]

@@ -6,7 +6,7 @@ import logging
 import re
 import time
 import urllib.parse
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 
@@ -159,7 +159,7 @@ async def get_playlist(
     quality: QualitySize,
     use_primary: bool,
     use_cache: bool,
-) -> tuple[str | None, dict | None, bool]:
+) -> tuple[str | None, dict[str, Any] | None, bool]:
     """
     Fetches a linear channel's live-edge playlist, tuning the channel first
     when its stream urls are missing or lapsing
@@ -170,7 +170,7 @@ async def get_playlist(
     the fetch failed over to the other stream
     """
 
-    live: dict | None = None
+    live: dict[str, Any] | None = None
     lapsing = time.time() >= state.valid_until - RETUNE_MARGIN
     if not use_cache or not state.masters or (lapsing and state.can_retune):
         live = await _tune(session, state, channel)
@@ -191,7 +191,7 @@ async def get_playlist(
 
 async def _tune(
     session: SXMSession, state: LinearPlaybackState, channel: XMChannel
-) -> dict | None:
+) -> dict[str, Any] | None:
     """
     Tunes a linear channel and stores its stream urls
 
@@ -410,7 +410,7 @@ def _trim_playlist(  # noqa: C901, PLR0912, PLR0915
     """
 
     header: list[str] = []
-    segments: list[dict] = []
+    segments: list[dict[str, Any]] = []
     media_sequence = 0
     discontinuity_sequence: int | None = None
     key: str | None = None
@@ -478,17 +478,18 @@ def _trim_playlist(  # noqa: C901, PLR0912, PLR0915
             0, f"#EXT-X-PROGRAM-DATE-TIME:{format_time(first['clock'])}"
         )
 
-    key = None
+    key: str | None = None
     pdt: dict[str, float] = {}
     for sequence, segment in enumerate(kept, first_sequence):
-        segment_key = segment["key"]
+        segment_key = str(segment["key"]) if segment["key"] is not None else None
         if offset and segment_key is not None and _implicit_iv(segment_key):
             # a player derives a missing IV from the media sequence number,
             # and the one served is no longer the one SXM encrypted with
             segment_key = f"{segment_key},IV=0x{sequence:032x}"
         if segment_key != key:
             key = segment_key
-            lines.append(key)
+            if key is not None:
+                lines.append(key)
         lines.extend(segment["tags"])
         uri = segment["uri"]
         if "://" in uri:

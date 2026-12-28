@@ -14,6 +14,7 @@ import logging
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def channels_cache_path() -> Path:
     return _cache_root() / "channels.json"
 
 
-def load_channels_cache() -> list[dict] | None:
+def load_channels_cache() -> list[dict[str, Any]] | None:
     """
     Reads a fresh cached lineup from disk
 
@@ -65,7 +66,7 @@ def load_channels_cache() -> list[dict] | None:
     return channels
 
 
-def store_channels_cache(channels: list[dict]) -> None:
+def store_channels_cache(channels: list[dict[str, Any]]) -> None:
     """Writes the lineup to the cache file, replacing any older copy"""
 
     path = channels_cache_path()

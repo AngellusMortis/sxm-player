@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sxm.utils import json_object
 
@@ -25,7 +25,7 @@ CHANNEL_CONTAINER_PATH = (
 )
 
 
-def _view_input() -> dict:
+def _view_input() -> dict[str, Any]:
     """Builds the browse `ViewInput` an entity page request carries"""
 
     return {
@@ -41,10 +41,10 @@ def _view_input() -> dict:
 
 async def search(
     session: SXMSession, query: str, *, episodes_only: bool = False
-) -> dict | None:
+) -> dict[str, Any] | None:
     """Searches SXM's catalog, returning the raw response or None on failure"""
 
-    body: dict = {
+    body: dict[str, Any] = {
         "searchString": query,
         "preferredImageVariant": "default",
         "includeSupportedTypes": BROWSE_SUPPORTED_ENTITY_TYPES,
@@ -66,7 +66,7 @@ async def search(
     return data
 
 
-async def _get_page(session: SXMSession, path: str, guid: str) -> dict | None:
+async def _get_page(session: SXMSession, path: str, guid: str) -> dict[str, Any] | None:
     """Fetches one entity browse page, returning the raw response or None"""
 
     query = encode_query(_view_input())
@@ -83,13 +83,13 @@ async def _get_page(session: SXMSession, path: str, guid: str) -> dict | None:
     return data
 
 
-async def get_show_page(session: SXMSession, guid: str) -> dict | None:
+async def get_show_page(session: SXMSession, guid: str) -> dict[str, Any] | None:
     """Fetches a show's browse page"""
 
     return await _get_page(session, SHOW_PAGE_PATH, guid)
 
 
-def _set_total(set_: dict) -> int:
+def _set_total(set_: dict[str, Any]) -> int:
     """Reads a page set's total item count from its pagination info"""
 
     offset = (set_.get("pagination") or {}).get("offset") or {}
@@ -99,7 +99,7 @@ def _set_total(set_: dict) -> int:
 
 async def _get_channel_page(
     session: SXMSession, channel_type: str, guid: str
-) -> dict | None:
+) -> dict[str, Any] | None:
     """Fetches a channel's browse page, returning the raw response or None"""
 
     path = CHANNEL_PAGE_PATH.format(channel_type=channel_type, guid=guid)
@@ -124,7 +124,7 @@ async def _get_container_set(
     container_id: str,
     set_id: str,
     offset: int,
-) -> list[dict] | None:
+) -> list[dict[str, Any]] | None:
     """Fetches one paginated slice of a channel container's set, or None"""
 
     view_input = _view_input()
@@ -161,7 +161,7 @@ async def _get_container_set(
 
 async def get_channel_catalog(
     session: SXMSession, channel_type: str, guid: str, entity_type: str
-) -> list[dict] | None:
+) -> list[dict[str, Any]] | None:
     """
     Lists the `entity_type` items a channel's browse page carries
 
@@ -174,7 +174,7 @@ async def get_channel_catalog(
         return None
 
     containers = (page.get("page") or {}).get("containers") or []
-    items: list[dict] = []
+    items: list[dict[str, Any]] = []
     seen = set()
     for container in containers:
         sets = container.get("sets") or []
@@ -185,7 +185,7 @@ async def get_channel_catalog(
             continue
 
         container_id = container.get("id")
-        container_items: list[dict] = []
+        container_items: list[dict[str, Any]] = []
         for set_ in sets:
             set_items = list(set_.get("items") or [])
             set_id = set_.get("id")
@@ -215,13 +215,13 @@ async def get_channel_catalog(
     return items
 
 
-async def get_episode_page(session: SXMSession, guid: str) -> dict | None:
+async def get_episode_page(session: SXMSession, guid: str) -> dict[str, Any] | None:
     """Fetches an episode's browse page"""
 
     return await _get_page(session, EPISODE_PAGE_PATH, guid)
 
 
-async def tune_episode(session: SXMSession, guid: str) -> dict | None:
+async def tune_episode(session: SXMSession, guid: str) -> dict[str, Any] | None:
     """Tunes an on-demand episode and returns the raw `tuneSource` response"""
 
     response = await session.request(
@@ -249,7 +249,9 @@ async def tune_episode(session: SXMSession, guid: str) -> dict | None:
     return data
 
 
-def search_entities(response: dict | None, entity_type: str) -> list[dict]:
+def search_entities(
+    response: dict[str, Any] | None, entity_type: str
+) -> list[dict[str, Any]]:
     """
     Extracts one entity type's items from a search response
 
@@ -257,11 +259,11 @@ def search_entities(response: dict | None, entity_type: str) -> list[dict]:
     deduplicated by entity id, filtered to `entity.type == entity_type`.
     """
 
-    if not response:
+    if response is None:
         return []
 
     container = response.get("container") or {}
-    entities: list[dict] = []
+    entities: list[dict[str, Any]] = []
     seen = set()
     for set_ in container.get("sets") or []:
         for item in set_.get("items") or []:
@@ -276,7 +278,9 @@ def search_entities(response: dict | None, entity_type: str) -> list[dict]:
     return entities
 
 
-def page_entities(response: dict | None, entity_type: str) -> list[dict]:
+def page_entities(
+    response: dict[str, Any] | None, entity_type: str
+) -> list[dict[str, Any]]:
     """
     Extracts one entity type's items from a browse page response
 
@@ -284,11 +288,11 @@ def page_entities(response: dict | None, entity_type: str) -> list[dict]:
     `page.containers[].sets[].items[]`.
     """
 
-    if not response:
+    if response is None:
         return []
 
     page = response.get("page") or {}
-    entities: list[dict] = []
+    entities: list[dict[str, Any]] = []
     seen = set()
     for container in page.get("containers") or []:
         for set_ in container.get("sets") or []:
@@ -304,17 +308,17 @@ def page_entities(response: dict | None, entity_type: str) -> list[dict]:
     return entities
 
 
-def page_entity(response: dict | None) -> dict | None:
+def page_entity(response: dict[str, Any] | None) -> dict[str, Any] | None:
     """Returns a browse page's primary entity, or None when there is none"""
 
-    if not response:
+    if response is None:
         return None
     page = response.get("page") or {}
     entity = page.get("entity")
     return entity if isinstance(entity, dict) else None
 
 
-def _item_channel_matches(item: dict, channel: XMChannel) -> bool:
+def _item_channel_matches(item: dict[str, Any], channel: XMChannel) -> bool:
     """Checks whether a catalog item belongs to the given channel"""
 
     entity = item.get("entity")
@@ -338,7 +342,9 @@ def _item_channel_matches(item: dict, channel: XMChannel) -> bool:
     return False
 
 
-def filter_items_by_channel(items: list[dict], channel: XMChannel) -> list[dict]:
+def filter_items_by_channel(
+    items: list[dict[str, Any]], channel: XMChannel
+) -> list[dict[str, Any]]:
     """
     Filters catalog items to those belonging to one channel
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr  # pylint: disable=no-name-in-module
 from sqlalchemy import Column, DateTime, String
@@ -170,7 +170,9 @@ class Episode(BaseModel):
         return Episode.get_pretty_name(self.title, self.show, self.air_time, bold=True)
 
 
-def _merge_xtra_live(current: dict | None, incoming: dict) -> dict:
+def _merge_xtra_live(
+    current: dict[str, Any] | None, incoming: dict[str, Any]
+) -> dict[str, Any]:
     """
     Merges an incoming live payload over the previous one.
 
@@ -216,8 +218,8 @@ class PlayerState(BaseModel):
     archive_channels: list[str] = Field(default_factory=list)
 
     _db: Session | None = PrivateAttr(None)
-    _raw_channels: list[dict] | None = PrivateAttr(None)
-    _raw_live: dict | None = PrivateAttr(None)
+    _raw_channels: list[dict[str, Any]] | None = PrivateAttr(None)
+    _raw_live: dict[str, Any] | None = PrivateAttr(None)
     _channels: list[XMChannel] | None = PrivateAttr(None)
     _live: XMLiveChannel | None = PrivateAttr(None)
     _failures: int = PrivateAttr(0)
@@ -258,7 +260,7 @@ class PlayerState(BaseModel):
         ]
         return self._channels
 
-    def update_channels(self, value: list[dict] | None) -> None:
+    def update_channels(self, value: list[dict[str, Any]] | None) -> None:
         """
         Sets channel key in internal `_raw_channels`.
         """
@@ -271,7 +273,7 @@ class PlayerState(BaseModel):
             self.stream_url = None
             self.stream_channel = None
 
-    def get_raw_channels(self) -> list[dict] | None:
+    def get_raw_channels(self) -> list[dict[str, Any]] | None:
         return self._raw_channels
 
     @property
@@ -319,7 +321,7 @@ class PlayerState(BaseModel):
             now += self._server_offset
         return now
 
-    def update_live(self, value: dict | None) -> None:
+    def update_live(self, value: dict[str, Any] | None) -> None:
         """Sets live key in internal `_raw_live`."""
 
         now = self._radio_now()
@@ -343,7 +345,9 @@ class PlayerState(BaseModel):
 
     def get_raw_live(
         self,
-    ) -> tuple[datetime | None, timedelta | None, dict | None, timedelta | None]:
+    ) -> tuple[
+        datetime | None, timedelta | None, dict[str, Any] | None, timedelta | None
+    ]:
         return (
             self._start_time,
             self._time_offset,
@@ -356,7 +360,7 @@ class PlayerState(BaseModel):
         live_data: tuple[
             datetime | None,
             timedelta | None,
-            dict | None,
+            dict[str, Any] | None,
             timedelta | None,
         ],
     ) -> None:
@@ -367,7 +371,9 @@ class PlayerState(BaseModel):
         # (sxm-discord's default worker args); a missing fourth slot
         # means no offset is known, not a crash
         self._server_offset = (
-            live_data[3] if len(live_data) > _LIVE_DATA_SLOTS else None
+            live_data[3]
+            if len(live_data) > _LIVE_DATA_SLOTS  # type: ignore[ty:redundant-condition-strict]  # legacy 3-tuples
+            else None
         )
 
         self._live = None

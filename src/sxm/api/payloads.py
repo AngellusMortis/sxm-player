@@ -82,7 +82,7 @@ class ShowDetailPayload(ShowPayload):
     episodes: list[EpisodePayload] = []
 
 
-def channels_payload(raw_channels: list[dict]) -> list[dict]:
+def channels_payload(raw_channels: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     Builds the lineup payload out of raw SXM catalog entries
 
@@ -93,13 +93,15 @@ def channels_payload(raw_channels: list[dict]) -> list[dict]:
     return raw_channels
 
 
-def channel_payload(channel: XMChannel) -> dict:
+def channel_payload(channel: XMChannel) -> dict[str, Any]:
     """Builds the payload for a single channel, an `XMChannel` model"""
 
     return channel.model_dump()
 
 
-def now_playing_payload(channel: XMChannel, data: dict) -> dict | None:
+def now_playing_payload(
+    channel: XMChannel, data: dict[str, Any]
+) -> dict[str, Any] | None:
     """
     Builds the now-playing payload for a channel's live data
 
@@ -138,14 +140,14 @@ def now_playing_payload(channel: XMChannel, data: dict) -> dict | None:
     return payload.model_dump()
 
 
-def _entity(raw: dict) -> dict:
+def _entity(raw: dict[str, Any]) -> dict[str, Any]:
     """Unwraps an item dict (which nests its entity) or passes an entity on"""
 
     entity = raw.get("entity")
     return entity if isinstance(entity, dict) else raw
 
 
-def _text(texts: dict, key: str, field: str = "default") -> str | None:
+def _text(texts: dict[str, Any], key: str, field: str = "default") -> str | None:
     """Reads one default/short text out of an SXM texts block, if present"""
 
     block = texts.get(key)
@@ -171,7 +173,7 @@ def _first_not_none(*values: Any) -> Any:  # noqa: ANN401
     return None
 
 
-def _show_model(raw: dict) -> ShowPayload:
+def _show_model(raw: dict[str, Any]) -> ShowPayload:
     entity = _entity(raw)
     texts = entity.get("texts") or {}
     related = texts.get("related") or {}
@@ -187,7 +189,7 @@ def _show_model(raw: dict) -> ShowPayload:
     )
 
 
-def _episode_model(raw: dict) -> EpisodePayload:
+def _episode_model(raw: dict[str, Any]) -> EpisodePayload:
     entity = _entity(raw)
     decorations = raw.get("decorations") or {}
     metadata = raw.get("metadata") or {}
@@ -224,13 +226,13 @@ def _episode_model(raw: dict) -> EpisodePayload:
     )
 
 
-def show_payload(raw: dict) -> dict:
+def show_payload(raw: dict[str, Any]) -> dict[str, Any]:
     """Builds the payload for a show entity or a search/page item wrapping one"""
 
     return _show_model(raw).model_dump()
 
 
-def episode_payload(raw: dict) -> dict:
+def episode_payload(raw: dict[str, Any]) -> dict[str, Any]:
     """
     Builds the payload for an episode entity, catalog item or tuned detail
 
@@ -242,7 +244,9 @@ def episode_payload(raw: dict) -> dict:
     return _episode_model(raw).model_dump()
 
 
-def show_detail_payload(entity: dict, episodes: list[dict]) -> dict:
+def show_detail_payload(
+    entity: dict[str, Any], episodes: list[dict[str, Any]]
+) -> dict[str, Any]:
     """Builds a show payload along with its list of episode payloads"""
 
     show = _show_model(entity)

@@ -17,7 +17,7 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, NoReturn, Self
+from typing import TYPE_CHECKING, Any, NoReturn, Self
 
 import click
 import typer
@@ -33,6 +33,7 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 from typer.core import TyperGroup
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm import QualitySize, SXMClient, XMChannel
 from sxm.api import (
@@ -186,11 +187,11 @@ def _wants_json(output: OutputChoice) -> bool:
     return output == OutputChoice.JSON
 
 
-def _emit_json(payload: dict | list) -> None:
+def _emit_json(payload: dict[str, Any] | list[Any]) -> None:
     typer.echo(json.dumps(payload, indent=2))
 
 
-def _emit_lineup_csv(raw_channels: list[dict]) -> None:
+def _emit_lineup_csv(raw_channels: list[dict[str, Any]]) -> None:
     """Print the lineup as CSV, one channel per row in lineup order."""
 
     buffer = io.StringIO()
@@ -357,6 +358,7 @@ class ChannelsGroup(TyperGroup):
     subcommand's name.
     """
 
+    @override
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         first = _first_positional_token(self, args)
         if first in self.commands:
@@ -506,7 +508,7 @@ def now_playing(
 app.add_typer(channels_app, name="channels")
 
 
-def _print_record(payload: dict) -> None:
+def _print_record(payload: dict[str, Any]) -> None:
     """Prints a payload as a Field/Value table"""
 
     console = Console(highlight=False)
@@ -535,7 +537,7 @@ def _format_aired(aired_at_ms: int | None) -> str:
     return aired.strftime("%Y-%m-%d")
 
 
-def _print_show_table(payloads: list[dict]) -> None:
+def _print_show_table(payloads: list[dict[str, Any]]) -> None:
     """Prints show payloads as a table"""
 
     console = Console(highlight=False)
@@ -545,7 +547,7 @@ def _print_show_table(payloads: list[dict]) -> None:
     console.print(table)
 
 
-def _print_episode_table(payloads: list[dict]) -> None:
+def _print_episode_table(payloads: list[dict[str, Any]]) -> None:
     """Prints episode payloads as a table"""
 
     console = Console(highlight=False)
@@ -857,6 +859,7 @@ def _format_rate(bytes_per_second: float) -> str:
 class _AudioTimeColumn(ProgressColumn):
     """Progress column showing elapsed and total audio time"""
 
+    @override
     def render(self, task: Task) -> Text:
         completed = _format_seconds(task.completed)
         if task.total is None:
@@ -871,7 +874,8 @@ class _DownloadSpeedColumn(ProgressColumn):
         super().__init__()
         self._progress = progress
 
-    def render(self, task: Task) -> Text:  # noqa: ARG002
+    @override
+    def render(self, task: Task) -> Text:
         return Text(self._progress.speed_text())
 
 
@@ -1016,7 +1020,7 @@ def _download_segment(
         msg = f"segment '{segment.uri}' has no playback key"
         raise _EpisodeDownloadError(msg)
     data = sxm.get_episode_segment(episode_id, segment.uri)
-    if not data:
+    if data is None:
         msg = f"could not fetch segment '{segment.uri}'"
         raise _EpisodeDownloadError(msg)
     key = sxm.get_playback_key(segment.key_id)
@@ -1058,10 +1062,10 @@ def _iter_download_audio(
 
     if not segments:
         return
-    fallback = total_seconds / len(segments) if total_seconds else 0.0
+    fallback = total_seconds / len(segments) if total_seconds is not None else 0.0
     source = iter(segments)
     with ThreadPoolExecutor(max_workers=DOWNLOAD_PREFETCH) as executor:
-        pending: deque[Future] = deque()
+        pending: deque[Future[tuple[bytes, float]]] = deque()
 
         def submit_next() -> None:
             segment = next(source, None)
@@ -1135,10 +1139,7 @@ def _write_audio_file(  # noqa: C901, PLR0912, PLR0915
 
         def drain_progress() -> None:
             for raw_line in stdout:
-                if isinstance(raw_line, bytes):
-                    line = raw_line.decode("utf-8", "replace")
-                else:
-                    line = raw_line
+                line = raw_line.decode("utf-8", "replace")
                 seconds = _parse_ffmpeg_progress_line(line)
                 if seconds is None:
                     continue
@@ -1238,10 +1239,10 @@ def episodes_download(
     ext = f".{audio_format.value}"
     path = (
         pathlib.Path(output_file)
-        if output_file
+        if output_file is not None
         else pathlib.Path(episode_filename(info, episode_id, ext))
     )
-    if output_file:
+    if output_file is not None:
         _warn_download_extension(path, audio_format)
 
     # the download lands in a hidden .part file and is renamed onto the final
@@ -1259,7 +1260,7 @@ def episodes_download(
         command = m4a_file_command(str(part_path), progress=progress_enabled)
 
     playlist = sxm.get_episode_playlist(episode_id)
-    if not playlist:
+    if playlist is None:
         _fail(f"Could not get playback playlist for episode '{episode_id}'", output)
     try:
         segments = parse_stream_playlist(playlist)

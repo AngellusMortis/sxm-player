@@ -56,7 +56,7 @@ def clean_sxm_env_fixture() -> None:
     return None
 
 
-def _read_env_file(path: Path) -> dict:
+def _read_env_file(path: Path) -> dict[str, Any]:
     values = {}
     for raw_line in path.read_text().splitlines():
         line = raw_line.strip()
@@ -70,19 +70,19 @@ def _read_env_file(path: Path) -> dict:
 def _find_credentials() -> tuple[str, str] | None:
     # set by .bin/test.sh --no-sxm-creds: report no credentials even when the
     # env vars or the repo .env file are present, so live tests skip
-    if os.environ.get("SXM_NO_CREDS"):
+    if os.environ.get("SXM_NO_CREDS") is not None:
         return None
 
     username = os.environ.get("SXM_USERNAME")
     password = os.environ.get("SXM_PASSWORD")
 
-    if not (username and password) and ENV_FILE.exists():
+    if (username is None or password is None) and ENV_FILE.exists():
         values = _read_env_file(ENV_FILE)
         username = username or values.get("SXM_USERNAME")
         password = password or values.get("SXM_PASSWORD")
 
-    if username and password:
-        return username, password
+    if username is not None and password is not None:
+        return username, password  # type: ignore[ty:unsound-return]  # values.get returns Any
     return None
 
 
@@ -117,7 +117,7 @@ async def _probe_live_pair(
 
             probes += 1
             candidate = await client.get_now_playing(channel)
-            if not candidate:
+            if candidate is None:
                 continue
 
             utc_before = datetime.now(UTC)

@@ -35,6 +35,7 @@ dependencies = [
     "tenacity",
     # typer 0.26+ vendors click; stay on the last click-based release
     "typer<0.26",
+    "typing_extensions",
 ]
 dynamic = ["version"]
 
@@ -190,8 +191,7 @@ max-statements = 50
 include = ["src/sxm", "tests"]
 
 [tool.ty.rules]
-# pinned deps ship imprecise stubs on modern local interpreters;
-# resolve again when the dependency freeze lifts
+all = "error"
 import-not-found = "ignore"
 
 [tool.rumdl]

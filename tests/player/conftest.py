@@ -46,7 +46,7 @@ def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(name="xm_channels_response")
-def xm_channels_response_fixture() -> list[dict]:
+def xm_channels_response_fixture() -> list[dict[str, Any]]:
     with (SAMPLE_DIR / "xm_channels.json").open() as json_file:
         return json.load(json_file)
 

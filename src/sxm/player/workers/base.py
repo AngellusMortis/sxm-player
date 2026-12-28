@@ -4,6 +4,8 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
+
 from sxm.player.event_queue import EventMessage, EventTypes, Queue
 from sxm.player.models import PlayerState
 from sxm.player.signals import (
@@ -15,6 +17,7 @@ from sxm.player.signals import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import datetime, timedelta
 
 __all__ = [
@@ -40,8 +43,8 @@ class BaseWorker:
     _log: logging.Logger
 
     name: str = NAME
-    int_handler: staticmethod = staticmethod(default_signal_handler)
-    term_handler: staticmethod = staticmethod(default_signal_handler)
+    int_handler: Callable[..., Any] = staticmethod(default_signal_handler)
+    term_handler: Callable[..., Any] = staticmethod(default_signal_handler)
     startup_event: SharedFlag
     shutdown_event: SharedFlag
     local_shutdown_event: SharedFlag
@@ -96,13 +99,14 @@ class BaseWorker:
 
 
 class InterruptableWorker(BaseWorker):
-    int_handler: staticmethod = staticmethod(interrupt_signal_handler)
-    term_handler: staticmethod = staticmethod(interrupt_signal_handler)
+    int_handler: Callable[..., Any] = staticmethod(interrupt_signal_handler)
+    term_handler: Callable[..., Any] = staticmethod(interrupt_signal_handler)
 
 
 class LoopedWorker(BaseWorker):
     _delay: float = 1
 
+    @override
     def run(self) -> None:
         self.setup()
 
@@ -147,6 +151,7 @@ class EventedWorker(LoopedWorker):
     _event_queues: list[Queue]
     _event_delay: float = 0
 
+    @override
     def run(self) -> None:
         self.setup()
 
@@ -221,6 +226,7 @@ class SXMLoopedWorker(EventedWorker, SXMStatusSubscriber):
         self._state.sxm_running = sxm_status
         self._event_queues = [self.sxm_status_queue]
 
+    @override
     def _handle_event(self, event: EventMessage) -> None:
         if event.msg_type == EventTypes.SXM_STATUS:
             self._state.sxm_running = event.msg
@@ -236,9 +242,9 @@ class HLSLoopedWorker(EventedWorker, HLSStatusSubscriber):
     def __init__(
         self,
         stream_data: tuple[str | None, str | None] = (None, None),
-        channels: list[dict] | None = None,
+        channels: list[dict[str, Any]] | None = None,
         raw_live_data: tuple[
-            datetime | None, timedelta | None, dict | None, timedelta | None
+            datetime | None, timedelta | None, dict[str, Any] | None, timedelta | None
         ] = (
             None,
             None,
@@ -259,6 +265,7 @@ class HLSLoopedWorker(EventedWorker, HLSStatusSubscriber):
         self._state.update_channels(channels)
         self._state.set_raw_live(raw_live_data)
 
+    @override
     def _handle_event(self, event: EventMessage) -> None:
         if event.msg_type == EventTypes.HLS_STREAM_STARTED:
             self._state.update_stream_data(event.msg)
@@ -284,7 +291,7 @@ class ComboLoopedWorker(EventedWorker, SXMStatusSubscriber, HLSStatusSubscriber)
         sxm_status: bool,  # noqa: FBT001  # forwarded positionally through Worker
         stream_data: tuple[str | None, str | None],
         raw_live_data: tuple[
-            datetime | None, timedelta | None, dict | None, timedelta | None
+            datetime | None, timedelta | None, dict[str, Any] | None, timedelta | None
         ],
         *args: Any,
         **kwargs: Any,

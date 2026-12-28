@@ -38,8 +38,8 @@ SpliceCalls = list[tuple[str, str, int, int]]
 def _build_worker(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    module: dict | None,
-    channels: list[dict],
+    module: dict[str, Any] | None,
+    channels: list[dict[str, Any]],
     **kwargs: Any,
 ) -> tuple[ProcessorWorker, SpliceCalls]:
     """In-process `ProcessorWorker` driven through `loop()` with the
@@ -92,11 +92,13 @@ def _write_archive(
     return path
 
 
-def _cut_marker_dicts(live: dict) -> list[dict]:
+def _cut_marker_dicts(live: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in live.get("items", []) if item.get("timestamp")]
 
 
-def _with_song_markers(live: dict, markers: list[dict]) -> dict:
+def _with_song_markers(
+    live: dict[str, Any], markers: list[dict[str, Any]]
+) -> dict[str, Any]:
     """Live copy with the cut items reduced to `markers`, so a test can
     splice a synthetic marker into otherwise-real fixture data."""
 
@@ -105,7 +107,7 @@ def _with_song_markers(live: dict, markers: list[dict]) -> dict:
     return data
 
 
-def _song_marker(live: dict) -> dict:
+def _song_marker(live: dict[str, Any]) -> dict[str, Any]:
     return next(
         marker
         for marker in _cut_marker_dicts(live)
@@ -121,7 +123,9 @@ def _episode_by_show(live: XMLiveChannel, show_title: str) -> XMEpisodeMarker:
     )
 
 
-def _with_episode_arts(live: dict, show_title: str, show_images: dict) -> dict:
+def _with_episode_arts(
+    live: dict[str, Any], show_title: str, show_images: dict[str, Any]
+) -> dict[str, Any]:
     """Live copy with the named show's episode art replaced, so a test
     controls the art lineup the episode thumbnail picker walks."""
 
@@ -134,7 +138,7 @@ def _with_episode_arts(live: dict, show_title: str, show_images: dict) -> dict:
     raise AssertionError(msg)
 
 
-def _variant(name: str) -> dict:
+def _variant(name: str) -> dict[str, Any]:
     """SXM image-set variant addressed by its url fragment"""
 
     return {
@@ -154,7 +158,7 @@ def _db_session(tmp_path: Path) -> Session:
 def test_loop_splices_song_into_processed_tree(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop splicing a song into the processed tree."""
@@ -208,7 +212,7 @@ def test_loop_splices_song_into_processed_tree(
 def test_loop_filters_unfriendly_characters_out_of_song_paths(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop filtering unfriendly characters from song paths."""
@@ -247,7 +251,7 @@ def test_loop_filters_unfriendly_characters_out_of_song_paths(
 def test_loop_skips_zero_duration_cuts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop skipping zero-duration cuts."""
@@ -275,7 +279,7 @@ def test_loop_skips_zero_duration_cuts(
 def test_loop_skips_cut_outside_every_archive(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop skipping a cut outside every archive."""
@@ -300,7 +304,7 @@ def test_loop_skips_cut_outside_every_archive(
 def test_loop_caps_duplicate_songs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop capping duplicate songs."""
@@ -343,7 +347,7 @@ def test_loop_caps_duplicate_songs(
 def test_loop_splices_episode_into_processed_tree(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop splicing an episode into the processed tree."""
@@ -395,7 +399,7 @@ def test_loop_splices_episode_into_processed_tree(
 def test_loop_prefers_plain_tile_over_banner_variants(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop preferring the plain tile over banner art."""
@@ -432,7 +436,7 @@ def test_loop_prefers_plain_tile_over_banner_variants(
 def test_loop_falls_back_to_any_square_banner_art(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop falling back to any square banner art."""
@@ -466,7 +470,7 @@ def test_loop_falls_back_to_any_square_banner_art(
 def test_loop_stores_no_episode_thumbnail_without_square_art(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop storing no thumbnail without square art."""
@@ -501,7 +505,9 @@ def test_loop_stores_no_episode_thumbnail_without_square_art(
 
 
 def test_loop_without_live_data_is_a_no_op(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, xm_channels_response: list[dict]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
 ) -> None:
     """Test ProcessorWorker.loop doing nothing without live data."""
 
@@ -520,7 +526,7 @@ def test_loop_without_live_data_is_a_no_op(
 def test_scoped_processor_splices_only_its_own_channel(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test a scoped ProcessorWorker splicing only its own channel."""
@@ -559,7 +565,7 @@ def test_scoped_processor_splices_only_its_own_channel(
 def test_loop_keeps_the_archive_container_for_output(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop keeping the archive container for its output."""
@@ -622,7 +628,7 @@ def _write_stream_file(
 def test_resolve_splice_reads_the_anchored_stream_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice reading the anchored stream file."""
@@ -653,7 +659,7 @@ def test_resolve_splice_reads_the_anchored_stream_file(
 def test_resolve_splice_waits_when_stream_file_is_shorter_than_the_clock(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice waiting when the stream file is shorter than the clock."""
@@ -682,7 +688,7 @@ def test_resolve_splice_waits_when_stream_file_is_shorter_than_the_clock(
 def test_resolve_splice_exports_mp3_when_requested(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice exporting mp3 when requested."""
@@ -709,7 +715,7 @@ def test_resolve_splice_exports_mp3_when_requested(
 def test_resolve_splice_uses_aac_format_when_requested(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice using the aac format when requested."""
@@ -736,7 +742,7 @@ def test_resolve_splice_uses_aac_format_when_requested(
 def test_resolve_splice_uses_xtra_pads_on_the_stream_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice using XTRA pads on the stream file."""
@@ -772,7 +778,7 @@ def test_resolve_splice_uses_xtra_pads_on_the_stream_file(
 def test_resolve_splice_uses_xtra_pads_on_the_archive(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice using XTRA pads on the archive."""
@@ -816,7 +822,7 @@ def test_resolve_splice_uses_xtra_pads_on_the_archive(
 def test_resolve_splice_keeps_the_archive_chunk_container(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice keeping the archive chunk's container."""
@@ -843,7 +849,7 @@ def test_resolve_splice_keeps_the_archive_chunk_container(
 def test_resolve_splice_waits_for_media_not_yet_on_disk(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice waiting for media that is not on disk yet."""
@@ -869,7 +875,7 @@ def test_resolve_splice_waits_for_media_not_yet_on_disk(
 def test_resolve_splice_falls_back_to_the_archive_for_predates_cuts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice falling back to the archive for cuts before the stream."""
@@ -922,7 +928,7 @@ def _predates_archives(tmp_path: Path, cut: XMCutMarker) -> tuple[Path, dict[str
 def _build_archive_fallback_worker(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
     cut: XMCutMarker,
 ) -> tuple[ProcessorWorker, SpliceCalls]:
@@ -945,7 +951,7 @@ def _build_archive_fallback_worker(
 def test_resolve_splice_skips_cuts_beyond_a_chunks_real_end(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice skipping cuts beyond a chunk's real end."""
@@ -968,7 +974,7 @@ def test_resolve_splice_skips_cuts_beyond_a_chunks_real_end(
 def test_resolve_splice_skips_cuts_that_do_not_fit_before_the_real_end(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice skipping cuts that do not fit before the real end."""
@@ -990,7 +996,7 @@ def test_resolve_splice_skips_cuts_that_do_not_fit_before_the_real_end(
 def test_resolve_splice_trims_padding_to_a_chunks_real_end(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice trimming padding to a chunk's real end."""
@@ -1016,7 +1022,7 @@ def test_resolve_splice_trims_padding_to_a_chunks_real_end(
 def test_resolve_splice_falls_back_to_named_window_when_chunk_unreadable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice using the named window for an unreadable chunk."""
@@ -1036,7 +1042,7 @@ def test_resolve_splice_falls_back_to_named_window_when_chunk_unreadable(
     )
 
 
-def _archives_for(*paths: Path) -> dict:
+def _archives_for(*paths: Path) -> dict[str, Any]:
     """Resolver input built from written archive chunks."""
 
     archives = {}
@@ -1059,7 +1065,7 @@ def _show_cut(xm_live_channel: dict[str, Any]) -> XMEpisodeMarker:
 def test_resolve_splice_spans_a_show_across_multiple_chunks(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice spanning a show across multiple chunks."""
@@ -1099,7 +1105,7 @@ def test_resolve_splice_spans_a_show_across_multiple_chunks(
 def test_resolve_splice_joins_a_song_straddling_a_chunk_boundary(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice joining a song that straddles a chunk boundary."""
@@ -1134,7 +1140,7 @@ def test_resolve_splice_joins_a_song_straddling_a_chunk_boundary(
 def test_resolve_splice_refuses_to_join_across_a_recording_gap(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice refusing to join across a recording gap."""
@@ -1163,7 +1169,7 @@ def test_resolve_splice_records_a_gap_once_a_newer_chunk_exists(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice recording a gap once a newer chunk exists."""
@@ -1196,7 +1202,7 @@ def test_resolve_splice_logs_info_for_a_predates_cut_in_a_gap(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice logging info for a predates cut in a gap."""
@@ -1229,7 +1235,7 @@ def test_resolve_splice_records_a_cut_in_a_recording_hole(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice recording a cut that aired in a recording hole."""
@@ -1258,7 +1264,7 @@ def test_resolve_splice_logs_info_for_a_predates_cut_no_chunk_holds(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice logging info for a predates cut no chunk holds."""
@@ -1286,7 +1292,7 @@ def test_resolve_splice_records_a_cut_from_before_the_archive(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice recording a cut that aired before the archive."""
@@ -1311,7 +1317,7 @@ def test_resolve_splice_logs_info_for_a_cut_with_no_archive_chunks_yet(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice logging info when the archive is empty."""
@@ -1337,7 +1343,7 @@ def test_resolve_splice_records_a_cut_predating_a_mixed_archive(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice logging info for a cut predating a mixed archive."""
@@ -1375,7 +1381,7 @@ def test_resolve_splice_records_a_cut_predating_a_mixed_archive(
 def test_resolve_splice_waits_for_a_recent_cut_no_chunk_holds_yet(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice retrying a recent cut no chunk holds yet."""
@@ -1403,7 +1409,7 @@ def test_resolve_splice_waits_for_a_recent_cut_no_chunk_holds_yet(
 def test_resolve_splice_records_a_missing_tail_when_it_cannot_arrive(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice recording a missing tail that cannot arrive."""
@@ -1429,7 +1435,7 @@ def test_resolve_splice_logs_info_for_a_predates_cut_with_a_missing_tail(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice logging info for a predates cut with a missing tail."""
@@ -1458,7 +1464,7 @@ def test_resolve_splice_logs_info_for_a_predates_cut_with_a_missing_tail(
 def test_archive_windows_waits_for_a_chunk_before_recording_a_missing_tail(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _archive_windows deferring a missing-tail record with no chunks."""
@@ -1495,7 +1501,7 @@ def test_archive_windows_waits_for_a_chunk_before_recording_a_missing_tail(
 def test_resolve_splice_refuses_to_join_mixed_containers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice refusing to join mixed containers."""
@@ -1524,14 +1530,14 @@ def test_resolve_splice_refuses_to_join_mixed_containers(
 def test_loop_splices_a_show_across_multiple_chunks(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop splicing a show across multiple chunks."""
 
     # the full pipeline: a show longer than one chunk is spliced from
     # several windows by the multi-chunk joiner and lands in the DB
-    join_calls: list[tuple] = []
+    join_calls: list[tuple[Any, ...]] = []
 
     def fake_join(windows: list[tuple[str, int, int]], output_file: str) -> str:
         Path(output_file).write_bytes(b"\0" * 2048)
@@ -1570,7 +1576,7 @@ def test_loop_splices_a_show_across_multiple_chunks(
 def test_loop_skips_cuts_past_a_chunks_real_end(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop skipping cuts past a chunk's real end."""
@@ -1613,7 +1619,7 @@ def test_loop_records_headless_splice_failure_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop recording a headless splice failure once."""
@@ -1648,7 +1654,7 @@ def test_loop_records_headless_splice_failure_once(
 def test_loop_tolerates_corrupt_splice_failure_state(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop tolerating a corrupt splice failure state."""
@@ -1675,7 +1681,7 @@ def test_loop_retries_splice_failure_after_ttl_expires(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop retrying a splice failure after its TTL expires."""
@@ -1705,7 +1711,7 @@ def test_loop_stops_retrying_after_repeated_failed_splices(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop giving up after repeated failed splices."""
@@ -1745,7 +1751,7 @@ def test_loop_stops_retrying_after_repeated_too_small_splices(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop giving up after repeated too-small splices."""
@@ -1795,7 +1801,7 @@ def test_loop_stops_retrying_after_repeated_too_small_splices(
 def test_resolve_splice_skips_overlapping_duplicate_chunks(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice skipping overlapping duplicate chunks."""

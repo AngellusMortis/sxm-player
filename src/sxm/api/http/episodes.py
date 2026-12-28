@@ -10,6 +10,7 @@ from asyncio.exceptions import CancelledError
 from http import HTTPStatus
 from typing import (
     TYPE_CHECKING,
+    Any,
     NamedTuple,
 )
 
@@ -57,7 +58,7 @@ SEGMENT_PROBE_SUFFIX = 64
 async def _format_title(show: str | None, title: str) -> str:
     """Builds an episode's ICY title: `Show - Episode`, or just the episode"""
 
-    return f"{show} - {title}" if show else title
+    return f"{show} - {title}" if show is not None else title
 
 
 class _EpisodeMediaUnavailableError(Exception):
@@ -111,7 +112,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
         show_id = request.query.get("show_id")
         channel_id = request.query.get("channel_id")
 
-        if not query and not show_id and not channel_id:
+        if query is None and show_id is None and channel_id is None:
             return web.json_response(
                 {
                     "error": (
@@ -123,7 +124,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
             )
 
         channel = None
-        if channel_id:
+        if channel_id is not None:
             try:
                 channel = await self._sxm.get_channel(channel_id)
             except Exception:  # noqa: BLE001
@@ -134,11 +135,11 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
                     status=HTTPStatus.BAD_REQUEST,
                 )
 
-        items: list[dict] | None = None
+        items: list[dict[str, Any]] | None = None
         try:
-            if query:
+            if query is not None:
                 items = await self._sxm.search_episodes(query)
-            elif show_id:
+            elif show_id is not None:
                 items = await self._sxm.get_show_episodes(show_id)
             elif channel is not None:
                 items = await self._sxm.get_channel_episodes(channel)
@@ -147,7 +148,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
 
         if items is None:
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
-        if (query or show_id) and channel is not None:
+        if (query is not None or show_id is not None) and channel is not None:
             items = filter_items_by_channel(items, channel)
         return web.json_response([episode_payload(item) for item in items])
 
@@ -170,7 +171,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
             playlist = await self._sxm.get_episode_playlist(episode_id)
         except Exception:  # noqa: BLE001
             playlist = None
-        if playlist:
+        if playlist is not None:
             return web.Response(
                 status=HTTPStatus.OK,
                 body=bytes(playlist, "utf-8"),
@@ -283,7 +284,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
             data = await self._sxm.get_episode_segment(episode_id, tail)
         except Exception:  # noqa: BLE001
             data = None
-        if not data:
+        if data is None:
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
         return web.Response(
             status=HTTPStatus.OK,
@@ -295,13 +296,13 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
     # helpers
     # ------------------------------------------------------------------
 
-    async def _get_episode_data(self, episode_id: str) -> dict[str, object] | None:
+    async def _get_episode_data(self, episode_id: str) -> dict[str, Any] | None:
         try:
             return await self._sxm.get_episode(episode_id)
         except Exception:  # noqa: BLE001
             return None
 
-    async def _episode_info(self, episode_id: str) -> dict | None:
+    async def _episode_info(self, episode_id: str) -> dict[str, Any] | None:
         """Builds an episode's payload, or None when SXM does not know it"""
 
         data = await self._get_episode_data(episode_id)
@@ -351,7 +352,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
             playlist = await self._sxm.get_episode_playlist(episode_id)
         except Exception:  # noqa: BLE001
             playlist = None
-        if not playlist:
+        if playlist is None:
             msg = "episode playlist unavailable"
             raise _EpisodeMediaUnavailableError(msg)
 
@@ -552,7 +553,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
                 data = await self._sxm.get_episode_segment(episode_id, segment.uri)
             except Exception:  # noqa: BLE001
                 data = None
-            if not data:
+            if data is None:
                 msg = "episode segment unavailable"
                 raise _EpisodeMediaUnavailableError(msg)
 
@@ -590,7 +591,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
             playlist = await self._sxm.get_episode_playlist(episode_id)
         except Exception:  # noqa: BLE001
             playlist = None
-        if not playlist:
+        if playlist is None:
             return
 
         try:
@@ -603,7 +604,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
                 continue
 
             data = await self._sxm.get_episode_segment(episode_id, segment.uri)
-            if not data:
+            if data is None:
                 continue
 
             key = await self._sxm.get_playback_key(segment.key_id)

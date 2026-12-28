@@ -2182,7 +2182,7 @@ def test_openapi_refs_resolve_and_spec_serializes() -> None:
     spec = build_openapi_spec()
     schemas = spec["components"]["schemas"]
 
-    refs: list = []
+    refs: list[Any] = []
     _collect_refs(spec, refs)
     for ref in refs:
         assert ref.startswith("#/components/schemas/")

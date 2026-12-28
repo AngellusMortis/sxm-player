@@ -8,6 +8,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
+
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.utils import (
     AudioFormat,
@@ -158,6 +160,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
 
         return (playback_url, output_options)
 
+    @override
     def loop(self) -> None:
         if not self._stream_started:
             # the stream starts lazily: a recorder spawned before the client
@@ -289,6 +292,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         )
         return True
 
+    @override
     def cleanup(self) -> None:
         self.stop_ffmpeg()
 

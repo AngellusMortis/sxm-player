@@ -148,7 +148,7 @@ class BaseRequestHandler:
     def route_specs(cls) -> list[_RouteSpec]:
         """Collects the class's route table in definition order (once)"""
 
-        table = cls.__dict__.get("_route_table")
+        table: list[_RouteSpec] | Any = cls.__dict__.get("_route_table")
         if not table:
             collected: list[_RouteSpec] = []
             for value in vars(cls).values():
@@ -157,7 +157,7 @@ class BaseRequestHandler:
                     collected.append(spec)
             table = collected
             cls._route_table = table
-        return table
+        return table  # type: ignore[ty:unsound-return]  # table is list[_RouteSpec] | Any
 
     def routes_for(self, prefix: str = "") -> list[ProxyRoute]:
         """Returns this handler's routes mounted under a url prefix"""

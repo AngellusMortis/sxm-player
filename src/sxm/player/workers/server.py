@@ -13,6 +13,7 @@ from typing import (
 )
 
 from aiohttp import web
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 from ua_parser import user_agent_parser
 
 from sxm import (
@@ -218,12 +219,12 @@ class ServerWorker(InterruptableWorker):
             update_handler=self._make_update_handler(),
         )
 
-    def _make_update_handler(self) -> Callable[[dict], None]:
+    def _make_update_handler(self) -> Callable[[dict[str, Any]], None]:
         """
         Returns update handler to be called by
         `SXMClient.get_playlist` when a HLS playlist updates"""
 
-        def update_handler(data: dict) -> None:
+        def update_handler(data: dict[str, Any]) -> None:
             self.push_event(EventMessage(self.name, EventTypes.UPDATE_METADATA, data))
 
         return update_handler
@@ -236,7 +237,7 @@ class ServerWorker(InterruptableWorker):
 
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_CHANNELS, channels))
 
-    def _index_channels(self, channels: list) -> None:
+    def _index_channels(self, channels: list[Any]) -> None:
         """Builds the channel-key lookup from the raw SXM catalog."""
 
         name_map: dict[str, str] = {}
@@ -574,6 +575,7 @@ class ServerWorker(InterruptableWorker):
 
         return tracked_handler
 
+    @override
     def start(self) -> None:
         # the startup event doubles as the "client ready" signal: it is set
         # by the aiohttp startup context once the SXM session is
@@ -582,6 +584,7 @@ class ServerWorker(InterruptableWorker):
         self.init_signals()
         return self.run()
 
+    @override
     def run(self) -> None:
         """Runs SXM proxy server"""
 

@@ -192,7 +192,7 @@ class StreamingMixin:
             "icy-name": name,
             "icy-pub": "0",
         }
-        if genre:
+        if genre is not None:
             headers["icy-genre"] = genre
         if icy and _wants_icy(request):
             headers["icy-metaint"] = str(ICY_METAINT)
@@ -490,7 +490,7 @@ class StreamingMixin:
                 content_type,
                 icy=icy is not None,
             )
-            if filename:
+            if filename is not None:
                 headers["Content-Disposition"] = _content_disposition(filename)
             if content_length is not None:
                 headers["Content-Length"] = str(content_length)

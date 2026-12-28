@@ -8,7 +8,7 @@ import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -44,7 +44,7 @@ QUALITY_VARIANTS = {
 KEY_RE = re.compile(r"/playback/key/v1/([0-9a-f-]+)")
 
 # what the client's `update_handler` is, if it has one
-UpdateHandler = Callable[[dict], None] | None
+UpdateHandler = Callable[[dict[str, Any]], None] | None
 # fetches the AES-128 key for a key id, None when SXM has none
 KeyGetter = Callable[[str], Awaitable[bytes | None]]
 
@@ -59,8 +59,8 @@ class XtraPlaybackState:
     """
 
     def __init__(self) -> None:
-        self.pending: deque = deque()
-        self.segments: list[dict] = []
+        self.pending: deque[Any] = deque()
+        self.segments: list[dict[str, Any]] = []
         # end offset (seconds from timeline start) of each segment
         self.ends: list[float] = []
         # base url of the variant playlist each clip's segments live under,
@@ -76,7 +76,7 @@ class XtraPlaybackState:
         self.epoch_wall: float | None = None
         # per appended clip: id, track item (or None), start offset in the
         # stitched timeline and duration in seconds
-        self.clips: list[dict] = []
+        self.clips: list[dict[str, Any]] = []
         # clips already handed to `update_handler` as live channel data
         self.notified_clips: int = 0
         # offset of each segment in the stitched timeline, keyed by path
@@ -100,7 +100,7 @@ class XtraPlaybackState:
         self.pending.clear()
         self.tuned = False
 
-    def _active_stream_ids(self) -> set:
+    def _active_stream_ids(self) -> set[Any]:
         """
         Ids of clips still queued or whose stitched segment has not played out
 
@@ -120,7 +120,7 @@ class XtraPlaybackState:
             active.add(clip["id"])
         return active
 
-    def ingest(self, response: dict) -> int:
+    def ingest(self, response: dict[str, Any]) -> int:
         """Adds a tune/peek response to the queue, returning new stream count"""
 
         streams = response.get("streams", [])
@@ -192,7 +192,7 @@ def segment_url(
     return None, None
 
 
-def _track_item(stream: dict) -> dict | None:
+def _track_item(stream: dict[str, Any]) -> dict[str, Any] | None:
     """Returns a clip's first whole-track item, if it has one"""
 
     xtra = stream.get("metadata") or {}
@@ -210,7 +210,7 @@ def _track_item(stream: dict) -> dict | None:
 
 def _live_payload(
     channel: XMChannel, state: XtraPlaybackState, first: int
-) -> dict | None:
+) -> dict[str, Any] | None:
     """
     Builds a live channel data payload for the clips appended since `first`
 
@@ -466,7 +466,7 @@ async def _measure_clip(
 async def _append_stream(  # noqa: C901, PLR0912, PLR0915
     session: SXMSession,
     state: XtraPlaybackState,
-    stream: dict,
+    stream: dict[str, Any],
     quality: QualitySize,
     get_key: KeyGetter | None = None,
 ) -> bool:

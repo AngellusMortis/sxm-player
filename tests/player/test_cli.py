@@ -15,6 +15,7 @@ import psutil
 import pytest
 import typer
 from typer.testing import CliRunner
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm import QualitySize
 from sxm.player import __main__ as sxm_player_main
@@ -66,6 +67,7 @@ class FakeWorker(Worker):
         self.hls_stream_queue = None
         self.spawn_kwargs: dict[str, Any] = {}
 
+    @override
     def full_stop(self, wait_time: float = 3.0) -> None:
         self.stopped = True
 
@@ -585,7 +587,7 @@ def test_docs_player_class_example(
 ) -> None:
     """Test main running the player class example from the docs."""
 
-    specs: list[tuple[type[BaseWorker], str, dict]] = []
+    specs: list[tuple[type[BaseWorker], str, dict[str, Any]]] = []
 
     def collect_specs(klass: type[BasePlayer], **kwargs: Any) -> int:
         # asks the player for its workers the way `_supervise` does, inside
@@ -1097,7 +1099,7 @@ def test_event_loop_failed_spawn_enters_cooldown(
 
 def test_event_loop_marks_client_started_on_channels(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test event_loop marking the client started when channels arrive."""
@@ -1138,7 +1140,7 @@ def test_event_loop_marks_client_started_on_channels(
 
 def test_event_loop_survives_failed_worker_spawn(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1175,7 +1177,7 @@ def test_event_loop_survives_failed_worker_spawn(
 def test_event_loop_does_not_error_on_spawn_failure_during_shutdown(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test event_loop staying quiet on a spawn failure during shutdown."""

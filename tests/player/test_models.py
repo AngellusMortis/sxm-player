@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 XTRA_CHANNEL_GUID = "54bb62a4-c098-0866-12db-bb2f4e149a3d"
 
 
-def _xtra_item(guid: str, index: int) -> dict:
+def _xtra_item(guid: str, index: int) -> dict[str, Any]:
     """A whole-track clip item shaped like sxm-client's XTRA payloads.
 
     Each clip starts 180s after the last, so timestamps stay strictly
@@ -39,7 +39,7 @@ def _xtra_item(guid: str, index: int) -> dict:
     }
 
 
-def _xtra_payload(channel_guid: str, items: list[dict]) -> dict:
+def _xtra_payload(channel_guid: str, items: list[dict[str, Any]]) -> dict[str, Any]:
     """A live payload carrying only the clips in `items`."""
 
     return {
@@ -71,7 +71,7 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
 
 
 @pytest.fixture(name="state")
-def state_fixture(xm_channels_response: list[dict]) -> PlayerState:
+def state_fixture(xm_channels_response: list[dict[str, Any]]) -> PlayerState:
     player_state = PlayerState()
     player_state.update_channels(xm_channels_response)
     return player_state
@@ -91,7 +91,7 @@ def test_initial_state() -> None:
     assert player_state.can_connect
 
 
-def test_channels_from_update(xm_channels_response: list[dict]) -> None:
+def test_channels_from_update(xm_channels_response: list[dict[str, Any]]) -> None:
     """Test PlayerState.update_channels building the channel list."""
 
     player_state = PlayerState()
@@ -102,7 +102,9 @@ def test_channels_from_update(xm_channels_response: list[dict]) -> None:
     assert player_state.is_connected
 
 
-def test_update_channels_clears_stream(xm_channels_response: list[dict]) -> None:
+def test_update_channels_clears_stream(
+    xm_channels_response: list[dict[str, Any]],
+) -> None:
     """Test PlayerState.update_channels clearing the stream data."""
 
     player_state = PlayerState()
@@ -327,7 +329,7 @@ def test_cooldown_ladder(clock: FakeClock) -> None:
 
 
 def test_failures_reset_after_quiet_period(
-    clock: FakeClock, xm_channels_response: list[dict]
+    clock: FakeClock, xm_channels_response: list[dict[str, Any]]
 ) -> None:
     """Test PlayerState resetting its failure count after a quiet period."""
 

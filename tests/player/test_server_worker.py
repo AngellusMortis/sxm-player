@@ -53,7 +53,7 @@ class FakeAsyncClient:
             raise self.authentication_error
         self.authenticated = True
 
-    async def get_channels(self, xtra_channels: bool) -> list[dict]:
+    async def get_channels(self, xtra_channels: bool) -> list[dict[str, Any]]:
         self.channel_calls.append(xtra_channels)
         return self.channels
 
@@ -61,7 +61,7 @@ class FakeAsyncClient:
         value = self.offsets.pop(0)
         if isinstance(value, Exception):
             raise value
-        return value
+        return value  # type: ignore[ty:unsound-return]  # offsets holds float | None | Exception
 
     async def close(self) -> None:
         self.closed = True
@@ -131,7 +131,7 @@ def _build_server_worker(
         QualitySize.LARGE_256k,
         False,
     )
-    return worker, created[0]
+    return worker, created[0]  # type: ignore[ty:unsound-return]  # created holds Any
 
 
 class FakeRequest:
@@ -816,7 +816,7 @@ def test_server_worker_resolves_guid_segment_paths_to_catalog_ids(
     runtime: Runtime,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
 ) -> None:
     """Test ServerWorker resolving guid segment paths to catalog ids."""
 
@@ -856,7 +856,7 @@ def test_server_worker_playlist_polls_renew_guid_attributed_segment_stream(
     runtime: Runtime,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
 ) -> None:
     """Test ServerWorker playlist polls renewing a guid-attributed stream."""
 

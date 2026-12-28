@@ -6,7 +6,7 @@ import asyncio
 import datetime as dt
 import time
 import urllib.parse
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import httpx
@@ -28,7 +28,7 @@ def ensure_event_loop() -> asyncio.AbstractEventLoop:
         return loop
 
 
-def json_object(response: httpx.Response) -> dict:
+def json_object(response: httpx.Response) -> dict[str, Any]:
     """Decodes a JSON object body, treating anything else as an empty one"""
 
     try:

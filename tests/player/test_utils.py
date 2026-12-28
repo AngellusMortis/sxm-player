@@ -309,6 +309,7 @@ def test_json_log_line_carries_the_traceback() -> None:
             msg = "boom"
             raise ValueError(msg)
 
+        exc_info: tuple[type[BaseException], BaseException, object | None] | None = None
         try:
             _boom()
         except ValueError as ex:
@@ -582,7 +583,7 @@ def test_init_db_reset_drops_existing_database(
 
     # watching the unlinks directly: freshly freed inodes are often reused
     # on the same filestem, so an inode turnover cannot prove removal
-    unlinked: list = []
+    unlinked: list[Any] = []
     real_unlink = Path.unlink
 
     def _unlinked(self: Path, missing_ok: bool = False) -> None:

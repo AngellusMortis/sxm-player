@@ -4,6 +4,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.player.cli import handle_event
 from sxm.player.debug.worker import DebugWorker
@@ -34,9 +35,11 @@ class FakeWorker(Worker):
         self.sxm_status_queue = None
         self.hls_stream_queue = None
 
+    @override
     def full_stop(self, wait_time: float = STOP_WAIT_SECS) -> None:
         self.stopped = True
 
+    @override
     def terminate(self) -> bool:
         return True
 
@@ -138,7 +141,7 @@ def _get_msg(queue: Queue, msg_type: EventTypes) -> Any | None:  # noqa: ANN401
 
 
 def test_debug_update_channels_populates_state_and_relays(
-    debug_harness: Harness, xm_channels_response: list[dict]
+    debug_harness: Harness, xm_channels_response: list[dict[str, Any]]
 ) -> None:
     """Test DebugWorker.update_channels populating state and relaying the channels."""
 
@@ -153,7 +156,7 @@ def test_debug_update_channels_populates_state_and_relays(
 
 
 def test_debug_trigger_starts_hls_for_valid_channel(
-    debug_harness: Harness, xm_channels_response: list[dict]
+    debug_harness: Harness, xm_channels_response: list[dict[str, Any]]
 ) -> None:
     """Test DebugWorker.trigger_hls starting an HLS worker for a valid channel."""
 
@@ -168,7 +171,7 @@ def test_debug_trigger_starts_hls_for_valid_channel(
 
 
 def test_debug_trigger_invalid_channel_creates_nothing(
-    debug_harness: Harness, xm_channels_response: list[dict]
+    debug_harness: Harness, xm_channels_response: list[dict[str, Any]]
 ) -> None:
     """Test DebugWorker.trigger_hls creating nothing for an invalid channel."""
 
@@ -184,7 +187,7 @@ def test_debug_trigger_invalid_channel_creates_nothing(
 
 
 def test_debug_trigger_relays_start_to_requesting_src(
-    debug_harness: Harness, xm_channels_response: list[dict]
+    debug_harness: Harness, xm_channels_response: list[dict[str, Any]]
 ) -> None:
     """Test DebugWorker.trigger_hls relaying the stream start to a subscribed source."""
 
@@ -206,7 +209,7 @@ def test_debug_trigger_relays_start_to_requesting_src(
 
 
 def test_debug_trigger_without_subscribed_src_only_warns(
-    debug_harness: Harness, xm_channels_response: list[dict]
+    debug_harness: Harness, xm_channels_response: list[dict[str, Any]]
 ) -> None:
     """Test DebugWorker.trigger_hls re-triggering without a subscribed source."""
 
@@ -225,7 +228,7 @@ def test_debug_trigger_without_subscribed_src_only_warns(
 
 
 def test_debug_hls_started_spawns_archive_and_processor(
-    debug_harness: Harness, xm_channels_response: list[dict], tmp_path: Path
+    debug_harness: Harness, xm_channels_response: list[dict[str, Any]], tmp_path: Path
 ) -> None:
     """Test DebugWorker.hls_started spawning the archiver and processor."""
 
@@ -248,7 +251,7 @@ def test_debug_hls_started_spawns_archive_and_processor(
 
 def test_debug_metadata_updates_state_and_relays(
     debug_harness: Harness,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test DebugWorker.update_metadata updating state and relaying the metadata."""
@@ -386,7 +389,7 @@ def test_debug_events_are_gated_on_verbose(
 
 
 def test_debug_kill_tears_down_stream(
-    debug_harness: Harness, xm_channels_response: list[dict]
+    debug_harness: Harness, xm_channels_response: list[dict[str, Any]]
 ) -> None:
     """Test DebugWorker.kill_hls tearing down the stream workers."""
 
@@ -409,7 +412,7 @@ def test_debug_kill_tears_down_stream(
 
 def test_debug_full_connect_and_stream_cycle(
     debug_harness: Harness,
-    xm_channels_response: list[dict],
+    xm_channels_response: list[dict[str, Any]],
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test DebugWorker driving a full connect and stream cycle."""

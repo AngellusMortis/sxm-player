@@ -6,6 +6,8 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, ClassVar, cast
 
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
+
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import DBEpisode
 from sxm.player.utils import (
@@ -107,9 +109,10 @@ class ArchiveWorker(HLSLoopedWorker):
 
         return self.channel_id or self._state.stream_channel
 
+    @override
     def loop(self) -> None:
         channel = self._channel
-        if channel is None or self.stream_folder is None:
+        if channel is None:
             self.local_shutdown_event.set()
             return
 
@@ -312,7 +315,7 @@ class ArchiveWorker(HLSLoopedWorker):
         it if necessary"""
 
         channel_id = self._channel
-        if channel_id is None or self.archive_folder is None:
+        if channel_id is None:
             return 0
         channel_archive = Path(self.archive_folder) / channel_id
 

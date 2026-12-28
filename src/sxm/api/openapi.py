@@ -217,7 +217,7 @@ def _empty_response(description: str) -> dict[str, Any]:
 def _is_null_schema(node: dict[str, Any]) -> bool:
     """True for the `{"type": "null"}` branch pydantic emits for optionals"""
 
-    return isinstance(node, dict) and node.get("type") == "null"
+    return bool(isinstance(node, dict) and node.get("type") == "null")
 
 
 def _to_openapi_30(

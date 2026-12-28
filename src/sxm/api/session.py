@@ -10,7 +10,7 @@ import time
 from asyncio.exceptions import CancelledError
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from fake_useragent import UserAgent
@@ -211,7 +211,7 @@ class SXMSession:
     async def get(
         self,
         url: str,
-        params: dict | None = None,
+        params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """
@@ -231,7 +231,7 @@ class SXMSession:
         self,
         method: str,
         path: str,
-        json_body: dict | None = None,
+        json_body: dict[str, Any] | None = None,
         max_attempts: int = 3,
     ) -> httpx.Response | None:
         """
@@ -365,7 +365,7 @@ class SXMSession:
             return None, 0.0, False
 
         anon_data = json_object(response)
-        token: str | None = anon_data.get("accessToken")
+        token: str | None = anon_data.get("accessToken")  # type: ignore[ty:unsound-assignment]  # json_object returns Any values
         if token is None:
             _LOGGER.warning("Edge-gateway anonymous session returned no token")
             return None, 0.0, False
@@ -422,7 +422,7 @@ class SXMSession:
             auth_token,
             parse_expiry(auth_data.get("accessTokenExpiresAt")),
             True,
-        )
+        )  # type: ignore[ty:unsound-return]  # json_object returns Any values
 
     def _ensure_metronome_task(self) -> None:
         """Starts the metronome refresh task if it is not already running"""

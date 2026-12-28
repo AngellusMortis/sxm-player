@@ -13,6 +13,7 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from aiohttp import web
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.api.client import SegmentRetrievalException, SXMClientAsync
 from sxm.api.hls import decrypt_segment, parse_stream_playlist
@@ -73,6 +74,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         # last fetched ICY title per channel: monotonic stamp + title
         self._icy_titles: dict[str, tuple[float, str]] = {}
 
+    @override
     async def cleanup(self) -> None:
         """Stops the precache loop and drops the cached data"""
 
@@ -269,7 +271,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
 
         playlist = await self._get_playlist(channel_id)
 
-        if playlist:
+        if playlist is not None:
             # served byte-identical: HLS clients resolve the relative
             # segment urls against the playlist's own directory, which is
             # what keeps the segment proxy reachable without rewriting
@@ -349,7 +351,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
                     continue
 
                 data = await self._get_playlist_chunk(segment.uri, channel_id)
-                if not data:
+                if data is None:
                     # a dead segment is remembered so it cannot
                     # stall every later poll
                     sent.append(segment.uri)
@@ -373,7 +375,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
                 yield audio
                 sent.append(segment.uri)
                 if last_seq is None or segment.seq > last_seq:
-                    last_seq = segment.seq
+                    last_seq = int(segment.seq)
                 wrote = True
 
             # poll slowly at the live edge and quickly while catching up
@@ -446,7 +448,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
         # shared across channels, so the channel id disambiguates them
         data = await self._get_playlist_chunk(tail, channel_id)
 
-        if not data:
+        if data is None:
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
 
         if self._on_segment is not None:

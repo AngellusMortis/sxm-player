@@ -10,6 +10,7 @@ from typing import Any
 import click
 import typer
 from typer.core import TyperCommand
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.player.players import BasePlayer
 
@@ -18,6 +19,7 @@ CONFIG_FILE_PARAM_HINT = "'-c' / '--config-file'"
 
 
 class ConfigCommandClass(TyperCommand):
+    @override
     def make_context(
         self,
         info_name: str | None,
@@ -32,6 +34,7 @@ class ConfigCommandClass(TyperCommand):
 
         return super().make_context(info_name, args, parent, **extra)
 
+    @override
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         parser = self.make_parser(ctx)
         options, _, _ = parser.parse_args(args=args.copy())
@@ -76,12 +79,12 @@ class ConfigCommandClass(TyperCommand):
         """
 
         config = context.default_map
-        if not config:
+        if config is None:
             return
 
         names = {param.name for param in self.params}
         for param in self.params:
-            if not isinstance(param, click.Option) or param.name is None:
+            if not isinstance(param, click.Option):
                 continue
 
             for opt in [*param.opts, *param.secondary_opts]:
@@ -132,9 +135,9 @@ class ConfigCommandClass(TyperCommand):
             player_param.expose_value = False
             player_class, _ = player_param.handle_parse_result(context, options, [])
             player_param.expose_value = True
-        return player_class
+        return player_class  # type: ignore[ty:unsound-return]  # handle_parse_result returns Any
 
-    def get_config_file(self, args: list) -> str | None:
+    def get_config_file(self, args: list[Any]) -> str | None:
         config_file = None
         index = -1
 
@@ -148,9 +151,9 @@ class ConfigCommandClass(TyperCommand):
         if index != 0 and len(args) > index:
             config_file = args[index]
 
-        return config_file
+        return config_file  # type: ignore[ty:unsound-return]  # args elements are Any
 
-    def load_config(self, config_file: str) -> dict:
+    def load_config(self, config_file: str) -> dict[str, Any]:
         # the config file is read ahead of click's own `exists`/`file_okay`
         # validation, so load failures must surface as usage errors here
         # rather than raw tracebacks
@@ -185,7 +188,7 @@ def _get_module(class_name: str) -> tuple[str, str]:
 
 
 def validate_player(value: str | type[BasePlayer]) -> str | type[BasePlayer]:
-    if value is None or (not isinstance(value, str) and issubclass(value, BasePlayer)):
+    if not isinstance(value, str) and issubclass(value, BasePlayer):
         return value
 
     module_path, class_name = _get_module(value)

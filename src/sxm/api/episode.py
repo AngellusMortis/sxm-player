@@ -6,7 +6,7 @@ import logging
 import re
 import time
 import urllib.parse
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -55,7 +55,7 @@ class EpisodePlaybackState:
         # last rewritten playlist served, kept so an outage can degrade to it
         self.playlist: str | None = None
         # the episode metadata that rides along with the tune
-        self.metadata: dict | None = None
+        self.metadata: dict[str, Any] | None = None
 
     @property
     def can_retune(self) -> bool:
@@ -69,7 +69,7 @@ class EpisodePlaybackState:
 
 async def ensure_tuned(
     session: SXMSession, state: EpisodePlaybackState, episode_id: str
-) -> dict | None:
+) -> dict[str, Any] | None:
     """
     Tunes an episode when its stream urls are missing or lapsing
 
@@ -77,7 +77,7 @@ async def ensure_tuned(
     """
 
     lapsing = time.time() >= state.valid_until - RETUNE_MARGIN
-    if (not state.master_url or lapsing) and state.can_retune:
+    if (state.master_url is None or lapsing) and state.can_retune:
         await _tune(session, state, episode_id)
     return state.metadata
 
@@ -99,7 +99,7 @@ async def _tune(
         stream = {}
         entries = []
 
-    primary: dict | None = None
+    primary: dict[str, Any] | None = None
     for entry in entries or []:
         if not entry.get("url"):
             continue

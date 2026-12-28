@@ -364,7 +364,7 @@ def test_channel_details(sxm_client: SXMClient) -> None:
     assert howard.genre is None
 
 
-def test_channel_flags(channels_response: list[dict]) -> None:
+def test_channel_flags(channels_response: list[dict[str, Any]]) -> None:
     """Test XMChannel.from_dict reading is_available and is_favorite."""
 
     raw = channels_response[0]

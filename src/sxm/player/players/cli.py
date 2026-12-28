@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import click
 import typer
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.player.players.base import BasePlayer, Option
 from sxm.player.utils import MP3_BITRATE, AudioFormat
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
     from sxm.player.models import PlayerState
     from sxm.player.runner import Runner
 
-WorkerSpec = tuple[type[BaseWorker], str, dict]
+WorkerSpec = tuple[type[BaseWorker], str, dict[str, Any]]
 
 
 class CLIPlayer(BasePlayer):
@@ -40,13 +41,15 @@ class CLIPlayer(BasePlayer):
         ),
     ]
 
+    @override
     @staticmethod
     def get_params() -> list[click.Parameter]:
         return CLIPlayer.params
 
+    @override
     @staticmethod
     def get_worker_args(
-        runner: Runner,  # noqa: ARG004
+        runner: Runner,
         state: PlayerState,
         host: str = "127.0.0.1",
         port: int = 9999,
@@ -70,7 +73,7 @@ class CLIPlayer(BasePlayer):
         context = click.get_current_context()
 
         channels = CLIPlayer._normalize_channels(context.meta["channel_id"])
-        filename: str | None = context.meta["filename"]
+        filename: str | None = context.meta["filename"]  # type: ignore[ty:unsound-assignment]  # context.meta values are Any
 
         if len(channels) > 1 and filename is not None:
             msg = "--filename can only be used with a single --channel-id"

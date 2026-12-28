@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
@@ -38,7 +38,7 @@ class ShowsRequestHandler(BaseRequestHandler):
     async def _shows(self, request: web.Request) -> web.Response:
         query = request.query.get("q")
         channel_id = request.query.get("channel_id")
-        if not query and not channel_id:
+        if query is None and channel_id is None:
             return web.json_response(
                 {
                     "error": (
@@ -49,7 +49,7 @@ class ShowsRequestHandler(BaseRequestHandler):
             )
 
         channel = None
-        if channel_id:
+        if channel_id is not None:
             try:
                 channel = await self._sxm.get_channel(channel_id)
             except Exception:  # noqa: BLE001
@@ -60,9 +60,9 @@ class ShowsRequestHandler(BaseRequestHandler):
                     status=HTTPStatus.BAD_REQUEST,
                 )
 
-        items: list[dict] | None = None
+        items: list[dict[str, Any]] | None = None
         try:
-            if query:
+            if query is not None:
                 items = await self._sxm.search_shows(query)
             elif channel is not None:
                 items = await self._sxm.get_channel_shows(channel)
@@ -71,7 +71,7 @@ class ShowsRequestHandler(BaseRequestHandler):
         if items is None:
             # SXM is unreachable or its catalog answered unusably
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
-        if query and channel is not None:
+        if query is not None and channel is not None:
             items = filter_items_by_channel(items, channel)
         return web.json_response([show_payload(item) for item in items])
 

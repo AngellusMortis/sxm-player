@@ -24,6 +24,7 @@ from rich.text import Text
 from sqlalchemy import MetaData, create_engine, event, inspect, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.models import XMImage
 from sxm.player.models import DBEpisode, DBSong
@@ -172,7 +173,7 @@ def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
             if column.name in existing:
                 continue
 
-            if not column.nullable and column.server_default is None:
+            if column.nullable is False and column.server_default is None:
                 msg = (
                     f"cannot add non-null column {table.name}.{column.name} "
                     "without a server default"
@@ -206,7 +207,7 @@ def init_db(
 
     song_db = Path(base_folder) / "songs.db"
 
-    if reset and Path(song_db).exists():
+    if reset is True and Path(song_db).exists():
         logger.info("Reseting database...")
         for suffix in SQLITE_DB_SUFFIXES:
             Path(f"{song_db}{suffix}").unlink(missing_ok=True)
@@ -238,7 +239,7 @@ def init_db(
     _add_missing_columns(db_engine, Base.metadata)
     db_session = sessionmaker(bind=db_engine)()
 
-    if cleanup:
+    if cleanup is True:
         removed = 0
         # stored paths are relative to the database's folder; joining keeps
         # absolute paths absolute, so rows predating that convention still
@@ -337,7 +338,7 @@ def get_art_thumb_url(arts: list[XMImage]) -> str | None:
     fallback: str | None = None
 
     for art in arts:
-        if not isinstance(art, XMImage):
+        if not isinstance(art, XMImage):  # ty: ignore[redundant-condition-strict]  # arts is list[XMImage] but callers pass Any lists
             continue
 
         if art.name == "tile_aspect_1x1":
@@ -423,7 +424,7 @@ def _ffmpeg_reason(ex: Exception) -> str:
 
     stderr = getattr(ex, "stderr", None)
     if stderr:
-        return stderr.decode(errors="replace").strip()
+        return str(stderr.decode(errors="replace").strip())
     return str(ex)
 
 
@@ -474,7 +475,7 @@ def splice_file(
 
     # ffmpeg exits 0 when the window lies past the end of the input and
     # leaves a file with no audio
-    if not probe_duration(output_file):
+    if probe_duration(output_file) is None:
         logger.warning("spliced file holds no media: %s", path_uri(output_file))
         if Path(output_file).exists():
             Path(output_file).unlink()
@@ -616,6 +617,7 @@ class _WorkerRichHandler(RichHandler):
     message — mirroring the identity the other formats carry.
     """
 
+    @override
     def render_message(self, record: logging.LogRecord, message: str) -> Text:
         # cast: upstream annotates ConsoleRenderable, but RichHandler always
         # builds the message from a Text internally
@@ -782,7 +784,7 @@ def configure_root_logger(
 
 class FFmpeg:
     command: str
-    process: subprocess.Popen | None = None
+    process: subprocess.Popen[bytes] | None = None
 
     _stderr_poll: select.poll | None = None
 

@@ -47,7 +47,7 @@ class SharedFlag:
     def wait(self, timeout: float | None = None) -> bool:
         deadline = None if timeout is None else time.monotonic() + timeout
         while not self.is_set():
-            remaining = deadline - time.monotonic() if deadline else None
+            remaining = deadline - time.monotonic() if deadline is not None else None
             if remaining is not None and remaining <= 0:
                 return False
             sleep_for = (

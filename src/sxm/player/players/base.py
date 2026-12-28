@@ -21,7 +21,7 @@ class BasePlayer:
         runner: Runner,  # noqa: ARG004
         state: PlayerState,  # noqa: ARG004
         **_kwargs: Any,
-    ) -> list[tuple[type[BaseWorker], str, dict]] | None:
+    ) -> list[tuple[type[BaseWorker], str, dict[str, Any]]] | None:
         """
         Returns one (worker class, worker name, worker kwargs) spec per
         worker the player wants spawned, or `None` when the player spawns

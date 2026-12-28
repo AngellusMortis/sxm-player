@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, PrivateAttr
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.utils import parse_time, parse_timestamp
 
@@ -56,7 +57,7 @@ def _image_url(key: str, width: int, height: int) -> str:
     return EDGE_IMAGE_BASE + encoded.decode()
 
 
-def _marker_fields(data: dict, time_key: str) -> dict[str, Any]:
+def _marker_fields(data: dict[str, Any], time_key: str) -> dict[str, Any]:
     """Reads the fields every marker shares out of a timeline entry"""
 
     time = parse_time(data[time_key])
@@ -69,7 +70,7 @@ def _marker_fields(data: dict, time_key: str) -> dict[str, Any]:
     }
 
 
-def _timeline_entries(entries: object, time_key: str) -> list[dict]:
+def _timeline_entries(entries: object, time_key: str) -> list[dict[str, Any]]:
     """
     Picks the timeline entries a marker can be made from
 
@@ -190,7 +191,7 @@ class XMImage(BaseModel):
     height: int | None = None
 
     @staticmethod
-    def from_images(data: dict | None) -> list[XMImage]:
+    def from_images(data: dict[str, Any] | None) -> list[XMImage]:
         """
         Reads an SXM image set into one `XMImage` per kind and aspect
 
@@ -245,7 +246,7 @@ class XMShow(BaseModel):
     # ... plus many unused
 
     @staticmethod
-    def from_dict(data: dict) -> XMShow:
+    def from_dict(data: dict[str, Any]) -> XMShow:
         """Reads the show out of a timeline episode, which carries it inline"""
 
         return XMShow(
@@ -263,7 +264,7 @@ class XMEpisode(BaseModel):
     # ... plus many unused
 
     @staticmethod
-    def from_dict(data: dict) -> XMEpisode:
+    def from_dict(data: dict[str, Any]) -> XMEpisode:
         return XMEpisode(
             guid=data["id"],
             title=data.get("name") or "",
@@ -275,7 +276,7 @@ class XMEpisodeMarker(XMMarker):
     episode: XMEpisode
 
     @staticmethod
-    def from_dict(data: dict) -> XMEpisodeMarker:
+    def from_dict(data: dict[str, Any]) -> XMEpisodeMarker:
         return XMEpisodeMarker(
             episode=XMEpisode.from_dict(data),
             **_marker_fields(data, "startTimestamp"),
@@ -291,7 +292,7 @@ class XMAlbum(BaseModel):
     arts: list[XMImage]
 
     @staticmethod
-    def from_dict(data: dict) -> XMAlbum:
+    def from_dict(data: dict[str, Any]) -> XMAlbum:
         """Reads the album out of a timeline item, whose images are its art"""
 
         return XMAlbum(
@@ -305,7 +306,7 @@ class XMCut(BaseModel):
     artists: list[XMArtist]
 
     @staticmethod
-    def from_dict(data: dict) -> XMCut:
+    def from_dict(data: dict[str, Any]) -> XMCut:
         artists: list[XMArtist] = []
         if data.get("artistName"):
             artists.append(XMArtist(name=data["artistName"]))
@@ -316,15 +317,16 @@ class XMCut(BaseModel):
 class XMSong(XMCut):
     album: XMAlbum | None = None
 
+    @override
     @staticmethod
-    def from_dict(data: dict) -> XMSong:
+    def from_dict(data: dict[str, Any]) -> XMSong:
         cut = XMCut.from_dict(data)
         album = XMAlbum.from_dict(data)
 
         return XMSong(
             title=cut.title,
             artists=cut.artists,
-            album=album if album.title or album.arts else None,
+            album=album if album.title is not None or album.arts else None,
         )
 
 
@@ -332,7 +334,7 @@ class XMCutMarker(XMMarker):
     cut: XMCut
 
     @staticmethod
-    def from_dict(data: dict) -> XMCutMarker:
+    def from_dict(data: dict[str, Any]) -> XMCutMarker:
         if "SONG" in (data.get("cutFlags") or []):
             cut: XMCut = XMSong.from_dict(data)
         else:
@@ -367,7 +369,7 @@ class XMChannel(BaseModel):
     _normalized_names: tuple[str, ...] | None = PrivateAttr(None)
 
     @staticmethod
-    def from_dict(data: dict) -> XMChannel:
+    def from_dict(data: dict[str, Any]) -> XMChannel:
         entity = data["entity"]
         decorations = data.get("decorations", {})
         texts = entity.get("texts", {})
@@ -440,7 +442,7 @@ class XMLiveChannel(BaseModel):
 
     @staticmethod
     def from_dict(
-        data: dict,
+        data: dict[str, Any],
     ) -> XMLiveChannel:
         return XMLiveChannel(
             guid=data["id"],
@@ -490,7 +492,7 @@ class XMLiveChannel(BaseModel):
     ) -> XMMarker | None:
         """Returns the latest `XMMarker` based on type relative to now"""
 
-        markers: list[XMMarker] | None = getattr(self, marker_attr)
+        markers: list[XMMarker] | None = getattr(self, marker_attr)  # type: ignore[ty:unsound-assignment]  # getattr returns Any
         if markers is None:
             return None
 

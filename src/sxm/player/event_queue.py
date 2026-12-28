@@ -9,6 +9,8 @@ from queue import Empty, Full
 from threading import Thread
 from typing import TYPE_CHECKING, Any
 
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -53,11 +55,12 @@ class EventMessage:
         self.msg_type = msg_type
         self.msg = msg
 
+    @override
     def __str__(self) -> str:
         return f"{self.msg_src} - {self.msg_type}: {self.msg}"
 
 
-class Queue(mpq.Queue):
+class Queue(mpq.Queue):  # type: ignore[ty:missing-type-argument]  # mpq.Queue is not subscriptable before 3.12
     # -- See StackOverflow Article :
     #   https://stackoverflow.com/questions/39496554/cannot-subclass-multiprocessing-queue-in-python-3-5
     #
@@ -73,8 +76,8 @@ class Queue(mpq.Queue):
     ) -> EventMessage | None:
         try:
             if timeout is None:
-                return self.get(block=False)
-            return self.get(block=True, timeout=timeout)
+                return self.get(block=False)  # type: ignore[ty:unsound-return]  # mpq.Queue.get returns Any
+            return self.get(block=True, timeout=timeout)  # type: ignore[ty:unsound-return]  # mpq.Queue.get returns Any
         except Empty:
             return None
 

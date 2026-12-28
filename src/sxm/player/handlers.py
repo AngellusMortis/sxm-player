@@ -30,7 +30,9 @@ SXM_503_RE = re.compile(
 )
 
 
-def hls_start_event(runner: Runner, stream_data: tuple, src: str | None = None) -> None:
+def hls_start_event(
+    runner: Runner, stream_data: tuple[Any, ...], src: str | None = None
+) -> None:
     # scoped workers are parent-managed by name, so stream start/kill
     # broadcasts reach only the shared workers
     hls_event(
@@ -43,7 +45,7 @@ def hls_kill_event(runner: Runner, src: str | None = None) -> None:
 
 
 def hls_metadata_event(
-    runner: Runner, live_data: tuple, channel_id: str, src: str | None = None
+    runner: Runner, live_data: tuple[Any, ...], channel_id: str, src: str | None = None
 ) -> None:
     # metadata rides to the shared workers and to the one scoped pipeline
     # it belongs to
@@ -53,7 +55,7 @@ def hls_metadata_event(
 
 
 def hls_channels_event(
-    runner: Runner, channels: list | None, src: str | None = None
+    runner: Runner, channels: list[Any] | None, src: str | None = None
 ) -> None:
     hls_event(runner, EventTypes.UPDATE_CHANNELS, channels, src=src)
 
@@ -125,7 +127,7 @@ def push_event(
         runner.log.error("Could not pass status event to %s", worker.name)
 
 
-def _extract_live_channel_data(data: dict) -> dict | None:
+def _extract_live_channel_data(data: dict[str, Any]) -> dict[str, Any] | None:
     """
     Returns a live channel update payload, or `None` when it is not one.
 
@@ -182,7 +184,7 @@ def handle_trigger_hls_stream_event(
     state: PlayerState,
     host: str,
     port: int,
-    output_folder: str,
+    output_folder: str | None,
     **kwargs: Any,
 ) -> None:
     """event.msg == (channel_name: str, stream_protocol: str)"""
@@ -299,7 +301,7 @@ def _spawn_scoped_pipeline(
     state: PlayerState,
     channel_id: str,
     output_folder: str,
-    stream_data: tuple,
+    stream_data: tuple[Any, ...],
     audio_format: AudioFormat,
 ) -> None:
     """
@@ -346,7 +348,7 @@ def handle_hls_stream_started_event(
     event: EventMessage,
     runner: Runner,
     state: PlayerState,
-    output_folder: str,
+    output_folder: str | None,
     **kwargs: Any,
 ) -> None:
     """event.msg == (channel_name: str, stream_url: str)"""
@@ -391,7 +393,6 @@ def handle_hls_stream_started_event(
             raw_live_data=state.get_raw_live(),
             audio_format=kwargs.get("audio_format", AudioFormat.M4A),
         )
-
         runner.create_worker(
             ProcessorWorker,
             ProcessorWorker.NAME,

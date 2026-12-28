@@ -4,6 +4,8 @@ import shlex
 import time
 from typing import Any
 
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
+
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.utils import FFmpeg, ffmpeg_audio_options, path_uri
 
@@ -57,6 +59,7 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
             return self.direct_url
         return self._state.stream_url
 
+    @override
     def loop(self) -> None:
         if self._state.sxm_running and self._playback_url is not None:
             self._valid_stream_loop()
@@ -111,10 +114,12 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
             self._log.info("stream is dead, killing ffmpeg")
             self.cleanup()
 
+    @override
     def cleanup(self) -> None:
         self.stop_ffmpeg()
         self._state.update_stream_data((None, None))
 
+    @override
     def _handle_event(self, event: EventMessage) -> None:
         if event.msg_type == EventTypes.SXM_STATUS:
             self._state.sxm_running = event.msg

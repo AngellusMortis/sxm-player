@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import pathlib
 from bdb import BdbQuit
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.workers.base import InterruptableWorker
@@ -18,6 +20,7 @@ class DebugWorker(InterruptableWorker):
 
     _num: int = 0
 
+    @override
     def run(self) -> None:
         try:
             self.debug()
@@ -61,7 +64,7 @@ class DebugWorker(InterruptableWorker):
     def kill_hls(self) -> None:
         self.push_event(EventMessage(self.name, EventTypes.KILL_HLS_STREAM, None))
 
-    def update_channels(self, channels: list[dict]) -> None:
+    def update_channels(self, channels: list[dict[str, Any]]) -> None:
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_CHANNELS, channels))
 
     def update_metadata(self, live_data: object) -> None:
@@ -70,7 +73,7 @@ class DebugWorker(InterruptableWorker):
     def update_offset(self, offset: timedelta) -> None:
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_OFFSET, offset))
 
-    def hls_started(self, stream_data: tuple) -> None:
+    def hls_started(self, stream_data: tuple[Any, ...]) -> None:
         self.push_event(
             EventMessage(self.name, EventTypes.HLS_STREAM_STARTED, stream_data)
         )

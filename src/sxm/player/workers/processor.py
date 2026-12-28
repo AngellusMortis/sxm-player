@@ -9,6 +9,8 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, ClassVar
 
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
+
 from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
 from sxm.player.models import DBEpisode, DBSong
 from sxm.player.utils import (
@@ -146,14 +148,11 @@ class ProcessorWorker(HLSLoopedWorker):
         ext = self.audio_format.stream_ext
         return str(Path(self.stream_folder) / f"{self._channel}.{ext}")
 
+    @override
     def loop(self) -> None:
         self._delay = ARCHIVE_CHUNK.total_seconds()
 
-        if (
-            self._channel is None
-            or self._state.live is None
-            or self.archive_folder is None
-        ):
+        if self._channel is None or self._state.live is None:
             return
 
         channel_archive = str(Path(self.archive_folder) / self._channel)
@@ -266,7 +265,7 @@ class ProcessorWorker(HLSLoopedWorker):
 
     def _resolve_splice(
         self, archives: dict[str, str], cut: XMCutMarker | XMEpisodeMarker
-    ) -> tuple | None:
+    ) -> tuple[Any, ...] | None:
         """
         Picks the media sources and splice windows for a cut.
 
@@ -334,7 +333,7 @@ class ProcessorWorker(HLSLoopedWorker):
         cut: XMCutMarker | XMEpisodeMarker,
         *,
         predates_stream_file: bool = False,
-    ) -> tuple | None:
+    ) -> tuple[Any, ...] | None:
         """
         Builds the per-chunk windows covering a cut's padded span.
 
@@ -404,7 +403,7 @@ class ProcessorWorker(HLSLoopedWorker):
 
     def _archive_windows(
         self,
-        selected: list[tuple],
+        selected: list[tuple[Any, ...]],
         start: datetime,
         end: datetime,
         cut: XMCutMarker | XMEpisodeMarker,
@@ -413,7 +412,7 @@ class ProcessorWorker(HLSLoopedWorker):
         has_later: bool = False,
         has_chunks: bool = True,
         predates_stream_file: bool = False,
-    ) -> tuple | None:
+    ) -> tuple[Any, ...] | None:
         """
         Maps the selected chunks onto their slices of a padded span.
 
@@ -426,7 +425,7 @@ class ProcessorWorker(HLSLoopedWorker):
         and logged at info rather than warning.
         """
 
-        windows: list[tuple] = []
+        windows: list[tuple[Any, ...]] = []
         out_ext: str | None = None
         prev_effective_end: datetime | None = None
 
@@ -475,7 +474,7 @@ class ProcessorWorker(HLSLoopedWorker):
                     f"{path_uri(archive_file)} (duplicate of a kept chunk)"
                 )
                 continue
-            prev_effective_end = effective_end
+            prev_effective_end = effective_end  # type: ignore[ty:unsound-assignment]  # effective_end is min() of Any
 
             ext = Path(archive_file).suffix.lstrip(".").lower() or "m4a"
             if out_ext is None:
@@ -535,9 +534,9 @@ class ProcessorWorker(HLSLoopedWorker):
     def _splice_cut(
         self,
         cut: XMCutMarker | XMEpisodeMarker,
-        windows: list[tuple],
+        windows: list[tuple[Any, ...]],
         out_ext: str,
-    ) -> tuple | None:
+    ) -> tuple[Any, ...] | None:
         """
         Splices a cut out of its media windows and builds its DB row.
 
@@ -550,7 +549,7 @@ class ProcessorWorker(HLSLoopedWorker):
         album_url = None
         artist = None
         channel = self._channel
-        if channel is None or self.processed_folder is None:
+        if channel is None:
             return None
         folder = str(Path(self.processed_folder) / channel)
 
@@ -582,7 +581,7 @@ class ProcessorWorker(HLSLoopedWorker):
         pathlib.Path(folder).mkdir(exist_ok=True, parents=True)
         path: str | None = str(Path(folder) / filename)
         self._log.debug(f"{cut.duration}: {path_uri(path)}")
-        if path is not None:
+        if True:  # path is always str here
             for source, splice_start_seconds, splice_end_seconds in windows:
                 self._log.debug(
                     f"Splice song: (Song: {cut.time}, {cut.duration}), "
@@ -651,11 +650,7 @@ class ProcessorWorker(HLSLoopedWorker):
         Processes `archives` to splice out an
         instance of `XMMarker` if it exists"""
 
-        if (
-            self.processed_folder is None
-            or self._channel is None
-            or self._state.db is None
-        ):
+        if self._channel is None or self._state.db is None:
             return False
 
         splice = self._resolve_splice(archives, cut)

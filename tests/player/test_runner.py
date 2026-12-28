@@ -6,6 +6,7 @@ import time
 from typing import TYPE_CHECKING
 
 import pytest
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.player.event_queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes
 from sxm.player.runner import RESTART_COOLDOWN, Runner
@@ -25,6 +26,7 @@ class SleepyWorker(InterruptableWorker):
     # pushes one event onto the shared queue before idling
     NAME = "sleepy_worker"
 
+    @override
     def run(self) -> None:
         self.push_event(EventMessage(self.name, EventTypes.SXM_STATUS, "startup"))
 
@@ -37,6 +39,7 @@ class StubbornWorker(InterruptableWorker):
     # handler's repeated-SIGTERM interrupt fires
     NAME = "stubborn_worker"
 
+    @override
     def run(self) -> None:
         while True:
             time.sleep(0.01)
@@ -47,9 +50,11 @@ class UnkillableWorker(InterruptableWorker):
     # standing in for a worker wedged inside a blocking cleanup
     NAME = "unkillable_worker"
 
+    @override
     def init_signals(self) -> None:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
+    @override
     def run(self) -> None:
         while True:
             time.sleep(0.01)
@@ -59,6 +64,7 @@ class CrashingWorker(InterruptableWorker):
     # dies right after signalling startup, like a worker whose setup fails
     NAME = "crashing_worker"
 
+    @override
     def run(self) -> None:
         msg = "worker exploded"
         raise ValueError(msg)
@@ -69,6 +75,7 @@ class DyingStartupWorker(InterruptableWorker):
     # that dies while authenticating
     NAME = "dying_startup_worker"
 
+    @override
     def start(self) -> None:
         self.init_signals()
         msg = "setup exploded"
@@ -81,6 +88,7 @@ class WedgedStartupWorker(InterruptableWorker):
     NAME = "wedged_startup_worker"
     STARTUP_TIMEOUT = 0.5
 
+    @override
     def start(self) -> None:
         self.init_signals()
         while True:
@@ -91,6 +99,7 @@ class QuietStatusWorker(SXMLoopedWorker):
     # drains its status feed and exits on the first loop tick
     NAME = "quiet_status_worker"
 
+    @override
     def loop(self) -> None:
         self.local_shutdown_event.set()
 
@@ -98,6 +107,7 @@ class QuietStatusWorker(SXMLoopedWorker):
 class QuietStreamWorker(HLSLoopedWorker):
     NAME = "quiet_stream_worker"
 
+    @override
     def loop(self) -> None:
         self.local_shutdown_event.set()
 

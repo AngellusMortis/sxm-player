@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from multiprocessing import Event
 from pathlib import Path
 from time import monotonic
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sxm.player.event_queue import EventTypes, Queue
 from sxm.player.utils import from_fs_datetime
@@ -87,7 +87,7 @@ def _archive_names(tmp_path: Path) -> list[str]:
     return sorted(path.name for path in folder.iterdir())
 
 
-def _windows(names: list[str]) -> list:
+def _windows(names: list[str]) -> list[Any]:
     """Parsed `(start, end)` radio-time windows of archive chunk names."""
 
     parsed = []

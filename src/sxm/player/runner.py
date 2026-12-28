@@ -360,7 +360,7 @@ class Runner:
                 running = True
         else:
             exitcode = worker.process.exitcode
-            if exitcode:
+            if exitcode:  # ty: ignore[truthiness-test-of-none-union]  # exitcode 0 is a clean stop, not an error
                 self.log.error(
                     "Process %s ended with exitcode %s", worker.name, exitcode
                 )

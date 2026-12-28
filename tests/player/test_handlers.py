@@ -4,6 +4,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
+
 from sxm.player.event_queue import EventMessage, EventTypes, Queue
 from sxm.player.handlers import (
     handle_hls_stderror_lines_event,
@@ -41,8 +43,9 @@ class FakeWorker(Worker):
         self.name = name
         self.stopped = False
         self.hls_stream_queue: Queue | None = None
-        self.spawn_kwargs: dict = {}
+        self.spawn_kwargs: dict[str, Any] = {}
 
+    @override
     def full_stop(self, wait_time: float = STOP_WAIT_SECS) -> None:
         self.stopped = True
 

@@ -27,7 +27,7 @@ def event_loop_fixture() -> None:
 # a few channels out of SXM's catalog, in lineup order
 # every one is marked as entitled so the sample mirrors no real account
 @pytest.fixture(name="channels_response")
-def channels_response_fixture() -> list[dict]:
+def channels_response_fixture() -> list[dict[str, Any]]:
     with (SAMPLE_DIR / "channels.json").open() as json_file:
         return json.load(json_file)
 
@@ -40,7 +40,7 @@ def live_update_response_fixture() -> dict[str, Any]:
 
 @pytest.fixture(name="sxm_client")
 def sxm_client_fixture(
-    channels_response: list[dict], live_update_response: dict[str, Any]
+    channels_response: list[dict[str, Any]], live_update_response: dict[str, Any]
 ) -> SXMClient:
     sxm = SXMClient("user", "password")
     get_channels = MagicMock(return_value=channels_response)
@@ -50,7 +50,7 @@ def sxm_client_fixture(
     # get_channels signature allows
     async def get_channels_async(
         *_args: object, channel_type: str | None = None, **_kwargs: object
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         # a filtered lineup is the account's library, which is empty here
         return [] if channel_type is not None else get_channels()
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from sxm.models import QualitySize
 
 # control characters (below 32) are unsafe in a download filename
@@ -209,7 +211,7 @@ def mp3_file_command(bitrate: str, path: str, *, progress: bool = False) -> list
     ]
 
 
-def episode_filename(info: dict, episode_id: str, ext: str) -> str:
+def episode_filename(info: dict[str, Any], episode_id: str, ext: str) -> str:
     """Builds a safe download filename from an episode's payload"""
 
     title = str(info.get("title") or "")

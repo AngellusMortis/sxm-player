@@ -31,7 +31,7 @@ import time
 from datetime import timedelta
 from multiprocessing import Event
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import psutil
 import pytest
@@ -94,7 +94,7 @@ def _free_port() -> int:
 class _PlayerRun:
     """One running `sxm player` subprocess plus its combined log file."""
 
-    def __init__(self, args: list, output_folder: Path) -> None:
+    def __init__(self, args: list[Any], output_folder: Path) -> None:
         creds = _find_credentials()
         assert creds is not None, "credentials vanished after module import"
 
@@ -118,14 +118,14 @@ class _PlayerRun:
     def read_log(self) -> str:
         return self.log_path.read_text()
 
-    def tail(self, lines: int) -> list:
+    def tail(self, lines: int) -> list[Any]:
         return self.read_log().splitlines()[-lines:]
 
     def stop(self, strict: bool = True) -> int | None:
         """SIGTERMs the player and waits for a graceful exit."""
 
         if self.proc.poll() is not None:
-            return self.proc.returncode
+            return self.proc.returncode  # type: ignore[ty:unsound-return]  # poll() != None implies returncode is int
 
         self.proc.terminate()
         try:
@@ -138,14 +138,14 @@ class _PlayerRun:
                     self,
                     f"player did not exit {SHUTDOWN_TIMEOUT:.0f}s after SIGTERM",
                 )
-        return self.proc.returncode
+        return self.proc.returncode  # type: ignore[ty:unsound-return]  # Popen.returncode is int | None after wait
 
     def close(self) -> None:
         self._log_file.close()
 
 
 @contextlib.contextmanager
-def _player_run(args: list, output_folder: Path) -> Generator[_PlayerRun]:
+def _player_run(args: list[Any], output_folder: Path) -> Generator[_PlayerRun]:
     run = _PlayerRun(args, output_folder)
     try:
         yield run
@@ -189,7 +189,7 @@ def _stream_grew(run: _PlayerRun, channel: str, ext: str) -> Callable[[], bool]:
     return predicate
 
 
-def _ffmpeg_leftovers(folder: Path, port: int) -> list:
+def _ffmpeg_leftovers(folder: Path, port: int) -> list[Any]:
     """Any ffmpeg still writing into this run's folders or proxy port."""
 
     needles = (str(folder), f":{port}/")
@@ -204,7 +204,9 @@ def _ffmpeg_leftovers(folder: Path, port: int) -> list:
     return leftovers
 
 
-def _record_args(output: Path, port: int, channels: list, extra: tuple = ()) -> list:
+def _record_args(
+    output: Path, port: int, channels: list[Any], extra: tuple[Any, ...] = ()
+) -> list[Any]:
     args = [
         "CLIPlayer",
         "--output-folder",
@@ -220,7 +222,7 @@ def _record_args(output: Path, port: int, channels: list, extra: tuple = ()) -> 
     return args
 
 
-def _assert_worker_fanout(log: str, channels: list) -> None:
+def _assert_worker_fanout(log: str, channels: list[Any]) -> None:
     """Each archived channel gets its own recorder, archiver, processor."""
 
     for channel in channels:
@@ -229,7 +231,7 @@ def _assert_worker_fanout(log: str, channels: list) -> None:
             assert f"{prefix}_{channel} " in log, f"no {prefix} worker for {channel}"
 
 
-def _ffprobe(path: Path) -> dict:
+def _ffprobe(path: Path) -> dict[str, Any]:
     result = subprocess.run(
         [
             "ffprobe",
@@ -245,7 +247,7 @@ def _ffprobe(path: Path) -> dict:
         capture_output=True,
         text=True,
     )
-    return cast("dict", json.loads(result.stdout))
+    return cast("dict[str, Any]", json.loads(result.stdout))
 
 
 def _splice_catalog_song(output: Path, chunk: Path) -> Path:

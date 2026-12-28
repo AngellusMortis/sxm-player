@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -25,7 +25,9 @@ LIVE_UPDATE_LOOKAHEAD = 100
 LOOKAROUND_URL = "https://lookaround-cache-prod.streaming.siriusxm.com/playbackservices/v1/live/lookAround"
 
 
-async def get_live_update(session: SXMSession, channel: XMChannel) -> dict | None:
+async def get_live_update(
+    session: SXMSession, channel: XMChannel
+) -> dict[str, Any] | None:
     """
     Asks SXM for a linear channel's live timeline
 
@@ -43,7 +45,7 @@ async def get_live_update(session: SXMSession, channel: XMChannel) -> dict | Non
         },
     )
 
-    live: dict = {}
+    live: dict[str, Any] = {}
     if response is None or response.is_error:
         status = "no response" if response is None else response.status_code
         _LOGGER.warning(
@@ -58,8 +60,8 @@ async def get_live_update(session: SXMSession, channel: XMChannel) -> dict | Non
 
 
 async def complete_timeline(
-    session: SXMSession, channel: XMChannel, live: dict
-) -> dict | None:
+    session: SXMSession, channel: XMChannel, live: dict[str, Any]
+) -> dict[str, Any] | None:
     """
     Completes a linear channel's live timeline, or returns None when there
     is nothing on it
@@ -70,15 +72,17 @@ async def complete_timeline(
     """
 
     data = {"id": channel.guid, "type": "channel-linear", **live}
-    if not data.get("items"):
+    if not data.get("items"):  # ty: ignore[truthiness-test-of-none-union]  # empty items also mean "fetch the lookaround feed"
         data["items"] = await _get_lookaround_items(session, channel)
 
-    if not data["items"] and not data.get("episodes"):
+    if not data["items"] and not data.get("episodes"):  # ty: ignore[truthiness-test-of-none-union]  # empty episodes also mean nothing on air
         return None
     return data
 
 
-async def _get_lookaround_items(session: SXMSession, channel: XMChannel) -> list[dict]:
+async def _get_lookaround_items(
+    session: SXMSession, channel: XMChannel
+) -> list[dict[str, Any]]:
     """Gets a channel's cuts from the lookAround feed as timeline items"""
 
     try:
