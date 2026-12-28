@@ -439,7 +439,7 @@ def now_playing(
         _fail(f"Could not get live channel data for '{channel_id}'", output)
     try:
         payload = now_playing_payload(channel, data)
-    except KeyError, ValueError:
+    except (KeyError, ValueError):
         _fail("Error parsing SXM live channel response", output)
     if payload is None:
         _fail(f"Could not get latest cut for '{channel_id}'", output)

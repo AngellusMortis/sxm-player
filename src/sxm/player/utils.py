@@ -220,7 +220,7 @@ def probe_duration(media_file: str) -> float | None:
             args, stdin=subprocess.DEVNULL, capture_output=True, check=True
         ).stdout.strip()
         return float(result)
-    except ValueError, subprocess.CalledProcessError, OSError:
+    except (ValueError, subprocess.CalledProcessError, OSError):
         # ValueError: ffprobe printed something other than a number.
         # CalledProcessError: ffprobe rejected the file. OSError: ffprobe
         # is not installed or could not be launched
