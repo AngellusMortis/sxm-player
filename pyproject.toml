@@ -7,7 +7,7 @@ name = "sxm"
 description = "A Python client for the SiriusXM internet radio service, with a pluggable player"
 readme = "README.md"
 keywords = ["sxm", "SiriusXM", "XM Radio"]
-requires-python = ">=3.7"
+requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE.md"]
 classifiers = [
@@ -17,9 +17,7 @@ classifiers = [
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.7",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.11",
 ]
 dependencies = [
     "aiohttp",
@@ -31,7 +29,8 @@ dependencies = [
     "python-dotenv",
     "rich",
     "tenacity",
-    "typer",
+    # typer 0.26+ vendors click; stay on the last click-based release
+    "typer<0.26",
 ]
 dynamic = ["version"]
 
@@ -49,14 +48,7 @@ sxm = "sxm.__main__:main"
 [project.optional-dependencies]
 # the player half of the package needs deps beyond the client; mirror of the
 # `player` dependency group (uv dev-only) so pip users can install the extra
-player = [
-    "ipython",
-    "psutil",
-    "sqlalchemy",
-    "structlog",
-    "tomli; python_version < '3.11'",
-    "ua-parser",
-]
+player = ["ipython", "psutil", "sqlalchemy", "structlog", "ua-parser"]
 
 [dependency-groups]
 player = [
@@ -65,7 +57,6 @@ player = [
     "psutil",
     "sqlalchemy",
     "structlog",
-    "tomli; python_version < '3.11'",
     "ua-parser",
 ]
 test = [
@@ -81,13 +72,8 @@ test = [
     "pytest-socket",
     "pytest-timeout>=2.4.0",
 ]
-dev = [
-    "ruff>=0.8; python_version >= '3.9'",
-    "rumdl>=0.4; python_version >= '3.9'",
-    "ty>=1.0; python_version >= '3.9'",
-]
-# the dev tools themselves only run on the 3.9 dev toolchain; the package
-# still supports >=3.7 until the dependency freeze lifts
+dev = ["ruff>=0.8", "rumdl>=0.4", "ty>=1.0"]
+# the dev tools run on the pinned dev toolchain (see .python-version)
 
 ## build backend metadata
 # the version is derived from git tags; releases are made by tagging vX.Y.Z
@@ -112,8 +98,8 @@ packages = ["src/sxm"]
 [tool.ruff]
 exclude = [".*", "dist", "venv", "docs"]
 line-length = 88
-# practical floor for the toolchain; the package itself still supports >=3.7
-target-version = "py39"
+# the pinned dev toolchain (see .python-version); the package floor is >=3.11
+target-version = "py311"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
@@ -141,7 +127,7 @@ ignore = [
     "FIX002", # do not enforce
     "TD",
     "CPY001",
-    # --- legacy codebase: frozen py3.7-era deps, revisit when the freeze lifts ---
+    # --- legacy codebase: frozen deps, revisit when the freeze lifts ---
     "D",        # docstrings are sparse; documenting the codebase is a dedicated pass
     "A005",     # sxm/api/http.py and sxm/player/queue.py shadow stdlib modules; renaming is an API break
     "FA100",    # PEP 585/604 rewrites need the py3.9+ target or a future import
@@ -231,7 +217,7 @@ max-complexity = 10
 include = ["src/sxm", "tests"]
 
 [tool.ty.rules]
-# pinned py3.9-era deps ship imprecise stubs on modern local interpreters;
+# pinned deps ship imprecise stubs on modern local interpreters;
 # resolve again when the dependency freeze lifts
 import-not-found = "ignore"
 

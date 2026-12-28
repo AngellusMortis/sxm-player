@@ -1618,7 +1618,7 @@ def _wire_episode_download(client: MagicMock, payloads: List[bytes]) -> bytes:
     uris = [f"episode-{i}.aac" for i in range(len(payloads))]
     encrypted = {
         uri: _encrypt_segment(payload, i.to_bytes(16, "big"))
-        for i, (uri, payload) in enumerate(zip(uris, payloads))
+        for i, (uri, payload) in enumerate(zip(uris, payloads, strict=False))
     }
     client.get_episode_playlist.return_value = (
         '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="/key/k"\n' + "\n".join(uris) + "\n"
@@ -1948,7 +1948,7 @@ def test_episodes_download_warns_on_extension_mismatch(
     monkeypatch.setattr("sxm.cli.subprocess.Popen", FakePopen)
     out = tmp_path / "episode.mp3"
 
-    result = CliRunner(mix_stderr=False).invoke(
+    result = CliRunner().invoke(
         app,
         [
             "episodes",
@@ -2253,7 +2253,7 @@ def test_iter_download_audio_prefetches_in_parallel_and_keeps_order() -> None:
     uris = ["a.aac", "b.aac"]
     encrypted = {
         uri: _encrypt_segment(payload, i.to_bytes(16, "big"))
-        for i, (uri, payload) in enumerate(zip(uris, payloads))
+        for i, (uri, payload) in enumerate(zip(uris, payloads, strict=False))
     }
     segments = [StreamSegment(i, uri, "k", None, 1.0) for i, uri in enumerate(uris)]
     first_started = threading.Event()

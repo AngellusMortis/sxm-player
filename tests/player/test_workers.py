@@ -4,7 +4,7 @@ import pathlib
 import signal
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from multiprocessing import Event
 from typing import (
     Any,
@@ -1722,7 +1722,7 @@ def _run_archiver_capture(
     if precreate:
         archive_dir = tmp_path / "archives" / "octane"
         archive_dir.mkdir(parents=True, exist_ok=True)
-        base = datetime.fromtimestamp(mtime, tz=timezone.utc)
+        base = datetime.fromtimestamp(mtime, tz=UTC)
         for index in precreate:
             (archive_dir / _chunk_name(base, index)).write_bytes(b"old")
 
@@ -1798,7 +1798,7 @@ def test_archiver_catches_up_one_chunk_per_window(
     )
 
     assert len(calls) == 3
-    base = datetime.fromtimestamp(mtime, tz=timezone.utc)
+    base = datetime.fromtimestamp(mtime, tz=UTC)
     assert [pathlib.Path(path).name for path, _, _ in calls] == [
         _chunk_name(base, index) for index in range(3)
     ]
@@ -1839,14 +1839,14 @@ def test_archiver_anchor_names_chunks_from_radio_time(
     # a recorder that restarted 1250s ago has two chunks in its fresh
     # stream file; their names follow the radio clock from position 0 of
     # that recording, not the channel's first live update or the file mtime
-    phi = datetime(2026, 12, 17, 16, 0, tzinfo=timezone.utc).timestamp()
+    phi = datetime(2026, 12, 17, 16, 0, tzinfo=UTC).timestamp()
     spawn = time.monotonic() - 1250
     calls, _ = _run_archiver_capture(
         runtime, queues, tmp_path, monkeypatch, anchor=(phi, spawn)
     )
 
     assert len(calls) == 2
-    base = datetime.fromtimestamp(phi, tz=timezone.utc)
+    base = datetime.fromtimestamp(phi, tz=UTC)
     assert [pathlib.Path(path).name for path, _, _ in calls] == [
         _chunk_name(base, 0),
         _chunk_name(base, 1),

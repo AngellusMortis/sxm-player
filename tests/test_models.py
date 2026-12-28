@@ -1,6 +1,6 @@
 import base64
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, Dict, List
 from unittest.mock import patch
 
@@ -19,7 +19,7 @@ from sxm.models import EDGE_IMAGE_BASE
 OCTANE_GUID = "0fed9647-cc82-24d7-526d-98762e8a52cd"
 TURBO_GUID = "f936a498-89c7-bc15-f158-19a015db0683"
 # a moment while the newest cut in the live update sample is on air
-ON_AIR = datetime(2026, 12, 17, 0, 45, tzinfo=timezone.utc)
+ON_AIR = datetime(2026, 12, 17, 0, 45, tzinfo=UTC)
 
 
 def test_channel(sxm_client: SXMClient) -> None:
@@ -125,7 +125,7 @@ def test_live_channel(live_update_response: Dict[str, Any]) -> None:
     # the sample's latest cut is a song, so narrow it for the song fields
     assert cut is not None
     assert cut.guid == "9c3fbb83-c911-cd35-fa85-6e76218986f5"
-    assert cut.time == datetime(2026, 12, 17, 0, 43, 58, 160000, tzinfo=timezone.utc)
+    assert cut.time == datetime(2026, 12, 17, 0, 43, 58, 160000, tzinfo=UTC)
     assert cut.time_seconds == 1797468238
     assert cut.duration == timedelta(seconds=268)
     song = cut.cut
@@ -223,7 +223,7 @@ def test_live_channel_episode(live_update_response: Dict[str, Any]) -> None:
     episode = channel.get_latest_episode(now=ON_AIR)
     assert episode is not None
     assert episode.guid == "15060103-2363-8c7c-6f05-892f5038939c"
-    assert episode.time == datetime(2026, 12, 17, tzinfo=timezone.utc)
+    assert episode.time == datetime(2026, 12, 17, tzinfo=UTC)
     assert episode.duration == timedelta(hours=5)
     assert episode.episode.guid == episode.guid
     assert episode.episode.title == "Octane with Jose Mangin"
@@ -302,7 +302,7 @@ def test_live_channel_skips_unusable_entries() -> None:
     assert channel.episode_markers[0].episode.show.guid == ""
     assert [marker.guid for marker in channel.cut_markers] == ["cut-3"]
     cut = channel.cut_markers[0]
-    assert cut.time == datetime(2026, 12, 17, 0, 41, tzinfo=timezone.utc)
+    assert cut.time == datetime(2026, 12, 17, 0, 41, tzinfo=UTC)
     # a cut SXM gives no length for has none
     assert cut.duration == timedelta(0)
     assert cut.cut.artists == []
@@ -467,7 +467,7 @@ def test_episode_marker_from_dict() -> None:
     )
 
     assert marker.guid == "ep-guid"
-    assert marker.time == datetime(2021, 7, 14, 16, tzinfo=timezone.utc)
+    assert marker.time == datetime(2021, 7, 14, 16, tzinfo=UTC)
     assert marker.time_seconds == 1626278400
     assert marker.duration == timedelta(hours=1)
     assert marker.episode.guid == "ep-guid"
@@ -494,7 +494,7 @@ def test_cut_marker_non_song_cut() -> None:
     )
 
     assert marker.guid == "guid-1"
-    assert marker.time == datetime(2021, 7, 14, 16, 0, 0, 500000, tzinfo=timezone.utc)
+    assert marker.time == datetime(2021, 7, 14, 16, 0, 0, 500000, tzinfo=UTC)
     assert marker.time_seconds == 1626278400
     assert marker.duration == timedelta(minutes=1)
     assert isinstance(marker.cut, XMCut)

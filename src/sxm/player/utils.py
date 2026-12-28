@@ -11,7 +11,7 @@ import subprocess  # nosec
 import sys
 import tempfile
 from datetime import datetime, timedelta
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import List, Optional, Tuple, Union, cast
 
@@ -36,7 +36,7 @@ ACTIVE_PROCESS_STATUSES = [
 FS_DATETIME_FORMAT = "%Y%m%d-%H%M%S%z"
 
 
-class AudioFormat(str, Enum):
+class AudioFormat(StrEnum):
     """Container player recordings and archives are written in."""
 
     M4A = "m4a"
@@ -571,7 +571,7 @@ LOG_ROTATE_INTERVAL = timedelta(hours=24)
 LOG_ROTATE_KEEP = 5
 
 
-class LogHandlerChoice(str, Enum):
+class LogHandlerChoice(StrEnum):
     """Console log format the root logger emits."""
 
     AUTO = "auto"
@@ -580,7 +580,7 @@ class LogHandlerChoice(str, Enum):
     PLAIN = "plain"
 
 
-class LogFileHandlerChoice(str, Enum):
+class LogFileHandlerChoice(StrEnum):
     """Format the --log-file destination writes; rich is console-only."""
 
     PLAIN = "plain"

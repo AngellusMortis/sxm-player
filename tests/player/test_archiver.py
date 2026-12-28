@@ -3,7 +3,7 @@ ArchiveWorker chunk-grid behavior: names must stay stable while the
 stream anchor jitters, and only a sustained anchor movement may rebase
 them. The ffmpeg splice is patched out; its calls are inspected."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from multiprocessing import Event
 from pathlib import Path
 from time import monotonic
@@ -20,7 +20,7 @@ from sxm.player.workers.archiver import (
 )
 
 # radio time of the fake recorder's position 0
-PHI = datetime(2026, 12, 18, tzinfo=timezone.utc).timestamp()
+PHI = datetime(2026, 12, 18, tzinfo=UTC).timestamp()
 # seconds of audio the fake recorder has "recorded" at spawn time
 RECORDED = 1300.0
 

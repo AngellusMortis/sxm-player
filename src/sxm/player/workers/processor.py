@@ -2,7 +2,7 @@ import json
 import logging
 import os
 import pathlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import ClassVar, Dict, List, Optional, Tuple, Union
 
@@ -216,10 +216,7 @@ class ProcessorWorker(HLSLoopedWorker):
             except (OSError, ValueError):
                 # no state yet, or a hand-edited/corrupt file: start fresh
                 raw = {}
-            cutoff = (
-                datetime.now(timezone.utc).timestamp()
-                - SPLICE_FAILURE_TTL.total_seconds()
-            )
+            cutoff = datetime.now(UTC).timestamp() - SPLICE_FAILURE_TTL.total_seconds()
             self._known_splice_failures = {
                 guid: at for guid, at in raw.items() if at >= cutoff
             }
@@ -244,7 +241,7 @@ class ProcessorWorker(HLSLoopedWorker):
             level,
             f"{self._channel}: {reason} for {cut.guid}, cannot splice; will not retry",
         )
-        failures[cut.guid] = datetime.now(timezone.utc).timestamp()
+        failures[cut.guid] = datetime.now(UTC).timestamp()
 
         path = self._splice_failures_path
         if path is None:
@@ -358,7 +355,7 @@ class ProcessorWorker(HLSLoopedWorker):
 
         selected = [chunk for chunk in chunks if chunk[1] > start and chunk[0] < end]
         if not selected:
-            if has_later or datetime.now(timezone.utc) - end > TAIL_GRACE:
+            if has_later or datetime.now(UTC) - end > TAIL_GRACE:
                 # a cut that aired before the archive's earliest chunk is
                 # expected after every start, a hole between chunks is not;
                 # an empty archive is the startup case too, since the
@@ -501,7 +498,7 @@ class ProcessorWorker(HLSLoopedWorker):
         # short last chunk may clip the padding, but never the cut
         cut_end = cut.time + lead + cut.duration
         if prev_effective_end is None or prev_effective_end < cut_end:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             if cut_end > now:
                 # the show is still airing: its tail chunks have not been
                 # written yet, so this is a retry-next-pass, not an error

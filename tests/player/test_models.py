@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -24,9 +24,7 @@ def _xtra_item(guid: str, index: int) -> dict:
     ordered and the parsed markers keep their merge order.
     """
 
-    when = datetime(2021, 7, 15, 1, tzinfo=timezone.utc) + timedelta(
-        seconds=180 * index
-    )
+    when = datetime(2021, 7, 15, 1, tzinfo=UTC) + timedelta(seconds=180 * index)
     return {
         "id": guid,
         "timestamp": f"{when:%Y-%m-%dT%H:%M:%S}.{when.microsecond // 1000:03d}Z",
@@ -217,7 +215,7 @@ def test_update_live(state: PlayerState, xm_live_channel: Dict[str, Any]) -> Non
     assert state.live.guid == "0fed9647-cc82-24d7-526d-98762e8a52cd"
     # edge live updates carry no wall-clock render time, so the radio
     # clock anchors on the first update's shifted wall clock
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     assert state.start_time is not None
     assert abs((state.start_time - now).total_seconds()) < 5
     assert state.radio_time is not None
@@ -230,7 +228,7 @@ def test_update_live_preserves_start_time(
     """Test PlayerState.update_live keeping the start time once running."""
 
     # once running, a fresh metadata payload must not reset the start time
-    sentinel = datetime(2021, 7, 15, tzinfo=timezone.utc)
+    sentinel = datetime(2021, 7, 15, tzinfo=UTC)
     state.set_raw_live((sentinel, timedelta(0), xm_live_channel, None))
 
     state.update_live(xm_live_channel)
@@ -367,7 +365,7 @@ def test_radio_time_uses_wall_clock_without_offset(
     # seeded without a time offset, the radio clock falls back to the wall clock
     state.set_raw_live((None, None, xm_live_channel, None))
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     assert state.radio_time is not None
     assert abs((state.radio_time - now).total_seconds()) < 5
 
@@ -533,7 +531,7 @@ def test_update_offset_shifts_both_clock_reads_equally(
     state.update_offset(offset)
     state.update_live(xm_live_channel)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # the anchor lands on the shifted wall clock
     assert state.start_time is not None
     assert abs((state.start_time - (now + offset)).total_seconds()) < 5
@@ -618,7 +616,7 @@ def _song_kwargs(**overrides: datetime) -> Dict[str, Any]:
         "title": "Test Song",
         "artist": "Test Artist",
         "album": "Test Album",
-        "air_time": datetime(2021, 7, 15, tzinfo=timezone.utc),
+        "air_time": datetime(2021, 7, 15, tzinfo=UTC),
         "channel": "octane",
         "file_path": "/tmp/test song.mp3",
         "image_url": None,
@@ -632,7 +630,7 @@ def _episode_kwargs(**overrides: datetime) -> Dict[str, Any]:
         "guid": "episode-guid",
         "title": "Test Episode",
         "show": "Test Show",
-        "air_time": datetime(2021, 7, 15, tzinfo=timezone.utc),
+        "air_time": datetime(2021, 7, 15, tzinfo=UTC),
         "channel": "octane",
         "file_path": "/tmp/test episode.mp3",
         "image_url": None,
@@ -663,7 +661,7 @@ def test_song_air_time_smart_adds_utc() -> None:
     song = Song(**_song_kwargs(air_time=datetime(2021, 7, 15)))
 
     assert song.air_time.tzinfo is None
-    assert song.air_time_smart == datetime(2021, 7, 15, tzinfo=timezone.utc)
+    assert song.air_time_smart == datetime(2021, 7, 15, tzinfo=UTC)
 
 
 def test_archive_table_schemas() -> None:

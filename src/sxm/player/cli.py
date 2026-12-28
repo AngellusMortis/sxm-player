@@ -75,7 +75,7 @@ OPTION_QUALITY = typer.Option(
 )
 OPTION_PRECACHE = typer.Option(
     True,
-    "--no-precache",
+    "--precache/--no-precache",
     "-n",
     help="Turn off precaching AAC chunks",
     envvar="SXM_PRECACHE",

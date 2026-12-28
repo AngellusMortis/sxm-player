@@ -15,7 +15,7 @@ the actual magnitudes can be eyeballed on every live run.
 
 import asyncio
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -118,9 +118,9 @@ async def _probe_live_pair(
             if not candidate:
                 continue
 
-            utc_before = datetime.now(timezone.utc)
+            utc_before = datetime.now(UTC)
             data = await client.get_now_playing(channel)
-            utc_after = datetime.now(timezone.utc)
+            utc_after = datetime.now(UTC)
 
         if data is None:
             raise AssertionError(

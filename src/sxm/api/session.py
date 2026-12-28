@@ -290,7 +290,7 @@ class SXMSession:
 
         try:
             metronome_time = datetime.datetime.fromtimestamp(
-                response.json()["time"] / 1000.0, tz=datetime.timezone.utc
+                response.json()["time"] / 1000.0, tz=datetime.UTC
             )
             header_time = parsedate_to_datetime(response.headers["Date"])
             return metronome_time - header_time

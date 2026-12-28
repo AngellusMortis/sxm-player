@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import datetime, timedelta, timezone
-from enum import Enum
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from pydantic import BaseModel, PrivateAttr
@@ -88,13 +88,13 @@ def _timeline_entries(entries: Any, time_key: str) -> List[dict]:
     ]
 
 
-class QualitySize(str, Enum):
+class QualitySize(StrEnum):
     SMALL_64k = "SMALL"
     MEDIUM_128k = "MEDIUM"
     LARGE_256k = "LARGE"
 
 
-class ChannelSort(str, Enum):
+class ChannelSort(StrEnum):
     """Lineup sort orders accepted by the SXM browse API"""
 
     ALPHABETICAL = "ALPHABETICAL_ASC"
@@ -102,7 +102,7 @@ class ChannelSort(str, Enum):
     RECENTLY_PLAYED = "RECENTLY_PLAYED"
 
 
-class ChannelType(str, Enum):
+class ChannelType(StrEnum):
     """Top-level lineup filters, mirroring the player's filter bar"""
 
     ALL = "all"
@@ -112,7 +112,7 @@ class ChannelType(str, Enum):
     IN_LIBRARY = "in-library"
 
 
-class MusicChannelType(str, Enum):
+class MusicChannelType(StrEnum):
     """Music genre filters; values are `music--<id>` browse filter ids"""
 
     HOLIDAY = "music--holiday"
@@ -156,7 +156,7 @@ class MusicChannelType(str, Enum):
     PLACES = "music--places"
 
 
-class TalkChannelType(str, Enum):
+class TalkChannelType(StrEnum):
     """Talk genre filters; values are `talk--<id>` browse filter ids"""
 
     HOWARD_STERN = "talk--howard-stern"
@@ -168,7 +168,7 @@ class TalkChannelType(str, Enum):
     CANADA_AND_MORE = "talk--canada-and-more"
 
 
-class SportsChannelType(str, Enum):
+class SportsChannelType(StrEnum):
     """Sports genre filters; values are `sports--<id>` browse filter ids"""
 
     SPORTS_TALK = "sports--sports-talk"
@@ -495,7 +495,7 @@ class XMLiveChannel(BaseModel):
             return None
 
         if now is None:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
 
         now_sec = int(now.timestamp())
         latest = None

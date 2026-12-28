@@ -4,7 +4,7 @@ import asyncio
 import base64
 import json
 import pathlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Callable, Dict, List, NoReturn, Optional, Union, cast
 
 import httpx
@@ -98,8 +98,8 @@ def first_item(search: Dict[str, Any], entity_type: str) -> Dict[str, Any]:
 
 
 def epoch_ms(iso_stamp: str) -> int:
-    stamp = datetime.fromisoformat(iso_stamp.replace("Z", "+00:00"))
-    return int(stamp.astimezone(timezone.utc).timestamp() * 1000)
+    stamp = datetime.fromisoformat(iso_stamp)
+    return int(stamp.astimezone(UTC).timestamp() * 1000)
 
 
 # ----------------------------------------------------------------------

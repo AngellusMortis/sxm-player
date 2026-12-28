@@ -4,7 +4,7 @@ Bug reports, fixes, features and docs are all welcome. Report a bug or propose a
 
 ## Set Up
 
-You need [uv](https://docs.astral.sh/uv/), [just](https://just.systems/) and `ffmpeg`, which `sxm player` runs. The dev tools run on Python 3.9 (`.python-version`), and uv downloads it when it is missing.
+You need [uv](https://docs.astral.sh/uv/), [just](https://just.systems/) and `ffmpeg`, which `sxm player` runs. The dev tools run on Python 3.11 (`.python-version`), and uv downloads it when it is missing.
 
 Fork the repo, clone your fork and install it:
 
@@ -47,7 +47,7 @@ The suite has one style:
 
 - A test is a module-level function, `test_<what>[_<case>]`, with annotated parameters, `-> None` and a one-line `"""Test <what>."""` docstring. There are no test classes.
 - A fixture is a `<name>_fixture` function registered with `@pytest.fixture(name="<name>")`.
-- Helpers and fixtures are annotated too. Annotations use the `typing` generics (`Optional`, `List`, `Dict`), because the tools run on Python 3.9.
+- Helpers and fixtures are annotated too. Annotations use the `typing` generics (`Optional`, `List`, `Dict`).
 
 ruff checks the annotations, and `tests/test_style.py` checks the rest.
 
@@ -70,7 +70,7 @@ A pull request needs:
     - for a worker or player class, its page under `docs/player/architecture/`.
 - **The CLI and the HTTP API in sync.** `sxm channels`, `sxm shows` and `sxm episodes` build their JSON with the same helpers as the `/api/` routes (`src/sxm/api/payloads.py`), so a payload change lands in both.
 - **[Conventional Commits](https://www.conventionalcommits.org) messages**: `feat:`, `fix:`, `docs:`, `chore:` and so on.
-- **Code that works on Python 3.7 and above.**
+- **Code that works on Python 3.11 and above.**
 
 ## Releasing
 

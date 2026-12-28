@@ -236,7 +236,10 @@ def stream_playlist(
 def encrypted_segments(payloads: List[bytes]) -> Tuple[List[str], Dict[str, bytes]]:
     # `payloads` become consecutively numbered live segments
     uris = [f"live/guid/primary/{i}.aac" for i in range(len(payloads))]
-    segments = {uri: encrypt_segment(payload) for uri, payload in zip(uris, payloads)}
+    segments = {
+        uri: encrypt_segment(payload)
+        for uri, payload in zip(uris, payloads, strict=False)
+    }
     return uris, segments
 
 
@@ -2740,7 +2743,7 @@ def wire_episode_segments(stub_sxm: StubSXM, payloads: List[bytes]) -> Dict[str,
     uris = [f"episode-{i}.aac" for i in range(len(payloads))]
     encrypted = {
         uri: encrypt_segment(payload, i.to_bytes(16, "big"))
-        for i, (uri, payload) in enumerate(zip(uris, payloads))
+        for i, (uri, payload) in enumerate(zip(uris, payloads, strict=False))
     }
     stub_sxm.get_episode_playlist.return_value = (
         '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="/key/k"\n' + "\n".join(uris) + "\n"

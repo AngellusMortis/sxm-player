@@ -1,7 +1,7 @@
 import copy
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from multiprocessing import Event
 from pathlib import Path
 from time import monotonic
@@ -590,7 +590,7 @@ def test_loop_keeps_the_archive_container_for_output(
 def _stream_cut() -> XMCutMarker:
     """A synthetic song cut with a stable air time and duration."""
 
-    when = datetime(2021, 7, 15, 1, tzinfo=timezone.utc)
+    when = datetime(2021, 7, 15, 1, tzinfo=UTC)
     return XMCutMarker(
         guid="stream-cut-guid",
         time=when,
@@ -1045,7 +1045,7 @@ def _archives_for(*paths: Path) -> dict:
 def _show_cut(xm_live_channel: Dict[str, Any]) -> XMEpisodeMarker:
     """A synthetic show cut with a stable air time and duration."""
 
-    when = datetime(2021, 7, 15, 1, tzinfo=timezone.utc)
+    when = datetime(2021, 7, 15, 1, tzinfo=UTC)
     marker = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
     return marker.model_copy(
         update={"time": when, "duration": timedelta(minutes=30), "guid": "show-guid"}
@@ -1341,7 +1341,7 @@ def test_resolve_splice_records_a_cut_predating_a_mixed_archive(
     # the cut aired before the archive's earliest chunk, yet the archive
     # also holds chunks newer than it: expected after a start, so info,
     # not the warning a middle-of-archive hole would raise
-    when = datetime.now(timezone.utc) - timedelta(hours=3)
+    when = datetime.now(UTC) - timedelta(hours=3)
     cut = XMCutMarker(
         guid="predating-cut-guid",
         time=when,
@@ -1377,7 +1377,7 @@ def test_resolve_splice_waits_for_a_recent_cut_no_chunk_holds_yet(
     """Test _resolve_splice retrying a recent cut no chunk holds yet."""
 
     # the archiver may still write the chunk, so nothing is recorded
-    when = datetime.now(timezone.utc) - timedelta(minutes=10)
+    when = datetime.now(UTC) - timedelta(minutes=10)
     cut = XMCutMarker(
         guid="recent-cut-guid",
         time=when,
@@ -1679,7 +1679,7 @@ def test_loop_retries_splice_failure_after_ttl_expires(
     _write_headless_archive(tmp_path, cut)
     state_path = _splice_failures_path(tmp_path)
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    stale = datetime.now(timezone.utc).timestamp() - 48 * 3600
+    stale = datetime.now(UTC).timestamp() - 48 * 3600
     state_path.write_text(json.dumps({cut.guid: stale}))
     caplog.set_level("INFO")
 

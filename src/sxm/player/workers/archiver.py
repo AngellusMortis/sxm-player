@@ -1,6 +1,6 @@
 import os
 import pathlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import ClassVar, Dict, List, Optional, Set, Tuple, cast
 
@@ -242,14 +242,14 @@ class ArchiveWorker(HLSLoopedWorker):
         archive_files = get_files(archive_folder)
         pending_shows = self._pending_show_windows()
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         removed: int = 0
         for archive_file in archive_files:
             abs_path = os.path.join(archive_folder, archive_file)
             # age by modification time, not access time: reading a file
             # bumps atime, which would keep freshly-read old files alive forever
             modified_time = datetime.fromtimestamp(
-                pathlib.Path(abs_path).stat().st_mtime, tz=timezone.utc
+                pathlib.Path(abs_path).stat().st_mtime, tz=UTC
             )
 
             age = now - modified_time
@@ -336,7 +336,7 @@ class ArchiveWorker(HLSLoopedWorker):
         creation_time = self._chunk_plan(
             channel_id,
             spawn,
-            datetime.fromtimestamp(phi + buffer_seconds, tz=timezone.utc),
+            datetime.fromtimestamp(phi + buffer_seconds, tz=UTC),
         )
         recorded = monotonic() - spawn
         # a recorder that fell behind has written less than the clock says,

@@ -13,8 +13,8 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Deque, Iterator, List, NoReturn, Optional, Set, Tuple, Union
 
 import click
@@ -55,7 +55,7 @@ ERROR_CSV_LINEUP_ONLY = "csv output is only available for the channel lineup"
 app = typer.Typer()
 
 
-class OutputChoice(str, Enum):
+class OutputChoice(StrEnum):
     """Format command results are printed in."""
 
     AUTO = "auto"
@@ -63,7 +63,7 @@ class OutputChoice(str, Enum):
     JSON = "json"
 
 
-class ChannelsOutputChoice(str, Enum):
+class ChannelsOutputChoice(StrEnum):
     """Format `sxm channels` results are printed in."""
 
     AUTO = "auto"
@@ -72,7 +72,7 @@ class ChannelsOutputChoice(str, Enum):
     CSV = "csv"
 
 
-class DownloadFormat(str, Enum):
+class DownloadFormat(StrEnum):
     """Container an episode download is saved in."""
 
     M4A = "m4a"
@@ -521,7 +521,7 @@ def _format_aired(aired_at_ms: Optional[int]) -> str:
 
     if aired_at_ms is None:
         return ""
-    aired = datetime.fromtimestamp(aired_at_ms / 1000, tz=timezone.utc)
+    aired = datetime.fromtimestamp(aired_at_ms / 1000, tz=UTC)
     return aired.strftime("%Y-%m-%d")
 
 

@@ -1,6 +1,6 @@
 # Installation
 
-`sxm` runs on Python 3.7 or newer, on Linux, macOS, or inside a container (e.g. Docker). Windows is not supported.
+`sxm` runs on Python 3.11 or newer, on Linux, macOS, or inside a container (e.g. Docker). Windows is not supported.
 
 ## Requirements
 

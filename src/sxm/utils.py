@@ -46,9 +46,9 @@ def parse_time(value: str) -> datetime.datetime:
 
     """
 
-    dt = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    dt = datetime.datetime.fromisoformat(value)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.timezone.utc)
+        dt = dt.replace(tzinfo=datetime.UTC)
     return dt
 
 
@@ -77,7 +77,7 @@ def parse_expiry(value: Optional[str]) -> float:
 def format_time(timestamp: float) -> str:
     """Formats an epoch timestamp as the millisecond ISO time SXM uses"""
 
-    dt = datetime.datetime.fromtimestamp(timestamp, tz=datetime.timezone.utc)
+    dt = datetime.datetime.fromtimestamp(timestamp, tz=datetime.UTC)
     return f"{dt:%Y-%m-%dT%H:%M:%S}.{dt.microsecond // 1000:03d}Z"
 
 

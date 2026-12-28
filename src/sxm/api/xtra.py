@@ -562,7 +562,7 @@ async def _append_stream(
 
     started_at = state.total_duration
     for clip_index, (duration, (_declared, name)) in enumerate(
-        zip(durations, segments)
+        zip(durations, segments, strict=False)
     ):
         state.add_segment(duration, f"xtra/{stream_id}/{name}", key_id, clip_index)
 

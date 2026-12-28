@@ -16,7 +16,7 @@ import os
 import threading
 import time as _time
 from asyncio.exceptions import CancelledError
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import (
     Any,
@@ -106,15 +106,13 @@ LIVE_SEQUENCE = 80000
 LIVE_SEGMENTS = 40
 LIVE_SEGMENT_SECONDS = 9.75
 # wall-clock time segment `LIVE_SEQUENCE` starts at
-LIVE_START = datetime(2021, 7, 15, 1, tzinfo=timezone.utc).timestamp()
+LIVE_START = datetime(2021, 7, 15, 1, tzinfo=UTC).timestamp()
 SEGMENT_BODY = b"segment-bytes"
 
 
 def edge_time(timestamp: float, zulu: bool = True) -> str:
     # the millisecond ISO time SXM stamps its payloads and playlists with
-    stamp = datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat(
-        timespec="milliseconds"
-    )
+    stamp = datetime.fromtimestamp(timestamp, tz=UTC).isoformat(timespec="milliseconds")
     return stamp.replace("+00:00", "Z") if zulu else stamp
 
 
@@ -2216,7 +2214,7 @@ def test_xtra_live_channel_data_reaches_update_handler(
     epoch = clock.time()
     assert [
         abs(cut.time.timestamp() - (epoch + offset)) < 0.002
-        for cut, offset in zip(live.song_cuts, (0, 40, 80))
+        for cut, offset in zip(live.song_cuts, (0, 40, 80), strict=False)
     ]
 
 
@@ -2567,7 +2565,7 @@ def test_now_playing_reads_into_live_channel_models(fake_sxm: FakeSXM) -> None:
         return data
 
     live = XMLiveChannel.from_dict(run(scenario()))
-    now = datetime(2026, 12, 17, 0, 45, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 17, 0, 45, tzinfo=UTC)
 
     assert live.guid == OCTANE_GUID
     assert len(live.cut_markers) == 8
@@ -2576,7 +2574,7 @@ def test_now_playing_reads_into_live_channel_models(fake_sxm: FakeSXM) -> None:
     latest = live.get_latest_cut(now)
     assert latest is not None
     assert latest.guid == "9c3fbb83-c911-cd35-fa85-6e76218986f5"
-    assert latest.time == datetime(2026, 12, 17, 0, 43, 58, 160000, tzinfo=timezone.utc)
+    assert latest.time == datetime(2026, 12, 17, 0, 43, 58, 160000, tzinfo=UTC)
     assert latest.duration == timedelta(seconds=268)
     song = latest.cut
     assert isinstance(song, XMSong)
@@ -2608,7 +2606,7 @@ def test_now_playing_reads_into_live_channel_models(fake_sxm: FakeSXM) -> None:
     episode = live.get_latest_episode(now)
     assert episode is not None
     assert episode.guid == "15060103-2363-8c7c-6f05-892f5038939c"
-    assert episode.time == datetime(2026, 12, 17, tzinfo=timezone.utc)
+    assert episode.time == datetime(2026, 12, 17, tzinfo=UTC)
     assert episode.duration == timedelta(hours=5)
     assert episode.episode.title == "Octane with Jose Mangin"
     show = episode.episode.show
@@ -2660,7 +2658,7 @@ def test_now_playing_falls_back_to_lookaround(fake_sxm: FakeSXM) -> None:
     assert len(live.cut_markers) == 1
     cut = live.cut_markers[0]
     assert cut.guid.startswith(OCTANE_GUID)
-    assert cut.time == datetime(2026, 12, 17, 0, 32, 50, 580000, tzinfo=timezone.utc)
+    assert cut.time == datetime(2026, 12, 17, 0, 32, 50, 580000, tzinfo=UTC)
     # the feed does not say how long a cut runs
     assert cut.duration == timedelta(0)
     assert cut.cut.title == "Seeing Double"
@@ -3642,7 +3640,7 @@ def test_segment_unreachable_retries(
         sleeps.append(float(delay))
 
     # tenacity attaches the retry controller as a dynamic `.retry` attribute
-    retrying = SXMClientAsync.get_segment.retry  # type: ignore[ty:missing-attribute]
+    retrying = SXMClientAsync.get_segment.retry
     monkeypatch.setattr(retrying, "sleep", record_sleep)
 
     async def scenario() -> Tuple[bool, Optional[bytes]]:
@@ -3681,7 +3679,7 @@ def test_segment_refused_raises_and_retunes(
         sleeps.append(float(delay))
 
     # tenacity attaches the retry controller as a dynamic `.retry` attribute
-    retrying = SXMClientAsync.get_segment.retry  # type: ignore[ty:missing-attribute]
+    retrying = SXMClientAsync.get_segment.retry
     monkeypatch.setattr(retrying, "sleep", record_sleep)
 
     async def scenario() -> Tuple[bool, int, Optional[bytes]]:
@@ -3728,7 +3726,7 @@ def test_xtra_segment_refused_raises_and_retunes(
         sleeps.append(float(delay))
 
     # tenacity attaches the retry controller as a dynamic `.retry` attribute
-    retrying = SXMClientAsync.get_segment.retry  # type: ignore[ty:missing-attribute]
+    retrying = SXMClientAsync.get_segment.retry
     monkeypatch.setattr(retrying, "sleep", record_sleep)
 
     async def scenario() -> Tuple[
@@ -3975,7 +3973,7 @@ def test_playlist_gives_up_quickly_on_dead_upstream(
         sleeps.append(float(delay))
 
     # tenacity attaches the retry controller as a dynamic `.retry` attribute
-    retrying = SXMClientAsync.get_playlist.retry  # type: ignore[ty:missing-attribute]
+    retrying = SXMClientAsync.get_playlist.retry
     monkeypatch.setattr(retrying, "sleep", record_sleep)
 
     async def scenario() -> bool:

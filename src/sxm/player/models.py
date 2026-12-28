@@ -1,6 +1,6 @@
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Dict, List, Optional, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr  # pylint: disable=no-name-in-module
@@ -66,7 +66,7 @@ class Song(BaseModel):
 
     @property
     def air_time_smart(self):
-        return self.air_time.replace(tzinfo=timezone.utc)
+        return self.air_time.replace(tzinfo=UTC)
 
     @staticmethod
     def get_pretty_name(
@@ -302,7 +302,7 @@ class PlayerState(BaseModel):
         offset instead of canceling.
         """
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if self._server_offset is not None:
             now += self._server_offset
         return now

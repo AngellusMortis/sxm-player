@@ -1,7 +1,7 @@
 import importlib
 import inspect
 import pathlib
-import sys
+import tomllib
 from typing import List, Optional, Type, Union
 
 import click
@@ -9,11 +9,6 @@ import typer
 from typer.core import TyperCommand
 
 from sxm.player.players import BasePlayer
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 BASE_PLAYER = "sxm.player.players.BasePlayer "
 CONFIG_FILE_PARAM_HINT = "'-c' / '--config-file'"
@@ -79,7 +74,7 @@ class ConfigCommandClass(TyperCommand):
             if not isinstance(param, click.Option) or param.name is None:
                 continue
 
-            for opt in param.opts:
+            for opt in [*param.opts, *param.secondary_opts]:
                 key = opt[2:].replace("-", "_")
                 # a parameter's own name is a key click already reads
                 if not opt.startswith("--") or key in names or key not in config:
@@ -89,7 +84,10 @@ class ConfigCommandClass(TyperCommand):
                 if param.is_bool_flag:
                     # the key says the flag is passed, which turns an off
                     # switch like `--no-precache` into `False`
-                    value = param.flag_value if value else not param.flag_value
+                    if opt in param.secondary_opts:
+                        value = not value
+                    else:
+                        value = param.flag_value if value else not param.flag_value
                 config[param.name] = value
 
     def warn_unknown_config_keys(self, context: click.Context) -> None:
