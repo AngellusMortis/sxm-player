@@ -228,12 +228,12 @@ def test_update_live_preserves_start_time(
     """Test PlayerState.update_live keeping the start time once running."""
 
     # once running, a fresh metadata payload must not reset the start time
-    sentinel = datetime(2021, 7, 15, tzinfo=UTC)
-    state.set_raw_live((sentinel, timedelta(0), xm_live_channel, None))
+    start = datetime(2021, 7, 15, tzinfo=UTC)
+    state.set_raw_live((start, timedelta(0), xm_live_channel, None))
 
     state.update_live(xm_live_channel)
 
-    assert state.start_time == sentinel
+    assert state.start_time == start
 
 
 def test_raw_live_roundtrip(

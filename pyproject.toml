@@ -21,6 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 dependencies = [
     "aiohttp",
@@ -102,7 +103,7 @@ packages = ["src/sxm"]
 exclude = [".*", "dist", "venv", "docs"]
 line-length = 88
 # the pinned dev toolchain (see .python-version); the package floor is >=3.11
-target-version = "py314"
+target-version = "py315"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
