@@ -67,9 +67,12 @@ jobs:
               uses: actions/checkout@v7
 
             - name: 📦 Install uv
+              # restore only: the build/lint jobs already save the cache
+              # for this version, and two jobs saving the same key race
               uses: astral-sh/setup-uv@v7
               with:
                   python-version: ${{ matrix.python-version }}
+                  save-cache: false
 
             - name: 🧺 Run tests
               # --python re-syncs .venv on the matrix version (the script
