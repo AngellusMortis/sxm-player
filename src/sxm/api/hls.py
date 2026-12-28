@@ -42,7 +42,7 @@ EXTINF_RE = re.compile(r"#EXTINF:([0-9.]+)")
 
 class StreamSegment(NamedTuple):
     """
-    One media segment of a served playlist, carrying the key line above it
+    One media segment of a served playlist, carrying the key line above it.
 
     `duration` is the segment's `#EXTINF` length in seconds when the
     playlist declares one.
@@ -56,8 +56,7 @@ class StreamSegment(NamedTuple):
 
 
 def _segment_padding(last_block: bytes) -> int:
-    """Reads the PKCS#7 pad length from a plaintext's final block"""
-
+    """Read the PKCS#7 pad length from a plaintext's final block."""
     pad = last_block[-1] if last_block else 0
     if 0 < pad <= AES_BLOCK_SIZE and last_block[-pad:] == bytes([pad]) * pad:
         return pad
@@ -65,8 +64,7 @@ def _segment_padding(last_block: bytes) -> int:
 
 
 def hls_decrypt(data: bytes, key: bytes, iv: bytes) -> bytes:
-    """Decrypts an AES-128-CBC media segment and strips PKCS7 padding"""
-
+    """Decrypts an AES-128-CBC media segment and strips PKCS7 padding."""
     decryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
     plain = decryptor.update(data) + decryptor.finalize()
 
@@ -80,7 +78,7 @@ def hls_decrypt(data: bytes, key: bytes, iv: bytes) -> bytes:
 
 def find_adts(data: bytes) -> int:
     """
-    Finds where a decrypted segment's audio starts
+    Find where a decrypted segment's audio starts.
 
     The first ADTS frame is only accepted once the frame it claims to have
     also carries a sync word, so ID3 tags and other lead-in bytes drop off.
@@ -88,8 +86,8 @@ def find_adts(data: bytes) -> int:
     second sync word: a short tail segment holds one lone frame. Returns 0
     when nothing validates, which stands for "keep everything".
     """
-
     limit = min(len(data) - ADTS_HEADER_BYTES, ADTS_SYNC_SCAN_LIMIT)
+
     for i in range(limit):
         if data[i] != ADTS_SYNC_BYTE or (data[i + 1] & 0xF6) != ADTS_SYNC_MASK:
             continue
@@ -114,14 +112,14 @@ def find_adts(data: bytes) -> int:
 
 def adts_duration(data: bytes) -> float:
     """
-    Measures the play time of a decrypted segment's ADTS audio in seconds
+    Measures the play time of a decrypted segment's ADTS audio in seconds.
 
     Counts the frames from the first one `find_adts` accepts and stops at
     the first byte that does not start a frame. Returns 0.0 for data with
     no frames.
     """
-
     position = find_adts(data)
+
     seconds: float = 0.0
     while position + ADTS_HEADER_BYTES <= len(data):
         if (
@@ -145,8 +143,7 @@ def adts_duration(data: bytes) -> float:
 
 
 def _decrypt_prefix(data: bytes, key: bytes, iv: bytes) -> bytes:
-    """Decrypts the leading whole AES blocks of a ciphertext without its tail"""
-
+    """Decrypts the leading whole AES blocks of a ciphertext without its tail."""
     usable = len(data) - (len(data) % AES_BLOCK_SIZE)
     if usable <= 0:
         return b""
@@ -155,8 +152,7 @@ def _decrypt_prefix(data: bytes, key: bytes, iv: bytes) -> bytes:
 
 
 def _last_plain_block(suffix: bytes, key: bytes) -> bytes | None:
-    """Decrypts a ciphertext's final block from its last two blocks"""
-
+    """Decrypts a ciphertext's final block from its last two blocks."""
     if len(suffix) < AES_TWO_BLOCKS:
         return None
     prev, last = suffix[-AES_TWO_BLOCKS:-AES_BLOCK_SIZE], suffix[-AES_BLOCK_SIZE:]
@@ -168,13 +164,12 @@ def segment_audio_length(
     prefix: bytes, suffix: bytes, total_size: int, key: bytes, iv: bytes
 ) -> int | None:
     """
-    Works out how many decrypted audio bytes one segment yields
+    Works out how many decrypted audio bytes one segment yields.
 
     `prefix` is the start of the encrypted segment (or the whole segment
     when it is short), `suffix` its tail, and `total_size` its encrypted
     length. Returns None when the probe cannot establish the length.
     """
-
     if total_size <= 0 or not prefix:
         return None
 
@@ -197,15 +192,15 @@ def segment_audio_length(
 
 def decrypt_segment(segment: StreamSegment, data: bytes, key: bytes) -> bytes:
     """
-    Decrypts one encrypted segment into its raw ADTS audio
+    Decrypts one encrypted segment into its raw ADTS audio.
 
     Uses the segment's explicit IV, falling back to the media sequence
     number the HLS spec derives it from when the key line leaves it out,
     and drops non-audio lead-in before the first ADTS frame. Raises
     ValueError when the segment cannot be decrypted.
     """
-
     # without an explicit IV the hls spec derives it from the media
+
     # sequence number
     iv = segment.iv if segment.iv is not None else segment.seq.to_bytes(16, "big")
     plain = hls_decrypt(data, key, iv)
@@ -214,7 +209,7 @@ def decrypt_segment(segment: StreamSegment, data: bytes, key: bytes) -> bytes:
 
 def parse_stream_playlist(text: str) -> list[StreamSegment]:
     """
-    Collects a served playlist's segments in play order
+    Collect a served playlist's segments in play order.
 
     Each segment carries the `#EXT-X-KEY` line above it; a key line without
     an `IV` leaves it to the caller, which then derives it from the segment's
@@ -222,8 +217,8 @@ def parse_stream_playlist(text: str) -> list[StreamSegment]:
     `#EXTINF` duration line, when present, is attached to the segment below
     it and the next segment starts without one.
     """
-
     seq = 0
+
     key_id: str | None = None
     iv: bytes | None = None
     duration: float | None = None

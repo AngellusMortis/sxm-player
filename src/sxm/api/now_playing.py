@@ -29,12 +29,12 @@ async def get_live_update(
     session: SXMSession, channel: XMChannel
 ) -> dict[str, Any] | None:
     """
-    Asks SXM for a linear channel's live timeline
+    Asks SXM for a linear channel's live timeline.
 
     returns None when there is nothing on it
     """
-
     now = time.time()
+
     response = await session.request(
         "POST",
         "/playback/play/v1/liveUpdate",
@@ -63,15 +63,16 @@ async def complete_timeline(
     session: SXMSession, channel: XMChannel, live: dict[str, Any]
 ) -> dict[str, Any] | None:
     """
-    Completes a linear channel's live timeline, or returns None when there
-    is nothing on it
+    Completes a linear channel's live timeline, or returns None when there.
+
+    is nothing on it.
 
     the timeline that rides along with a tune leaves the channel's id and
     type out, and play-by-play and some talk channels have an empty one,
     in which case the cut on air comes from the lookAround feed
     """
-
     data = {"id": channel.guid, "type": "channel-linear", **live}
+
     if not data.get("items"):  # ty: ignore[truthiness-test-of-none-union]  # empty items also mean "fetch the lookaround feed"
         data["items"] = await _get_lookaround_items(session, channel)
 
@@ -83,8 +84,7 @@ async def complete_timeline(
 async def _get_lookaround_items(
     session: SXMSession, channel: XMChannel
 ) -> list[dict[str, Any]]:
-    """Gets a channel's cuts from the lookAround feed as timeline items"""
-
+    """Get a channel's cuts from the lookAround feed as timeline items."""
     try:
         response = await session.get(LOOKAROUND_URL, params={"delta": ""})
     except httpx.RequestError:

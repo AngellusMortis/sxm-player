@@ -1,4 +1,4 @@
-"""Generic HTTP routing machinery for aiohttp request handlers"""
+"""Generic HTTP routing machinery for aiohttp request handlers."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ _ROUTE_PARAM_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)(?::(.+?))?\}")
 
 def compile_route_pattern(path: str) -> re.Pattern[str]:
     """
-    Builds the full-match pattern for a route path
+    Build the full-match pattern for a route path.
 
     Literals stay escaped and each `{name}` becomes a named group, so the
     captured params come out under the names the route's handler takes.
@@ -46,8 +46,8 @@ def compile_route_pattern(path: str) -> re.Pattern[str]:
     `{tail:.+}` spans slashes, which is how a catch-all owns the rest of
     a url.
     """
-
     parts: list[str] = []
+
     cursor = 0
     for match in _ROUTE_PARAM_RE.finditer(path):
         parts.append(re.escape(path[cursor : match.start()]))
@@ -74,14 +74,13 @@ def route(
     method: str, path: str, kind: str
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """
-    Marks a `BaseRequestHandler` method as the handler for an HTTP route
+    Mark a `BaseRequestHandler` method as the handler for an HTTP route.
 
     `kind` names the route for anything that classifies a path instead of
     serving it. Definition order is load-bearing: the first route whose
     pattern matches a request path serves it, so catch-all routes come
     last.
     """
-
     pattern = compile_route_pattern(path)
 
     def decorator(func: Any) -> Any:  # noqa: ANN401
@@ -93,7 +92,7 @@ def route(
 
 class ProxyRoute(NamedTuple):
     """
-    One route bound to a handler instance
+    One route bound to a handler instance.
 
     `kind` is whatever name the route was declared with. The `path` keeps
     aiohttp's own `{name}` spelling so `register_routes` can hand it to
@@ -109,7 +108,7 @@ class ProxyRoute(NamedTuple):
 
 
 class ProxyMatch(NamedTuple):
-    """The route a request path matched, with the captured path params"""
+    """The route a request path matched, with the captured path params."""
 
     kind: str
     params: dict[str, str]
@@ -117,7 +116,7 @@ class ProxyMatch(NamedTuple):
 
 class BaseRequestHandler:
     """
-    A request handler whose routes are its decorated methods
+    A request handler whose routes are its decorated methods.
 
     Subclasses declare routes with the `route` decorator; the base
     collects them in definition order, classifies request paths with
@@ -146,8 +145,7 @@ class BaseRequestHandler:
 
     @classmethod
     def route_specs(cls) -> list[_RouteSpec]:
-        """Collects the class's route table in definition order (once)"""
-
+        """Collect the class's route table in definition order (once)."""
         table: list[_RouteSpec] | Any = cls.__dict__.get("_route_table")
         if not table:
             collected: list[_RouteSpec] = []
@@ -160,8 +158,7 @@ class BaseRequestHandler:
         return table  # type: ignore[ty:unsound-return]  # table is list[_RouteSpec] | Any
 
     def routes_for(self, prefix: str = "") -> list[ProxyRoute]:
-        """Returns this handler's routes mounted under a url prefix"""
-
+        """Return this handler's routes mounted under a url prefix."""
         if not prefix:
             return list(self.routes)
         mounted: list[ProxyRoute] = []
@@ -180,13 +177,12 @@ class BaseRequestHandler:
 
     def match(self, path: str) -> ProxyMatch | None:
         """
-        Matches a request path against the route table
+        Match a request path against the route table.
 
         Returns the first route whose pattern matches, carrying the kind
         and the captured path params. `None` means the path names nothing
         the handler serves.
         """
-
         for entry in self.routes:
             found = entry.pattern.match(path)
             if found is not None:
@@ -206,14 +202,12 @@ class BaseRequestHandler:
         return entry_point
 
     def register_routes(self, app: web.Application, prefix: str = "") -> None:
-        """Adds every route this handler serves onto an aiohttp app"""
-
+        """Add every route this handler serves onto an aiohttp app."""
         for route_ in self.routes_for(prefix):
             app.router.add_route(route_.method, route_.path, self._route_entry(route_))
 
     async def __call__(self, request: web.Request) -> web.StreamResponse:
-        """Routes a request onto the first route whose path matches"""
-
+        """Routes a request onto the first route whose path matches."""
         for entry in self.routes:
             found = entry.pattern.match(request.path)
             if found is not None:
@@ -223,7 +217,7 @@ class BaseRequestHandler:
         return web.Response(status=HTTPStatus.NOT_FOUND)
 
     async def cleanup(self) -> None:
-        """Releases whatever the subclass holds; nothing to release here"""
+        """Releases whatever the subclass holds; nothing to release here."""
 
 
 @web.middleware
@@ -232,7 +226,7 @@ async def trailing_slash_middleware(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
 ) -> web.StreamResponse:
     """
-    Canonicalizes the trailing slash of every request path
+    Canonicalizes the trailing slash of every request path.
 
     Directory and document routes (anything whose path does not end in a
     file extension) are canonical with a trailing slash, so a missing one
@@ -240,8 +234,8 @@ async def trailing_slash_middleware(
     routes never take a trailing slash: a `.aac`, `.m3u8`, `.m4a`, `.mp3`
     or `.json` path spelled with one is a plain miss, not a redirect.
     """
-
     path = request.path
+
     if path.endswith("/"):
         if FILE_ENDPOINT_RE.search(path[:-1]):
             # file routes never accept a trailing slash

@@ -8,8 +8,7 @@ from sxm.cli import main
 
 
 def start() -> None:
-    """Runs the `sxm player` command with this module's argv."""
-
+    """Run the `sxm player` command with this module's argv."""
     main(args=["player", *sys.argv[1:]])
 
 

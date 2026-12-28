@@ -73,5 +73,4 @@ def _style_problems(module: Path) -> list[str]:
 )
 def test_module_style(module: Path) -> None:
     """Test a test module following the style of the suite."""
-
     assert _style_problems(module) == []

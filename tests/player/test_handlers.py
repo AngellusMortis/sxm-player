@@ -35,7 +35,8 @@ if TYPE_CHECKING:
 
 class FakeWorker(Worker):
     """In-process Worker stand-in: no process is spawned, `full_stop`
-    only flips a flag the tests can observe."""
+    only flips a flag the tests can observe.
+    """
 
     stopped = False
 
@@ -107,7 +108,6 @@ def test_reset_sxm_terminates_worker_and_resets_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_reset_sxm_event terminating the worker and resetting state."""
-
     # FakeWorker never spawns a process, so terminate() has nothing to signal
     monkeypatch.setattr(FakeWorker, "terminate", lambda _self: True)
 
@@ -128,7 +128,6 @@ def test_reset_sxm_resets_state_even_without_worker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_reset_sxm_event resetting state without a server worker."""
-
     # the supervisor prunes a crashed server worker before emitting the
     # reset, so the state reset must not depend on the worker entry existing
     state = PlayerState()
@@ -148,7 +147,6 @@ def _stderr(lines: list[str]) -> EventMessage:
 
 def test_hls_stderr_resets_sxm_on_a_real_503(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test handle_hls_stderror_lines_event resetting SXM on an HTTP error 503."""
-
     # SXM answering 503 means the client needs a restart
     monkeypatch.setattr(FakeWorker, "terminate", lambda _self: True)
 
@@ -171,7 +169,6 @@ def test_hls_stderr_resets_sxm_on_server_returned_503(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_hls_stderror_lines_event resetting SXM on Server returned 503."""
-
     monkeypatch.setattr(FakeWorker, "terminate", lambda _self: True)
 
     state = PlayerState()
@@ -189,7 +186,6 @@ def test_hls_stderr_resets_sxm_on_server_returned_503(
 
 def test_hls_stderr_ignores_503_segment_index(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test handle_hls_stderror_lines_event ignoring a 503 segment index."""
-
     # real ffmpeg HLS segment-failure lines: the number is the segment
     # index, not an HTTP status, so the SXM client must stay untouched
     state = PlayerState()
@@ -219,7 +215,6 @@ def test_hls_stderr_ignores_503_inside_a_larger_number(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_hls_stderror_lines_event ignoring 503 inside a larger number."""
-
     # ffmpeg timestamp discontinuity lines carry arbitrary offsets; one
     # containing the digits 503 must not be read as an HTTP 503
     state = PlayerState()
@@ -246,7 +241,6 @@ def test_hls_stderr_ignores_503_inside_a_larger_number(
 
 def test_update_offset_event_updates_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test handle_update_offset_event storing the offset in the state."""
-
     # the server worker ships the metronome offset as an UPDATE_OFFSET
     # event; the state stores it and the raw-live tuple carries it out to
     # the next worker
@@ -264,7 +258,6 @@ def test_update_offset_event_updates_state(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_trigger_sets_stream_channel_to_id(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test handle_trigger_hls_stream_event setting stream_channel to the channel id."""
-
     state = PlayerState()
     monkeypatch.setattr(PlayerState, "get_channel", lambda _self, _name: object())
     runner, _ = _make_runner(monkeypatch)
@@ -280,7 +273,6 @@ def test_trigger_fixed_mode_keeps_playback_port_derivation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_trigger_hls_stream_event keeping the playback port derivation."""
-
     # one fixed-port instance's shared recorder stays at the historic
     # derivation (proxy port + 1): an implicit external contract for
     # anything already listening there
@@ -297,7 +289,6 @@ def test_trigger_auto_mode_picks_dynamic_playback_port(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_trigger_hls_stream_event letting auto mode pick the playback port."""
-
     # --port 0 coexistence: the shared recorder gets playback_port=0 and
     # picks its own free UDP port in the worker process
     state = PlayerState()
@@ -321,7 +312,6 @@ def test_trigger_puts_unix_sockets_in_the_output_folder(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test handle_trigger_hls_stream_event putting sockets in the output folder."""
-
     # with an output folder every unix socket lands in its sockets
     # subfolder instead of the shared temp dir
     state = PlayerState()
@@ -344,7 +334,6 @@ def test_kill_stops_and_removes_all_stream_workers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_kill_hls_stream_event stopping and removing all stream workers."""
-
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
     workers = {
@@ -366,7 +355,6 @@ def test_start_kill_start_cycle_leaves_no_stale_workers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test a trigger, kill and trigger cycle leaving no stale workers."""
-
     state = PlayerState()
     monkeypatch.setattr(PlayerState, "get_channel", lambda _self, _name: object())
     runner, created = _make_runner(monkeypatch)
@@ -400,7 +388,6 @@ def test_scoped_kill_removes_only_that_channels_pipeline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_kill_hls_stream_event removing only the killed channel's pipeline."""
-
     # a scoped kill tears down hls_/archiver_/processor_<channel> only;
     # other channels' pipelines and the shared stream state survive
     state = PlayerState()
@@ -441,7 +428,6 @@ def test_scoped_stream_started_spawns_scoped_archiver_and_processor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_hls_stream_started_event spawning a scoped archiver and processor."""
-
     # a scoped recorder announcing itself spawns archiver_<channel> and
     # processor_<channel>, bound to that channel, without touching the
     # shared stream state
@@ -485,7 +471,6 @@ def test_scoped_stream_started_skips_existing_pipeline_workers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_hls_stream_started_event skipping existing pipeline workers."""
-
     # a respawned recorder announcing itself must not duplicate an
     # archiver/processor pair that is already running
     state = PlayerState()
@@ -511,7 +496,6 @@ def test_legacy_stream_started_spawns_shared_pipeline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_hls_stream_started_event spawning the shared pipeline."""
-
     # the shared recorder keeps its behavior: stream data updates and the
     # singleton archiver/processor spawn
     state = PlayerState()
@@ -534,7 +518,6 @@ def test_legacy_kill_broadcast_skips_scoped_workers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_kill_hls_stream_event skipping scoped workers on a shared kill."""
-
     # a shared-stream kill must not set the local shutdown of any scoped
     # pipeline: HLSStatusSubscriber stops on any KILL it receives
     state = PlayerState()
@@ -567,7 +550,6 @@ def test_metadata_routes_to_matching_scoped_workers(
     monkeypatch: pytest.MonkeyPatch, xm_live_channel: dict[str, Any]
 ) -> None:
     """Test handle_update_metadata_event routing metadata to matching scoped workers."""
-
     # live metadata rides to every shared subscriber and to the one scoped
     # pipeline bound to that channel; other channels' pipelines skip it
     state = PlayerState()
@@ -618,7 +600,6 @@ def test_scoped_stream_started_records_the_recorders_spawn_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_hls_stream_started_event recording a scoped recorder's spawn time."""
-
     # the stream file is recreated when its recorder spawns, so the spawn
     # time is recorded before any anchor can arrive for it
     state = PlayerState()
@@ -640,7 +621,6 @@ def test_legacy_stream_started_records_the_shared_streams_spawn_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_hls_stream_started_event recording the shared stream's spawn time."""
-
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
     monkeypatch.setattr("sxm.player.handlers.monotonic", lambda: 500.0)
@@ -660,7 +640,6 @@ def test_update_stream_anchor_computes_phi_and_routes_to_the_channel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_update_stream_anchor_event computing phi and routing by channel."""
-
     # the anchor's radio time minus the local time since spawn places the
     # stream file's position 0 in radio time (phi); the anchor stores under
     # the channel and rides to that channel's scoped pipeline only
@@ -713,7 +692,6 @@ def test_update_stream_anchor_without_spawn_is_ignored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_update_stream_anchor_event ignoring an anchor with no spawn time."""
-
     # an anchor whose recorder never announced itself has no spawn time to
     # subtract, so it is dropped instead of anchoring garbage
     state = PlayerState()
@@ -742,7 +720,6 @@ def test_scoped_kill_clears_that_channels_stream_timing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_kill_hls_stream_event clearing the killed channel's stream timing."""
-
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
     state.set_stream_spawn("octane", 100.0)
@@ -765,7 +742,6 @@ def test_shared_kill_clears_the_shared_streams_timing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_kill_hls_stream_event clearing the shared stream's timing."""
-
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
     _seed_active_stream(state)
@@ -809,7 +785,6 @@ def test_metadata_gate_ignores_raw_xtra_tune_payloads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_update_metadata_event ignoring raw XTRA tune payloads."""
-
     state = PlayerState()
     runner, _ = _make_runner(monkeypatch)
 
@@ -827,7 +802,6 @@ def test_metadata_gate_accepts_xtra_payloads_with_a_timeline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test handle_update_metadata_event accepting XTRA payloads with a timeline."""
-
     state = PlayerState()
     monkeypatch.setattr(
         PlayerState, "get_channel", lambda _self, _name: SimpleNamespace(id="octane")

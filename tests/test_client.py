@@ -153,7 +153,7 @@ CLOCK_MODULES = [
 
 
 class FakeClock:
-    """Hand-driven stand-in for the `time` module the package reads"""
+    """Hand-driven stand-in for the `time` module the package reads."""
 
     def __init__(self) -> None:
         self.elapsed = 0.0
@@ -355,8 +355,7 @@ class FakeSXM:
         return httpx.Response(404)
 
     def _playback_response(self, request: httpx.Request) -> httpx.Response:  # noqa: PLR0911
-        """Serves the playback endpoints, which want the authenticated session"""
-
+        """Serves the playback endpoints, which want the authenticated session."""
         path = request.url.path
         token = self._bearer(request)
         if token == "anon-token":
@@ -400,8 +399,7 @@ class FakeSXM:
         return httpx.Response(404)
 
     def _cdn_response(self, request: httpx.Request) -> httpx.Response:
-        """Serves everything that lives outside the edge-gateway api"""
-
+        """Serves everything that lives outside the edge-gateway api."""
         path = request.url.path
 
         if path == LOOKAROUND_PATH:
@@ -454,8 +452,7 @@ class FakeSXM:
         return json.loads(base64.urlsafe_b64decode(padded))
 
     def _browse_page_response(self, request: httpx.Request) -> httpx.Response:
-        """Serves one page of the unified channel catalog"""
-
+        """Serves one page of the unified channel catalog."""
         view = self._decode_browse_query(request.url.params["q"])
 
         self.filters_seen.append(view.get("filter", {}).get("one", {}).get("filterId"))
@@ -501,8 +498,7 @@ class FakeSXM:
         )
 
     def _linear_response(self, guid: str) -> dict[str, Any]:
-        """Builds a linear tune response with freshly signed stream urls"""
-
+        """Builds a linear tune response with freshly signed stream urls."""
         self.signature_counter += 1
         signature = f"sig-{self.signature_counter:04d}"
         base = f"{LIVE_URL}/v1/{signature}"
@@ -549,8 +545,7 @@ class FakeSXM:
         }
 
     def _stream_response(self, request: httpx.Request) -> httpx.Response:
-        """Serves a linear stream's playlists and segments"""
-
+        """Serves a linear stream's playlists and segments."""
         # /v1/<signature>/<channel>/enc/... is the primary stream and
         # /v1/<signature>/sec-1/AAC_Data/<channel>/... the secondary one
         parts = request.url.path.strip("/").split("/")
@@ -566,8 +561,7 @@ class FakeSXM:
     def _media_response(
         self, request: httpx.Request, secondary: bool
     ) -> httpx.Response:
-        """Serves a master playlist, a segment playlist or a segment"""
-
+        """Serves a master playlist, a segment playlist or a segment."""
         path = request.url.path
         name = path.rsplit("/", 1)[1]
 
@@ -588,8 +582,7 @@ class FakeSXM:
 
     @staticmethod
     def _master_playlist(path: str, secondary: bool) -> bytes:
-        """Builds the master playlist SXM serves for a linear stream"""
-
+        """Builds the master playlist SXM serves for a linear stream."""
         if secondary:
             slug = path.strip("/").split("/")[4]
             lines = ["#EXTM3U", "#EXT-X-ALLOW-CACHE:NO", "#EXT-X-VERSION:3"]
@@ -617,7 +610,7 @@ class FakeSXM:
         return ("\n".join(lines) + "\n").encode()
 
     def _segment_playlist(self, secondary: bool) -> bytes:
-        """Builds the live playlist SXM serves for a linear stream"""
+        """Builds the live playlist SXM serves for a linear stream."""
 
         def starts_at(sequence: int) -> float:
             return LIVE_START + LIVE_SEGMENT_SECONDS * (sequence - LIVE_SEQUENCE)
@@ -657,12 +650,11 @@ class FakeSXM:
         return ("\n".join(lines) + "\n").encode()
 
     def _xtra_response(self, count: int) -> dict[str, Any]:
-        """Builds a tune/peek response queueing `count` new clips
+        """Builds a tune/peek response queueing `count` new clips.
 
         `xtra_clips` scripts the clip ids of upcoming responses instead,
         one list of ids per response (for a rotation repeating clip ids)
         """
-
         if self.xtra_clips:
             ids = self.xtra_clips.pop(0)
         else:
@@ -719,8 +711,7 @@ class FakeSXM:
         }
 
     def _clip_response(self, request: httpx.Request) -> httpx.Response:
-        """Serves XTRA clip manifests and segments"""
-
+        """Serves XTRA clip manifests and segments."""
         path = request.url.path
         parts = path.strip("/").split("/")
         sid = parts[1]
@@ -772,7 +763,7 @@ def run(coro: Coroutine[Any, Any, T]) -> T:  # noqa: UP047
 
 
 class LoopBoundTransport(httpx.MockTransport):
-    """Fake transport that, like real connections, only works on one event loop"""
+    """Fake transport that, like real connections, only works on one event loop."""
 
     def __init__(self, handler: Callable[[httpx.Request], httpx.Response]) -> None:
         super().__init__(handler)
@@ -926,7 +917,6 @@ def test_login_replaces_session(fake_sxm: FakeSXM) -> None:
 
 def test_sync_client_context_manager_closes_session(fake_sxm: FakeSXM) -> None:
     """Test the SXMClient context manager closing the session."""
-
     # exiting a `with` block closes the underlying HTTP session
     with make_sync_client(fake_sxm) as client:
         assert client.authenticate() is True
@@ -1004,7 +994,6 @@ def test_session_is_kept_within_an_event_loop(fake_sxm: FakeSXM) -> None:
 
 def test_sync_calls_share_one_login(fake_sxm: FakeSXM) -> None:
     """Test SXMClient calls sharing one login."""
-
     # sync calls share one event loop, so the HTTP session (and its
     # connections) carries over between them and the login only happens once
     client = make_sync_client(fake_sxm)
@@ -1024,7 +1013,6 @@ def test_sync_calls_share_one_login(fake_sxm: FakeSXM) -> None:
 
 def test_async_client_follows_a_new_event_loop(fake_sxm: FakeSXM) -> None:
     """Test the async client following a new event loop."""
-
     # the web server logs in through the sync client, then serves requests
     # from its async client on the loop aiohttp starts
     client = make_sync_client(fake_sxm)
@@ -1039,7 +1027,6 @@ def test_async_client_follows_a_new_event_loop(fake_sxm: FakeSXM) -> None:
 
 def test_close_session_from_another_event_loop(fake_sxm: FakeSXM) -> None:
     """Test close_session from another event loop."""
-
     # connections can only be closed on the event loop that opened them,
     # which is often gone by the time a client is closed
     client = make_async_client(fake_sxm)
@@ -1053,7 +1040,6 @@ def test_close_session_from_another_event_loop(fake_sxm: FakeSXM) -> None:
 
 def test_sync_client_closes_after_iterating(fake_sxm: FakeSXM) -> None:
     """Test SXMClient closing its session after iterating."""
-
     # the sync iterators share the client's event loop; exiting the context
     # closes the HTTP session
     with make_sync_client(fake_sxm) as client:
@@ -1065,7 +1051,6 @@ def test_sync_client_closes_after_iterating(fake_sxm: FakeSXM) -> None:
 
 def test_sync_client_works_from_worker_thread(fake_sxm: FakeSXM) -> None:
     """Test SXMClient working from a worker thread."""
-
     # a fresh worker thread has no ambient event loop; the sync client
     # must still construct, authenticate and fetch a playlist there
     results = {}
@@ -1173,7 +1158,6 @@ def test_session_without_expiry_is_short_lived(
     fake_sxm: FakeSXM, clock: FakeClock
 ) -> None:
     """Test a session without an expiry being short-lived."""
-
     # a session SXM hands out without an expiry is only trusted for a
     # couple of hours
     fake_sxm.raw_bodies = {EDGE_AUTH_SESSION_PATH: b'{"accessToken": "auth-token"}'}
@@ -1189,7 +1173,6 @@ def test_session_without_expiry_is_short_lived(
 
 def test_requests_report_no_session(fake_sxm: FakeSXM) -> None:
     """Test requests returning nothing without a session."""
-
     # when SXM cannot be logged into, requests depending on a session
     # return nothing instead of raising
     fake_sxm.error_paths.add(EDGE_DEVICE_PATH)
@@ -1239,7 +1222,6 @@ def test_session_token_renews_before_expiry(
     fake_sxm: FakeSXM, clock: FakeClock
 ) -> None:
     """Test the session token renewing before it expires."""
-
     # session tokens only last a few hours; a lapsed one is swapped for a
     # new one by the next request without the caller logging in again
     fake_sxm.token_expiry = edge_time(clock.time() + 3600)
@@ -1264,7 +1246,6 @@ def test_session_token_renews_before_expiry(
 
 def test_fallback_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test the fallback user agent when the generator fails."""
-
     # when the browser user-agent generator blows up for any reason the
     # client still works with the hard-coded fallback
     monkeypatch.setattr(
@@ -1343,7 +1324,6 @@ def test_browse_channels(fake_sxm: FakeSXM) -> None:
 
 def test_favorite_channels_come_from_the_library(fake_sxm: FakeSXM) -> None:
     """Test get_channels marking favorites from the account's library."""
-
     # the catalog only tells favorites apart when it is asked for the
     # account's library, so the lineup is matched against that
     fake_sxm.library = {OCTANE_GUID, NITRO_GUID}
@@ -1398,7 +1378,6 @@ def test_channel_cache_round_trips(
     tmp_path: Path,
 ) -> None:
     """Test the on-disk channel cache round-tripping the catalog."""
-
     # the on-disk lineup cache: a client with channel_cache set writes the
     # catalog after fetching it, and a later client resolves the same
     # lineup — and a filtered XTRA-free view of it — without a request
@@ -1428,7 +1407,6 @@ def test_channel_cache_is_opt_in(
     tmp_path: Path,
 ) -> None:
     """Test the on-disk channel cache being opt-in."""
-
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     fake = FakeSXM(channels_response, {})
 
@@ -1452,7 +1430,6 @@ def test_channel_cache_refreshes_when_a_day_old(
     tmp_path: Path,
 ) -> None:
     """Test the on-disk channel cache refreshing when a day old."""
-
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     fake = FakeSXM(channels_response, {})
 
@@ -1492,7 +1469,6 @@ def test_channel_cache_treats_bad_files_as_misses(
     body: str,
 ) -> None:
     """Test the on-disk channel cache treating bad files as misses."""
-
     # a corrupt, empty, or foreign-format cache reads as a miss: the
     # catalog is fetched again and the unusable file is replaced
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
@@ -1519,7 +1495,6 @@ def test_channel_cache_never_stores_an_empty_catalog(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test the on-disk channel cache never storing an empty catalog."""
-
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     fake = FakeSXM([], {})
 
@@ -1540,7 +1515,6 @@ def test_channel_cache_marks_favorites_live(
     tmp_path: Path,
 ) -> None:
     """Test the on-disk channel cache leaving favorites to a live request."""
-
     # favorites are not part of the cache: the library request still runs
     # even when the catalog itself came from the file
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
@@ -1575,7 +1549,6 @@ def test_channel_cache_bypasses_on_filtered_or_sorted_views(
     tmp_path: Path,
 ) -> None:
     """Test the on-disk channel cache being bypassed for filtered or sorted views."""
-
     # the file holds the full unfiltered catalog; filtered and sorted
     # calls go to SXM even with a warm cache, and never rewrite it
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
@@ -1617,7 +1590,6 @@ def test_sync_client_uses_the_channel_cache(
     tmp_path: Path,
 ) -> None:
     """Test SXMClient using the on-disk channel cache."""
-
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     fake = FakeSXM(channels_response, {})
 
@@ -1678,7 +1650,6 @@ def test_channels_survive_bad_responses() -> None:
 
 def test_catalog_view_without_sets_is_not_retried() -> None:
     """Test get_channels not retrying a catalog view without sets."""
-
     # a view with nothing in it is an answer, so it is not asked for again
     fake = FakeSXM([], {})
     fake.browse_body = {"container": {"sets": []}}
@@ -1697,7 +1668,6 @@ def test_catalog_view_without_sets_is_not_retried() -> None:
 
 def test_channels_recover_expired_session(fake_sxm: FakeSXM) -> None:
     """Test get_channels recovering from an expired session."""
-
     # an expired edge-gateway token triggers a re-authentication and the
     # next catalog request succeeds
     fake_sxm.browse_statuses = [401]
@@ -1717,7 +1687,6 @@ def test_channels_recover_expired_session(fake_sxm: FakeSXM) -> None:
 
 def test_channels_give_up_after_repeat_expiry(fake_sxm: FakeSXM) -> None:
     """Test get_channels giving up after repeated session expiry."""
-
     # if the edge-gateway auth chain keeps failing, the client stops
     # retrying instead of looping forever
     fake_sxm.error_paths.add(EDGE_DEVICE_PATH)
@@ -1752,7 +1721,6 @@ def test_iter_channels_yields_full_lineup(fake_sxm: FakeSXM) -> None:
 
 def test_iter_channels_recovers_mid_iteration(fake_sxm: FakeSXM) -> None:
     """Test iter_channels recovering mid-iteration."""
-
     # the first page 500s; iteration retries and still yields the lineup lazily
     fake_sxm.browse_statuses = [500]
 
@@ -1773,7 +1741,6 @@ def test_edge_gateway_timeout_error_keeps_its_type(
     fake_sxm: FakeSXM, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test edge-gateway request errors logging the exception type."""
-
     # a connect timeout stringifies to '' under %s; the log line must keep
     # the type, the way linear playlist errors do
     fake_sxm.timeout_paths.add(BROWSE_PATH)
@@ -1794,7 +1761,6 @@ def test_iter_channels_reports_remaining_attempts(
     fake_sxm: FakeSXM, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test iter_channels warning reporting the remaining retry budget."""
-
     # every failed page names how many attempts are left, so a burst of
     # warnings reads as a draining budget, not a stuck loop
     fake_sxm.browse_statuses = [500, 500, 500, 500]
@@ -1823,7 +1789,6 @@ def test_iter_channels_reports_remaining_attempts(
 
 def test_sync_iter_channels(fake_sxm: FakeSXM) -> None:
     """Test SXMClient.iter_channels."""
-
     client = make_sync_client(fake_sxm)
     client.authenticate()
 
@@ -1920,7 +1885,6 @@ def test_channel_sort_is_forwarded(fake_sxm: FakeSXM) -> None:
 
 def test_edge_identity_failure_falls_back_to_anonymous(fake_sxm: FakeSXM) -> None:
     """Test authenticate falling back to anonymous when identity auth fails."""
-
     # the catalog still loads with the anonymous session when identity
     # auth (which upgrades the session for playback) fails
     fake_sxm.error_paths.add(EDGE_IDENTITY_PATH)
@@ -1942,7 +1906,6 @@ def test_playback_logs_in_again_after_anonymous_fallback(
     fake_sxm: FakeSXM, clock: FakeClock
 ) -> None:
     """Test get_playlist logging in again after an anonymous fallback."""
-
     # an anonymous session cannot play anything; playback turning it down
     # triggers another login, but no more than one a minute so a rejected
     # password is not hammered
@@ -2142,7 +2105,6 @@ def test_xtra_failed_peek_retunes(fake_sxm: FakeSXM, clock: FakeClock) -> None:
 
 def test_xtra_ingest_dedupes_only_in_flight_clips(clock: FakeClock) -> None:
     """Test XtraPlaybackState.ingest deduplicating only in-flight clips."""
-
     state = XtraPlaybackState()
 
     def response(*ids: str) -> dict[str, list[dict[str, Any]]]:
@@ -2170,7 +2132,6 @@ def test_xtra_ingest_dedupes_only_in_flight_clips(clock: FakeClock) -> None:
 
 def test_xtra_invalidate_drops_clip_urls_and_queue() -> None:
     """Test XtraPlaybackState.invalidate dropping clip URLs and the queue."""
-
     state = XtraPlaybackState()
     state.tuned = True
     state.bases = {"clip-a": "https://clips.test/clips/clip-a/256k"}
@@ -2206,7 +2167,6 @@ def test_xtra_live_channel_data_reaches_update_handler(
     fake_sxm: FakeSXM, clock: FakeClock
 ) -> None:
     """Test XTRA live channel data reaching the update handler."""
-
     update_handler = MagicMock()
 
     async def scenario() -> None:
@@ -2245,7 +2205,6 @@ def test_xtra_timeline_follows_the_audio_a_clip_holds(
     fake_sxm: FakeSXM, clock: FakeClock
 ) -> None:
     """Test the XTRA timeline counting the audio a clip's segments hold."""
-
     # SXM declares 10 seconds for every segment of some clips, while a full
     # one holds 420 frames (9.752 s) and the last one less. Counting the
     # declared time would run the timeline ahead of the audio a player gets
@@ -2291,7 +2250,6 @@ def test_xtra_timeline_trusts_the_playlist_when_audio_cannot_be_measured(
     fake_sxm: FakeSXM, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test the XTRA timeline keeping declared lengths for unreadable audio."""
-
     fake_sxm.clip_frames = [420, 420, 420, 183]
     fake_sxm.segment_status = 500
 
@@ -2446,7 +2404,6 @@ def test_secondary_segment_air_time_follows_the_playlist_clock(
 
 def test_sync_segment_air_time_needs_no_event_loop(fake_sxm: FakeSXM) -> None:
     """Test SXMClient.segment_air_time needing no event loop."""
-
     client = make_sync_client(fake_sxm)
     client.authenticate()
     playlist = client.get_playlist("octane")
@@ -2459,7 +2416,6 @@ def test_sync_segment_air_time_needs_no_event_loop(fake_sxm: FakeSXM) -> None:
 
 def test_xtra_playlist_reports_tune_failure(fake_sxm: FakeSXM) -> None:
     """Test get_playlist reporting an XTRA tune failure."""
-
     fake_sxm.error_paths.add(EDGE_TUNE_PATH)
 
     async def scenario() -> str | None:
@@ -2474,7 +2430,6 @@ def test_xtra_playlist_reports_tune_failure(fake_sxm: FakeSXM) -> None:
 
 def test_sync_xtra_channels(fake_sxm: FakeSXM) -> None:
     """Test SXMClient with XTRA channels."""
-
     client = make_sync_client(fake_sxm)
     client.authenticate()
 
@@ -2639,7 +2594,6 @@ def test_now_playing_reads_into_live_channel_models(fake_sxm: FakeSXM) -> None:
 
 def test_now_playing_falls_back_to_lookaround(fake_sxm: FakeSXM) -> None:
     """Test get_now_playing falling back to the lookAround feed."""
-
     # play-by-play and some talk channels have an empty timeline; the cut
     # on air then comes from the public lookAround feed
     fake_sxm.live_update = {"episodes": [], "items": []}
@@ -2752,7 +2706,6 @@ def test_now_playing_xtra_channel(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_stream(fake_sxm: FakeSXM) -> None:
     """Test get_playlist for a live channel."""
-
     update_handler = MagicMock()
 
     async def scenario() -> tuple[str | None, str | None]:
@@ -2867,7 +2820,6 @@ def test_playlist_follows_stream_quality(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_falls_back_to_first_variant(fake_sxm: FakeSXM) -> None:
     """Test get_playlist falling back to the first variant."""
-
     # a master playlist without the configured quality still plays: the
     # first variant it lists is used, resolved against the master
     # playlist's own directory
@@ -2892,7 +2844,6 @@ def test_playlist_falls_back_to_first_variant(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_absolute_variant_url(fake_sxm: FakeSXM) -> None:
     """Test get_playlist with an absolute variant URL."""
-
     # an absolute variant entry is fetched as-is, query string included,
     # and its segments resolve next to it without the query getting in
     # the way
@@ -2919,7 +2870,6 @@ def test_playlist_absolute_variant_url(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_shorter_than_window(fake_sxm: FakeSXM) -> None:
     """Test get_playlist with a playlist shorter than the window."""
-
     # a playlist with fewer segments than the served window passes through
     # whole, and nothing is made up for lines SXM left out
     fake_sxm.segment_playlist = (
@@ -2953,7 +2903,6 @@ def test_playlist_shorter_than_window(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_window_keeps_keys_and_discontinuities(fake_sxm: FakeSXM) -> None:
     """Test the get_playlist window keeping keys and discontinuities."""
-
     # trimming must not lose what the dropped lines said about the kept
     # segments: the key in effect and the discontinuities gone by
     upstream = [
@@ -3046,7 +2995,6 @@ def test_playlist_unknown_channel(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_tune_server_error(fake_sxm: FakeSXM) -> None:
     """Test get_playlist with a tune server error."""
-
     fake_sxm.error_paths.add(EDGE_TUNE_PATH)
 
     async def scenario() -> str | None:
@@ -3081,7 +3029,6 @@ def test_playlist_unusable_tune_responses(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_not_entitled(fake_sxm: FakeSXM) -> None:
     """Test get_playlist for a channel the account is not entitled to."""
-
     # SXM answers 403 for a channel the account's plan does not include;
     # that is not a session problem, so nothing logs in again over it
     fake_sxm.tune_statuses = [403, 403]
@@ -3101,7 +3048,6 @@ def test_playlist_not_entitled(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_recovers_from_expired_session(fake_sxm: FakeSXM) -> None:
     """Test get_playlist recovering from an expired session."""
-
     # SXM can drop a session token ahead of its expiry; the 401 triggers a
     # new login and the tune goes through on the next attempt
     fake_sxm.tune_statuses = [401]
@@ -3120,7 +3066,6 @@ def test_playlist_recovers_from_expired_session(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_gives_up_after_repeat_expiry(fake_sxm: FakeSXM) -> None:
     """Test get_playlist giving up after repeated session expiry."""
-
     # if the session keeps getting refused, the client stops retrying
     # instead of looping forever
     fake_sxm.tune_statuses = [401] * 6
@@ -3138,7 +3083,6 @@ def test_playlist_gives_up_after_repeat_expiry(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_master_unavailable(fake_sxm: FakeSXM) -> None:
     """Test get_playlist with unavailable master playlists."""
-
     # both streams' master playlists failing leaves no playlist to fetch
     fake_sxm.stream_statuses = {"primary": 500, "secondary": 500}
 
@@ -3151,7 +3095,6 @@ def test_playlist_master_unavailable(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_master_without_variants(fake_sxm: FakeSXM) -> None:
     """Test get_playlist with a master playlist without variants."""
-
     # a master playlist that advertises no variant leaves no playlist to
     # fetch
     fake_sxm.master_playlist = b"#EXTM3U\n"
@@ -3165,7 +3108,6 @@ def test_playlist_master_without_variants(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_variant_server_error(fake_sxm: FakeSXM) -> None:
     """Test get_playlist with a variant server error."""
-
     # the masters answer but neither stream's segment playlist does
     fake_sxm.playlist_statuses = [200, 500, 200, 500]
 
@@ -3178,7 +3120,6 @@ def test_playlist_variant_server_error(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_transport_error(fake_sxm: FakeSXM) -> None:
     """Test get_playlist with a transport error."""
-
     # an unreachable streaming CDN must degrade to a missing playlist,
     # not an exception
     fake_sxm.unreachable = {LIVE_HOST}
@@ -3192,7 +3133,6 @@ def test_playlist_transport_error(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_fails_over_to_secondary_stream(fake_sxm: FakeSXM) -> None:
     """Test get_playlist failing over to the secondary stream."""
-
     # the primary stream failing cuts over to the secondary one without
     # killing playback
     fake_sxm.stream_statuses = {"primary": 500}
@@ -3260,8 +3200,8 @@ def test_failover_moves_only_the_failing_channel(fake_sxm: FakeSXM) -> None:
 
 def _secondary_playlist(first_sequence: int, segments_ahead: int) -> bytes:
     """A secondary-stream playlist with its own numbering, running
-    `segments_ahead` segments later than the fake primary stream."""
-
+    `segments_ahead` segments later than the fake primary stream.
+    """
     lines = [
         "#EXTM3U",
         "#EXT-X-VERSION:3",
@@ -3317,7 +3257,6 @@ def test_failover_keeps_the_media_sequence_continuous(fake_sxm: FakeSXM) -> None
 
 def test_stream_switch_without_air_times_continues_at_the_live_edge() -> None:
     """Test continue_sequence lining up the live edges without air times."""
-
     state = LinearPlaybackState()
 
     assert state.continue_sequence("primary", 100, [None, None, None]) == 0
@@ -3440,7 +3379,6 @@ def test_playlist_retunes_before_stream_urls_lapse(
     fake_sxm: FakeSXM, clock: FakeClock
 ) -> None:
     """Test get_playlist retuning before the stream URLs lapse."""
-
     fake_sxm.stream_lifetime = 3600
 
     async def scenario() -> tuple[int, bytes | None]:
@@ -3506,7 +3444,6 @@ def test_update_handler_follows_update_interval(
     fake_sxm: FakeSXM, clock: FakeClock
 ) -> None:
     """Test the update handler following the update interval."""
-
     update_handler = MagicMock()
 
     async def scenario() -> tuple[SXMClientAsync, float | None, int]:
@@ -3541,7 +3478,6 @@ def test_update_handler_fed_on_every_playlist_reload(
     fake_sxm: FakeSXM, clock: FakeClock
 ) -> None:
     """Test the update handler being fed on every playlist reload."""
-
     # players reload a live playlist once per segment, about every 10
     # seconds, and a song is only a few minutes long
     update_handler = MagicMock()
@@ -3629,7 +3565,6 @@ def test_segment_unknown_paths(fake_sxm: FakeSXM) -> None:
 
 def test_segment_unavailable(fake_sxm: FakeSXM) -> None:
     """Test get_segment with an unavailable segment."""
-
     # a CDN hiccup on a segment returns nothing rather than raising, so
     # callers can skip the bad segment
     fake_sxm.segment_status = 500
@@ -3648,7 +3583,6 @@ def test_segment_unreachable_retries(
     fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test get_segment retrying an unreachable segment."""
-
     # a dropped connection is tried again before it is given up on, so a
     # blip on the CDN does not cost the player a segment
     sleeps = []
@@ -3687,7 +3621,6 @@ def test_segment_refused_raises_and_retunes(
     fake_sxm: FakeSXM, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test get_segment raising and retuning on a refused segment."""
-
     # a refused segment means the stream urls lapsed: it raises right away
     # instead of retrying, and the channel's next playlist tunes it again
     sleeps = []
@@ -3733,7 +3666,6 @@ def test_xtra_segment_refused_raises_and_retunes(
     fake_sxm: FakeSXM, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test get_segment raising and retuning on a refused XTRA segment."""
-
     # a refused clip segment lapses the clip urls: it raises right away
     # instead of retrying, the old paths stop resolving, and the channel's
     # next playlist tunes fresh clips
@@ -3833,7 +3765,6 @@ def test_reset_session_clears_credentials(fake_sxm: FakeSXM) -> None:
 
 def test_sync_client_end_to_end(fake_sxm: FakeSXM) -> None:
     """Test SXMClient end to end."""
-
     update_handler = MagicMock()
     client = make_sync_client(fake_sxm)
     client.async_client.update_handler = update_handler
@@ -3886,7 +3817,6 @@ def test_close_releases_the_session(fake_sxm: FakeSXM) -> None:
 
 def test_sync_client_close(fake_sxm: FakeSXM) -> None:
     """Test SXMClient.close."""
-
     client = make_sync_client(fake_sxm)
     assert client.authenticate() is True
 
@@ -3920,7 +3850,6 @@ def test_del_inside_running_loop_cleans_up(fake_sxm: FakeSXM) -> None:
 
 def test_del_after_loop_closed(fake_sxm: FakeSXM) -> None:
     """Test session __del__ after its event loop closed."""
-
     # the normal short-script case: the client outlives its event loop
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
@@ -3958,7 +3887,6 @@ def test_del_abandons_session_when_teardown_fails(fake_sxm: FakeSXM) -> None:
 
 def test_playlist_retries_transient_errors(fake_sxm: FakeSXM) -> None:
     """Test get_playlist retrying transient errors."""
-
     # one transient upstream blip should not surface to the caller
     fake_sxm.clip_failures = 1
 
@@ -3980,7 +3908,6 @@ def test_playlist_gives_up_quickly_on_dead_upstream(
     fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test get_playlist giving up quickly on a dead upstream."""
-
     # a dead upstream must exhaust quickly (~4s), not hang for ~25s
     fake_sxm.clip_failures = 100
     sleeps = []
@@ -4013,7 +3940,6 @@ def test_playlist_gives_up_quickly_on_dead_upstream(
 
 def test_sync_client_mirrors_async_state() -> None:
     """Test SXMClient mirroring its async client's state."""
-
     update_handler = MagicMock()
     client = SXMClient(
         "user",
@@ -4124,7 +4050,6 @@ def test_metronome_task_restarts(fake_sxm: FakeSXM) -> None:
 
 def test_metronome_disabled_for_sync_client(fake_sxm: FakeSXM) -> None:
     """Test the metronome being disabled for SXMClient."""
-
     client = make_sync_client(fake_sxm)
     assert client.authenticate() is True
 

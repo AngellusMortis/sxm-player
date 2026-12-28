@@ -8,7 +8,7 @@ from sxm.cli import main as cli_main
 
 
 def main() -> None:
-    """Wrapper around the typer entrypoint"""
+    """Wrap around the typer entrypoint."""
     # a `.env` in the working directory wins over one beside the install
     load_dotenv(find_dotenv(usecwd=True) or find_dotenv())
 

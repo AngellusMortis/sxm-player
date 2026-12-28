@@ -193,7 +193,6 @@ def _emit_json(payload: dict[str, Any] | list[Any]) -> None:
 
 def _emit_lineup_csv(raw_channels: list[dict[str, Any]]) -> None:
     """Print the lineup as CSV, one channel per row in lineup order."""
-
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(("channel_number", "name", "channel_id", "type"))
@@ -222,8 +221,7 @@ def _fail(message: str, output: OutputChoice) -> NoReturn:
 def _resolve_channel_filter(
     sxm: SXMClient, channel_id: str | None, output: OutputChoice
 ) -> XMChannel | None:
-    """Resolves the optional `--channel-id` filter to an XMChannel"""
-
+    """Resolve the optional `--channel-id` filter to an XMChannel."""
     if channel_id is None:
         return None
     channel = sxm.get_channel(channel_id)
@@ -233,8 +231,7 @@ def _resolve_channel_filter(
 
 
 def _resolve_credentials(username: str | None, password: str | None) -> tuple[str, str]:
-    """Prompts for whichever credential the options left unset"""
-
+    """Prompts for whichever credential the options left unset."""
     if username is None:
         username = typer.prompt("Username")
     if password is None:
@@ -244,14 +241,14 @@ def _resolve_credentials(username: str | None, password: str | None) -> tuple[st
 
 def _group_options(group: click.Group) -> tuple[set[str], set[str]]:
     """
-    Splits a group's own options into value-taking names and flags
+    Split a group's own options into value-taking names and flags.
 
     Covers every spelling click accepts: the primary and secondary
     names of each option (`--username` and `-U`), with or without an
     `=`-joined value
     """
-
     value_takers: set[str] = set()
+
     flags: set[str] = set()
     for param in group.params:
         if isinstance(param, click.Option):
@@ -265,14 +262,13 @@ def _group_options(group: click.Group) -> tuple[set[str], set[str]]:
 
 def _first_positional_token(group: click.Group, args: list[str]) -> str | None:
     """
-    Finds the first bare token of a group invocation
+    Find the first bare token of a group invocation.
 
     Skips the group's own value-taking options (`-U name`, `--quality X`),
     `--x=y` spellings, flags and anything after a `--` separator, so the
     first token left over is either a subcommand name, a channel id or
     nothing at all.
     """
-
     value_takers, flags = _group_options(group)
 
     index = 0
@@ -297,7 +293,7 @@ def _first_positional_token(group: click.Group, args: list[str]) -> str | None:
 
 def _hoist_group_options(group: click.Group, args: list[str]) -> list[str]:
     """
-    Moves the group's own options in front of the first positional
+    Move the group's own options in front of the first positional.
 
     click stops parsing a group's options at the first positional and
     hands the rest to subcommand resolution, so `sxm channels octane
@@ -305,8 +301,8 @@ def _hoist_group_options(group: click.Group, args: list[str]) -> list[str]:
     Reordering the tokens keeps every spelling working without changing
     what click sees.
     """
-
     value_takers, flags = _group_options(group)
+
     hoisted: list[str] = []
     rest: list[str] = []
 
@@ -348,7 +344,7 @@ def _hoist_group_options(group: click.Group, args: list[str]) -> list[str]:
 
 class ChannelsGroup(TyperGroup):
     """
-    Dispatches `sxm channels` between its subcommands and bare channel ids
+    Dispatches `sxm channels` between its subcommands and bare channel ids.
 
     `sxm channels` prints the lineup, `sxm channels {id}` prints one
     channel and `sxm channels now-playing {id}` runs a subcommand — but
@@ -404,8 +400,7 @@ def channels(
     quality: QualitySize = OPTION_QUALITY,
     output: ChannelsOutputChoice = OPTION_CHANNELS_OUTPUT,
 ) -> None:
-    """Lists the SXM channel lineup, or shows one channel"""
-
+    """List the SXM channel lineup, or shows one channel."""
     # a subcommand carries its own options and logging setup; the group
     # only runs itself for the lineup and single-channel views
     if ctx.invoked_subcommand is not None:
@@ -467,8 +462,7 @@ def now_playing(
     quality: QualitySize = OPTION_QUALITY,
     output: OutputChoice = OPTION_OUTPUT,
 ) -> None:
-    """Gets the currently playing song on a SXM channel."""
-
+    """Get the currently playing song on a SXM channel."""
     _setup_logging(verbose=verbose, quiet=quiet)
     sxm = SXMClient(username, password, quality=quality, channel_cache=True)
 
@@ -509,8 +503,7 @@ app.add_typer(channels_app, name="channels")
 
 
 def _print_record(payload: dict[str, Any]) -> None:
-    """Prints a payload as a Field/Value table"""
-
+    """Print a payload as a Field/Value table."""
     console = Console(highlight=False)
     table = Table("Field", "Value")
     for key, entry in payload.items():
@@ -520,8 +513,7 @@ def _print_record(payload: dict[str, Any]) -> None:
 
 
 def _format_duration(duration_ms: int | None) -> str:
-    """Formats a millisecond duration as `minutes:seconds`"""
-
+    """Format a millisecond duration as `minutes:seconds`."""
     if duration_ms is None:
         return ""
     seconds = duration_ms // 1000
@@ -529,8 +521,7 @@ def _format_duration(duration_ms: int | None) -> str:
 
 
 def _format_aired(aired_at_ms: int | None) -> str:
-    """Formats an epoch-millisecond air time as a UTC date"""
-
+    """Format an epoch-millisecond air time as a UTC date."""
     if aired_at_ms is None:
         return ""
     aired = datetime.fromtimestamp(aired_at_ms / 1000, tz=UTC)
@@ -538,8 +529,7 @@ def _format_aired(aired_at_ms: int | None) -> str:
 
 
 def _print_show_table(payloads: list[dict[str, Any]]) -> None:
-    """Prints show payloads as a table"""
-
+    """Print show payloads as a table."""
     console = Console(highlight=False)
     table = Table("ID", "Title", "Channel")
     for payload in payloads:
@@ -548,8 +538,7 @@ def _print_show_table(payloads: list[dict[str, Any]]) -> None:
 
 
 def _print_episode_table(payloads: list[dict[str, Any]]) -> None:
-    """Prints episode payloads as a table"""
-
+    """Print episode payloads as a table."""
     console = Console(highlight=False)
     table = Table("ID", "Title", "Show", "Duration", "Aired")
     for payload in payloads:
@@ -585,8 +574,7 @@ def shows(
     quality: QualitySize = OPTION_QUALITY,
     output: OutputChoice = OPTION_OUTPUT,
 ) -> None:
-    """Shows one show, or lists one channel's shows"""
-
+    """Show one show, or lists one channel's shows."""
     if ctx.invoked_subcommand is not None:
         return
 
@@ -647,8 +635,7 @@ def shows_search(
     quality: QualitySize = OPTION_QUALITY,
     output: OutputChoice = OPTION_OUTPUT,
 ) -> None:
-    """Searches SXM's on-demand catalog for shows"""
-
+    """Search SXM's on-demand catalog for shows."""
     _setup_logging(verbose=verbose, quiet=quiet)
     sxm = SXMClient(username, password, quality=quality, channel_cache=True)
     channel = _resolve_channel_filter(sxm, channel_id, output)
@@ -691,8 +678,7 @@ def episodes(
     quality: QualitySize = OPTION_QUALITY,
     output: OutputChoice = OPTION_OUTPUT,
 ) -> None:
-    """Shows one on-demand episode, or lists a show's or channel's episodes"""
-
+    """Show one on-demand episode, or lists a show's or channel's episodes."""
     if ctx.invoked_subcommand is not None:
         return
 
@@ -761,8 +747,7 @@ def episodes_search(
     quality: QualitySize = OPTION_QUALITY,
     output: OutputChoice = OPTION_OUTPUT,
 ) -> None:
-    """Searches SXM's on-demand catalog for episodes"""
-
+    """Search SXM's on-demand catalog for episodes."""
     _setup_logging(verbose=verbose, quiet=quiet)
     sxm = SXMClient(username, password, quality=quality, channel_cache=True)
     channel = _resolve_channel_filter(sxm, channel_id, output)
@@ -780,12 +765,11 @@ def episodes_search(
 
 
 class _EpisodeDownloadError(Exception):
-    """Raised when an episode's audio cannot be fully downloaded"""
+    """Raised when an episode's audio cannot be fully downloaded."""
 
 
 def _warn_download(message: str) -> None:
-    """Prints a loud warning to stderr without polluting piped output"""
-
+    """Print a loud warning to stderr without polluting piped output."""
     border = "!" * 78
     body = "\n".join(f"!! {line}" for line in textwrap.wrap(message, 74))
     typer.secho(
@@ -797,8 +781,7 @@ def _warn_download(message: str) -> None:
 
 
 def _warn_download_extension(path: pathlib.Path, audio_format: DownloadFormat) -> None:
-    """Warns loudly when an explicit path's extension fights the chosen format"""
-
+    """Warns loudly when an explicit path's extension fights the chosen format."""
     ext = path.suffix.lower()
     if not ext or ext == f".{audio_format.value}":
         return
@@ -811,8 +794,7 @@ def _warn_download_extension(path: pathlib.Path, audio_format: DownloadFormat) -
 
 
 def _remove_partial_download(path: pathlib.Path) -> None:
-    """Deletes a partially written download so no truncated file lingers"""
-
+    """Delete a partially written download so no truncated file lingers."""
     try:
         path.unlink()
     except FileNotFoundError:
@@ -824,8 +806,7 @@ def _remove_partial_download(path: pathlib.Path) -> None:
 
 
 def _format_seconds(seconds: float | None) -> str:
-    """Formats an audio time in seconds as `m:ss` or `h:mm:ss`"""
-
+    """Format an audio time in seconds as `m:ss` or `h:mm:ss`."""
     if seconds is None or seconds < 0:
         return "--:--"
     total = int(seconds)
@@ -843,8 +824,7 @@ _RATE_UNITS = ("B", "KiB", "MiB", "GiB", "TiB")
 
 
 def _format_rate(bytes_per_second: float) -> str:
-    """Formats a transfer rate in binary units, e.g. `1.5 MiB/s`"""
-
+    """Format a transfer rate in binary units, e.g. `1.5 MiB/s`."""
     value = max(bytes_per_second, 0.0)
     unit = _RATE_UNITS[0]
     for unit in _RATE_UNITS:
@@ -857,7 +837,7 @@ def _format_rate(bytes_per_second: float) -> str:
 
 
 class _AudioTimeColumn(ProgressColumn):
-    """Progress column showing elapsed and total audio time"""
+    """Progress column showing elapsed and total audio time."""
 
     @override
     def render(self, task: Task) -> Text:
@@ -868,7 +848,7 @@ class _AudioTimeColumn(ProgressColumn):
 
 
 class _DownloadSpeedColumn(ProgressColumn):
-    """Progress column showing the average download speed"""
+    """Progress column showing the average download speed."""
 
     def __init__(self, progress: _DownloadProgress) -> None:
         super().__init__()
@@ -881,7 +861,7 @@ class _DownloadSpeedColumn(ProgressColumn):
 
 class _DownloadProgress:
     """
-    Rich progress bar for one episode download
+    Rich progress bar for one episode download.
 
     Tracks seconds of audio and bytes written; the bar is only rendered
     when enabled, so piped or JSON output is left untouched.
@@ -924,20 +904,17 @@ class _DownloadProgress:
             self._progress.__exit__(exc_type, exc, tb)
 
     def advance(self, amount: float) -> None:
-        """Moves the bar forward by a number of audio seconds"""
-
+        """Move the bar forward by a number of audio seconds."""
         self.set_completed(self._completed + amount)
 
     def add_bytes(self, count: int) -> None:
-        """Counts written bytes toward the displayed download speed"""
-
+        """Count written bytes toward the displayed download speed."""
         if not self._enabled:
             return
         self._bytes += count
 
     def speed_text(self) -> str:
-        """Average download speed since the bar opened, e.g. `2.1 MiB/s`"""
-
+        """Average download speed since the bar opened, e.g. `2.1 MiB/s`."""
         if not self._enabled or self._started_at is None or self._bytes <= 0:
             return "-- B/s"
         elapsed = time.monotonic() - self._started_at
@@ -946,8 +923,7 @@ class _DownloadProgress:
         return _format_rate(self._bytes / elapsed)
 
     def set_completed(self, value: float) -> None:
-        """Sets elapsed audio seconds, clamped to the total and monotonic"""
-
+        """Set elapsed audio seconds, clamped to the total and monotonic."""
         if not self._enabled:
             return
         value = max(value, self._completed)
@@ -958,21 +934,20 @@ class _DownloadProgress:
             self._progress.update(self._task_id, completed=value)
 
     def finish(self) -> None:
-        """Jumps the bar to the known total once the download completes"""
-
+        """Jumps the bar to the known total once the download completes."""
         if self._total is not None:
             self.set_completed(self._total)
 
 
 def _parse_ffmpeg_progress_line(line: str) -> float | None:
     """
-    Parses one `ffmpeg -progress` line into elapsed audio seconds
+    Parse one `ffmpeg -progress` line into elapsed audio seconds.
 
     Both `out_time_us` and `out_time_ms` are microseconds (despite the
     latter's name), and `out_time` is an `HH:MM:SS.ffffff` clock.
     """
-
     stripped = line.strip()
+
     if stripped.startswith(("out_time_us=", "out_time_ms=")):
         raw = stripped.split("=", 1)[1].strip()
         try:
@@ -996,14 +971,14 @@ def _episode_audio_seconds(
     segments: list[StreamSegment], duration_ms: int | None
 ) -> float | None:
     """
-    Total audio seconds of an episode's segments
+    Total audio seconds of an episode's segments.
 
     Sums the playlist's `#EXTINF` durations when every segment has one,
     falling back to the episode payload's `duration_ms`; returns None when
     neither is available.
     """
-
     durations = [segment.duration for segment in segments]
+
     if durations and all(d is not None and d > 0 for d in durations):
         return sum(d for d in durations if d is not None)
     if duration_ms is not None and duration_ms > 0:
@@ -1014,8 +989,7 @@ def _episode_audio_seconds(
 def _download_segment(
     sxm: SXMClient, episode_id: str, segment: StreamSegment, fallback: float
 ) -> tuple[bytes, float]:
-    """Fetches and decrypts one episode segment with its audio seconds"""
-
+    """Fetch and decrypts one episode segment with its audio seconds."""
     if segment.key_id is None:
         msg = f"segment '{segment.uri}' has no playback key"
         raise _EpisodeDownloadError(msg)
@@ -1049,7 +1023,7 @@ def _iter_download_audio(
     total_seconds: float | None = None,
 ) -> Iterator[tuple[bytes, float]]:
     """
-    Yields an episode's decrypted audio with its duration in seconds
+    Yield an episode's decrypted audio with its duration in seconds.
 
     Each item is the raw ADTS audio of one segment plus that segment's
     audio length: its `#EXTINF` duration when the playlist has one, else an
@@ -1059,7 +1033,6 @@ def _iter_download_audio(
     threads, which then share the sync client's event loop and HTTP
     connections, while results are still yielded in playlist order.
     """
-
     if not segments:
         return
     fallback = total_seconds / len(segments) if total_seconds is not None else 0.0
@@ -1091,7 +1064,7 @@ def _write_audio_file(  # noqa: C901, PLR0912, PLR0915
     progress: _DownloadProgress | None = None,
 ) -> None:
     """
-    Writes an episode's decrypted audio to `path`
+    Write an episode's decrypted audio to `path`.
 
     With `command` the audio is piped through ffmpeg (a lossless M4A remux
     or an MP3 transcode); without it the raw ADTS AAC is written directly.
@@ -1099,8 +1072,8 @@ def _write_audio_file(  # noqa: C901, PLR0912, PLR0915
     own `-progress` output for the transcoded formats, and the download
     speed reflects the bytes written.
     """
-
     path.parent.mkdir(parents=True, exist_ok=True)
+
     if command is None:
         with path.open("wb") as handle:
             for chunk, seconds in audio_chunks:
@@ -1213,13 +1186,13 @@ def episodes_download(
     output: OutputChoice = OPTION_OUTPUT,
 ) -> None:
     """
-    Downloads an on-demand episode as an M4A, MP3 or AAC file
+    Download an on-demand episode as an M4A, MP3 or AAC file.
 
     M4A (the default when ffmpeg is installed) and MP3 need ffmpeg; AAC is
     the raw stream and the default when ffmpeg is missing.
     """
-
     _setup_logging(verbose=verbose, quiet=quiet)
+
     ffmpeg = shutil.which("ffmpeg")
     if audio_format is None:
         audio_format = DownloadFormat.M4A if ffmpeg is not None else DownloadFormat.AAC
@@ -1306,16 +1279,15 @@ app.add_typer(episodes_app, name="episodes")
 
 def main(args: list[str] | None = None) -> None:
     """
-    Entrypoint for the SXM CLI; `args` defaults to sys.argv[1:], so callers
+    Entrypoint for the SXM CLI; `args` defaults to sys.argv[1:], so callers.
+
     (the sxm.player module alias) can dispatch into a subcommand directly.
     """
-
     app(args=args)
 
 
 def _player_unavailable() -> None:
     """Stands in for the player commands without the player extra installed."""
-
     typer.secho(
         "the player and server commands need the 'player' extra: "
         "pip install 'sxm[player]'",

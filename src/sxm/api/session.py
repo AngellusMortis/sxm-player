@@ -43,7 +43,7 @@ METRONOME_INTERVAL = 15 * 60
 
 class SXMSession:
     """
-    HTTP session with SXM's edge-gateway API
+    HTTP session with SXM's edge-gateway API.
 
     logs in on the first request and again whenever the session token
     lapses, and tracks SXM's clock from a background task when asked to
@@ -107,6 +107,7 @@ class SXMSession:
         self.open()
 
     def __del__(self) -> None:
+        """Close the underlying HTTP client when the session is collected."""
         if getattr(self, "_http", None) is None:
             return
         # the coroutine is created once and reused across the fallback paths;
@@ -130,12 +131,12 @@ class SXMSession:
 
     @property
     def closed(self) -> bool:
-        """Whether the HTTP session is closed. The next request opens a new one"""
+        """Whether the HTTP session is closed. The next request opens a new one."""
         return self._http is None
 
     @property
     def is_logged_in(self) -> bool:
-        """Whether the session holds an unexpired authenticated session token"""
+        """Whether the session holds an unexpired authenticated session token."""
         return (
             self._token is not None
             and self._authenticated
@@ -144,12 +145,11 @@ class SXMSession:
 
     @property
     def offset(self) -> dt.timedelta | None:
-        """Latest clock offset measured by the metronome background task"""
+        """Latest clock offset measured by the metronome background task."""
         return self._offset
 
     def open(self) -> httpx.AsyncClient:
-        """Opens a new HTTP session, leaving any SXM login in place"""
-
+        """Open a new HTTP session, leaving any SXM login in place."""
         self._http = self.factory()
         self._http.headers.update({"User-Agent": self.user_agent})
         # claimed by the first event loop to make a request on it
@@ -157,15 +157,15 @@ class SXMSession:
         return self._http
 
     def reset(self) -> httpx.AsyncClient:
-        """Opens a new HTTP session that logs into SXM again"""
-
+        """Open a new HTTP session that logs into SXM again."""
         self._token = None
         return self.open()
 
     def http(self) -> httpx.AsyncClient:
         """
-        Returns the HTTP session, opening a new one if it was closed or
-        last used on another event loop
+        Return the HTTP session, opening a new one if it was closed or.
+
+        last used on another event loop.
 
         every request goes through here so a closed session reopens
         instead of raising on None. Its connections only work on the event
@@ -173,8 +173,8 @@ class SXMSession:
         (from the sync client's loop to an aiohttp server's, for example)
         opens a new one there and keeps its SXM login
         """
-
         loop = asyncio.get_running_loop()
+
         http = self._http
         if http is None or self._loop not in (None, loop):
             http = self.open()
@@ -182,8 +182,7 @@ class SXMSession:
         return http
 
     async def close(self) -> None:
-        """Closes the HTTP session and drops the SXM login"""
-
+        """Close the HTTP session and drops the SXM login."""
         if self._http is None:
             return
 
@@ -202,8 +201,7 @@ class SXMSession:
         self._token = None
 
     async def login(self) -> bool:
-        """Logs into SXM, replacing any session token already held"""
-
+        """Log into SXM, replacing any session token already held."""
         self._token = None
         await self._get_token()
         return self.is_logged_in
@@ -215,7 +213,7 @@ class SXMSession:
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """
-        Gets a url that takes no SXM login, such as a presigned stream url
+        Get a url that takes no SXM login, such as a presigned stream url.
 
         Raises
         ------
@@ -223,8 +221,8 @@ class SXMSession:
             If the request could not be made
 
         """
-
         self._ensure_metronome_task()
+
         return await self.http().get(url, params=params, headers=headers)
 
     async def request(
@@ -235,12 +233,11 @@ class SXMSession:
         max_attempts: int = 3,
     ) -> httpx.Response | None:
         """
-        Makes an authenticated request to the edge-gateway api
+        Make an authenticated request to the edge-gateway api.
 
         returns None when no session token could be had or the request
         could not be made
         """
-
         self._ensure_metronome_task()
 
         for _ in range(max_attempts):
@@ -278,14 +275,15 @@ class SXMSession:
 
     async def get_offset(self) -> dt.timedelta | None:
         """
-        Measures the drift between the edge-gateway metronome clock and
-        the server's HTTP `Date` response header
+        Measures the drift between the edge-gateway metronome clock and.
+
+        the server's HTTP `Date` response header.
 
         returns the signed difference (metronome - Date header), or None
         if the measurement could not be made
         """
-
         response = await self.request("GET", METRONOME_PATH)
+
         if response is None or "Date" not in response.headers:
             return None
 
@@ -300,8 +298,7 @@ class SXMSession:
             return None
 
     async def _get_token(self, max_attempts: int = 3) -> str | None:
-        """Returns the session token, logging in when it is missing or lapsing"""
-
+        """Return the session token, logging in when it is missing or lapsing."""
         if (
             self._token is not None
             and time.time() < self._token_expiry - TOKEN_RENEW_MARGIN
@@ -322,11 +319,12 @@ class SXMSession:
 
     async def _authenticate(self) -> tuple[str | None, float, bool]:  # noqa: PLR0911
         """
-        Runs the edge-gateway device/identity/session auth chain and
-        returns `(token, expiry_epoch, authenticated)`
-        """
+        Run the edge-gateway device/identity/session auth chain and.
 
+        returns `(token, expiry_epoch, authenticated)`.
+        """
         # 1. register a device and collect its grant
+
         http = self.http()
         try:
             response = await http.post(
@@ -425,8 +423,7 @@ class SXMSession:
         )  # type: ignore[ty:unsound-return]  # json_object returns Any values
 
     def _ensure_metronome_task(self) -> None:
-        """Starts the metronome refresh task if it is not already running"""
-
+        """Start the metronome refresh task if it is not already running."""
         # never restart after `close`, where the gone session is the signal
         if not self._metronome_enabled or self._http is None:
             return
@@ -435,8 +432,7 @@ class SXMSession:
             self._metronome_task = asyncio.ensure_future(self._metronome_loop())
 
     async def _metronome_loop(self) -> None:
-        """Periodically refreshes `_offset` at the web player's cadence"""
-
+        """Periodically refreshes `_offset` at the web player's cadence."""
         while self._http is not None:
             try:
                 offset = await self.get_offset()

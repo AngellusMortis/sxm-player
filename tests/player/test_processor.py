@@ -44,8 +44,8 @@ def _build_worker(
 ) -> tuple[ProcessorWorker, SpliceCalls]:
     """In-process `ProcessorWorker` driven through `loop()` with the
     ffmpeg splice replaced by a synthetic-byte writer whose calls are
-    recorded for the tests to inspect."""
-
+    recorded for the tests to inspect.
+    """
     splice_calls: SpliceCalls = []
 
     def fake_splice(input_file: str, output_file: str, start: int, end: int) -> str:
@@ -82,8 +82,8 @@ def _write_archive(
     tmp_path: Path, start: datetime, end: datetime, ext: str = "mp3"
 ) -> Path:
     """One archive segment; content is irrelevant because the ffmpeg
-    splice is patched out in these tests."""
-
+    splice is patched out in these tests.
+    """
     folder = tmp_path / "archive" / "octane"
     folder.mkdir(parents=True, exist_ok=True)
     name = f"octane.{create_fs_datetime(start)}.{create_fs_datetime(end)}.{ext}"
@@ -100,8 +100,8 @@ def _with_song_markers(
     live: dict[str, Any], markers: list[dict[str, Any]]
 ) -> dict[str, Any]:
     """Live copy with the cut items reduced to `markers`, so a test can
-    splice a synthetic marker into otherwise-real fixture data."""
-
+    splice a synthetic marker into otherwise-real fixture data.
+    """
     data = copy.deepcopy(live)
     data["items"] = markers
     return data
@@ -127,8 +127,8 @@ def _with_episode_arts(
     live: dict[str, Any], show_title: str, show_images: dict[str, Any]
 ) -> dict[str, Any]:
     """Live copy with the named show's episode art replaced, so a test
-    controls the art lineup the episode thumbnail picker walks."""
-
+    controls the art lineup the episode thumbnail picker walks.
+    """
     data = copy.deepcopy(live)
     for episode in data.get("episodes", []):
         if episode.get("showName") == show_title:
@@ -139,8 +139,7 @@ def _with_episode_arts(
 
 
 def _variant(name: str) -> dict[str, Any]:
-    """SXM image-set variant addressed by its url fragment"""
-
+    """SXM image-set variant addressed by its url fragment."""
     return {
         "defaultImage": {
             "url": f"https://example.invalid/{name}",
@@ -162,7 +161,6 @@ def test_loop_splices_song_into_processed_tree(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop splicing a song into the processed tree."""
-
     worker, splice_calls = _build_worker(
         tmp_path, monkeypatch, xm_live_channel, xm_channels_response
     )
@@ -216,7 +214,6 @@ def test_loop_filters_unfriendly_characters_out_of_song_paths(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop filtering unfriendly characters from song paths."""
-
     marker = copy.deepcopy(_song_marker(xm_live_channel))
     marker["name"] = 'Bad (Song) @Home "Live"'
     marker["artistName"] = "P.O.D."
@@ -255,7 +252,6 @@ def test_loop_skips_zero_duration_cuts(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop skipping zero-duration cuts."""
-
     marker = copy.deepcopy(_song_marker(xm_live_channel))
     marker["duration"] = 0.0
     module = _with_song_markers(xm_live_channel, [marker])
@@ -283,7 +279,6 @@ def test_loop_skips_cut_outside_every_archive(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop skipping a cut outside every archive."""
-
     worker, splice_calls = _build_worker(
         tmp_path, monkeypatch, xm_live_channel, xm_channels_response
     )
@@ -308,7 +303,6 @@ def test_loop_caps_duplicate_songs(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop capping duplicate songs."""
-
     worker, splice_calls = _build_worker(
         tmp_path, monkeypatch, xm_live_channel, xm_channels_response
     )
@@ -351,7 +345,6 @@ def test_loop_splices_episode_into_processed_tree(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop splicing an episode into the processed tree."""
-
     worker, _splice_calls = _build_worker(
         tmp_path, monkeypatch, xm_live_channel, xm_channels_response
     )
@@ -403,7 +396,6 @@ def test_loop_prefers_plain_tile_over_banner_variants(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop preferring the plain tile over banner art."""
-
     module = _with_episode_arts(
         xm_live_channel,
         "Big Uns Countdown with Caity Babs",
@@ -440,7 +432,6 @@ def test_loop_falls_back_to_any_square_banner_art(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop falling back to any square banner art."""
-
     module = _with_episode_arts(
         xm_live_channel,
         "Big Uns Countdown with Caity Babs",
@@ -474,7 +465,6 @@ def test_loop_stores_no_episode_thumbnail_without_square_art(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop storing no thumbnail without square art."""
-
     module = _with_episode_arts(
         xm_live_channel,
         "Big Uns Countdown with Caity Babs",
@@ -510,7 +500,6 @@ def test_loop_without_live_data_is_a_no_op(
     xm_channels_response: list[dict[str, Any]],
 ) -> None:
     """Test ProcessorWorker.loop doing nothing without live data."""
-
     worker, splice_calls = _build_worker(
         tmp_path, monkeypatch, None, xm_channels_response
     )
@@ -530,7 +519,6 @@ def test_scoped_processor_splices_only_its_own_channel(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test a scoped ProcessorWorker splicing only its own channel."""
-
     # a scoped processor owns one channel's archive: the same cut in
     # another channel's archive folder stays untouched, while the owning
     # channel's copy splices normally
@@ -569,7 +557,6 @@ def test_loop_keeps_the_archive_container_for_output(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop keeping the archive container for its output."""
-
     # the spliced output keeps the archive chunk's container: an m4a chunk
     # yields an m4a song, and only a legacy mp3 chunk yields an mp3
     worker, _splice_calls = _build_worker(
@@ -599,7 +586,6 @@ def test_loop_keeps_the_archive_container_for_output(
 
 def _stream_cut() -> XMCutMarker:
     """A synthetic song cut with a stable air time and duration."""
-
     when = datetime(2021, 7, 15, 1, tzinfo=UTC)
     return XMCutMarker(
         guid="stream-cut-guid",
@@ -616,7 +602,6 @@ def _write_stream_file(
     channel: str = "octane",
 ) -> Path:
     """The continuous stream file a recorder writes for `channel`."""
-
     streams = tmp_path / "streams"
     streams.mkdir(exist_ok=True)
     ext = audio_format.stream_ext
@@ -632,7 +617,6 @@ def test_resolve_splice_reads_the_anchored_stream_file(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice reading the anchored stream file."""
-
     # with a stream anchor the cut splices straight out of the continuous
     # stream file: cut start plus the metadata lead minus the head pad,
     # plus duration and both pads, exported in the stream's own container
@@ -663,7 +647,6 @@ def test_resolve_splice_waits_when_stream_file_is_shorter_than_the_clock(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice waiting when the stream file is shorter than the clock."""
-
     # a stalled recorder writes less than wall-clock time implies: the
     # window past the real end of the file must wait, not splice to nothing
     stream_file = _write_stream_file(tmp_path)
@@ -692,7 +675,6 @@ def test_resolve_splice_exports_mp3_when_requested(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice exporting mp3 when requested."""
-
     stream_file = _write_stream_file(tmp_path, audio_format=AudioFormat.MP3)
     worker, _splice_calls = _build_worker(
         tmp_path,
@@ -719,7 +701,6 @@ def test_resolve_splice_uses_aac_format_when_requested(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice using the aac format when requested."""
-
     stream_file = _write_stream_file(tmp_path, audio_format=AudioFormat.AAC)
     worker, _splice_calls = _build_worker(
         tmp_path,
@@ -746,7 +727,6 @@ def test_resolve_splice_uses_xtra_pads_on_the_stream_file(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice using XTRA pads on the stream file."""
-
     # XTRA cut timestamps are exact clip starts, so no metadata lead
     # applies: the stream-file window keeps only the small
     # anchor-jitter pads instead of the wide linear ones
@@ -782,7 +762,6 @@ def test_resolve_splice_uses_xtra_pads_on_the_archive(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice using XTRA pads on the archive."""
-
     # without a stream anchor the splice falls back to the archive chunks
     # with the cut's padded span shifted to the XTRA geometry (no lead)
     worker, _splice_calls = _build_worker(
@@ -826,7 +805,6 @@ def test_resolve_splice_keeps_the_archive_chunk_container(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice keeping the archive chunk's container."""
-
     # the spliced output follows the archive chunk's own container, so a
     # raw ADTS .aac archive cut comes out as .aac
     worker, _splice_calls = _build_worker(
@@ -853,7 +831,6 @@ def test_resolve_splice_waits_for_media_not_yet_on_disk(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice waiting for media that is not on disk yet."""
-
     # the cut's window extends past what the young stream file holds; the
     # splice retries on the next pass once the recorder catches up
     _write_stream_file(tmp_path)
@@ -879,7 +856,6 @@ def test_resolve_splice_falls_back_to_the_archive_for_predates_cuts(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice falling back to the archive for cuts before the stream."""
-
     # a cut that aired before the stream file started cannot come from it;
     # the archive chunks still hold it, so the splice degrades to them
     _write_stream_file(tmp_path)
@@ -914,8 +890,8 @@ def test_resolve_splice_falls_back_to_the_archive_for_predates_cuts(
 
 def _predates_archives(tmp_path: Path, cut: XMCutMarker) -> tuple[Path, dict[str, str]]:
     """Archive set holding `cut`, with the stream anchor pointing past
-    the cut so splices resolve against the archive."""
-
+    the cut so splices resolve against the archive.
+    """
     archive = _write_archive(
         tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
     )
@@ -955,7 +931,6 @@ def test_resolve_splice_skips_cuts_beyond_a_chunks_real_end(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice skipping cuts beyond a chunk's real end."""
-
     # a chunk's name can promise more media than it holds (its source
     # stream was rewritten mid-window by a recorder restart): the cut
     # lands past the measured end of the media, so there is nothing to
@@ -978,7 +953,6 @@ def test_resolve_splice_skips_cuts_that_do_not_fit_before_the_real_end(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice skipping cuts that do not fit before the real end."""
-
     # a cut that would run past the chunk's real end is skipped whole:
     # half a song is useless to the catalog
     cut = _stream_cut()
@@ -1000,7 +974,6 @@ def test_resolve_splice_trims_padding_to_a_chunks_real_end(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice trimming padding to a chunk's real end."""
-
     # when the cut itself fits before the chunk's real end but its
     # padding would overrun, the window is trimmed to the media that
     # exists so the song is still captured
@@ -1026,7 +999,6 @@ def test_resolve_splice_falls_back_to_named_window_when_chunk_unreadable(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice using the named window for an unreadable chunk."""
-
     # an unprobeable chunk still holds its named window as far as the
     # splice is concerned: skip the probe, not the cut
     cut = _stream_cut()
@@ -1044,7 +1016,6 @@ def test_resolve_splice_falls_back_to_named_window_when_chunk_unreadable(
 
 def _archives_for(*paths: Path) -> dict[str, Any]:
     """Resolver input built from written archive chunks."""
-
     archives = {}
     for path in paths:
         archive_key = ".".join(path.name.split(".")[1:3])
@@ -1054,7 +1025,6 @@ def _archives_for(*paths: Path) -> dict[str, Any]:
 
 def _show_cut(xm_live_channel: dict[str, Any]) -> XMEpisodeMarker:
     """A synthetic show cut with a stable air time and duration."""
-
     when = datetime(2021, 7, 15, 1, tzinfo=UTC)
     marker = XMLiveChannel.from_dict(xm_live_channel).episode_markers[0]
     return marker.model_copy(
@@ -1069,7 +1039,6 @@ def test_resolve_splice_spans_a_show_across_multiple_chunks(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice spanning a show across multiple chunks."""
-
     # a show longer than any single chunk arrives as one window per chunk,
     # each measured on that chunk's own timeline
     cut = _show_cut(xm_live_channel)
@@ -1109,7 +1078,6 @@ def test_resolve_splice_joins_a_song_straddling_a_chunk_boundary(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice joining a song that straddles a chunk boundary."""
-
     # a cut crossing a chunk boundary is joined from both chunks instead
     # of being skipped for fitting in neither
     cut = _stream_cut()
@@ -1144,7 +1112,6 @@ def test_resolve_splice_refuses_to_join_across_a_recording_gap(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice refusing to join across a recording gap."""
-
     # chunks with a hole between them mean part of the cut was never
     # recorded: splicing would silently eat that part, so the cut is
     # skipped whole
@@ -1173,7 +1140,6 @@ def test_resolve_splice_records_a_gap_once_a_newer_chunk_exists(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice recording a gap once a newer chunk exists."""
-
     # a hole followed by a chunk newer than the cut can never be backfilled:
     # record it so later passes skip it quietly
     cut = _stream_cut()
@@ -1206,7 +1172,6 @@ def test_resolve_splice_logs_info_for_a_predates_cut_in_a_gap(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice logging info for a predates cut in a gap."""
-
     # a hole followed by a chunk newer than the cut can never be backfilled,
     # but the cut predates the stream file, so it is expected after a start
     cut = _stream_cut()
@@ -1239,7 +1204,6 @@ def test_resolve_splice_records_a_cut_in_a_recording_hole(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice recording a cut that aired in a recording hole."""
-
     # chunks exist on both sides of the cut and none holds any of it
     cut = _stream_cut()
     worker, _splice_calls = _build_worker(
@@ -1268,7 +1232,6 @@ def test_resolve_splice_logs_info_for_a_predates_cut_no_chunk_holds(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice logging info for a predates cut no chunk holds."""
-
     # chunks exist on both sides of the cut and none holds any of it, but
     # the cut predates the stream file, so it is expected after a start
     cut = _stream_cut()
@@ -1296,7 +1259,6 @@ def test_resolve_splice_records_a_cut_from_before_the_archive(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice recording a cut that aired before the archive."""
-
     # every chunk is newer than the cut: expected after a start, so info
     cut = _stream_cut()
     worker, _splice_calls = _build_worker(
@@ -1321,7 +1283,6 @@ def test_resolve_splice_logs_info_for_a_cut_with_no_archive_chunks_yet(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice logging info when the archive is empty."""
-
     # the archiver writes its first chunk minutes after startup, so an
     # empty archive means the recording has not started yet: an old cut
     # is expected at startup, not a hole in a finished archive
@@ -1347,7 +1308,6 @@ def test_resolve_splice_records_a_cut_predating_a_mixed_archive(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice logging info for a cut predating a mixed archive."""
-
     # the cut aired before the archive's earliest chunk, yet the archive
     # also holds chunks newer than it: expected after a start, so info,
     # not the warning a middle-of-archive hole would raise
@@ -1385,7 +1345,6 @@ def test_resolve_splice_waits_for_a_recent_cut_no_chunk_holds_yet(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice retrying a recent cut no chunk holds yet."""
-
     # the archiver may still write the chunk, so nothing is recorded
     when = datetime.now(UTC) - timedelta(minutes=10)
     cut = XMCutMarker(
@@ -1413,7 +1372,6 @@ def test_resolve_splice_records_a_missing_tail_when_it_cannot_arrive(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice recording a missing tail that cannot arrive."""
-
     # the archive ends before the cut does, but a newer chunk exists past
     # the span (a hole the recorder skipped): the tail will never arrive
     cut = _stream_cut()
@@ -1439,7 +1397,6 @@ def test_resolve_splice_logs_info_for_a_predates_cut_with_a_missing_tail(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice logging info for a predates cut with a missing tail."""
-
     # the archive ends before the cut does, but a newer chunk exists past
     # the span and the cut predates the stream file: expected, so info
     cut = _stream_cut()
@@ -1468,7 +1425,6 @@ def test_archive_windows_waits_for_a_chunk_before_recording_a_missing_tail(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _archive_windows deferring a missing-tail record with no chunks."""
-
     # an old cut's tail is not proof it will never arrive before the first
     # chunk exists, so nothing is recorded yet
     cut = _stream_cut()
@@ -1505,7 +1461,6 @@ def test_resolve_splice_refuses_to_join_mixed_containers(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice refusing to join mixed containers."""
-
     # mp3 and m4a chunks cannot be joined losslessly, so a cut spanning
     # both is skipped whole
     cut = _stream_cut()
@@ -1534,7 +1489,6 @@ def test_loop_splices_a_show_across_multiple_chunks(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop splicing a show across multiple chunks."""
-
     # the full pipeline: a show longer than one chunk is spliced from
     # several windows by the multi-chunk joiner and lands in the DB
     join_calls: list[tuple[Any, ...]] = []
@@ -1580,7 +1534,6 @@ def test_loop_skips_cuts_past_a_chunks_real_end(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop skipping cuts past a chunk's real end."""
-
     # the live-failure shape: a mega-chunk named for a window far longer
     # than the media it holds. No splice runs, so no too-small file is
     # written, deleted, and retried every pass
@@ -1604,8 +1557,8 @@ def test_loop_skips_cuts_past_a_chunks_real_end(
 
 def _write_headless_archive(tmp_path: Path, cut: XMCutMarker) -> Path:
     """An archive that starts after the cut's padded head, so the cut's
-    head can never be spliced."""
-
+    head can never be spliced.
+    """
     return _write_archive(
         tmp_path, cut.time + WINDOW_PAD, cut.time + cut.duration + 2 * WINDOW_PAD
     )
@@ -1623,7 +1576,6 @@ def test_loop_records_headless_splice_failure_once(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop recording a headless splice failure once."""
-
     # the archive begins after the cut's start: record the guid once so
     # later passes skip the cut silently instead of re-warning forever
     worker, splice_calls = _build_worker(
@@ -1658,7 +1610,6 @@ def test_loop_tolerates_corrupt_splice_failure_state(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop tolerating a corrupt splice failure state."""
-
     # a hand-edited or half-written state file must not crash the pass
     worker, splice_calls = _build_worker(
         tmp_path, monkeypatch, xm_live_channel, xm_channels_response
@@ -1685,7 +1636,6 @@ def test_loop_retries_splice_failure_after_ttl_expires(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop retrying a splice failure after its TTL expires."""
-
     # stale entries expire so a restored archive folder gets another try
     worker, splice_calls = _build_worker(
         tmp_path, monkeypatch, xm_live_channel, xm_channels_response
@@ -1715,7 +1665,6 @@ def test_loop_stops_retrying_after_repeated_failed_splices(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop giving up after repeated failed splices."""
-
     worker, splice_calls = _build_worker(
         tmp_path, monkeypatch, xm_live_channel, xm_channels_response
     )
@@ -1755,7 +1704,6 @@ def test_loop_stops_retrying_after_repeated_too_small_splices(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ProcessorWorker.loop giving up after repeated too-small splices."""
-
     # a splice that comes out too small is transient-retried once; the
     # second tiny splice proves it is not healing, so the guid is
     # recorded and later passes skip it instead of re-warning forever
@@ -1805,7 +1753,6 @@ def test_resolve_splice_skips_overlapping_duplicate_chunks(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test _resolve_splice skipping overlapping duplicate chunks."""
-
     # a near-identical chunk from an older naming grid (pre-drift-lock
     # archives) overlaps the kept chunk's media; splicing both would
     # repeat that span, so only the first of each overlapping run is used

@@ -1,3 +1,5 @@
+"""Provide the archive processor worker."""
+
 from __future__ import annotations
 
 import json
@@ -60,7 +62,7 @@ TOO_SMALL_RETRIES = 1
 
 
 class ProcessorWorker(HLSLoopedWorker):
-    """Runs song/show processor"""
+    """Runs song/show processor."""
 
     NAME = "processor"
 
@@ -119,7 +121,6 @@ class ProcessorWorker(HLSLoopedWorker):
     @property
     def _channel(self) -> str | None:
         """Channel this processor splices: its own scope, or the shared one."""
-
         return self.channel_id or self._state.stream_channel
 
     def _cut_pads(self) -> tuple[timedelta, timedelta, timedelta]:
@@ -132,8 +133,8 @@ class ProcessorWorker(HLSLoopedWorker):
         the stitched timeline, so no lead applies and the pads only
         absorb a couple seconds of stream-anchor jitter.
         """
-
         channel = None
+
         if self._channel is not None:
             channel = self._state.get_channel(self._channel)
         if channel is not None and channel.is_xtra:
@@ -141,8 +142,7 @@ class ProcessorWorker(HLSLoopedWorker):
         return (METADATA_LEAD, CUT_PADDING, CUT_TAIL_PADDING)
 
     def _stream_file(self) -> str | None:
-        """The channel's continuous stream file, if there is one."""
-
+        """Get the channel's continuous stream file, if there is one."""
         if self.stream_folder is None:
             return None
         ext = self.audio_format.stream_ext
@@ -173,9 +173,10 @@ class ProcessorWorker(HLSLoopedWorker):
 
     def _path_filter(self, word: str) -> str:
         """
-        Filters out known words to call issues for creating
-        names for folders/files"""
+        Filter out known words to call issues for creating.
 
+        names for folders/files.
+        """
         return (
             word.replace("Counterfeit.", "Counterfeit")
             .replace("F**ker", "Fucker")
@@ -190,8 +191,7 @@ class ProcessorWorker(HLSLoopedWorker):
         )
 
     def _archive_duration(self, archive_file: str) -> float | None:
-        """A chunk's real play time, or None when it cannot be measured."""
-
+        """Measure a chunk's real play time, or None when it cannot be measured."""
         if archive_file in self._archive_durations:
             return self._archive_durations[archive_file]
 
@@ -204,9 +204,10 @@ class ProcessorWorker(HLSLoopedWorker):
 
     def _splice_failures(self) -> dict[str, float] | None:
         """
-        Known-unrecoverable cut guids for the current channel, lazily
-        loaded from the per-channel state file (None when channel-less)."""
+        Known-unrecoverable cut guids for the current channel, lazily.
 
+        loaded from the per-channel state file (None when channel-less).
+        """
         if self._channel is None:
             return None
 
@@ -235,10 +236,12 @@ class ProcessorWorker(HLSLoopedWorker):
         level: int = logging.WARNING,
     ) -> None:
         """
-        Marks a cut as permanently unsplicable: logs once at `level`, then
-        persists the guid so later passes skip it instead of re-logging."""
+        Mark a cut as permanently unsplicable: logs once at `level`, then.
 
+        persists the guid so later passes skip it instead of re-logging.
+        """
         failures = self._splice_failures()
+
         if failures is None or cut.guid in failures:
             return
 
@@ -267,7 +270,7 @@ class ProcessorWorker(HLSLoopedWorker):
         self, archives: dict[str, str], cut: XMCutMarker | XMEpisodeMarker
     ) -> tuple[Any, ...] | None:
         """
-        Picks the media sources and splice windows for a cut.
+        Pick the media sources and splice windows for a cut.
 
         Returns `(windows, out_ext)` where `windows` is a list of
         `(source, start_seconds, end_seconds)` tuples ordered along the cut —
@@ -275,8 +278,8 @@ class ProcessorWorker(HLSLoopedWorker):
         continuous stream file covers it. Returns `None` when the cut cannot
         be spliced yet (media not on disk) or the archive cannot cover it.
         """
-
         # prefer splicing from the continuous stream file when its timing is
+
         # known: the archive chunks are fixed windows with their own encode
         # seams, while the stream file is one unbroken timeline whose
         # position 0 is anchored in radio time
@@ -335,7 +338,7 @@ class ProcessorWorker(HLSLoopedWorker):
         predates_stream_file: bool = False,
     ) -> tuple[Any, ...] | None:
         """
-        Builds the per-chunk windows covering a cut's padded span.
+        Build the per-chunk windows covering a cut's padded span.
 
         A cut longer than one archive chunk (a show) or one straddling a
         chunk boundary arrives as several windows, each on its own chunk's
@@ -343,8 +346,8 @@ class ProcessorWorker(HLSLoopedWorker):
         gap in the recording means the cut is skipped whole rather than
         spliced with a hole in the middle.
         """
-
         chunks = []
+
         for archive_key, archive_file in archives.items():
             named_start, named_end = [
                 from_fs_datetime(i) for i in archive_key.split(".")
@@ -414,7 +417,7 @@ class ProcessorWorker(HLSLoopedWorker):
         predates_stream_file: bool = False,
     ) -> tuple[Any, ...] | None:
         """
-        Maps the selected chunks onto their slices of a padded span.
+        Map the selected chunks onto their slices of a padded span.
 
         `has_later` says a chunk newer than the span exists, which makes a
         missing tail permanent rather than a retry-next-pass. `has_chunks`
@@ -424,8 +427,8 @@ class ProcessorWorker(HLSLoopedWorker):
         this run's recording started, so a permanent failure is expected
         and logged at info rather than warning.
         """
-
         windows: list[tuple[Any, ...]] = []
+
         out_ext: str | None = None
         prev_effective_end: datetime | None = None
 
@@ -543,8 +546,8 @@ class ProcessorWorker(HLSLoopedWorker):
         Returns `(db_item, is_song)` or `None` when the cut type is unknown
         or the produced file is unusable.
         """
-
         title = None
+
         album_or_show = None
         album_url = None
         artist = None
@@ -647,9 +650,10 @@ class ProcessorWorker(HLSLoopedWorker):
         self, archives: dict[str, str], cut: XMCutMarker | XMEpisodeMarker
     ) -> bool:
         """
-        Processes `archives` to splice out an
-        instance of `XMMarker` if it exists"""
+        Process `archives` to splice out an.
 
+        instance of `XMMarker` if it exists.
+        """
         if self._channel is None or self._state.db is None:
             return False
 
@@ -678,9 +682,10 @@ class ProcessorWorker(HLSLoopedWorker):
         cuts: list[XMCutMarker] | list[XMEpisodeMarker],
     ) -> int:
         """
-        Processes `archives` to splice out any
-        instance of `XMMarker` if it exists"""
+        Process `archives` to splice out any.
 
+        instance of `XMMarker` if it exists.
+        """
         if self._state.live is None or self._state.db is None:
             return 0
 

@@ -1,3 +1,5 @@
+"""Provide the HLS worker."""
+
 from __future__ import annotations
 
 import pathlib
@@ -50,6 +52,8 @@ STREAM_RESET_MIN_DURATION = 12 * 60 * 60
 
 
 class HLSWorker(SXMLoopedWorker, FFmpeg):
+    """Fetch and serve HLS streams."""
+
     NAME = "hls"
 
     # the relay and the raw stream buffer have no trailer to write, and
@@ -226,7 +230,8 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
 
     def _check_scheduled_reset(self) -> bool:
         """
-        Restarts the recorder once a day once the rolling buffer outgrew
+        Restarts the recorder once a day once the rolling buffer outgrew.
+
         the maximum length; the announced start re-anchors the archive
         math against the fresh stream file.
 
@@ -235,7 +240,6 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         to a low-contention hour; only the archive block straddling the
         reset loses its tail, nothing spliced from the archive is affected.
         """
-
         if (
             self._stream_reset_at is None
             or self.stream_file is None

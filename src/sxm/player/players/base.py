@@ -1,3 +1,5 @@
+"""Provide the base player class."""
+
 from __future__ import annotations
 
 import inspect
@@ -12,8 +14,11 @@ if TYPE_CHECKING:
 
 
 class BasePlayer:
+    """Define the base class for audio players."""
+
     @staticmethod
     def get_params() -> list[click.Parameter]:
+        """Get the click parameters for the player."""
         return []
 
     @staticmethod
@@ -23,15 +28,17 @@ class BasePlayer:
         **_kwargs: Any,
     ) -> list[tuple[type[BaseWorker], str, dict[str, Any]]] | None:
         """
-        Returns one (worker class, worker name, worker kwargs) spec per
+        Return one (worker class, worker name, worker kwargs) spec per.
+
         worker the player wants spawned, or `None` when the player spawns
         its workers itself (the debug player does so via events).
         """
-
         return None
 
 
 class Option(click.Option):
+    """Extend click's option to support player-specific flags."""
+
     def __init__(self, *params_decls: Any, **kwargs: Any) -> None:
         if "help" in kwargs:
             kwargs["help"] = inspect.cleandoc(kwargs["help"])

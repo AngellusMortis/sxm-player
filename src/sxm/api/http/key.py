@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 class KeyRequestHandler(BaseRequestHandler):
     """
-    Serves the AES-128 decryption keys playlists' `#EXT-X-KEY` lines name
+    Serves the AES-128 decryption keys playlists' `#EXT-X-KEY` lines name.
 
     `GET /{key_id}/` serves the decryption key with that id
     """

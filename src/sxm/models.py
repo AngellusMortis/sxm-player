@@ -1,3 +1,5 @@
+"""Define the pydantic models for SXM API payloads."""
+
 from __future__ import annotations
 
 import base64
@@ -39,13 +41,12 @@ EDGE_IMAGE_BASE = "https://imgsrv-sxm-prod-device.streaming.siriusxm.com/"
 
 def _image_url(key: str, width: int, height: int) -> str:
     """
-    Builds an absolute url for a relative image key
+    Build an absolute url for a relative image key.
 
     the image server rejects bare keys (400); it expects the key plus
     resize edits base64-encoded into the path, exactly like the web player
     sends them
     """
-
     payload = {
         "key": key,
         "edits": [
@@ -58,8 +59,7 @@ def _image_url(key: str, width: int, height: int) -> str:
 
 
 def _marker_fields(data: dict[str, Any], time_key: str) -> dict[str, Any]:
-    """Reads the fields every marker shares out of a timeline entry"""
-
+    """Read the fields every marker shares out of a timeline entry."""
     time = parse_time(data[time_key])
     return {
         "guid": data["id"],
@@ -72,12 +72,11 @@ def _marker_fields(data: dict[str, Any], time_key: str) -> dict[str, Any]:
 
 def _timeline_entries(entries: object, time_key: str) -> list[dict[str, Any]]:
     """
-    Picks the timeline entries a marker can be made from
+    Pick the timeline entries a marker can be made from.
 
     an entry without an id or a readable time cannot be placed on the
     timeline, so it is left out instead of breaking the rest
     """
-
     if not isinstance(entries, list):
         return []
     return [
@@ -90,13 +89,15 @@ def _timeline_entries(entries: object, time_key: str) -> list[dict[str, Any]]:
 
 
 class QualitySize(StrEnum):
+    """Enumerate the stream quality sizes SXM offers."""
+
     SMALL_64k = "SMALL"
     MEDIUM_128k = "MEDIUM"
     LARGE_256k = "LARGE"
 
 
 class ChannelSort(StrEnum):
-    """Lineup sort orders accepted by the SXM browse API"""
+    """Lineup sort orders accepted by the SXM browse API."""
 
     ALPHABETICAL = "ALPHABETICAL_ASC"
     CHANNEL_NUMBER = "CHANNEL_NUMBER_ASC"
@@ -104,7 +105,7 @@ class ChannelSort(StrEnum):
 
 
 class ChannelType(StrEnum):
-    """Top-level lineup filters, mirroring the player's filter bar"""
+    """Top-level lineup filters, mirroring the player's filter bar."""
 
     ALL = "all"
     MUSIC = "music"
@@ -114,7 +115,7 @@ class ChannelType(StrEnum):
 
 
 class MusicChannelType(StrEnum):
-    """Music genre filters; values are `music--<id>` browse filter ids"""
+    """Music genre filters; values are `music--<id>` browse filter ids."""
 
     HOLIDAY = "music--holiday"
     POP = "music--pop"
@@ -158,7 +159,7 @@ class MusicChannelType(StrEnum):
 
 
 class TalkChannelType(StrEnum):
-    """Talk genre filters; values are `talk--<id>` browse filter ids"""
+    """Talk genre filters; values are `talk--<id>` browse filter ids."""
 
     HOWARD_STERN = "talk--howard-stern"
     NEWS_AND_POLITICS = "talk--news-and-politics"
@@ -170,7 +171,7 @@ class TalkChannelType(StrEnum):
 
 
 class SportsChannelType(StrEnum):
-    """Sports genre filters; values are `sports--<id>` browse filter ids"""
+    """Sports genre filters; values are `sports--<id>` browse filter ids."""
 
     SPORTS_TALK = "sports--sports-talk"
     NFL_GAMES = "sports--nfl-games"
@@ -185,6 +186,8 @@ class SportsChannelType(StrEnum):
 
 class XMImage(BaseModel):
     # what the image is and its shape, such as `logo_aspect_1x1`
+    """Model an SXM image asset."""
+
     name: str
     url: str
     width: int | None = None
@@ -193,14 +196,14 @@ class XMImage(BaseModel):
     @staticmethod
     def from_images(data: dict[str, Any] | None) -> list[XMImage]:
         """
-        Reads an SXM image set into one `XMImage` per kind and aspect
+        Read an SXM image set into one `XMImage` per kind and aspect.
 
         the catalog spells an aspect's variants `preferred`/`default` and
         live channel data `preferredImage`/`defaultImage`; the preferred
         one is used when there is one
         """
-
         images: list[XMImage] = []
+
         for kind, aspects in (data or {}).items():
             for aspect, variants in (aspects or {}).items():
                 if not variants:
@@ -233,6 +236,8 @@ class XMImage(BaseModel):
 
 
 class XMMarker(BaseModel):
+    """Model an SXM marker."""
+
     guid: str
     time: datetime
     time_seconds: int
@@ -240,6 +245,8 @@ class XMMarker(BaseModel):
 
 
 class XMShow(BaseModel):
+    """Model an SXM show."""
+
     guid: str
     title: str
     arts: list[XMImage]
@@ -247,8 +254,7 @@ class XMShow(BaseModel):
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> XMShow:
-        """Reads the show out of a timeline episode, which carries it inline"""
-
+        """Read the show out of a timeline episode, which carries it inline."""
         return XMShow(
             guid=data.get("showId") or "",
             # an episode without a show name goes by its own
@@ -258,6 +264,8 @@ class XMShow(BaseModel):
 
 
 class XMEpisode(BaseModel):
+    """Model an SXM episode."""
+
     guid: str
     title: str
     show: XMShow
@@ -265,6 +273,7 @@ class XMEpisode(BaseModel):
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> XMEpisode:
+        """Build an episode from a raw API payload."""
         return XMEpisode(
             guid=data["id"],
             title=data.get("name") or "",
@@ -273,10 +282,13 @@ class XMEpisode(BaseModel):
 
 
 class XMEpisodeMarker(XMMarker):
+    """Model an SXM episode marker."""
+
     episode: XMEpisode
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> XMEpisodeMarker:
+        """Build an episode marker from a raw API payload."""
         return XMEpisodeMarker(
             episode=XMEpisode.from_dict(data),
             **_marker_fields(data, "startTimestamp"),
@@ -284,17 +296,20 @@ class XMEpisodeMarker(XMMarker):
 
 
 class XMArtist(BaseModel):
+    """Model an SXM artist."""
+
     name: str
 
 
 class XMAlbum(BaseModel):
+    """Model an SXM album."""
+
     title: str | None = None
     arts: list[XMImage]
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> XMAlbum:
-        """Reads the album out of a timeline item, whose images are its art"""
-
+        """Read the album out of a timeline item, whose images are its art."""
         return XMAlbum(
             title=data.get("albumName"),
             arts=XMImage.from_images(data.get("images")),
@@ -302,11 +317,14 @@ class XMAlbum(BaseModel):
 
 
 class XMCut(BaseModel):
+    """Model an SXM cut."""
+
     title: str
     artists: list[XMArtist]
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> XMCut:
+        """Build a cut from a raw API payload."""
         artists: list[XMArtist] = []
         if data.get("artistName"):
             artists.append(XMArtist(name=data["artistName"]))
@@ -315,6 +333,8 @@ class XMCut(BaseModel):
 
 
 class XMSong(XMCut):
+    """Model an SXM song."""
+
     album: XMAlbum | None = None
 
     @override
@@ -331,10 +351,13 @@ class XMSong(XMCut):
 
 
 class XMCutMarker(XMMarker):
+    """Model an SXM cut marker."""
+
     cut: XMCut
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> XMCutMarker:
+        """Build a cut marker from a raw API payload."""
         if "SONG" in (data.get("cutFlags") or []):
             cut: XMCut = XMSong.from_dict(data)
         else:
@@ -345,7 +368,7 @@ class XMCutMarker(XMMarker):
 
 
 class XMChannel(BaseModel):
-    """See `tests/sample_data/channels.json` for samples"""
+    """See `tests/sample_data/channels.json` for samples."""
 
     guid: str
     # the name SXM uses for the channel in urls, such as `octane`
@@ -370,6 +393,7 @@ class XMChannel(BaseModel):
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> XMChannel:
+        """Build a channel from a raw API payload."""
         entity = data["entity"]
         decorations = data.get("decorations", {})
         texts = entity.get("texts", {})
@@ -401,16 +425,17 @@ class XMChannel(BaseModel):
 
     @property
     def pretty_name(self) -> str:
-        """Returns a formated version of channel number + channel name"""
+        """Returns a formated version of channel number + channel name."""
         return f"#{self.channel_number} {self.name}"
 
     @property
     def normalized_names(self) -> tuple[str, ...]:
         """
-        Returns every lowercase lookup value `get_channel` can match
+        Returns every lowercase lookup value `get_channel` can match.
+
         against for this channel: name, id, guid, channel number, the
         name with spaces replaced by dashes, and the name with
-        `siriusxm` stripped out
+        `siriusxm` stripped out.
         """
         if self._normalized_names is not None:
             return self._normalized_names
@@ -431,7 +456,7 @@ class XMChannel(BaseModel):
 
 
 class XMLiveChannel(BaseModel):
-    """See `tests/sample_data/live_update.json` for sample"""
+    """See `tests/sample_data/live_update.json` for sample."""
 
     guid: str
     episode_markers: list[XMEpisodeMarker]
@@ -444,6 +469,7 @@ class XMLiveChannel(BaseModel):
     def from_dict(
         data: dict[str, Any],
     ) -> XMLiveChannel:
+        """Build a channel from a raw API payload."""
         return XMLiveChannel(
             guid=data["id"],
             episode_markers=XMLiveChannel._get_episodes(data.get("episodes")),
@@ -472,8 +498,7 @@ class XMLiveChannel(BaseModel):
 
     @property
     def song_cuts(self) -> list[XMCutMarker]:
-        """Returns a list of all `XMCut` objects that are for songs"""
-
+        """Returns a list of all `XMCut` objects that are for songs."""
         if self._song_cuts is not None:
             return self._song_cuts
 
@@ -484,14 +509,13 @@ class XMLiveChannel(BaseModel):
 
     @staticmethod
     def sort_markers(markers: list[XMMarker]) -> list[XMMarker]:
-        """Sorts a list of `XMMarker` objects"""
+        """Sorts a list of `XMMarker` objects."""
         return sorted(markers, key=lambda x: x.time)
 
     def _latest_marker(
         self, marker_attr: str, now: datetime | None = None
     ) -> XMMarker | None:
-        """Returns the latest `XMMarker` based on type relative to now"""
-
+        """Return the latest `XMMarker` based on type relative to now."""
         markers: list[XMMarker] | None = getattr(self, marker_attr)  # type: ignore[ty:unsound-assignment]  # getattr returns Any
         if markers is None:
             return None
@@ -509,8 +533,9 @@ class XMLiveChannel(BaseModel):
 
     def get_latest_episode(self, now: datetime | None = None) -> XMEpisodeMarker | None:
         """
-        Returns the latest `XMEpisodeMarker` based
-        on type relative to now
+        Return the latest `XMEpisodeMarker` based.
+
+        on type relative to now.
 
         Parameters
         ----------
@@ -521,8 +546,9 @@ class XMLiveChannel(BaseModel):
 
     def get_latest_cut(self, now: datetime | None = None) -> XMCutMarker | None:
         """
-        Returns the latest `XMCutMarker` based
-        on type relative to now
+        Return the latest `XMCutMarker` based.
+
+        on type relative to now.
 
         Parameters
         ----------
@@ -533,8 +559,9 @@ class XMLiveChannel(BaseModel):
 
     def get_latest_song(self, now: datetime | None = None) -> XMCutMarker | None:
         """
-        Returns the latest `XMCutMarker` that is a song based
-        on type relative to now
+        Return the latest `XMCutMarker` that is a song based.
+
+        on type relative to now.
 
         Parameters
         ----------

@@ -98,7 +98,6 @@ async def _probe_live_pair(
     bracketing the fetch with wall-clock reads so the comparison window is
     known.
     """
-
     client = SXMClientAsync(username=username, password=password)
     try:
         await client.authenticate()
@@ -141,7 +140,6 @@ async def _probe_live_pair(
 )
 def test_metronome_clock_shares_base_with_live_metadata(socket_enabled: None) -> None:
     """Test the metronome clock sharing its time base with live metadata."""
-
     creds = _find_credentials()
     assert creds is not None
     username, password = creds

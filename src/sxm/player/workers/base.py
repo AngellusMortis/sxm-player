@@ -1,3 +1,5 @@
+"""Provide the base worker classes."""
+
 from __future__ import annotations
 
 import logging
@@ -31,6 +33,8 @@ __all__ = [
 
 
 class BaseWorker:
+    """Define the base class for workers."""
+
     NAME = "worker"
 
     # how long the parent waits on this worker's startup ("ready") event.
@@ -69,6 +73,7 @@ class BaseWorker:
         self.event_queue = event_queue
 
     def init_signals(self) -> object:
+        """Initialize signal handlers for the worker."""
         self._log.debug("Entering init_signals")
         # a worker's own SIGINT/SIGTERM stops only this worker: the shared
         # shutdown flag is the runner's to set. Passing it here let a
@@ -79,6 +84,7 @@ class BaseWorker:
         )
 
     def start(self) -> None:
+        """Start the worker."""
         self.init_signals()
 
         # default readiness: signal immediately. A worker whose setup runs
@@ -88,10 +94,12 @@ class BaseWorker:
         return self.run()
 
     def run(self) -> None:
+        """Run the worker."""
         msg = "run method not implemented"
         raise NotImplementedError(msg)
 
     def push_event(self, event: EventMessage) -> None:
+        """Push an event to the event queue."""
         success = self.event_queue.safe_put(event)
 
         if not success:
@@ -99,11 +107,15 @@ class BaseWorker:
 
 
 class InterruptableWorker(BaseWorker):
+    """Extend a worker with interrupt signal handling."""
+
     int_handler: Callable[..., Any] = staticmethod(interrupt_signal_handler)
     term_handler: Callable[..., Any] = staticmethod(interrupt_signal_handler)
 
 
 class LoopedWorker(BaseWorker):
+    """Run a worker's `loop` method repeatedly."""
+
     _delay: float = 1
 
     @override
@@ -117,17 +129,22 @@ class LoopedWorker(BaseWorker):
         self.cleanup()
 
     def cleanup(self) -> None:
-        pass
+        """Clean up the worker."""
+        pass  # noqa: PIE790  # empty hook
 
     def setup(self) -> None:
-        pass
+        """Set up the worker."""
+        pass  # noqa: PIE790  # empty hook
 
     def loop(self) -> None:
+        """Run one iteration of the worker loop."""
         msg = "loop method not implemented"
         raise NotImplementedError(msg)
 
 
 class SXMStatusSubscriber:
+    """Subscribe to SXM status events."""
+
     sxm_status_queue: Queue
 
     def __init__(self, sxm_status_queue: Queue) -> None:
@@ -135,6 +152,8 @@ class SXMStatusSubscriber:
 
 
 class HLSStatusSubscriber:
+    """Subscribe to HLS stream events."""
+
     hls_stream_queue: Queue
 
     def __init__(self, hls_stream_queue: Queue) -> None:
@@ -199,8 +218,8 @@ class EventedWorker(LoopedWorker):
         to a pipe the parent no longer drains is joined without a timeout,
         in C code where signal handlers cannot run: the process then
         ignores SIGTERM and wedges the runner's shutdown. Bounding the
-        flush abandons the unsent events instead."""
-
+        flush abandons the unsent events instead.
+        """
         try:
             self.event_queue.close()
             self.event_queue.safe_join_thread()
@@ -214,6 +233,8 @@ class EventedWorker(LoopedWorker):
 
 
 class SXMLoopedWorker(EventedWorker, SXMStatusSubscriber):
+    """Run a looped worker subscribed to SXM status."""
+
     _state: PlayerState
 
     def __init__(self, sxm_status: bool, *args: Any, **kwargs: Any) -> None:  # noqa: FBT001  # forwarded positionally through Worker

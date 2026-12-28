@@ -132,8 +132,6 @@ ignore = [
     "FIX002", # do not enforce, to track work inline
     "TD",     # do not enforce, to track work inline
     "CPY001", # no copyright markers in files
-    # --- legacy codebase: frozen deps, revisit when the freeze lifts ---
-    "D", # docstrings are sparse (2891 hits); documenting the codebase is a dedicated pass
 ]
 
 [tool.ruff.lint.flake8-annotations]
@@ -177,8 +175,6 @@ max-statements = 50
     "RUF029",  # no unused-loop-variable hits; kept for the fixture loops that only assert
     "S",       # tests use subprocess/os paths to drive the real binaries (2519 hits)
     "E501",    # long fixture data lines (1 hit)
-    "E402",    # no hits; kept for the deferred imports in test_modules
-    "INP001",  # tests/ is a package by convention, not an import root
     "DTZ",     # test fixtures build naive datetimes to match the naive src/ wall-clock timing (9 hits)
 ]
 # the live baseline check prints the measured magnitudes for eyeballing

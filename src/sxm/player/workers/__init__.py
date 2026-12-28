@@ -1,3 +1,5 @@
+"""Export the worker implementations."""
+
 from __future__ import annotations
 
 from sxm.player.workers.cli import CLIPlayerWorker

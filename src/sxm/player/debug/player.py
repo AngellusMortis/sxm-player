@@ -1,3 +1,5 @@
+"""Provide the debug player implementation."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
@@ -13,6 +15,8 @@ if TYPE_CHECKING:
 
 
 class DebugPlayer(BasePlayer):
+    """Implement the debug player used for development."""
+
     @override
     @staticmethod
     def get_worker_args(

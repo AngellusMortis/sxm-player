@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 
 class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
     """
-    Serves the channel lineup, live metadata and audio streams
+    Serves the channel lineup, live metadata and audio streams.
 
     `GET /` lists the channel lineup, supported filters:
         `channel_type=<filter>` filter by type or genre filter id (e.g. `music--rock`)
@@ -76,8 +76,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
 
     @override
     async def cleanup(self) -> None:
-        """Stops the precache loop and drops the cached data"""
-
+        """Stop the precache loop and drops the cached data."""
         # full shutdown: no active channel, no loop, no cached data
         self._active_channel_id = None
 
@@ -150,8 +149,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             start = monotonic()
 
     async def _fetch_segment(self, segment_path: str, channel_id: str) -> bytes | None:
-        """Fetches a segment, treating lapsed stream urls as a missing one"""
-
+        """Fetch a segment, treating lapsed stream urls as a missing one."""
         try:
             return await self._sxm.get_segment(segment_path, channel=channel_id)
         except SegmentRetrievalException:
@@ -289,11 +287,12 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
 
     async def _fetch_title(self, channel: XMChannel) -> str:
         """
-        Latest ICY title for a channel: `Artist - Title` from the shared
-        now-playing payload, or an empty string when none is available
-        """
+        Latest ICY title for a channel: `Artist - Title` from the shared.
 
+        now-playing payload, or an empty string when none is available.
+        """
         data = await self._sxm.get_now_playing(channel)
+
         if data is None:
             return ""
         payload = now_playing_payload(channel, data)
@@ -305,15 +304,15 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
 
     async def _iter_audio(self, channel_id: str) -> AsyncIterator[bytes]:
         """
-        Yields a channel's decrypted audio, segment by segment
+        Yield a channel's decrypted audio, segment by segment.
 
         Joins the live edge `STREAM_JOIN_SEGMENTS` behind what the playlist
         offers and follows it from there, remembering recently sent
         segments so an overlapping window or a rewound sequence number does
         not replay audio.
         """
-
         stream_keys: dict[str, bytes] = {}
+
         sent: deque[str] = deque(maxlen=STREAM_REMEMBERED_SEGMENTS)
         last_seq: int | None = None
 

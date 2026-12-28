@@ -1,3 +1,5 @@
+"""Provide the CLI audio player implementation."""
+
 from __future__ import annotations
 
 import textwrap
@@ -56,7 +58,7 @@ class CLIPlayer(BasePlayer):
         **kwargs: Any,
     ) -> list[WorkerSpec] | None:
         """
-        Builds the worker specs for the requested channels.
+        Build the worker specs for the requested channels.
 
         Without an output folder, each channel records its own audio file
         straight from the SXM proxy playlist. With an output folder, the
@@ -69,7 +71,6 @@ class CLIPlayer(BasePlayer):
             When `--filename` is set alongside more than one channel.
 
         """
-
         context = click.get_current_context()
 
         channels = CLIPlayer._normalize_channels(context.meta["channel_id"])
@@ -138,7 +139,6 @@ class CLIPlayer(BasePlayer):
         bare string from a config file arrives one character per item;
         single-character items are rejoined into one channel id.
         """
-
         if isinstance(value, str):
             channels = [value]
         else:
@@ -151,24 +151,25 @@ class CLIPlayer(BasePlayer):
     @staticmethod
     def _channel_filename(channel: str, base_filename: str) -> str:
         """
-        Inserts a channel id between the base filename's stem and suffix.
+        Insert a channel id between the base filename's stem and suffix.
 
         `player.m4a` + `octane` becomes `player.octane.m4a`.
         """
-
         path = Path(base_filename)
+
         return str(path.with_name(f"{path.stem}.{channel}{path.suffix}"))
 
     @staticmethod
     def _warn_filename_codec(filename: str, audio_format: AudioFormat) -> None:
         """
-        Warns when an explicit `--filename` names a container that fights
+        Warns when an explicit `--filename` names a container that fights.
+
         the requested `--format`. The extension decides what ffmpeg writes
         (it must, or the file would not be playable), so the warning spells
         out the consequence instead of overriding either side.
         """
-
         ext = Path(filename).suffix.lower()
+
         expected = f".{audio_format.value}"
         if ext not in (".mp3", ".m4a", ".aac") or ext == expected:
             return

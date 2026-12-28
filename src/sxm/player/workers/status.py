@@ -1,3 +1,5 @@
+"""Provide the status worker."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -24,6 +26,8 @@ CHECK_TIMEOUT = 15.0
 
 
 class StatusWorker(SXMLoopedWorker):
+    """Check SXM connectivity and report status."""
+
     NAME = "status_check"
 
     _ip: str
@@ -51,6 +55,7 @@ class StatusWorker(SXMLoopedWorker):
         self.check_sxm()
 
     def check_sxm(self) -> None:
+        """Check the SXM connection state."""
         if self._state.sxm_running:
             self._log.debug("Checking SXM Client")
 

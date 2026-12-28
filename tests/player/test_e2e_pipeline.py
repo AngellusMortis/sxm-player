@@ -123,7 +123,6 @@ class _PlayerRun:
 
     def stop(self, strict: bool = True) -> int | None:
         """SIGTERMs the player and waits for a graceful exit."""
-
         if self.proc.poll() is not None:
             return self.proc.returncode  # type: ignore[ty:unsound-return]  # poll() != None implies returncode is int
 
@@ -166,7 +165,6 @@ def _wait_until(
     run: _PlayerRun, predicate: Callable[[], bool], timeout: float, description: str
 ) -> None:
     """Polls until `predicate` holds, failing fast if the player dies."""
-
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if run.proc.poll() is not None:
@@ -191,7 +189,6 @@ def _stream_grew(run: _PlayerRun, channel: str, ext: str) -> Callable[[], bool]:
 
 def _ffmpeg_leftovers(folder: Path, port: int) -> list[Any]:
     """Any ffmpeg still writing into this run's folders or proxy port."""
-
     needles = (str(folder), f":{port}/")
     leftovers = []
     for proc in psutil.process_iter(["cmdline"]):
@@ -224,7 +221,6 @@ def _record_args(
 
 def _assert_worker_fanout(log: str, channels: list[Any]) -> None:
     """Each archived channel gets its own recorder, archiver, processor."""
-
     for channel in channels:
         assert f"Starting archive stream for channel {channel}" in log
         for prefix in ("hls", "archiver", "processor"):
@@ -252,8 +248,8 @@ def _ffprobe(path: Path) -> dict[str, Any]:
 
 def _splice_catalog_song(output: Path, chunk: Path) -> Path:
     """Drives the real processor over the real chunk and returns the spliced
-    song, with a cut anchored safely inside the chunk's time window."""
-
+    song, with a cut anchored safely inside the chunk's time window.
+    """
     parts = chunk.name.split(".")
     channel = parts[0]
     chunk_start = from_fs_datetime(parts[1])
@@ -304,7 +300,6 @@ def _splice_catalog_song(output: Path, chunk: Path) -> Path:
 
 def test_live_record_stream_and_shut_down(tmp_path: Path, socket_enabled: None) -> None:
     """Test sxm player recording a live channel and shutting down cleanly."""
-
     output = tmp_path / "output"
     port = _free_port()
     args = _record_args(output, port, ["octane"])
@@ -338,7 +333,6 @@ def test_live_auto_selects_free_proxy_port(
     tmp_path: Path, socket_enabled: None
 ) -> None:
     """Test sxm player picking a free proxy port with --port 0."""
-
     # --port 0 coexistence: the instance picks its own proxy port (logged
     # at startup) and records through it like a fixed-port run
     output = tmp_path / "output"
@@ -375,7 +369,6 @@ def test_live_auto_selects_free_proxy_port(
 
 def test_live_record_multiple_channels(tmp_path: Path, socket_enabled: None) -> None:
     """Test sxm player recording several live channels at once."""
-
     channels = ["octane", "nitro"]
     output = tmp_path / "output"
     port = _free_port()
@@ -407,7 +400,6 @@ def test_live_record_multiple_channels(tmp_path: Path, socket_enabled: None) -> 
 
 def test_live_mp3_format(tmp_path: Path, socket_enabled: None) -> None:
     """Test sxm player recording a live channel with --format mp3."""
-
     output = tmp_path / "output"
     port = _free_port()
     args = _record_args(output, port, ["octane"], extra=("--format", "mp3"))
@@ -439,7 +431,6 @@ def test_live_mp3_format(tmp_path: Path, socket_enabled: None) -> None:
 )
 def test_live_full_pipeline(tmp_path: Path, socket_enabled: None) -> None:
     """Test sxm player archiving a chunk the processor splices and catalogs."""
-
     output = tmp_path / "output"
     port = _free_port()
     args = _record_args(output, port, ["octane"])

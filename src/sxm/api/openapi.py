@@ -76,19 +76,17 @@ window.onload = () => {
 
 def spec_path(route_path: str) -> str:
     """
-    Rewrites a route path template into its OpenAPI spelling
+    Rewrites a route path template into its OpenAPI spelling.
 
     Route templates may carry a regex per parameter (`{tail:.+[^/]}`);
     OpenAPI paths take only the bare `{name}`, so any declared pattern is
     dropped.
     """
-
     return _ROUTE_PARAM_RE.sub(lambda match: "{" + match.group(1) + "}", route_path)
 
 
 def _path_param(name: str, description: str) -> dict[str, Any]:
-    """Builds one required string path parameter"""
-
+    """Build one required string path parameter."""
     return {
         "name": name,
         "in": "path",
@@ -108,8 +106,7 @@ def _channel_param() -> dict[str, Any]:
 def _query_param(
     name: str, description: str, *, required: bool = False
 ) -> dict[str, Any]:
-    """Builds one string query parameter"""
-
+    """Build one string query parameter."""
     return {
         "name": name,
         "in": "query",
@@ -120,8 +117,7 @@ def _query_param(
 
 
 def _icy_param() -> dict[str, Any]:
-    """Builds the opt-in `Icy-MetaData` request header parameter"""
-
+    """Build the opt-in `Icy-MetaData` request header parameter."""
     return {
         "name": "Icy-MetaData",
         "in": "header",
@@ -132,8 +128,7 @@ def _icy_param() -> dict[str, Any]:
 
 
 def _range_param() -> dict[str, Any]:
-    """Builds the optional single byte-range request header parameter"""
-
+    """Build the optional single byte-range request header parameter."""
     return {
         "name": "Range",
         "in": "header",
@@ -144,8 +139,7 @@ def _range_param() -> dict[str, Any]:
 
 
 def _file_response_headers() -> dict[str, Any]:
-    """Builds the length and range headers a finite audio file answers with"""
-
+    """Build the length and range headers a finite audio file answers with."""
     return {
         "Content-Length": {
             "description": "Total number of bytes in the audio file",
@@ -163,8 +157,7 @@ def _file_response_headers() -> dict[str, Any]:
 
 
 def _icy_response_headers() -> dict[str, Any]:
-    """Builds the ICY headers a continuous stream answers with"""
-
+    """Build the ICY headers a continuous stream answers with."""
     return {
         "icy-name": {"description": "Channel name", "schema": {"type": "string"}},
         "icy-genre": {
@@ -186,8 +179,7 @@ def _icy_response_headers() -> dict[str, Any]:
 
 
 def _json_response(description: str, schema: dict[str, Any]) -> dict[str, Any]:
-    """Builds an `application/json` response"""
-
+    """Build an `application/json` response."""
     return {
         "description": description,
         "content": {"application/json": {"schema": schema}},
@@ -197,8 +189,7 @@ def _json_response(description: str, schema: dict[str, Any]) -> dict[str, Any]:
 def _binary_response(
     content_type: str, description: str, headers: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    """Builds a non-JSON response whose body is raw bytes or text"""
-
+    """Build a non-JSON response whose body is raw bytes or text."""
     response: dict[str, Any] = {
         "description": description,
         "content": {content_type: {"schema": {"type": "string", "format": "binary"}}},
@@ -209,14 +200,12 @@ def _binary_response(
 
 
 def _empty_response(description: str) -> dict[str, Any]:
-    """Builds a response that carries no body"""
-
+    """Build a response that carries no body."""
     return {"description": description}
 
 
 def _is_null_schema(node: dict[str, Any]) -> bool:
-    """True for the `{"type": "null"}` branch pydantic emits for optionals"""
-
+    """Check if `node` is the `{"type": "null"}` branch pydantic emits for optionals."""
     return bool(isinstance(node, dict) and node.get("type") == "null")
 
 
@@ -224,14 +213,13 @@ def _to_openapi_30(
     node: dict[str, Any] | list[Any] | object,
 ) -> dict[str, Any] | list[Any] | object:
     """
-    Rewrites pydantic's JSON Schema output into OpenAPI 3.0 spelling
+    Rewrites pydantic's JSON Schema output into OpenAPI 3.0 spelling.
 
     pydantic v2 emits JSON Schema 2020-12: optional fields are an `anyOf`
     of the field's schema and `{"type": "null"}` where OpenAPI 3.0 wants
     `nullable: true` on the field itself. The rest of the dialect the
     payload models use (types, `$ref`s, items, enums, defaults) is shared.
     """
-
     if isinstance(node, list):
         return [_to_openapi_30(item) for item in node]
     if not isinstance(node, dict):
@@ -255,14 +243,14 @@ def _to_openapi_30(
 
 def _components() -> dict[str, Any]:
     """
-    Builds the schema components out of the shared pydantic payload models
+    Build the schema components out of the shared pydantic payload models.
 
     Each model exports its own JSON schema (nested models included, their
     `$ref`s rewritten to point into `components/schemas`), so what the
     spec promises is what the payloads serialize.
     """
-
     schemas: dict[str, Any] = {}
+
     for model in (
         XMChannel,
         NowPlayingPayload,
@@ -285,8 +273,7 @@ def _components() -> dict[str, Any]:
 
 
 def build_openapi_spec() -> dict[str, Any]:
-    """Builds the OpenAPI 3.0 document describing the proxy's routes"""
-
+    """Build the OpenAPI 3.0 document describing the proxy's routes."""
     return {
         "openapi": "3.0.3",
         "info": {

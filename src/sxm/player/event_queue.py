@@ -1,3 +1,5 @@
+"""Provide the event queue types used between workers."""
+
 from __future__ import annotations
 
 import logging
@@ -21,6 +23,8 @@ logger = logging.getLogger("sxm.player.event_queue")
 
 
 class EventTypes(Enum):
+    """Enumerate the event types workers exchange."""
+
     RESET_SXM = auto()
     SXM_STATUS = auto()
     UPDATE_CHANNELS = auto()
@@ -36,6 +40,8 @@ class EventTypes(Enum):
 
 
 class EventMessage:
+    """Model a single event message."""
+
     id: float
     msg_src: str
     msg_relay: str | None
@@ -67,6 +73,8 @@ class Queue(mpq.Queue):  # type: ignore[ty:missing-type-argument]  # mpq.Queue i
     # -- tldr; mp.Queue is a _method_ that returns an mpq.Queue object.  That
     # object requires a context for proper operation, so this __init__ does
     # that work as well.
+    """Provide a multiprocessing queue that survives pickling."""
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         ctx = get_context()
         super().__init__(*args, **kwargs, ctx=ctx)
@@ -74,6 +82,7 @@ class Queue(mpq.Queue):  # type: ignore[ty:missing-type-argument]  # mpq.Queue i
     def safe_get(
         self, timeout: float | None = DEFAULT_POLLING_TIMEOUT
     ) -> EventMessage | None:
+        """Get an item, waiting up to `timeout` for one to arrive."""
         try:
             if timeout is None:
                 return self.get(block=False)  # type: ignore[ty:unsound-return]  # mpq.Queue.get returns Any
@@ -84,6 +93,7 @@ class Queue(mpq.Queue):  # type: ignore[ty:missing-type-argument]  # mpq.Queue i
     def safe_put(
         self, item: EventMessage, timeout: float = DEFAULT_POLLING_TIMEOUT
     ) -> bool:
+        """Put an item, waiting up to `timeout` for space."""
         try:
             self.put(item, block=False, timeout=timeout)
         except Full:
@@ -92,6 +102,7 @@ class Queue(mpq.Queue):  # type: ignore[ty:missing-type-argument]  # mpq.Queue i
             return True
 
     def drain(self) -> Iterator[EventMessage]:
+        """Drain all queued items as an iterator."""
         item = self.safe_get()
         while item:
             yield item
@@ -99,7 +110,7 @@ class Queue(mpq.Queue):  # type: ignore[ty:missing-type-argument]  # mpq.Queue i
 
     def safe_drain(self, timeout: float = JOIN_THREAD_TIMEOUT) -> int:
         """
-        Counts the events left in the queue, bounded by `timeout`.
+        Count the events left in the queue, bounded by `timeout`.
 
         multiprocessing's get() blocks forever completing a half-written
         event frame — the signature of a producer that died mid-feed (e.g.
@@ -109,7 +120,6 @@ class Queue(mpq.Queue):  # type: ignore[ty:missing-type-argument]  # mpq.Queue i
         abandoned drain loses the events still in the pipe, which only
         happens on shutdown paths.
         """
-
         counted: list[int] = []
 
         def _count() -> None:
@@ -145,8 +155,8 @@ class Queue(mpq.Queue):  # type: ignore[ty:missing-type-argument]  # mpq.Queue i
         Like join_thread(), the queue must be closed first. Returns True
         when the feeder finished, False when it was abandoned.
         """
-
         # _thread is None until the first put(); a queue that was never
+
         # fed has nothing to join (and a finished feeder joins instantly).
         # mp queues set _thread at runtime, invisible to ty's stdlib view
         feeder = self._thread  # type: ignore[ty:missing-attribute]
@@ -176,8 +186,8 @@ class Queue(mpq.Queue):  # type: ignore[ty:missing-type-argument]  # mpq.Queue i
         Returns the number of items drained before closing. A queue that
         the caller already closed has nothing left to drain and counts 0.
         """
-
         # a closed queue has nothing left to drain: safe_drain counts it 0
+
         num_left = self.safe_drain(timeout)
 
         self.close()

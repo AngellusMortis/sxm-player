@@ -1,3 +1,5 @@
+"""Provide utility helpers for the player."""
+
 from __future__ import annotations
 
 import contextlib
@@ -60,7 +62,6 @@ class AudioFormat(StrEnum):
         the M4A format keeps a raw ADTS `.aac` buffer (an mp4 container only
         writes its moov atom at shutdown); only MP3 keeps an MP3 buffer.
         """
-
         return "mp3" if self is AudioFormat.MP3 else "aac"
 
 
@@ -96,8 +97,8 @@ def find_free_port(ip: str, *, udp: bool = False) -> int:
     The probe socket is closed before the caller binds for real, so a
     brief race window remains between probe and use.
     """
-
     sock_type = socket.SOCK_DGRAM if udp else socket.SOCK_STREAM
+
     with socket.socket(socket.AF_INET, sock_type) as sock:
         sock.bind((ip, 0))
         return int(sock.getsockname()[1])
@@ -105,13 +106,12 @@ def find_free_port(ip: str, *, udp: bool = False) -> int:
 
 def is_port_in_use(ip: str, port: int) -> bool:
     """
-    Returns whether a TCP port already has a listener.
+    Return whether a TCP port already has a listener.
 
     Advisory preflight for an explicit ``--port``: binding the real
     server port is what actually decides, so a true answer here can
     still lose the race moments later.
     """
-
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             # REUSEADDR ignores a previous instance's TIME_WAIT leftovers
@@ -151,7 +151,7 @@ logger = logging.getLogger("sxm.player.utils")
 
 def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
     """
-    Adds columns an older database file predates.
+    Add columns an older database file predates.
 
     ``create_all`` only creates missing tables, so a database from before a
     column was added keeps its old shape and the first ORM query against the
@@ -159,8 +159,8 @@ def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
     server default), which matches every column added since the first
     release.
     """
-
     inspector = inspect(db_engine)
+
     preparer = db_engine.dialect.identifier_preparer
 
     for table in metadata.sorted_tables:
@@ -199,8 +199,7 @@ def init_db(
     cleanup: bool | None = True,
     reset: bool | None = False,
 ) -> Session:
-    """Initializes song database connection"""
-
+    """Initialize song database connection."""
     from sxm.player.models import Base  # noqa: PLC0415
 
     Path(base_folder).mkdir(exist_ok=True, parents=True)
@@ -267,15 +266,15 @@ def init_db(
 
 def prepare_db(processed_folder: str, *, reset: bool = False) -> None:
     """
-    Runs once-per-run song database housekeeping.
+    Run once-per-run song database housekeeping.
 
     Spawning processors run this reset and missing-file cleanup once, in the
     parent, before any worker opens its own connection; a worker running it
     per-process would unlink songs.db underneath another process's open
     connection.
     """
-
     db_session = init_db(processed_folder, cleanup=True, reset=reset)
+
     db_session.close()
     # cast: get_bind also allows a Connection, but init_db always binds an
     # engine and only the engine has dispose()
@@ -292,8 +291,8 @@ def rebase_db_paths(processed_folder: str, old_root: str) -> int:
     tree moves. Already-relative rows and rows under any other root are
     left untouched. Returns the number of rows rebased.
     """
-
     old_root = str(Path(old_root).resolve())
+
     db_session = init_db(processed_folder, cleanup=False)
     rebased = 0
 
@@ -331,10 +330,10 @@ def rebase_db_paths(processed_folder: str, old_root: str) -> int:
 
 def get_art_thumb_url(arts: list[XMImage]) -> str | None:
     """
-    Returns the square `tile_aspect_1x1` artwork url, falling back to
-    any other 1x1 aspect tile if the plain tile is missing
-    """
+    Return the square `tile_aspect_1x1` artwork url, falling back to.
 
+    any other 1x1 aspect tile if the plain tile is missing.
+    """
     fallback: str | None = None
 
     for art in arts:
@@ -350,8 +349,7 @@ def get_art_thumb_url(arts: list[XMImage]) -> str | None:
 
 
 def get_files(folder: str) -> list[str]:
-    """Gets list of files in a folder"""
-
+    """Get list of files in a folder."""
     dir_list = Path(folder).iterdir()
 
     files = []
@@ -365,7 +363,8 @@ def get_files(folder: str) -> list[str]:
 
 def ffmpeg_audio_options(filename: str) -> str:
     """
-    Builds the ffmpeg codec options an output filename needs to keep
+    Build the ffmpeg codec options an output filename needs to keep.
+
     SXM's source audio intact.
 
     SXM's HLS segments are raw AAC in ADTS framing. Recordings therefore
@@ -375,8 +374,8 @@ def ffmpeg_audio_options(filename: str) -> str:
     cannot hold AAC, so `.mp3` re-encodes at the highest distribution
     bitrate. Unknown extensions pass no options and let ffmpeg pick.
     """
-
     ext = Path(filename).suffix.lower()
+
     if ext in (".aac", ".ts"):
         return "-c:a copy"
     if ext == ".m4a":
@@ -394,7 +393,6 @@ def probe_duration(media_file: str) -> float | None:
     truncates its output), so anything mapping a time window onto media on
     disk should measure the media instead of trusting the name.
     """
-
     args = [
         "ffprobe",
         "-v",
@@ -420,8 +418,7 @@ def probe_duration(media_file: str) -> float | None:
 
 
 def _ffmpeg_reason(ex: Exception) -> str:
-    """Returns what ffmpeg printed before it failed, or the error itself."""
-
+    """Return what ffmpeg printed before it failed, or the error itself."""
     stderr = getattr(ex, "stderr", None)
     if stderr:
         return str(stderr.decode(errors="replace").strip())
@@ -431,8 +428,7 @@ def _ffmpeg_reason(ex: Exception) -> str:
 def splice_file(
     input_file: str, output_file: str, start_time: int, end_time: int
 ) -> str | None:
-    """Splices a chunk off of the input file and saves it"""
-
+    """Splices a chunk off of the input file and saves it."""
     # a splice always copies the audio: raw ADTS input needs aac_adtstoasc
     # to land in an mp4-family container, but the same filter errors on the
     # already-repacked AAC an `.m4a` input holds — and a raw ADTS output
@@ -494,8 +490,8 @@ def splice_files(windows: list[tuple[str, int, int]], output_file: str) -> str |
     with a stream copy, then the pieces are stitched by the concat
     demuxer — a straight copy again, keeping the source audio bit-exact.
     """
-
     temp_dir = tempfile.mkdtemp(prefix="sxm_splice_")
+
     try:
         pieces: list[str] = []
         for i, (input_file, start_time, end_time) in enumerate(windows):
@@ -548,8 +544,7 @@ def splice_files(windows: list[tuple[str, int, int]], output_file: str) -> str |
 
 
 def path_uri(path: str | Path) -> str:
-    """Renders a filesystem path as a file:// URI so terminals link it."""
-
+    """Render a filesystem path as a file:// URI so terminals link it."""
     # only whitespace gets percent-encoded. Terminals sniff URLs out of
     # the rendered text and several (GNOME Terminal/VTE among them) end
     # the match at `%`, so a fully-quoted URI (+ as %2B, space as %20)
@@ -564,10 +559,12 @@ def path_uri(path: str | Path) -> str:
 
 
 def create_fs_datetime(dt: datetime) -> str:
+    """Format a datetime for use in file names."""
     return dt.strftime(FS_DATETIME_FORMAT)
 
 
 def from_fs_datetime(dt_string: str) -> datetime:
+    """Parse a file-name datetime string."""
     return datetime.strptime(dt_string, FS_DATETIME_FORMAT)  # noqa: DTZ007
 
 
@@ -634,8 +631,7 @@ class _WorkerRichHandler(RichHandler):
 def _add_process_metadata(
     _logger: object, _method_name: str, event_dict: MutableMapping[str, Any]
 ) -> MutableMapping[str, Any]:
-    """structlog processor: stamps pid and worker name on stdlib records."""
-
+    """Structlog processor: stamps pid and worker name on stdlib records."""
     record = event_dict.get("_record")
     if record is not None:
         event_dict["process"] = record.process
@@ -653,8 +649,7 @@ def _rich_console_handler(level: str) -> logging.Handler:
 
 
 def _json_formatter() -> logging.Formatter:
-    """Renders stdlib log records as one JSON object per line."""
-
+    """Render stdlib log records as one JSON object per line."""
     return structlog.stdlib.ProcessorFormatter(
         processor=structlog.processors.JSONRenderer(),
         foreign_pre_chain=[
@@ -692,25 +687,22 @@ def _default_console_handler(level: str) -> logging.Handler:
 
 def _log_sibling(log_file: Path, label: str) -> Path:
     """Names a log file's sibling: `player.log` becomes `player.<label>.log`."""
-
     return log_file.with_name(f"{log_file.stem}.{label}{log_file.suffix}")
 
 
 def keep_previous_log(log_file: Path) -> None:
-    """Moves the log file an earlier run left to `<base>.previous<.ext>`."""
-
+    """Move the log file an earlier run left to `<base>.previous<.ext>`."""
     if log_file.is_file():
         Path(log_file).replace(_log_sibling(log_file, "previous"))
 
 
 def rotate_log(log_file: Path) -> None:
     """
-    Moves the log file to `<base>.1<.ext>` and every older one up a number.
+    Move the log file to `<base>.1<.ext>` and every older one up a number.
 
     The newest `LOG_ROTATE_KEEP` rotated files are kept. Processes writing
     through `configure_root_logger` reopen the log file on their next record.
     """
-
     for number in range(LOG_ROTATE_KEEP - 1, 0, -1):
         rotated = _log_sibling(log_file, str(number))
         if rotated.is_file():
@@ -726,6 +718,7 @@ def configure_root_logger(
     log_file_handler: LogFileHandlerChoice = LogFileHandlerChoice.JSON,
     file_level: str | None = None,
 ) -> None:
+    """Configure the root logger."""
     root_logger = logging.getLogger()
     if len(root_logger.handlers) == 0:
         # the file handler's level defaults to the console's; --quiet or a
@@ -783,6 +776,8 @@ def configure_root_logger(
 
 
 class FFmpeg:
+    """Run ffmpeg as a subprocess."""
+
     command: str
     process: subprocess.Popen[bytes] | None = None
 
@@ -797,6 +792,7 @@ class FFmpeg:
     _log: logging.Logger
 
     def start_ffmpeg(self) -> None:
+        """Start the ffmpeg process."""
         self._log.info("ffmpeg starting: %s", self.command)
         ffmpeg_args = shlex.split(self.command)
 
@@ -814,14 +810,13 @@ class FFmpeg:
 
     def check_process(self) -> bool:
         """
-        Returns whether this worker's ffmpeg child is still alive.
+        Return whether this worker's ffmpeg child is still alive.
 
         ``Popen.poll`` decides instead of a psutil status snapshot: the
         kernel answer for one's own child cannot misread a live process
         as dead (the psutil status allow-list misses exotic states), and
         it reaps a just-exited child so no zombie lingers.
         """
-
         if self.process is None:
             return False
 
@@ -829,10 +824,10 @@ class FFmpeg:
 
     def _signal_ffmpeg(self, signal_num: int) -> None:
         """
-        Signals the ffmpeg process group (ffmpeg is started as its own
+        Signals the ffmpeg process group (ffmpeg is started as its own.
+
         session leader, so its pid is the group id).
         """
-
         if self.process is None:
             return
 
@@ -841,6 +836,7 @@ class FFmpeg:
             os.killpg(self.process.pid, signal_num)
 
     def stop_ffmpeg(self) -> None:
+        """Stop the ffmpeg process."""
         if self.process is None:
             return
 
@@ -883,6 +879,7 @@ class FFmpeg:
         self.process = None
 
     def read_errors(self) -> list[str]:
+        """Read ffmpeg stderr lines."""
         if self.process is None or self._stderr_poll is None:
             return []
 

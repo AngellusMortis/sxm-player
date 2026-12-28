@@ -38,8 +38,7 @@ M4A_SIZE_CONTAINER_SLACK = 65536
 
 
 def _parse_bitrate(bitrate: str) -> int:
-    """Parses an ffmpeg bitrate string like `256k` into bits per second"""
-
+    """Parse an ffmpeg bitrate string like `256k` into bits per second."""
     text = bitrate.strip().lower()
     if text.endswith("k"):
         return int(float(text[:-1]) * 1000)
@@ -50,13 +49,12 @@ def _parse_bitrate(bitrate: str) -> int:
 
 def estimate_mp3_size(duration_ms: int | None, bitrate: str) -> int | None:
     """
-    Estimates the byte size of a CBR MP3 transcode of an episode
+    Estimates the byte size of a CBR MP3 transcode of an episode.
 
     A constant-bitrate MP3's size follows from the duration, so a small
     upper-bound cushion covers encoder delay, frame rounding and ffmpeg's
     ID3 header. Returns None when the duration is unknown.
     """
-
     if duration_ms is None or duration_ms <= 0:
         return None
     try:
@@ -74,33 +72,30 @@ def estimate_mp3_size(duration_ms: int | None, bitrate: str) -> int | None:
 
 def estimate_m4a_size(aac_bytes: int | None) -> int | None:
     """
-    Estimates the byte size of the fragmented M4A remux of decrypted AAC
+    Estimates the byte size of the fragmented M4A remux of decrypted AAC.
 
     The remux keeps the AAC frames untouched, so the output is the input
     audio minus the ADTS headers plus the MP4 boxes; the estimate adds a
     container cushion on top so it is an upper bound. Returns None when
     the AAC size is unknown.
     """
-
     if aac_bytes is None or aac_bytes <= 0:
         return None
     return aac_bytes + aac_bytes // M4A_SIZE_FRACTION_DIVISOR + M4A_SIZE_CONTAINER_SLACK
 
 
 def mp3_bitrate(quality: QualitySize | None) -> str:
-    """libmp3lame bitrate matching a stream quality (128k when unknown)"""
-
+    """libmp3lame bitrate matching a stream quality (128k when unknown)."""
     return MP3_BITRATES.get(quality, "128k")
 
 
 def mp3_stream_args(bitrate: str) -> list[str]:
     """
-    ffmpeg argv transcoding piped ADTS AAC to an MP3 stream on stdout
+    Ffmpeg argv transcoding piped ADTS AAC to an MP3 stream on stdout.
 
     Decrypted audio goes in on stdin and MP3 comes out on stdout; used by
     the per-listener `live.mp3` and episode `stream.mp3` routes.
     """
-
     return [
         "ffmpeg",
         "-loglevel",
@@ -121,12 +116,11 @@ def mp3_stream_args(bitrate: str) -> list[str]:
 
 def m4a_stream_args() -> list[str]:
     """
-    ffmpeg argv losslessly remuxing piped ADTS AAC into an M4A stream
+    Ffmpeg argv losslessly remuxing piped ADTS AAC into an M4A stream.
 
     Writes fragmented MP4 on stdout and flushes each fragment as it
     completes, so a listener hears audio long before the episode ends.
     """
-
     return [
         "ffmpeg",
         "-loglevel",
@@ -153,12 +147,11 @@ def m4a_stream_args() -> list[str]:
 
 def m4a_file_command(path: str, *, progress: bool = False) -> list[str]:
     """
-    ffmpeg argv losslessly remuxing piped ADTS AAC into an M4A file
+    Ffmpeg argv losslessly remuxing piped ADTS AAC into an M4A file.
 
     With `progress` ffmpeg reports its progress on stdout as key=value
     lines (`-progress pipe:1`); the output path stays last.
     """
-
     return [
         "ffmpeg",
         "-nostdin",
@@ -184,12 +177,11 @@ def m4a_file_command(path: str, *, progress: bool = False) -> list[str]:
 
 def mp3_file_command(bitrate: str, path: str, *, progress: bool = False) -> list[str]:
     """
-    ffmpeg argv transcoding piped ADTS AAC into an MP3 file
+    Ffmpeg argv transcoding piped ADTS AAC into an MP3 file.
 
     With `progress` ffmpeg reports its progress on stdout as key=value
     lines (`-progress pipe:1`); the output path stays last.
     """
-
     return [
         "ffmpeg",
         "-nostdin",
@@ -212,8 +204,7 @@ def mp3_file_command(bitrate: str, path: str, *, progress: bool = False) -> list
 
 
 def episode_filename(info: dict[str, Any], episode_id: str, ext: str) -> str:
-    """Builds a safe download filename from an episode's payload"""
-
+    """Build a safe download filename from an episode's payload."""
     title = str(info.get("title") or "")
     show = str(info.get("show") or "")
     base = f"{show} - {title}" if show and title else (title or show or episode_id)

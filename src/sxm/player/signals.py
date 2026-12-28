@@ -1,3 +1,5 @@
+"""Provide signal handling helpers for workers."""
+
 from __future__ import annotations
 
 import ctypes
@@ -16,7 +18,7 @@ FLAG_POLL_SECS = 0.05
 
 
 class TerminateInterrupt(BaseException):
-    pass
+    """Raise when a terminate signal is received."""
 
 
 class SharedFlag:
@@ -39,12 +41,15 @@ class SharedFlag:
         self._flag = sharedctypes.Value(ctypes.c_bool, value, lock=False)
 
     def set(self) -> None:
+        """Set the flag."""
         self._flag.value = True
 
     def is_set(self) -> bool:
+        """Check if the flag is set."""
         return bool(self._flag.value)
 
     def wait(self, timeout: float | None = None) -> bool:
+        """Wait for the flag to be set, up to `timeout`."""
         deadline = None if timeout is None else time.monotonic() + timeout
         while not self.is_set():
             remaining = deadline - time.monotonic() if deadline is not None else None
@@ -60,12 +65,16 @@ class SharedFlag:
 
 
 class SettableFlag(Protocol):
-    """Anything with a `set()` the signal handlers can fire"""
+    """Anything with a `set()` the signal handlers can fire."""
 
-    def set(self) -> None: ...
+    def set(self) -> None:
+        """Set the flag."""
+        ...
 
 
 class SignalObject:
+    """Hold signal state for a worker."""
+
     MAX_TERMINATE_CALLED = 3
 
     def __init__(self, shutdown_event: SettableFlag) -> None:
@@ -79,6 +88,7 @@ def interrupt_signal_handler(
     _signal_num: int,
     _current_stack_frame: object,
 ) -> Never:
+    """Handle an interrupt signal."""
     raise exception_class()
 
 
@@ -88,6 +98,7 @@ def default_signal_handler(
     _signal_num: int,
     _current_stack_frame: object,
 ) -> None:
+    """Handle a signal with the default action."""
     signal_object.terminate_called += 1
     signal_object.shutdown_event.set()
     if signal_object.terminate_called >= signal_object.MAX_TERMINATE_CALLED:
@@ -100,6 +111,7 @@ def init_signal(
     exception_class: type[BaseException],
     handler: Callable[..., Any],
 ) -> None:
+    """Register a signal handler for one signal."""
     handler = functools.partial(handler, signal_object, exception_class)
     signal.signal(signal_num, handler)
     signal.siginterrupt(signal_num, False)  # noqa: FBT003  # stdlib siginterrupt(flag)
@@ -110,6 +122,7 @@ def init_signals(
     int_handler: Callable[..., Any],
     term_handler: Callable[..., Any],
 ) -> SignalObject:
+    """Register signal handlers for all signals."""
     signal_object = SignalObject(shutdown_event)
     init_signal(signal.SIGINT, signal_object, KeyboardInterrupt, int_handler)
     init_signal(signal.SIGTERM, signal_object, TerminateInterrupt, term_handler)

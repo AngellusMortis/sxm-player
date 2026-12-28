@@ -106,7 +106,6 @@ def epoch_ms(iso_stamp: str) -> int:
 
 def test_show_payload_maps_a_page_entity() -> None:
     """Test show_payload mapping a page entity."""
-
     page = sample_json("show_page.json")
     entity = page["page"]["entity"]
 
@@ -118,7 +117,6 @@ def test_show_payload_maps_a_page_entity() -> None:
 
 def test_episode_payload_maps_a_search_item() -> None:
     """Test episode_payload mapping a search item."""
-
     search = sample_json("shows_search.json")
     item = first_item(search, "episode-audio")
     entity = item["entity"]
@@ -134,7 +132,6 @@ def test_episode_payload_maps_a_search_item() -> None:
 
 def test_episode_payload_prefers_tuned_metadata() -> None:
     """Test episode_payload preferring the tuned metadata."""
-
     page = sample_json("episode_page.json")
     tune = sample_json("episode_tune.json")
     entity = page["page"]["entity"]
@@ -152,7 +149,6 @@ def test_episode_payload_prefers_tuned_metadata() -> None:
 
 def test_show_detail_payload_embeds_episode_payloads() -> None:
     """Test show_detail_payload embedding the episode payloads."""
-
     page = sample_json("show_page.json")
     entity = page["page"]["entity"]
     items = shows.page_entities(page, "episode-audio")
@@ -170,7 +166,6 @@ def test_show_detail_payload_embeds_episode_payloads() -> None:
 
 def test_search_posts_the_query_and_filters_episodes() -> None:
     """Test search posting the query and the episodes filter."""
-
     data = sample_json("shows_search.json")
     session = fake_session(request_response=httpx.Response(200, json=data))
 
@@ -191,7 +186,6 @@ def test_search_posts_the_query_and_filters_episodes() -> None:
 
 def test_search_returns_none_on_failures() -> None:
     """Test search returning None on failures."""
-
     session = fake_session(request_response=httpx.Response(503))
     assert asyncio.run(shows.search(session, "x")) is None
 
@@ -204,7 +198,6 @@ def test_search_returns_none_on_failures() -> None:
 
 def test_search_entities_filters_and_dedupes() -> None:
     """Test search_entities filtering by type and deduplicating."""
-
     data = {
         "container": {
             "sets": [
@@ -229,7 +222,6 @@ def test_search_entities_filters_and_dedupes() -> None:
 
 def test_page_entities_and_entity_read_the_page_shape() -> None:
     """Test page_entity and page_entities reading the page shape."""
-
     page = sample_json("show_page.json")
 
     entity = shows.page_entity(page)
@@ -248,7 +240,6 @@ def test_filter_items_by_channel_matches_upstream_titles(
     channels_response: list[dict[str, Any]],
 ) -> None:
     """Test filter_items_by_channel matching upstream channel titles."""
-
     channels = [XMChannel.from_dict(raw) for raw in channels_response]
     octane = next(channel for channel in channels if channel.id == "octane")
     turbo = next(channel for channel in channels if channel.channel_number == 41)
@@ -265,7 +256,6 @@ def test_filter_items_by_channel_matches_upstream_titles(
 
 def test_filter_items_by_channel_matches_short_titles_and_numbers() -> None:
     """Test filter_items_by_channel matching short titles and channel numbers."""
-
     turbo = XMChannel(
         guid="turbo-guid",
         id="siriusxm-turbo",
@@ -324,7 +314,6 @@ def test_filter_items_by_channel_matches_short_titles_and_numbers() -> None:
 
 def test_get_pages_request_the_browse_path_with_query() -> None:
     """Test get_show_page and get_episode_page requesting their browse paths."""
-
     page = sample_json("show_page.json")
     session = fake_session(request_response=httpx.Response(200, json=page))
 
@@ -343,7 +332,6 @@ def test_get_pages_request_the_browse_path_with_query() -> None:
 
 def test_get_page_returns_none_on_failures() -> None:
     """Test get_show_page and get_episode_page returning None on failures."""
-
     session = fake_session(request_response=httpx.Response(500))
     assert asyncio.run(shows.get_show_page(session, "x")) is None
     assert asyncio.run(shows.get_episode_page(session, "x")) is None
@@ -375,7 +363,6 @@ def _channel_container(container_id: str, *sets: dict[str, Any]) -> dict[str, An
 
 def test_channel_catalog_lists_matching_container_items() -> None:
     """Test get_channel_catalog listing the matching container's items."""
-
     page = {
         "page": {
             "containers": [
@@ -415,7 +402,6 @@ def test_channel_catalog_lists_matching_container_items() -> None:
 
 def test_channel_catalog_paginates_partial_sets() -> None:
     """Test get_channel_catalog paginating partial sets."""
-
     # the channel page only carries the first slice of a set; the rest
     # comes from the container endpoint's set-keyed pagination
     page = {
@@ -468,7 +454,6 @@ def test_channel_catalog_paginates_partial_sets() -> None:
 
 def test_channel_catalog_returns_empty_when_no_matching_container() -> None:
     """Test get_channel_catalog returning no items without a matching container."""
-
     page = {
         "page": {
             "containers": [
@@ -489,7 +474,6 @@ def test_channel_catalog_returns_empty_when_no_matching_container() -> None:
 
 def test_channel_catalog_returns_none_on_page_failures() -> None:
     """Test get_channel_catalog returning None on page failures."""
-
     session = fake_session(request_response=httpx.Response(503))
     assert (
         asyncio.run(
@@ -509,7 +493,6 @@ def test_channel_catalog_returns_none_on_page_failures() -> None:
 
 def test_channel_catalog_returns_none_when_pagination_fails() -> None:
     """Test get_channel_catalog returning None when pagination fails."""
-
     page = {
         "page": {
             "containers": [
@@ -538,7 +521,6 @@ def test_channel_catalog_returns_none_when_pagination_fails() -> None:
 
 def test_tune_episode_posts_the_tune_body() -> None:
     """Test tune_episode posting the tune body."""
-
     tune = sample_json("episode_tune.json")
     session = fake_session(request_response=httpx.Response(200, json=tune))
 
@@ -560,7 +542,6 @@ def test_tune_episode_posts_the_tune_body() -> None:
 
 def test_tune_episode_returns_none_on_failure() -> None:
     """Test tune_episode returning None on failure."""
-
     session = fake_session(request_response=httpx.Response(500))
     assert asyncio.run(shows.tune_episode(session, "x")) is None
 
@@ -572,7 +553,6 @@ def test_tune_episode_returns_none_on_failure() -> None:
 
 def test_select_variant_matches_stream_quality() -> None:
     """Test _select_variant matching the stream quality."""
-
     master = sample_text("episode_master.m3u8")
 
     large = episode._select_variant(master, QualitySize.LARGE_256k)
@@ -588,14 +568,12 @@ def test_select_variant_matches_stream_quality() -> None:
 
 def test_select_variant_falls_back_to_first_variant() -> None:
     """Test _select_variant falling back to the first variant."""
-
     master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8\n"
     assert episode._select_variant(master, QualitySize.LARGE_256k) == "low.m3u8"
 
 
 def test_ensure_tuned_stores_stream_url_expiry_and_metadata() -> None:
     """Test ensure_tuned storing the stream url, directory and metadata."""
-
     tune = sample_json("episode_tune.json")
     session = fake_session(request_response=httpx.Response(200, json=tune))
     state = EpisodePlaybackState()
@@ -611,7 +589,6 @@ def test_ensure_tuned_stores_stream_url_expiry_and_metadata() -> None:
 
 def test_ensure_tuned_skips_tune_while_urls_are_fresh() -> None:
     """Test ensure_tuned skipping the tune while the urls are fresh."""
-
     session = fake_session(request_response=httpx.Response(500))
     state = EpisodePlaybackState()
     state.master_url = "https://example.test/master.m3u8"
@@ -624,7 +601,6 @@ def test_ensure_tuned_skips_tune_while_urls_are_fresh() -> None:
 
 def test_get_playlist_rewrites_key_and_picks_variant() -> None:
     """Test get_playlist rewriting the key URI and picking a variant."""
-
     tune = sample_json("episode_tune.json")
     master_url = tune["streams"][0]["urls"][0]["url"]
     master = sample_text("episode_master.m3u8")
@@ -665,7 +641,6 @@ def test_get_playlist_rewrites_key_and_picks_variant() -> None:
 
 def test_get_playlist_returns_none_when_playlist_unavailable() -> None:
     """Test get_playlist returning None when the playlist is unavailable."""
-
     session = fake_session(request_response=httpx.Response(500))
     state = EpisodePlaybackState()
 
@@ -701,7 +676,6 @@ def test_playlist_fetch_error_logs_exception(
 
 def test_get_segment_requires_a_resolved_directory_and_rejects_traversal() -> None:
     """Test get_segment needing a resolved directory and rejecting traversal."""
-
     session = fake_session(get_response=httpx.Response(200, content=b"seg"))
     state = EpisodePlaybackState()
 
@@ -731,7 +705,6 @@ def make_client(session: FakeSession) -> SXMClientAsync:
 
 def test_client_search_shows_and_episodes() -> None:
     """Test SXMClientAsync.search_shows and search_episodes."""
-
     search = sample_json("shows_search.json")
     session = fake_session(request_response=httpx.Response(200, json=search))
     client = make_client(session)
@@ -745,7 +718,6 @@ def test_client_search_shows_and_episodes() -> None:
 
 def test_client_get_show_and_episodes() -> None:
     """Test SXMClientAsync.get_show and get_show_episodes."""
-
     page = sample_json("show_page.json")
     session = fake_session(request_response=httpx.Response(200, json=page))
     client = make_client(session)
@@ -761,7 +733,6 @@ def test_client_get_channel_shows_and_episodes(
     channels_response: list[dict[str, Any]],
 ) -> None:
     """Test SXMClientAsync.get_channel_shows and get_channel_episodes."""
-
     channels = [XMChannel.from_dict(raw) for raw in channels_response]
     octane = next(channel for channel in channels if channel.id == "octane")
     page = {
@@ -795,7 +766,6 @@ def test_client_get_channel_shows_and_episodes(
 
 def test_client_get_episode_tunes_for_metadata() -> None:
     """Test SXMClientAsync.get_episode tuning for the metadata."""
-
     page = sample_json("episode_page.json")
     tune = sample_json("episode_tune.json")
 
@@ -818,7 +788,6 @@ def test_client_get_episode_tunes_for_metadata() -> None:
 
 def test_client_get_episode_returns_none_when_missing() -> None:
     """Test SXMClientAsync.get_episode returning None for a missing episode."""
-
     session = fake_session(request_response=httpx.Response(404))
     client = make_client(session)
 
@@ -827,7 +796,6 @@ def test_client_get_episode_returns_none_when_missing() -> None:
 
 def test_client_get_episode_playlist_and_segment() -> None:
     """Test SXMClientAsync.get_episode_playlist and get_episode_segment."""
-
     tune = sample_json("episode_tune.json")
     master_url = tune["streams"][0]["urls"][0]["url"]
     master = sample_text("episode_master.m3u8")

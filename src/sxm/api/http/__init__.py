@@ -1,5 +1,5 @@
 """
-HTTP server package for sxm
+HTTP server package for sxm.
 
 Assembles the `channels`, `shows`, `episodes` and `docs` request handlers
 and the unprefixed `key` handler into one aiohttp application.
@@ -73,7 +73,7 @@ def make_apis(
     on_segment: Callable[[str, float, str], None] | None = None,
 ) -> dict[str, BaseRequestHandler]:
     """
-    Creates the HTTP API handlers sharing one `SXMClientAsync`
+    Create the HTTP API handlers sharing one `SXMClientAsync`.
 
     Returns a dict keyed `key`, `channels`, `shows` and `episodes`. Each
     handler exposes a `cleanup` coroutine that releases what it holds.
@@ -90,7 +90,6 @@ def make_apis(
         id)` each time a playlist segment is served. Defaults to `None`
 
     """
-
     return {
         "key": KeyRequestHandler(sxm),
         "channels": ChannelsRequestHandler(
@@ -114,15 +113,15 @@ def make_http_dispatcher(
     apis: dict[str, BaseRequestHandler],
 ) -> Callable[[web.Request], Awaitable[web.StreamResponse]]:
     """
-    Wraps the API handlers into one aiohttp request handler
+    Wrap the API handlers into one aiohttp request handler.
 
     Redirects `/` and `/api/` to the docs UI, then dispatches each request
     to the first handler whose route table matches the request path,
     answering `404` when none does. The docs handler is included even when
     `apis` does not supply one.
     """
-
     handlers: dict[str, BaseRequestHandler] = dict(apis)
+
     handlers.setdefault("docs", DocsRequestHandler())
     routes: list[ProxyRoute] = []
     for name, handler in handlers.items():
@@ -147,15 +146,15 @@ def make_http_application(
     on_segment: Callable[[str, float, str], None] | None = None,
 ) -> web.Application:
     """
-    Creates and returns the aiohttp application serving the full proxy API
+    Create and returns the aiohttp application serving the full proxy API.
 
     Mounts every route handler (docs included) behind
     `trailing_slash_middleware` and wires an `on_cleanup` hook that
     releases each handler's resources. It does not close the SXM session,
     since the caller owns the client.
     """
-
     app = web.Application(middlewares=[trailing_slash_middleware])
+
     app.router.add_get("/", _root_redirect)
     app.router.add_get("/api/", _root_redirect)
 
@@ -179,7 +178,7 @@ def make_http_application(
 
 def proxy_match(path: str) -> ProxyMatch | None:
     """
-    Matches a request path against the proxy's route table
+    Match a request path against the proxy's route table.
 
     Returns the route's kind and captured path params without a handler
     instance, which is what lets other components (like the player's
@@ -190,7 +189,6 @@ def proxy_match(path: str) -> ProxyMatch | None:
     `docs` or `openapi`; `None` means the path names nothing the proxy
     serves.
     """
-
     classes = (
         ("channels", ChannelsRequestHandler),
         ("key", KeyRequestHandler),
@@ -219,7 +217,8 @@ def run_http_server(
     precache: bool = True,
 ) -> None:
     """
-    Creates and runs an `aiohttp` web application that proxies SXM
+    Create and runs an `aiohttp` web application that proxies SXM.
+
     HLS requests without authentication.
 
     You still need a valid SXM account with streaming rights,
@@ -233,7 +232,6 @@ def run_http_server(
         IP address to bind SXM Proxy server on
 
     """
-
     if logger is None:
         logger = logging.getLogger(__name__)
 

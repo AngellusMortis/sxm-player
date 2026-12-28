@@ -37,7 +37,7 @@ __all__ = [
 
 
 class NowPlayingPayload(BaseModel):
-    """Live now-playing snapshot served by the CLI and the HTTP API"""
+    """Live now-playing snapshot served by the CLI and the HTTP API."""
 
     # the channel's `id` (its url name, like `octane`), not its guid
     channel_id: str
@@ -51,7 +51,7 @@ class NowPlayingPayload(BaseModel):
 
 
 class ShowPayload(BaseModel):
-    """On-demand show payload served by the CLI and the HTTP API"""
+    """On-demand show payload served by the CLI and the HTTP API."""
 
     guid: str
     title: str
@@ -62,7 +62,7 @@ class ShowPayload(BaseModel):
 
 
 class EpisodePayload(BaseModel):
-    """On-demand episode payload served by the CLI and the HTTP API"""
+    """On-demand episode payload served by the CLI and the HTTP API."""
 
     guid: str
     title: str
@@ -77,25 +77,23 @@ class EpisodePayload(BaseModel):
 
 
 class ShowDetailPayload(ShowPayload):
-    """A show along with its latest episodes"""
+    """A show along with its latest episodes."""
 
     episodes: list[EpisodePayload] = []
 
 
 def channels_payload(raw_channels: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
-    Builds the lineup payload out of raw SXM catalog entries
+    Build the lineup payload out of raw SXM catalog entries.
 
     The entries pass through exactly as SXM sends them, which is the
     shape `XMChannel.from_dict` maps to a pydantic model.
     """
-
     return raw_channels
 
 
 def channel_payload(channel: XMChannel) -> dict[str, Any]:
-    """Builds the payload for a single channel, an `XMChannel` model"""
-
+    """Build the payload for a single channel, an `XMChannel` model."""
     return channel.model_dump()
 
 
@@ -103,13 +101,13 @@ def now_playing_payload(
     channel: XMChannel, data: dict[str, Any]
 ) -> dict[str, Any] | None:
     """
-    Builds the now-playing payload for a channel's live data
+    Build the now-playing payload for a channel's live data.
 
     Returns `None` when the channel has no cut on air yet, and raises
     `KeyError` or `ValueError` when SXM's payload is malformed.
     """
-
     live = XMLiveChannel.from_dict(data)
+
     latest = live.get_latest_cut()
     if latest is None:
         return None
@@ -141,15 +139,13 @@ def now_playing_payload(
 
 
 def _entity(raw: dict[str, Any]) -> dict[str, Any]:
-    """Unwraps an item dict (which nests its entity) or passes an entity on"""
-
+    """Unwraps an item dict (which nests its entity) or passes an entity on."""
     entity = raw.get("entity")
     return entity if isinstance(entity, dict) else raw
 
 
 def _text(texts: dict[str, Any], key: str, field: str = "default") -> str | None:
-    """Reads one default/short text out of an SXM texts block, if present"""
-
+    """Read one default/short text out of an SXM texts block, if present."""
     block = texts.get(key)
     if not isinstance(block, dict):
         return None
@@ -158,15 +154,13 @@ def _text(texts: dict[str, Any], key: str, field: str = "default") -> str | None
 
 
 def _iso_to_ms(value: object) -> int | None:
-    """Converts one of SXM's ISO timestamps into epoch milliseconds"""
-
+    """Convert one of SXM's ISO timestamps into epoch milliseconds."""
     timestamp = parse_timestamp(value)
     return int(timestamp * 1000) if timestamp is not None else None
 
 
 def _first_not_none(*values: Any) -> Any:  # noqa: ANN401
-    """Returns the first value that is not None"""
-
+    """Return the first value that is not None."""
     for value in values:
         if value is not None:
             return value
@@ -227,28 +221,25 @@ def _episode_model(raw: dict[str, Any]) -> EpisodePayload:
 
 
 def show_payload(raw: dict[str, Any]) -> dict[str, Any]:
-    """Builds the payload for a show entity or a search/page item wrapping one"""
-
+    """Build the payload for a show entity or a search/page item wrapping one."""
     return _show_model(raw).model_dump()
 
 
 def episode_payload(raw: dict[str, Any]) -> dict[str, Any]:
     """
-    Builds the payload for an episode entity, catalog item or tuned detail
+    Build the payload for an episode entity, catalog item or tuned detail.
 
     Accepts a raw entity, a search/page item (with its `decorations`) and
     the entity/metadata dict the client's episode detail returns; the
     metadata from tuning fills in anything the catalog leaves out.
     """
-
     return _episode_model(raw).model_dump()
 
 
 def show_detail_payload(
     entity: dict[str, Any], episodes: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """Builds a show payload along with its list of episode payloads"""
-
+    """Build a show payload along with its list of episode payloads."""
     show = _show_model(entity)
     payload = ShowDetailPayload(
         **show.model_dump(),

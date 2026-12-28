@@ -51,7 +51,7 @@ KeyGetter = Callable[[str], Awaitable[bytes | None]]
 
 class XtraPlaybackState:
     """
-    Rolling tune/peek queue and stitched segment timeline for one XTRA channel
+    Rolling tune/peek queue and stitched segment timeline for one XTRA channel.
 
     XTRA channels are not live streams: each tune/peek response hands back
     short VOD clips (songs and interstitials) that get stitched into a
@@ -84,17 +84,18 @@ class XtraPlaybackState:
 
     @property
     def total_duration(self) -> float:
+        """Get the total duration of all segments."""
         return self.ends[-1] if self.ends else 0.0
 
     def invalidate(self) -> None:
         """
-        Drops the stored clip urls so the channel's next playlist tunes again
+        Drop the stored clip urls so the channel's next playlist tunes again.
 
         The stitched timeline stays intact; its segments resolve to nothing
         until a fresh tune repopulates the clip bases
         """
-
         self.bases.clear()
+
         # queued clips carry the lapsed url too, and their ids would
         # otherwise dedupe the fresh versions out of the retune
         self.pending.clear()
@@ -102,14 +103,14 @@ class XtraPlaybackState:
 
     def _active_stream_ids(self) -> set[Any]:
         """
-        Ids of clips still queued or whose stitched segment has not played out
+        Ids of clips still queued or whose stitched segment has not played out.
 
         The SXM XTRA queue is a rotation that repeats clip ids, so an id is
         only deduplicated while a copy of it is actually in flight; once its
         clip has played out it may be queued again
         """
-
         active = {s.get("id") for s in self.pending if s.get("id") is not None}
+
         # while the timeline has not started everything appended is in flight
         pos = 0.0 if self.epoch is None else time.monotonic() - self.epoch
         for clip in reversed(self.clips):
@@ -121,8 +122,7 @@ class XtraPlaybackState:
         return active
 
     def ingest(self, response: dict[str, Any]) -> int:
-        """Adds a tune/peek response to the queue, returning new stream count"""
-
+        """Add a tune/peek response to the queue, returning new stream count."""
         streams = response.get("streams", [])
         active = self._active_stream_ids()
         new_streams = 0
@@ -147,6 +147,7 @@ class XtraPlaybackState:
         return new_streams
 
     def add_segment(self, duration: float, path: str, key_id: str, iv: int) -> None:
+        """Append a segment to the playlist."""
         start = self.total_duration
         self.ends.append(start + duration)
         self.segments.append(
@@ -164,15 +165,16 @@ def segment_url(
     channel: str | None = None,
 ) -> tuple[XtraPlaybackState | None, str | None]:
     """
-    Resolves an `xtra/` segment path from a playlist to the state of the
-    channel it belongs to and the url SXM serves it at
+    Resolve an `xtra/` segment path from a playlist to the state of the.
+
+    channel it belongs to and the url SXM serves it at.
 
     `channel` is the requesting channel's guid. Clip paths are shared
     across channels, so that state is tried first when given; without it
     the first state holding the clip's base url wins.
     """
-
     # xtra/<clip id>/<path under the clip's variant playlist>
+
     parts = path.split("/", 2)
     if len(parts) != _XTRA_PATH_PARTS:
         return None, None
@@ -193,8 +195,7 @@ def segment_url(
 
 
 def _track_item(stream: dict[str, Any]) -> dict[str, Any] | None:
-    """Returns a clip's first whole-track item, if it has one"""
-
+    """Return a clip's first whole-track item, if it has one."""
     xtra = stream.get("metadata") or {}
     items = (xtra.get("xtra") or {}).get("items") or []
     for item in items:
@@ -212,7 +213,7 @@ def _live_payload(
     channel: XMChannel, state: XtraPlaybackState, first: int
 ) -> dict[str, Any] | None:
     """
-    Builds a live channel data payload for the clips appended since `first`
+    Build a live channel data payload for the clips appended since `first`.
 
     Clip offsets on the stitched timeline convert to wall-clock timestamps
     through the epoch pair, giving the payload the same cut-marker shape
@@ -221,7 +222,6 @@ def _live_payload(
     Clips without a whole-track item (interstitials) contribute nothing, and
     a payload with no cuts is None.
     """
-
     if state.epoch_wall is None:
         return None
 
@@ -258,14 +258,13 @@ async def get_playlist(
     get_key: KeyGetter | None = None,
 ) -> str | None:
     """
-    Builds a live-style sliding-window playlist for an XTRA channel
+    Build a live-style sliding-window playlist for an XTRA channel.
 
     `update_handler` receives every raw tune and peek response, plus
     synthesized live channel data as stitched clips become playable.
     `get_key` lets each clip's audio be measured, so the timeline runs at
     the pace of the audio; without it the playlists' `#EXTINF` is trusted.
     """
-
     if not state.tuned and await _tune(session, state, channel, update_handler) == 0:
         _LOGGER.warning(
             "XTRA playlist unavailable for %s (tune failed)", channel.pretty_name
@@ -337,12 +336,12 @@ async def _tune(
     update_handler: UpdateHandler,
 ) -> int:
     """
-    Tunes an XTRA channel, seeding the playback queue
+    Tunes an XTRA channel, seeding the playback queue.
 
     returns the number of new clips queued
     """
-
     data = await tune_source(session, channel)
+
     if data is None:
         return 0
 
@@ -364,13 +363,13 @@ async def _peek(
     update_handler: UpdateHandler,
 ) -> int | None:
     """
-    Requests the next clip in the queue, which rotates the sequence token
-    that chains the peek after it
+    Request the next clip in the queue, which rotates the sequence token.
+
+    that chains the peek after it.
 
     returns the number of new clips queued, or None when there is no
     sequence token yet or the request failed
     """
-
     if state.sequence_token is None:
         return None
 
@@ -404,8 +403,7 @@ async def _peek(
 async def _held_seconds(
     session: SXMSession, url: str, key: bytes, index: int
 ) -> float | None:
-    """Fetches one clip segment and measures the audio it holds"""
-
+    """Fetch one clip segment and measures the audio it holds."""
     try:
         res = await session.get(url)
     except httpx.RequestError as exc:
@@ -436,15 +434,15 @@ async def _measure_clip(
     get_key: KeyGetter,
 ) -> list[float] | None:
     """
-    Works out how much audio each segment of a clip holds
+    Works out how much audio each segment of a clip holds.
 
     A clip's playlist can declare more `#EXTINF` time than its segments
     hold. Every segment but the last holds the same amount, so the first
     one gives the ratio for those and the last one is measured by itself.
     Returns None when the audio cannot be measured.
     """
-
     key = await get_key(key_id)
+
     if key is None:
         return None
 
@@ -471,11 +469,12 @@ async def _append_stream(  # noqa: C901, PLR0912, PLR0915
     get_key: KeyGetter | None = None,
 ) -> bool:
     """
-    Fetches one clip's manifests and appends its segments to the stitched
-    timeline
-    """
+    Fetch one clip's manifests and appends its segments to the stitched.
 
+    timeline.
+    """
     stream_id = stream.get("id")
+
     urls = stream.get("urls") or []
     primary = next((u["url"] for u in urls if u.get("isPrimary")), None)
     if primary is None and urls:
@@ -596,10 +595,10 @@ async def _ensure_buffer(
     get_key: KeyGetter | None = None,
 ) -> bool:
     """
-    Extends the stitched timeline out to the buffering horizon, pulling
-    queued clips forward and peeking more when the queue empties
-    """
+    Extend the stitched timeline out to the buffering horizon, pulling.
 
+    queued clips forward and peeking more when the queue empties.
+    """
     if state.epoch is None:
         needed = BUFFER_SECONDS
     else:

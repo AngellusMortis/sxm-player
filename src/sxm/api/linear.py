@@ -41,7 +41,7 @@ KEY_URI_RE = re.compile(r'URI="[^"]*/playback/key/v1/([0-9a-f-]+)"')
 
 
 class LinearPlaybackState:
-    """Tuned stream urls and playlist bookkeeping for one linear channel"""
+    """Tuned stream urls and playlist bookkeeping for one linear channel."""
 
     def __init__(self) -> None:
         # master playlist urls from the last tune, keyed by stream name,
@@ -73,18 +73,18 @@ class LinearPlaybackState:
 
     @property
     def can_retune(self) -> bool:
-        """Whether the last tune attempt is far enough back to tune again"""
+        """Whether the last tune attempt is far enough back to tune again."""
         return (
             self.last_tune is None
             or time.monotonic() - self.last_tune >= RETUNE_COOLDOWN
         )
 
     def invalidate(self) -> None:
-        """Lapses the tuned urls so the next playlist tunes the channel again"""
+        """Lapses the tuned urls so the next playlist tunes the channel again."""
         self.valid_until = 0.0
 
     def reset_stream(self) -> None:
-        """Returns the channel to the client's stream with SXM's numbering"""
+        """Return the channel to the client's stream with SXM's numbering."""
         self.failed_over = False
         self.stream = None
         self.edge = None
@@ -94,7 +94,7 @@ class LinearPlaybackState:
         self, name: str, first: int, clocks: list[float | None]
     ) -> int:
         """
-        Gets what to add to a playlist's media sequence numbers
+        Get what to add to a playlist's media sequence numbers.
 
         The two streams of a channel number their segments independently.
         After a switch the new stream's segment airing where the last
@@ -115,7 +115,6 @@ class LinearPlaybackState:
         int
 
         """
-
         if self.edge is not None and self.stream != name:
             edge_sequence, edge_clock = self.edge
             index = len(clocks) - 1
@@ -135,11 +134,12 @@ def segment_url(
     states: dict[str, LinearPlaybackState], path: str
 ) -> tuple[LinearPlaybackState | None, str | None]:
     """
-    Resolves a `live/` segment path from a playlist to the state of the
-    channel it belongs to and the url SXM serves it at
-    """
+    Resolve a `live/` segment path from a playlist to the state of the.
 
+    channel it belongs to and the url SXM serves it at.
+    """
     # live/<channel guid>/<stream name>/<path under its variant playlist>
+
     parts = path.split("/", 3)
     state = states.get(parts[1]) if len(parts) == _LIVE_PATH_PARTS else None
     variant = state.variants.get(parts[2]) if state is not None else None
@@ -161,16 +161,17 @@ async def get_playlist(
     use_cache: bool,
 ) -> tuple[str | None, dict[str, Any] | None, bool]:
     """
-    Fetches a linear channel's live-edge playlist, tuning the channel first
-    when its stream urls are missing or lapsing
+    Fetch a linear channel's live-edge playlist, tuning the channel first.
+
+    when its stream urls are missing or lapsing.
 
     returns the playlist (None when SXM served none), the live metadata of
     a tune this call made (None when it made none) and whether the primary
     stream is the one that answered, which differs from `use_primary` when
     the fetch failed over to the other stream
     """
-
     live: dict[str, Any] | None = None
+
     lapsing = time.time() >= state.valid_until - RETUNE_MARGIN
     if not use_cache or not state.masters or (lapsing and state.can_retune):
         live = await _tune(session, state, channel)
@@ -193,13 +194,13 @@ async def _tune(
     session: SXMSession, state: LinearPlaybackState, channel: XMChannel
 ) -> dict[str, Any] | None:
     """
-    Tunes a linear channel and stores its stream urls
+    Tunes a linear channel and stores its stream urls.
 
     returns the live metadata that rides along with the tune, or None
     when the tune failed
     """
-
     state.last_tune = time.monotonic()
+
     data = await tune_source(session, channel)
     if data is None:
         return None
@@ -242,12 +243,12 @@ async def _fetch_playlist(
     use_primary: bool,
 ) -> tuple[str | None, bool]:
     """
-    Fetches the selected stream's playlist, failing over to the other
+    Fetch the selected stream's playlist, failing over to the other.
 
     returns the playlist and whether the primary stream served it
     """
-
     selected = "primary" if use_primary else "secondary"
+
     other = "secondary" if use_primary else "primary"
 
     playlist = await _fetch_stream(session, state, channel, selected, quality)
@@ -273,8 +274,7 @@ async def _fetch_stream(
     name: str,
     quality: QualitySize,
 ) -> str | None:
-    """Fetches one stream's live playlist and rewrites it for the proxy"""
-
+    """Fetch one stream's live playlist and rewrites it for the proxy."""
     url = state.variants.get(name)
     if url is None:
         master = state.masters.get(name)
@@ -331,8 +331,7 @@ async def _fetch_stream(
 async def _get_variant_url(
     session: SXMSession, url: str, quality: QualitySize
 ) -> str | None:
-    """Picks the variant playlist for the stream quality out of a master"""
-
+    """Pick the variant playlist for the stream quality out of a master."""
     try:
         res = await session.get(url)
     except httpx.RequestError:
@@ -380,8 +379,7 @@ async def _get_variant_url(
 
 
 def _implicit_iv(key: str) -> bool:
-    """Whether a key line leaves the IV to the segment's media sequence"""
-
+    """Whether a key line leaves the IV to the segment's media sequence."""
     return "METHOD=NONE" not in key and "IV=" not in key
 
 
@@ -391,7 +389,7 @@ def _trim_playlist(  # noqa: C901, PLR0912, PLR0915
     sequence_offset: Callable[[int, list[float | None]], int] | None = None,
 ) -> tuple[str | None, dict[str, float]]:
     """
-    Cuts a linear playlist down to its live edge and points it at the proxy
+    Cuts a linear playlist down to its live edge and points it at the proxy.
 
     only the newest `WINDOW_SEGMENTS` are kept, with segment paths moved
     under `prefix` and key uris rewritten to the `/key/<id>` route; returns
@@ -408,8 +406,8 @@ def _trim_playlist(  # noqa: C901, PLR0912, PLR0915
         If a sequence number or segment duration is malformed
 
     """
-
     header: list[str] = []
+
     segments: list[dict[str, Any]] = []
     media_sequence = 0
     discontinuity_sequence: int | None = None

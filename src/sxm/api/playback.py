@@ -21,8 +21,7 @@ KEY_LENGTH = 16
 
 
 async def tune_source(session: SXMSession, channel: XMChannel) -> dict[str, Any] | None:
-    """Tunes a channel and returns the raw `tuneSource` response"""
-
+    """Tunes a channel and returns the raw `tuneSource` response."""
     if channel.is_xtra:
         # the WEB variant points at a phantom manifest for XTRA, where the
         # web player sends FULL with track resume support
@@ -64,8 +63,7 @@ async def tune_source(session: SXMSession, channel: XMChannel) -> dict[str, Any]
 
 
 async def get_key(session: SXMSession, key_id: str) -> bytes | None:
-    """Fetches the AES-128 key a stream's segments are encrypted with"""
-
+    """Fetch the AES-128 key a stream's segments are encrypted with."""
     response = await session.request("GET", f"/playback/key/v1/{key_id}")
     if response is None or response.is_error:
         _LOGGER.warning("Unable to get playback key %s", key_id)

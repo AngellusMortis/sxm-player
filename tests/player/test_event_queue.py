@@ -38,7 +38,6 @@ def make_queue_fixture() -> Iterator[Callable[..., Queue]]:
 
 def test_event_message_fields() -> None:
     """Test EventMessage fields and its string form."""
-
     message = EventMessage("test-src", EventTypes.SXM_STATUS, "hello")
 
     assert message.msg_src == "test-src"
@@ -51,7 +50,6 @@ def test_event_message_fields() -> None:
 
 def test_event_message_ids_are_ordered() -> None:
     """Test EventMessage ids never sorting a later message first."""
-
     first = _message()
     second = _message()
 
@@ -61,7 +59,6 @@ def test_event_message_ids_are_ordered() -> None:
 
 def test_queue_fifo(make_queue: Callable[..., Queue]) -> None:
     """Test Queue returning messages in the order they were put."""
-
     queue = make_queue()
 
     assert queue.safe_put(_message("first")) is True
@@ -77,7 +74,6 @@ def test_queue_fifo(make_queue: Callable[..., Queue]) -> None:
 
 def test_safe_get_empty_returns_none(make_queue: Callable[..., Queue]) -> None:
     """Test Queue.safe_get returning None on an empty queue."""
-
     queue = make_queue()
 
     assert queue.safe_get() is None
@@ -87,7 +83,6 @@ def test_safe_get_without_timeout_returns_immediately(
     make_queue: Callable[..., Queue],
 ) -> None:
     """Test Queue.safe_get polling without blocking when timeout is None."""
-
     # timeout=None polls the queue without blocking
     queue = make_queue()
 
@@ -107,7 +102,6 @@ def test_safe_get_without_timeout_returns_immediately(
 
 def test_safe_put_full_returns_false(make_queue: Callable[..., Queue]) -> None:
     """Test Queue.safe_put returning False on a full queue."""
-
     queue = make_queue(maxsize=1)
 
     assert queue.safe_put(_message()) is True
@@ -116,7 +110,6 @@ def test_safe_put_full_returns_false(make_queue: Callable[..., Queue]) -> None:
 
 def test_drain_yields_remaining(make_queue: Callable[..., Queue]) -> None:
     """Test Queue.drain yielding the remaining messages."""
-
     queue = make_queue()
     queue.safe_put(_message("first"))
     queue.safe_put(_message("second"))
@@ -129,7 +122,6 @@ def test_drain_yields_remaining(make_queue: Callable[..., Queue]) -> None:
 
 def test_safe_drain_counts_leftovers(make_queue: Callable[..., Queue]) -> None:
     """Test Queue.safe_drain counting the leftover messages."""
-
     queue = make_queue()
     queue.safe_put(_message("first"))
     queue.safe_put(_message("second"))
@@ -140,7 +132,6 @@ def test_safe_drain_counts_leftovers(make_queue: Callable[..., Queue]) -> None:
 
 def test_safe_drain_abandons_partial_frame(make_queue: Callable[..., Queue]) -> None:
     """Test Queue.safe_drain abandoning a partial frame after its timeout."""
-
     # a producer killed mid-feed leaves a truncated frame in the pipe: the
     # length header promises more bytes than were written, and mp's
     # get() blocks forever completing the read — the bounded drain
@@ -161,7 +152,6 @@ def test_safe_drain_abandons_partial_frame(make_queue: Callable[..., Queue]) -> 
 
 def test_safe_close_returns_leftover_count(make_queue: Callable[..., Queue]) -> None:
     """Test Queue.safe_close returning the leftover message count."""
-
     # safe_close reports how many events it drained on the way out so
     # shutdown logs can say whether anything was lost
     queue = make_queue()
@@ -173,7 +163,6 @@ def test_safe_close_returns_leftover_count(make_queue: Callable[..., Queue]) -> 
 
 def test_safe_close_empty_returns_zero(make_queue: Callable[..., Queue]) -> None:
     """Test Queue.safe_close returning zero on an empty queue."""
-
     queue = make_queue()
 
     assert queue.safe_close() == 0
@@ -183,7 +172,6 @@ def test_safe_close_tolerates_already_closed_queue(
     make_queue: Callable[..., Queue],
 ) -> None:
     """Test Queue.safe_close on a queue that is already closed."""
-
     # teardown (and Runner.stop_queues) may meet a queue the test already
     # closed; get() refuses on a closed queue, so the drain is skipped and
     # only the join remains
@@ -198,7 +186,6 @@ def test_safe_join_thread_waits_for_flushed_feeder(
     make_queue: Callable[..., Queue],
 ) -> None:
     """Test Queue.safe_join_thread waiting for a feeder that flushes."""
-
     # a healthy feeder flushes its buffer and exits on close(); the bounded
     # join then observes it finish and reports success
     queue = make_queue()
@@ -212,7 +199,6 @@ def test_safe_join_thread_abandons_wedged_feeder(
     make_queue: Callable[..., Queue],
 ) -> None:
     """Test Queue.safe_join_thread abandoning a wedged feeder after its timeout."""
-
     # a pickled event far past the ~64 KiB pipe buffer blocks the feeder
     # mid-write forever when nothing ever drains it; joining it must be
     # bounded and abandon the feeder on expiry instead of hanging

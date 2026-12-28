@@ -1,7 +1,8 @@
 """
 ArchiveWorker chunk-grid behavior: names must stay stable while the
 stream anchor jitters, and only a sustained anchor movement may rebase
-them. The ffmpeg splice is patched out; its calls are inspected."""
+them. The ffmpeg splice is patched out; its calls are inspected.
+"""
 
 from __future__ import annotations
 
@@ -66,8 +67,8 @@ def _build_worker(
 
 def _write_stream_file(tmp_path: Path, size: int = 4096) -> None:
     """The rolling buffer the archiver splices from; a growing size keeps
-    the stalled-buffer kill from firing between passes."""
-
+    the stalled-buffer kill from firing between passes.
+    """
     stream = tmp_path / "streams" / "octane.aac"
     stream.parent.mkdir(parents=True, exist_ok=True)
     stream.write_bytes(b"s" * size)
@@ -75,8 +76,8 @@ def _write_stream_file(tmp_path: Path, size: int = 4096) -> None:
 
 def _anchor(worker: ArchiveWorker, spawn: float, phi: float = PHI) -> None:
     """Seeds the worker state with a stream anchor: position 0 sits at
-    radio time `phi`, `RECORDED` seconds after the recorder spawned."""
-
+    radio time `phi`, `RECORDED` seconds after the recorder spawned.
+    """
     worker._state.set_stream_anchor(("octane", phi, spawn))
 
 
@@ -89,7 +90,6 @@ def _archive_names(tmp_path: Path) -> list[str]:
 
 def _windows(names: list[str]) -> list[Any]:
     """Parsed `(start, end)` radio-time windows of archive chunk names."""
-
     parsed = []
     for name in names:
         parts = name.split(".")
@@ -101,7 +101,6 @@ def test_pass_without_an_anchor_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ArchiveWorker.loop writing nothing without a stream anchor."""
-
     # position 0 has no radio-time mapping until the server serves a
     # segment: naming chunks now would guess, and guessed names never
     # match later passes
@@ -118,7 +117,6 @@ def test_stalled_buffer_resets_only_after_repeated_passes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ArchiveWorker resetting a stalled channel only after repeated passes."""
-
     # an upstream playlist rewrite can stall the recorder for a while without
     # it being wedged, so one no-growth pass is tolerated; the channel is
     # reset only once the stall has lasted STALLED_PASSES_BEFORE_RESET passes
@@ -142,7 +140,6 @@ def test_growing_buffer_clears_stall_count(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ArchiveWorker.loop clearing the stall count when the buffer grows."""
-
     # a pass with growth ends the stall episode: a later stall starts its
     # count over instead of resetting the channel on its first stalled pass
     worker, _splice_calls = _build_worker(tmp_path, monkeypatch)
@@ -171,7 +168,6 @@ def test_anchor_jitter_keeps_chunk_names_stable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ArchiveWorker.loop keeping chunk names stable under anchor jitter."""
-
     worker, splice_calls = _build_worker(tmp_path, monkeypatch)
     _write_stream_file(tmp_path)
     spawn = monotonic() - RECORDED
@@ -197,7 +193,6 @@ def test_sustained_anchor_movement_rebases_chunk_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ArchiveWorker.loop rebasing chunk names on a sustained anchor movement."""
-
     worker, _splice_calls = _build_worker(tmp_path, monkeypatch)
     _write_stream_file(tmp_path)
     spawn = monotonic() - RECORDED
@@ -225,7 +220,6 @@ def test_recorder_restart_starts_a_fresh_grid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ArchiveWorker.loop starting a fresh chunk grid after a recorder restart."""
-
     worker, splice_calls = _build_worker(tmp_path, monkeypatch)
     _write_stream_file(tmp_path)
     spawn = monotonic() - RECORDED
@@ -252,7 +246,6 @@ def test_chunks_stop_where_the_stream_file_ends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ArchiveWorker.loop splicing only the audio the stream file holds."""
-
     # the clock says two chunks are complete, but the recorder fell behind
     # and the file only holds enough audio for the first
     worker, splice_calls = _build_worker(tmp_path, monkeypatch)
@@ -269,7 +262,6 @@ def test_chunks_past_retention_are_not_spliced_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ArchiveWorker.loop leaving chunks past retention unspliced."""
-
     # the buffer holds a day more audio than usual, so its first two
     # chunks ended over 24 hours ago and retention has dropped them
     worker, splice_calls = _build_worker(tmp_path, monkeypatch)
@@ -287,7 +279,6 @@ def test_failed_splice_leaves_no_partial_chunk_behind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ArchiveWorker.loop leaving no partial chunk after a failed splice."""
-
     worker, splice_calls = _build_worker(tmp_path, monkeypatch)
 
     # ffmpeg dies partway: the output file exists, but the splice

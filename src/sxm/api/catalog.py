@@ -62,14 +62,12 @@ ChannelSortFilter = ChannelSort | str
 
 
 def is_xtra(channel: dict[str, Any]) -> bool:
-    """Whether a raw channel dictionary is an XTRA (shuffle) channel"""
-
+    """Whether a raw channel dictionary is an XTRA (shuffle) channel."""
     return bool(channel["entity"].get("type") == "channel-xtra")
 
 
 def _enum_value(value: Enum | str | None) -> str | None:
-    """Accepts a filter enum or a raw string id and returns the raw id"""
-
+    """Accept a filter enum or a raw string id and returns the raw id."""
     if value is None:
         return None
     if isinstance(value, Enum):
@@ -78,8 +76,7 @@ def _enum_value(value: Enum | str | None) -> str | None:
 
 
 def encode_query(view_input: dict[str, Any]) -> str:
-    """Encodes a browse ViewInput payload into the `q` url parameter"""
-
+    """Encode a browse ViewInput payload into the `q` url parameter."""
     encoded = base64.urlsafe_b64encode(
         json.dumps(view_input, separators=(",", ":")).encode()
     )
@@ -95,12 +92,13 @@ async def _fetch_page(
     attempts_left: int,
 ) -> tuple[list[dict[str, Any]], int] | None:
     """
-    Fetches one page of the catalog and returns `(items, total_lineup_size)`,
-    or None when SXM did not serve it; `attempts_left` is the retry budget
-    the caller still holds, reported in the failure warning
-    """
+    Fetch one page of the catalog and returns `(items, total_lineup_size)`,.
 
+    or None when SXM did not serve it; `attempts_left` is the retry budget
+    the caller still holds, reported in the failure warning.
+    """
     # pagination and sort only take effect inside the per-set input, and
+
     # SXM silently ignores the top-level offset
     set_input: dict[str, Any] = {
         "pagination": {"offset": {"setItemsOffset": offset, "setItemsLimit": limit}}
@@ -158,13 +156,13 @@ async def iter_channels(
     sort: ChannelSortFilter | None,
 ) -> AsyncGenerator[dict[str, Any]]:
     """
-    Walks the catalog page by page, yielding its raw channel dictionaries
+    Walk the catalog page by page, yielding its raw channel dictionaries.
 
     a page SXM does not serve is asked for again up to `max_attempts`
     times over the whole walk
     """
-
     attempts_left = max_attempts
+
     offset = 0
     while True:
         page = await _fetch_page(

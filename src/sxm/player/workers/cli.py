@@ -1,3 +1,5 @@
+"""Provide the CLI player worker."""
+
 from __future__ import annotations
 
 import shlex
@@ -16,6 +18,8 @@ FFMPEG_HLS_COMMAND = "ffmpeg -nostdin -y -loglevel fatal -i {} {} {}"
 
 
 class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
+    """Play audio through the CLI player."""
+
     channel_id: str | None
     stream_protocol: str
     direct_url: str | None

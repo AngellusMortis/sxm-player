@@ -25,8 +25,7 @@ CHANNEL_CACHE_TTL = 24 * 60 * 60
 
 
 def _cache_root() -> Path:
-    """The package's cache folder, following the XDG cache spec"""
-
+    """Resolve the package's cache folder, following the XDG cache spec."""
     xdg_cache_home = os.environ.get("XDG_CACHE_HOME", "")
     if xdg_cache_home and Path(xdg_cache_home).is_absolute():
         base = Path(xdg_cache_home)
@@ -36,21 +35,20 @@ def _cache_root() -> Path:
 
 
 def channels_cache_path() -> Path:
-    """Where the cached channel lineup lives, following the XDG cache spec"""
-
+    """Where the cached channel lineup lives, following the XDG cache spec."""
     return _cache_root() / "channels.json"
 
 
 def load_channels_cache() -> list[dict[str, Any]] | None:
     """
-    Reads a fresh cached lineup from disk
+    Read a fresh cached lineup from disk.
 
     Returns None when the file is missing, older than `CHANNEL_CACHE_TTL`,
     unreadable, or in a format this version does not understand — every
     cache miss means the caller should fall back to fetching the catalog
     """
-
     path = channels_cache_path()
+
     try:
         if time.time() - path.stat().st_mtime > CHANNEL_CACHE_TTL:
             return None
@@ -67,8 +65,7 @@ def load_channels_cache() -> list[dict[str, Any]] | None:
 
 
 def store_channels_cache(channels: list[dict[str, Any]]) -> None:
-    """Writes the lineup to the cache file, replacing any older copy"""
-
+    """Write the lineup to the cache file, replacing any older copy."""
     path = channels_cache_path()
     body = {"version": CHANNEL_CACHE_VERSION, "channels": channels}
     try:

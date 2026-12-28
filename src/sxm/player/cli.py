@@ -215,7 +215,7 @@ def _resolve_log_destinations(
     log_file_handler: LogFileHandlerChoice,
 ) -> tuple[LogHandlerChoice | None, LogFileHandlerChoice]:
     """
-    Maps the raw logging flags to the effective (console, file) formats.
+    Map the raw logging flags to the effective (console, file) formats.
 
     The console is suppressed by --quiet, otherwise it uses --log-handler.
     The file destination exists only with --log-file and uses
@@ -226,7 +226,6 @@ def _resolve_log_destinations(
     explicit `--log-file-handler json` under --quiet is indistinguishable
     from leaving it unset; the override only wins for `plain`.
     """
-
     if not quiet:
         return log_handler, log_file_handler
 
@@ -254,17 +253,17 @@ def _resolve_log_levels(
     *, verbose: bool, log_file_verbose: bool | None
 ) -> tuple[bool, bool]:
     """
-    Returns (console_verbose, file_verbose); the file follows --verbose
+    Return (console_verbose, file_verbose); the file follows --verbose.
+
     unless --log-file-verbose/--no-log-file-verbose overrides it.
     """
-
     file_verbose = verbose if log_file_verbose is None else log_file_verbose
+
     return verbose, file_verbose
 
 
 def _parse_stream_reset_time(value: str) -> tuple[int, int]:
-    """Parses an --stream-reset-time HH:MM value into (hour, minute)."""
-
+    """Parse an --stream-reset-time HH:MM value into (hour, minute)."""
     try:
         parsed = datetime.strptime(value, "%H:%M")  # noqa: DTZ007
     except ValueError:
@@ -300,8 +299,7 @@ def main(  # noqa: PLR0913
     stream_reset_time: str = OPTION_STREAM_RESET_TIME,
     player_class: str | None = ARG_PLAYER_CLASS,
 ) -> int:
-    """Runs the SXM player: HLS proxy, archive pipeline, and player."""
-
+    """Run the SXM player: HLS proxy, archive pipeline, and player."""
     # the mp workers and queues assume a spawn start method; forked
     # children inherit signal handlers and locks in states that break them.
     # force keeps a second in-process invocation (tests, embedding) working
@@ -361,8 +359,7 @@ def server(
     host: str = OPTION_HOST,
     precache: bool = OPTION_PRECACHE,
 ) -> int:
-    """Runs the local SXM HLS proxy server (no player or archiver)."""
-
+    """Run the local SXM HLS proxy server (no player or archiver)."""
     set_start_method("spawn", force=True)
 
     console_handler, file_handler_choice = _resolve_log_destinations(
@@ -413,10 +410,10 @@ def _supervise(  # noqa: PLR0913
     stream_reset_at: tuple[int, int] | None = None,
 ) -> int:
     """
-    Runs the SXM proxy (plus the requested player and archive pipeline)
+    Run the SXM proxy (plus the requested player and archive pipeline).
+
     until shutdown, then returns the process exit code.
     """
-
     auto_ports = port == 0
 
     with Runner(
@@ -508,6 +505,7 @@ def spawn_sxm_worker(
     precache: bool,
     **kwargs: Any,  # noqa: ARG001
 ) -> None:
+    """Spawn an SXM worker process."""
     runner.create_worker(
         ServerWorker,
         ServerWorker.NAME,
@@ -530,10 +528,10 @@ def start_archive_streams(
     **kwargs: Any,
 ) -> None:
     """
-    Spawns one HLS recorder per archived channel, once the SXM catalog can
+    Spawns one HLS recorder per archived channel, once the SXM catalog can.
+
     resolve the requested names into channel ids.
     """
-
     if output_folder is None or not state.archive_channels:
         return
 
@@ -574,6 +572,7 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs: Any) -> None:
     # a worker already tracked here is still starting up (create_worker
     # blocks until it signals ready, longer than the initial cooldown):
     # spawning again would overwrite it and orphan the healthy process
+    """Run the event loop, dispatching events to handlers."""
     if (
         not state.is_connected
         and ServerWorker.NAME not in runner.workers
@@ -634,6 +633,7 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs: Any) -> None:
 
 
 def handle_event(event: EventMessage, **kwargs: Any) -> None:
+    """Handle a single event message."""
     runner = kwargs["runner"]
     debug = kwargs["verbose"]
     event_name = event.msg_type.name.lower()
@@ -662,7 +662,6 @@ def check_workers(runner: Runner, state: PlayerState, **kwargs: Any) -> None:
     player worker is left pruned so `check_player` sees a clean "Player has
     stopped" shutdown; anything else is restarted from its spawn spec.
     """
-
     for name, spec in runner.check_dead_workers().items():
         _supervise_dead_worker(runner, state, name, spec, **kwargs)
 
@@ -674,10 +673,7 @@ def _supervise_dead_worker(
     spec: WorkerSpec | None,
     **kwargs: Any,
 ) -> None:
-    """
-    Recovery for one reaped worker; see `check_workers` for the policy.
-    """
-
+    """Recovery for one reaped worker; see `check_workers` for the policy."""
     try:
         if name == ServerWorker.NAME:
             handle_event(
@@ -726,7 +722,6 @@ def _supervise_dead_worker(
 
 def check_player(runner: Runner, state: PlayerState) -> None:
     """Shuts the runner down once every spawned player worker has stopped."""
-
     if not state.player_names:
         return
 

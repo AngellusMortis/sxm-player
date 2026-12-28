@@ -1,3 +1,5 @@
+"""Provide the SXM proxy server worker."""
+
 from __future__ import annotations
 
 import asyncio
@@ -77,8 +79,8 @@ def _describe_user_agent(user_agent: str) -> str:
     cached; the bound keeps clients cycling garbage user agents from
     growing the cache indefinitely.
     """
-
     # ua_parser cannot make sense of ffmpeg's `Lavf/...` agent, so recognize
+
     # it explicitly and report it as the ffmpeg client type with its
     # libavformat version
     prefix_length = len(FFMPEG_USER_AGENT_PREFIX)
@@ -110,7 +112,6 @@ def _channel_from_segment_path(segment_path: str) -> str | None:
     fetch needs no per-client state and cannot be fooled by other clients on
     the same IP and user agent.
     """
-
     if not segment_path.startswith("live/"):
         # xtra segment paths (xtra/<stream>/<name>) do not embed a channel
         return None
@@ -132,8 +133,8 @@ def _poll_disconnect_seconds(response: object) -> float:
     playlist the poll was served, and falls back to the nominal window
     for a response that is not a playlist.
     """
-
     body = getattr(response, "body", None)
+
     match = TARGET_DURATION_RE.search(body) if isinstance(body, bytes) else None
     if match is None:
         return PLAYLIST_POLL_DISCONNECT_SECONDS
@@ -141,7 +142,7 @@ def _poll_disconnect_seconds(response: object) -> float:
 
 
 class ServerWorker(InterruptableWorker):
-    """SXM Client proxy server for `sxm player` to interface with"""
+    """SXM Client proxy server for `sxm player` to interface with."""
 
     NAME = "sxm"
 
@@ -221,8 +222,10 @@ class ServerWorker(InterruptableWorker):
 
     def _make_update_handler(self) -> Callable[[dict[str, Any]], None]:
         """
-        Returns update handler to be called by
-        `SXMClient.get_playlist` when a HLS playlist updates"""
+        Return update handler to be called by.
+
+        `SXMClient.get_playlist` when a HLS playlist updates.
+        """
 
         def update_handler(data: dict[str, Any]) -> None:
             self.push_event(EventMessage(self.name, EventTypes.UPDATE_METADATA, data))
@@ -232,14 +235,14 @@ class ServerWorker(InterruptableWorker):
     async def send_channel_list(self) -> None:
         # xtra_channels=True matches what the proxy serves at /api/channels/,
         # so the startup lineup and the status worker's refreshes agree
+        """Send the channel list to the client."""
         channels = await self.sxm.async_client.get_channels(xtra_channels=True)
         self._index_channels(channels)
 
         self.push_event(EventMessage(self.name, EventTypes.UPDATE_CHANNELS, channels))
 
     def _index_channels(self, channels: list[Any]) -> None:
-        """Builds the channel-key lookup from the raw SXM catalog."""
-
+        """Build the channel-key lookup from the raw SXM catalog."""
         name_map: dict[str, str] = {}
         for raw_channel in channels or []:
             channel = XMChannel.from_dict(raw_channel)
@@ -255,7 +258,6 @@ class ServerWorker(InterruptableWorker):
         and continuous-stream files use the id, so keys are normalized
         before they identify a stream or reach the logs.
         """
-
         return self._channel_name_map.get(channel.lower(), channel)
 
     def _note_playlist_request(
@@ -297,7 +299,6 @@ class ServerWorker(InterruptableWorker):
 
     def _segment_channel(self, segment_path: str) -> str | None:
         """Channel whose playlist most recently carried the segment."""
-
         entry = self._segment_channels.get(segment_path)
         if entry is None:
             return None
@@ -341,7 +342,7 @@ class ServerWorker(InterruptableWorker):
         self, stream: tuple[str, str, str], disconnect_after: float
     ) -> None:
         """
-        Extends a stream's disconnect deadline, never shortens it.
+        Extend a stream's disconnect deadline, never shortens it.
 
         Fetch activity lands in bursts (a playlist poll and its segment
         touch ~40ms apart, several segments in one rotation), each with its
@@ -350,8 +351,8 @@ class ServerWorker(InterruptableWorker):
         deadline further in the future than the current one reschedules
         the timer.
         """
-
         now = monotonic()
+
         deadline = self._stream_deadlines.get(stream, 0.0)
         new_deadline = now + disconnect_after
         if stream in self._active_streams and new_deadline <= deadline:
@@ -382,7 +383,6 @@ class ServerWorker(InterruptableWorker):
         from the requesting URL channel, then from the playlist-content
         attribution.
         """
-
         raw = (
             _channel_from_segment_path(segment_path)
             or channel_id
@@ -424,20 +424,20 @@ class ServerWorker(InterruptableWorker):
     async def _stream_disconnect_timer(
         self, stream: tuple[str, str, str], disconnect_after: float
     ) -> None:
-        """Declares a stream stopped once the client goes quiet."""
-
+        """Declare a stream stopped once the client goes quiet."""
         await asyncio.sleep(disconnect_after)
         self._disconnect_stream(stream)
 
     async def _sxm_client_ctx(self, _app: web.Application) -> AsyncIterator[None]:
         """
-        aiohttp cleanup context that authenticates the SXM session, ships
+        Aiohttp cleanup context that authenticates the SXM session, ships.
+
         the startup channel list, runs the metronome offset poller
         alongside the HTTP server, then releases the SXM client session
         while the event loop is still alive.
         """
-
         # authenticating here puts every request of the shared HTTP session
+
         # on this loop: a connection opened on the sync client's loop cannot
         # be awaited here
         #
@@ -484,13 +484,13 @@ class ServerWorker(InterruptableWorker):
 
     async def _metronome_loop(self) -> None:
         """
-        Periodically measures the server clock offset and ships it to
+        Periodically measures the server clock offset and ships it to.
+
         the runner state.
 
         The sync client's own metronome task is disabled by design, so the
         poller runs here on the aiohttp loop that already serves the proxy.
         """
-
         while True:
             try:
                 offset = await self.sxm.async_client.get_offset()
@@ -511,7 +511,7 @@ class ServerWorker(InterruptableWorker):
         handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
     ) -> Callable[[web.Request], Coroutine[Any, Any, web.StreamResponse]]:
         """
-        Wraps the proxy handler with streaming-client lifecycle logging.
+        Wrap the proxy handler with streaming-client lifecycle logging.
 
         Only the unified `/api/channels/` API's stream routes are examined,
         classified through the proxy's own route table (see
@@ -586,8 +586,7 @@ class ServerWorker(InterruptableWorker):
 
     @override
     def run(self) -> None:
-        """Runs SXM proxy server"""
-
+        """Run SXM proxy server."""
         request_logger = logging.getLogger("sxm.player.server.request")
         request_logger.info = request_logger.debug
 

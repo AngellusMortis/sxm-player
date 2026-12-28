@@ -1,3 +1,5 @@
+"""Provide the archiver worker."""
+
 from __future__ import annotations
 
 import pathlib
@@ -48,6 +50,8 @@ CHUNK_REBASE_TOLERANCE = timedelta(seconds=15)
 
 
 class ArchiveWorker(HLSLoopedWorker):
+    """Archive live streams to disk."""
+
     NAME = "archiver"
 
     stream_folder: str
@@ -106,7 +110,6 @@ class ArchiveWorker(HLSLoopedWorker):
     @property
     def _channel(self) -> str | None:
         """Channel this archiver watches: its own scope, or the shared one."""
-
         return self.channel_id or self._state.stream_channel
 
     @override
@@ -192,8 +195,7 @@ class ArchiveWorker(HLSLoopedWorker):
         return True
 
     def _chunk_window(self, archive_file: str) -> tuple[datetime, datetime] | None:
-        """A chunk name's time span: `channel.<start>.<end>.<ext>`."""
-
+        """Parse a chunk name's time span: `channel.<start>.<end>.<ext>`."""
         file_parts = archive_file.split(".")
         if len(file_parts) < _CHUNK_PARTS:
             return None
@@ -213,8 +215,8 @@ class ArchiveWorker(HLSLoopedWorker):
         Spans are padded well past the processor's splice window so the
         boundary chunks survive cleanup too.
         """
-
         live = self._state.live
+
         if live is None:
             return []
 
@@ -240,8 +242,7 @@ class ArchiveWorker(HLSLoopedWorker):
         return windows
 
     def _delete_old_archives(self, archive_folder: str) -> int:
-        """Deletes archive chunks past their 24-hour retention."""
-
+        """Delete archive chunks past their 24-hour retention."""
         # the channel archive folder is created on the first splice; a
         # fresh install (or the first pass after wiping the archive)
         # has nothing to prune yet
@@ -285,7 +286,7 @@ class ArchiveWorker(HLSLoopedWorker):
         self, channel_id: str, spawn: float, fresh_creation: datetime
     ) -> datetime:
         """
-        The locked radio-time grid a channel's chunk names are built on.
+        Lock the radio-time grid a channel's chunk names are built on.
 
         The anchor's implied position-0 creation time jitters a few
         seconds between measurements, but the locked grid keeps chunk
@@ -295,8 +296,8 @@ class ArchiveWorker(HLSLoopedWorker):
         holds their media, and the processor skips overlapping
         duplicate chunks when splicing.
         """
-
         plan = self._chunk_plans.get(channel_id)
+
         if plan is not None and plan[0] == spawn:
             planned = plan[1]
             drift = abs((fresh_creation - planned).total_seconds())
@@ -311,10 +312,12 @@ class ArchiveWorker(HLSLoopedWorker):
 
     def _process_stream_file(self, abs_path: str) -> int:
         """
-        Processes stream file by creating an archive from
-        it if necessary"""
+        Process stream file by creating an archive from.
 
+        it if necessary.
+        """
         channel_id = self._channel
+
         if channel_id is None:
             return 0
         channel_archive = Path(self.archive_folder) / channel_id

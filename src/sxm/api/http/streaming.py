@@ -67,21 +67,19 @@ AudioFactory = Callable[[], AsyncIterator[bytes]]
 
 
 def _wants_icy(request: web.Request) -> bool:
-    """Tells whether the listener asked for ICY metadata (``Icy-MetaData: 1``)"""
-
+    """Tells whether the listener asked for ICY metadata (``Icy-MetaData: 1``)."""
     headers = getattr(request, "headers", None)
     return headers is not None and bool(headers.get("Icy-MetaData"))
 
 
 async def _spawn_transcoder(*args: str) -> async_subprocess.Process:
     """
-    Starts one ffmpeg transcoder, isolated here so tests can fake it
+    Start one ffmpeg transcoder, isolated here so tests can fake it.
 
     The transcoder reads decrypted ADTS audio on stdin and writes its
     output format on stdout; stderr is piped so a failed startup can be
     diagnosed.
     """
-
     return await create_subprocess_exec(
         *args,
         stdin=async_subprocess.PIPE,
@@ -92,13 +90,12 @@ async def _spawn_transcoder(*args: str) -> async_subprocess.Process:
 
 def parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
     """
-    Parses one HTTP `Range` header against a file's `size`
+    Parse one HTTP `Range` header against a file's `size`.
 
     Returns the inclusive `(start, end)` span, None when the header is not
     a single byte range (the caller should serve the whole file), or raises
     ValueError when the range cannot be satisfied (the caller answers 416).
     """
-
     if not header.startswith("bytes="):
         return None
     spec = header[len("bytes=") :].strip()
@@ -132,8 +129,7 @@ def parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
 
 
 def _content_disposition(filename: str) -> str:
-    """Builds an inline `Content-Disposition` with an ASCII fallback"""
-
+    """Build an inline `Content-Disposition` with an ASCII fallback."""
     ascii_name = filename.encode("ascii", "ignore").decode("ascii")
     ascii_name = ascii_name.replace('"', "_") or "episode" + Path(filename).suffix
     return f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
@@ -141,14 +137,13 @@ def _content_disposition(filename: str) -> str:
 
 def _padding_bytes(length: int, *, box: bool) -> Iterator[bytes]:
     """
-    Yields `length` bytes of trailing padding for a padded response
+    Yield `length` bytes of trailing padding for a padded response.
 
     A zero tail is harmless after an MP3 stream (decoders stop at the last
     frame). An M4A stream gets a standard `free` box instead, so the padded
     file is still a valid MP4 (a zero tail can be misread as a box header);
     a remainder too small for a box header is zero-padded.
     """
-
     if box and length >= _BOX_HEADER_BYTES:
         yield length.to_bytes(4, "big") + b"free"
         length -= _BOX_HEADER_BYTES
@@ -160,7 +155,7 @@ def _padding_bytes(length: int, *, box: bool) -> Iterator[bytes]:
 
 class StreamingMixin:
     """
-    ICY metadata and continuous AAC/MP3/M4A streaming shared by request handlers
+    ICY metadata and continuous AAC/MP3/M4A streaming shared by request handlers.
 
     Hosts expose `self._sxm`, the shared `SXMClientAsync`, and
     `self._icy_titles`, the per-title cache of last-fetched ICY titles.
@@ -179,14 +174,13 @@ class StreamingMixin:
         icy: bool = True,
     ) -> dict[str, str]:
         """
-        Builds the headers a continuous stream answers with
+        Build the headers a continuous stream answers with.
 
         The ICY announcement (`icy-name`, `icy-genre`, `icy-pub`) ships
         always; `icy-metaint` only when the stream can interleave metadata
         and the listener asked for it, because a client that does not know
         to skip the metadata blocks would hear them as noise.
         """
-
         headers = {
             "Content-Type": content_type,
             "icy-name": name,
@@ -202,14 +196,15 @@ class StreamingMixin:
         self, title_key: str, fetch_title: TitleFetcher, fallback_title: str
     ) -> str:
         """
-        Latest ICY `StreamTitle` for a stream, refreshed at most every
-        `ICY_TITLE_TTL` seconds
+        Latest ICY `StreamTitle` for a stream, refreshed at most every.
+
+        `ICY_TITLE_TTL` seconds.
 
         `fetch_title` supplies the current title (best-effort: failures fall
         back to `fallback_title` so metadata never interrupts audio).
         """
-
         now = monotonic()
+
         cached = self._icy_titles.get(title_key)
         if cached is not None and now - cached[0] < ICY_TITLE_TTL:
             return cached[1]
@@ -230,11 +225,12 @@ class StreamingMixin:
         self, title_key: str, fetch_title: TitleFetcher, fallback_title: str
     ) -> bytes:
         """
-        Builds one ICY metadata block: a length byte counting 16-byte
-        units, then `StreamTitle='…';` padded to that many units
-        """
+        Build one ICY metadata block: a length byte counting 16-byte.
 
+        units, then `StreamTitle='…';` padded to that many units.
+        """
         title = await self._icy_stream_title(title_key, fetch_title, fallback_title)
+
         meta = f"StreamTitle='{title}';".encode()
         units = (len(meta) + 15) // 16
         if units > _ICM_MAX_UNITS:
@@ -250,13 +246,13 @@ class StreamingMixin:
         audio: AsyncIterator[bytes],
     ) -> AsyncIterator[bytes]:
         """
-        Inserts ICY metadata blocks into an audio stream
+        Insert ICY metadata blocks into an audio stream.
 
         Audio passes through unchanged apart from being split so a block
         lands exactly on every `ICY_METAINT` byte boundary.
         """
-
         since = 0
+
         async for chunk in audio:
             pos = 0
             while pos < len(chunk):
@@ -282,12 +278,11 @@ class StreamingMixin:
         audio_factory: AudioFactory,
     ) -> web.StreamResponse:
         """
-        Serves a chunked stream whose length is not known in advance
+        Serve a chunked stream whose length is not known in advance.
 
         ICY metadata blocks, when requested, are interleaved into the audio
         on `ICY_METAINT` byte boundaries.
         """
-
         response = web.StreamResponse(
             headers=self._stream_headers(request, name, genre, content_type)
         )
@@ -318,12 +313,11 @@ class StreamingMixin:
         audio_factory: AudioFactory,
     ) -> web.StreamResponse:
         """
-        Serves a continuous decrypted AAC stream to one listener
+        Serve a continuous decrypted AAC stream to one listener.
 
         A continuous adts stream, not segments: decrypted media spliced end
         to end for players with no HLS support (mpd, moode, plain ffplay).
         """
-
         return await self._serve_chunked(
             request,
             name=name,
@@ -349,7 +343,7 @@ class StreamingMixin:
         content_length: int | None = None,
     ) -> web.StreamResponse:
         """
-        Serves a live-transcoded MP3 stream to one listener
+        Serve a live-transcoded MP3 stream to one listener.
 
         One `ffmpeg` process per listener: the decrypted ADTS audio goes in
         on stdin and MP3 comes out on stdout. Needs `ffmpeg` on the server.
@@ -359,8 +353,8 @@ class StreamingMixin:
         the tail instead of chunking (skipped when ICY metadata is requested,
         because those blocks add bytes of their own).
         """
-
         bitrate = mp3_bitrate(getattr(self._sxm, "stream_quality", None))
+
         return await self._serve_transcoded(
             request,
             name=name,
@@ -385,7 +379,7 @@ class StreamingMixin:
         content_length: int | None = None,
     ) -> web.StreamResponse:
         """
-        Serves an episode's AAC audio losslessly remuxed into M4A (MP4)
+        Serve an episode's AAC audio losslessly remuxed into M4A (MP4).
 
         One `ffmpeg` process per listener copies the decrypted ADTS audio
         into a fragmented MP4 container on stdout, flushing each fragment
@@ -396,7 +390,6 @@ class StreamingMixin:
         deliberately not offered: interleaving metadata blocks would
         corrupt the MP4 box structure.
         """
-
         return await self._serve_transcoded(
             request,
             name=name,
@@ -426,7 +419,7 @@ class StreamingMixin:
         pad_box: bool = False,
     ) -> web.StreamResponse:
         """
-        Serves an audio stream produced live by one ffmpeg process per listener
+        Serve an audio stream produced live by one ffmpeg process per listener.
 
         `command` is the full ffmpeg argv reading piped audio on stdin and
         writing its output on stdout, and `label` names the format in
@@ -440,7 +433,6 @@ class StreamingMixin:
         when the listener asked for them, in which case the estimated length
         is not used: metadata bytes would be counted against the audio.
         """
-
         if shutil.which("ffmpeg") is None:
             log.warning(
                 "%s's %s stream was requested, but ffmpeg is not installed; "
@@ -534,8 +526,7 @@ class StreamingMixin:
     async def _iter_transcoded(
         self, process: async_subprocess.Process, first: bytes
     ) -> AsyncIterator[bytes]:
-        """Yields a running transcoder's output as it is produced"""
-
+        """Yield a running transcoder's output as it is produced."""
         stdout = cast("StreamReader", process.stdout)
         yield first
         while True:
@@ -547,8 +538,7 @@ class StreamingMixin:
     async def _feed_transcoder(
         self, process: async_subprocess.Process, audio: AsyncIterator[bytes]
     ) -> None:
-        """Pipes an audio iterator into the transcoder's stdin"""
-
+        """Pipes an audio iterator into the transcoder's stdin."""
         stdin = cast("StreamWriter", process.stdin)
         try:
             async for chunk in audio:
@@ -563,8 +553,7 @@ class StreamingMixin:
     async def _drain_transcoder_stderr(
         self, process: async_subprocess.Process, label: str
     ) -> None:
-        """Keeps the transcoder's stderr empty so it cannot deadlock"""
-
+        """Keep the transcoder's stderr empty so it cannot deadlock."""
         stderr = process.stderr
         if stderr is None:
             return
@@ -577,8 +566,7 @@ class StreamingMixin:
     async def _stop_transcoder(
         self, process: async_subprocess.Process, *helpers: Task[None]
     ) -> None:
-        """Cancels a transcoder's helper tasks and ends the transcoder itself"""
-
+        """Cancel a transcoder's helper tasks and ends the transcoder itself."""
         for task in helpers:
             task.cancel()
             with contextlib.suppress(CancelledError):

@@ -58,7 +58,8 @@ EXAMPLES_DIR = Path(__file__).parent.parent.parent / "docs" / "_examples"
 
 class FakeWorker(Worker):
     """In-process Worker stand-in for the supervision flow: no process is
-    spawned, `full_stop` only flips a flag the tests can observe."""
+    spawned, `full_stop` only flips a flag the tests can observe.
+    """
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -90,7 +91,6 @@ def _set_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_help(app: typer.Typer) -> None:
     """Test main with --help."""
-
     result = runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
@@ -106,7 +106,6 @@ def test_log_file_handler_rejects_rich_and_auto(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main rejecting rich and auto for --log-file-handler."""
-
     # --log-file-handler takes only plain/json; rich is console-only and
     # auto has no meaning for the file destination
     _set_credentials(monkeypatch)
@@ -191,7 +190,6 @@ def test_resolve_log_destinations_matrix(
     expected: tuple[LogHandlerChoice | None, LogFileHandlerChoice],
 ) -> None:
     """Test _resolve_log_destinations across handler combinations."""
-
     assert (
         _resolve_log_destinations(
             log_file,
@@ -205,7 +203,6 @@ def test_resolve_log_destinations_matrix(
 
 def test_resolve_log_destinations_rejects_quiet_rich() -> None:
     """Test _resolve_log_destinations rejecting rich with a quiet console."""
-
     # rich cannot describe a suppressed console's replacement destination
     with pytest.raises(typer.BadParameter):
         _resolve_log_destinations(
@@ -232,7 +229,6 @@ def test_resolve_log_levels(
     verbose: bool, log_file_verbose: bool | None, expected: tuple[bool, bool]
 ) -> None:
     """Test _resolve_log_levels."""
-
     assert (
         _resolve_log_levels(verbose=verbose, log_file_verbose=log_file_verbose)
         == expected
@@ -249,14 +245,12 @@ def test_resolve_log_levels(
 )
 def test_parse_stream_reset_time(value: str, expected: tuple[int, int]) -> None:
     """Test _parse_stream_reset_time."""
-
     assert _parse_stream_reset_time(value) == expected
 
 
 @pytest.mark.parametrize("value", ["3pm", "25:00", "03:60", "", "03:00:00"])
 def test_parse_stream_reset_time_rejects_invalid(value: str) -> None:
     """Test _parse_stream_reset_time rejecting invalid values."""
-
     with pytest.raises(typer.BadParameter):
         _parse_stream_reset_time(value)
 
@@ -265,7 +259,6 @@ def test_log_handler_invalid_choice(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main with an invalid --log-handler choice."""
-
     # --log-handler accepts only the enum's values; anything else surfaces
     # as the normal usage error
     _set_credentials(monkeypatch)
@@ -279,7 +272,6 @@ def test_log_handler_invalid_choice(
 
 def test_main_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test the python -m sxm.player entry point."""
-
     # importing the module must register the console entry point without
     # executing the server; the `sxm player` command (which the module
     # entrypoint dispatches into) must be wired through this path
@@ -293,7 +285,6 @@ def test_main_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_player_help(app: typer.Typer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test main help listing a player class's own options."""
-
     # a PLAYER_CLASS contributes its own CLI options; `sxm player
     # sxm.player.players.CLIPlayer --help` must show them
     _set_credentials(monkeypatch)
@@ -309,7 +300,6 @@ def test_player_class_missing_module(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main with a player class from a missing module."""
-
     _set_credentials(monkeypatch)
 
     result = runner.invoke(app, ["sxm.player.no_such_module.Foo"])
@@ -323,7 +313,6 @@ def test_player_class_unknown_name(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main with an unknown player class name."""
-
     _set_credentials(monkeypatch)
 
     result = runner.invoke(app, ["Foo"])
@@ -336,7 +325,6 @@ def test_player_class_not_a_class(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main with a player class path that is not a class."""
-
     _set_credentials(monkeypatch)
 
     result = runner.invoke(app, ["sxm.player.command.BASE_PLAYER"])
@@ -349,7 +337,6 @@ def test_player_class_not_a_player(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main with a player class that is not a player."""
-
     _set_credentials(monkeypatch)
 
     result = runner.invoke(app, ["sxm.player.command.ConfigCommandClass"])
@@ -363,7 +350,6 @@ def test_cli_player_requires_channel_id(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main requiring --channel-id for CLIPlayer."""
-
     # CLIPlayer's params are appended only when the player class is selected;
     # a required option from that set must then abort startup with exit 2
     _set_credentials(monkeypatch)
@@ -376,7 +362,6 @@ def test_cli_player_requires_channel_id(
 
 def test_credential_prompts(app: typer.Typer, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test main prompting for credentials."""
-
     # with no credentials around, the CLI prompts for username and password
     # before validating the other options
     monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
@@ -392,7 +377,6 @@ def test_credentials_from_env_skip_prompts(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main skipping the prompts with credentials in the environment."""
-
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
@@ -407,7 +391,6 @@ def test_config_file_feeds_options(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test main taking option values from the config file."""
-
     # options set in the config file are applied like defaults for the CLI
     # options; a bad value surfaces as the normal validation error
     _set_credentials(monkeypatch)
@@ -429,7 +412,6 @@ def test_config_file_keys_are_option_names(
     tmp_path: Path,
 ) -> None:
     """Test main with config file keys named after their options."""
-
     _set_credentials(monkeypatch)
     config_file = tmp_path / "sxm-player.toml"
     config_file.write_text(
@@ -453,7 +435,6 @@ def test_config_file_option_name_key_yields_to_command_line(
     tmp_path: Path,
 ) -> None:
     """Test main with an option on the command line and in the config file."""
-
     _set_credentials(monkeypatch)
     config_file = tmp_path / "sxm-player.toml"
     config_file.write_text('channel_id = ["octane"]\nformat = "mp3"\n')
@@ -472,7 +453,6 @@ def test_config_file_unknown_key_is_reported(
     tmp_path: Path,
 ) -> None:
     """Test main reporting a config file key that names no option."""
-
     _set_credentials(monkeypatch)
     config_file = tmp_path / "sxm-player.toml"
     config_file.write_text('channel_id = ["octane"]\nformat = "mp3"\nformt = "aac"\n')
@@ -488,7 +468,6 @@ def test_config_file_missing_is_usage_error(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test main with a missing config file."""
-
     # the config load happens before click validates `exists=True`, so a
     # missing file must surface as a usage error, not a raw traceback
     _set_credentials(monkeypatch)
@@ -504,7 +483,6 @@ def test_config_file_bad_toml_is_usage_error(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test main with a config file that is not valid TOML."""
-
     _set_credentials(monkeypatch)
 
     config_file = tmp_path / "sxm-player.toml"
@@ -521,7 +499,6 @@ def test_player_class_from_envvar_registers_params(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main registering player options for SXM_PLAYER_CLASS."""
-
     # the player's own options must register when the class arrives via
     # SXM_PLAYER_CLASS rather than the positional argument
     _set_credentials(monkeypatch)
@@ -537,7 +514,6 @@ def test_player_class_from_envvar_accepts_player_options(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main accepting player options with SXM_PLAYER_CLASS."""
-
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm.player.players.CLIPlayer")
     # a downstream validation error proves parsing got past --channel-id
@@ -554,7 +530,6 @@ def test_player_class_from_config_file_registers_params(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test main registering player options for a config file player class."""
-
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
@@ -586,7 +561,6 @@ def test_docs_player_class_example(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test main running the player class example from the docs."""
-
     specs: list[tuple[type[BaseWorker], str, dict[str, Any]]] = []
 
     def collect_specs(klass: type[BasePlayer], **kwargs: Any) -> int:
@@ -634,7 +608,6 @@ def test_rebase_paths_migrates_the_database_and_exits(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test main --rebase-paths migrating the database and exiting."""
-
     # `--rebase-paths` turns the CLI into a one-shot migration: rows under
     # the old root come out relative to the song database and the player
     # never starts
@@ -686,7 +659,6 @@ def test_rebase_paths_requires_output_folder(
     app: typer.Typer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main --rebase-paths without --output-folder."""
-
     # the rebase migrates the database inside the output folder, so running
     # it without one is a usage error
     _set_credentials(monkeypatch)
@@ -708,7 +680,6 @@ def supervisor_fixture(
     `check_dead_workers` returns whatever the test seeded, and `create_worker`
     records FakeWorker spawns instead of building real ones.
     """
-
     monkeypatch.setattr(
         "sxm.player.runner.configure_root_logger", lambda *_args, **_kwargs: None
     )
@@ -736,7 +707,6 @@ def test_start_archive_streams_fixed_ports_derive_from_proxy_port(
     tmp_path: Path,
 ) -> None:
     """Test start_archive_streams deriving fixed ports from the proxy port."""
-
     # one fixed-port instance's recorders stay reachable at the historic
     # derivation (--port + 1 + index): an implicit external contract for
     # anything already listening on those ports
@@ -766,7 +736,6 @@ def test_start_archive_streams_auto_mode_lets_recorders_pick_ports(
     tmp_path: Path,
 ) -> None:
     """Test start_archive_streams letting recorders pick ports with --port 0."""
-
     # --port 0 coexistence: every recorder gets playback_port=0 and picks
     # its own free UDP port in the worker process, so a second instance
     # never collides with the first's fixed-derived ports
@@ -794,7 +763,6 @@ def test_start_archive_streams_defaults_stream_reset_time(
     tmp_path: Path,
 ) -> None:
     """Test start_archive_streams defaulting the stream reset time."""
-
     # the daily 3 AM buffer reset is automatic: recorders get it even when
     # no --stream-reset-time was passed
     fake_runner, state, created, _ = supervisor
@@ -816,7 +784,6 @@ def test_start_archive_streams_honors_stream_reset_time(
     tmp_path: Path,
 ) -> None:
     """Test start_archive_streams with a stream reset time."""
-
     fake_runner, state, created, _ = supervisor
     state.archive_channels = ["octane"]
 
@@ -851,7 +818,6 @@ def test_check_workers_resets_sxm_when_server_dies(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers resetting SXM when the server worker dies."""
-
     # the server worker is never restarted from its spec; its death is
     # turned into the standard reset so the event loop's own
     # connect/cooldown machinery owns respawning it
@@ -873,7 +839,6 @@ def test_check_workers_tears_down_stream_when_hls_dies(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers tearing down the stream when the HLS worker dies."""
-
     # a dead HLS worker is turned into the stream-kill teardown so its
     # archiver/processor siblings come down too; the next player trigger
     # rebuilds the stream
@@ -899,7 +864,6 @@ def test_check_workers_tears_down_one_channel_when_scoped_hls_dies(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers tearing down one channel when its recorder dies."""
-
     # a scoped recorder dying while SXM is up tears down only its own
     # archiver/processor; other channels keep running and the recorder
     # respawns from its spec
@@ -928,7 +892,6 @@ def test_check_workers_leaves_scoped_pipeline_when_sxm_is_down(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers leaving a channel's pipeline while SXM is down."""
-
     # while the SXM client itself is down the recorders stopped on purpose,
     # so the supervisor leaves the channel's archiver/processor idling for
     # the reconnect path instead of churning doomed spec-based restarts
@@ -954,7 +917,6 @@ def test_check_workers_restarts_scoped_archiver_from_spec(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers restarting a scoped archiver from its spec."""
-
     # scoped archiver/processor deaths take the generic path: respawn from
     # the spawn spec, which keeps the channel binding
     fake_runner, state, created, dead = supervisor
@@ -970,7 +932,6 @@ def test_check_workers_leaves_dead_player_to_check_player(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers leaving a dead player worker to check_player."""
-
     # a dead player worker must not be restarted or torn down; pruning it
     # is enough for check_player to see a clean "Player has stopped"
     fake_runner, state, created, dead = supervisor
@@ -989,7 +950,6 @@ def test_check_workers_restarts_other_workers_from_spec(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test check_workers restarting other workers from their spec."""
-
     # anything else (status, archiver, processor) is respawned from the
     # stashed spawn spec, subject to the restart cooldown in the runner
     fake_runner, state, created, dead = supervisor
@@ -1007,7 +967,6 @@ def test_spawn_sxm_worker_records_credentials(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
 ) -> None:
     """Test spawn_sxm_worker passing the connection parameters to the worker."""
-
     # the spawned server worker must carry the connection parameters the
     # CLI collected; the recorded kwargs are also what a respawn replays
     fake_runner, _, created, _ = supervisor
@@ -1029,7 +988,6 @@ def test_event_loop_spawns_sxm_worker_when_disconnected(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test event_loop spawning the SXM worker when disconnected."""
-
     # a fresh state connects on the first loop; the failed-attempt cooldown
     # then paces retries, an immediate second loop must not respawn
     fake_runner, state, created, _ = supervisor
@@ -1047,7 +1005,6 @@ def test_event_loop_does_not_duplicate_sxm_worker_after_slow_startup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test event_loop not duplicating the SXM worker after a slow startup."""
-
     # create_worker blocks until the worker signals ready, so a cold
     # startup longer than the initial 1s cooldown leaves the cooldown
     # expired by the time event_loop returns; the next iteration must
@@ -1079,7 +1036,6 @@ def test_event_loop_failed_spawn_enters_cooldown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test event_loop entering cooldown after a failed spawn."""
-
     # a server worker that never finishes starting up is recorded as a
     # failure so the cooldown ladder owns the retry cadence
     fake_runner, state, created, _ = supervisor
@@ -1103,7 +1059,6 @@ def test_event_loop_marks_client_started_on_channels(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test event_loop marking the client started when channels arrive."""
-
     # when the server worker delivers the channel list, the client is up:
     # the started transition logs, flips sxm_running, and relays the status
     # to subscribers while the spawn cooldown holds off a respawn
@@ -1145,7 +1100,6 @@ def test_event_loop_survives_failed_worker_spawn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test event_loop surviving a failed worker spawn."""
-
     # a worker spawn failing inside an event handler (e.g. missing ffmpeg)
     # must not take down the main loop; the error is logged and the loop
     # keeps serving events
@@ -1181,7 +1135,6 @@ def test_event_loop_does_not_error_on_spawn_failure_during_shutdown(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test event_loop staying quiet on a spawn failure during shutdown."""
-
     # Ctrl-C kills children mid-startup; that failure is expected noise
     fake_runner, state, _, _ = supervisor
 
@@ -1211,7 +1164,6 @@ def test_check_player_shuts_down_when_player_missing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test check_player shutting down when the player is missing."""
-
     # a pruned player entry means the player process is gone; the loop
     # observes a clean stop and shuts the runner down
     fake_runner, state, _, _ = supervisor
@@ -1253,7 +1205,6 @@ def test_check_player_keeps_running_while_player_alive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test check_player keeping the runner up while the player is alive."""
-
     # a player process still in an active state leaves the runner alone
     fake_runner, state = _player_with_status(
         supervisor, monkeypatch, psutil.STATUS_RUNNING
@@ -1270,7 +1221,6 @@ def test_check_player_shuts_down_when_player_process_dead(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test check_player shutting down when the player process is dead."""
-
     # a player process that left the active states (e.g. a zombie) is a
     # stopped player and shuts the runner down
     fake_runner, state = _player_with_status(
@@ -1289,7 +1239,6 @@ def test_check_player_runs_until_all_players_stop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test check_player running until every player stops."""
-
     # with several players, one stopping must not shut the runner down;
     # shutdown happens once the last player stops
     fake_runner, state, _, _ = supervisor

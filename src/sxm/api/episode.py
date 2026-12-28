@@ -39,7 +39,7 @@ KEY_URI_RE = re.compile(r'URI="[^"]*/playback/key/v1/([^"]+)"')
 
 
 class EpisodePlaybackState:
-    """Tuned stream urls and playlist bookkeeping for one on-demand episode"""
+    """Tuned stream urls and playlist bookkeeping for one on-demand episode."""
 
     def __init__(self) -> None:
         # master playlist url from the last tune
@@ -59,8 +59,7 @@ class EpisodePlaybackState:
 
     @property
     def can_retune(self) -> bool:
-        """Whether the last tune attempt is far enough back to tune again"""
-
+        """Whether the last tune attempt is far enough back to tune again."""
         return (
             self.last_tune is None
             or time.monotonic() - self.last_tune >= RETUNE_COOLDOWN
@@ -71,12 +70,12 @@ async def ensure_tuned(
     session: SXMSession, state: EpisodePlaybackState, episode_id: str
 ) -> dict[str, Any] | None:
     """
-    Tunes an episode when its stream urls are missing or lapsing
+    Tunes an episode when its stream urls are missing or lapsing.
 
     Returns the episode metadata from the tune (or the last known one).
     """
-
     lapsing = time.time() >= state.valid_until - RETUNE_MARGIN
+
     if (state.master_url is None or lapsing) and state.can_retune:
         await _tune(session, state, episode_id)
     return state.metadata
@@ -85,8 +84,7 @@ async def ensure_tuned(
 async def _tune(
     session: SXMSession, state: EpisodePlaybackState, episode_id: str
 ) -> None:
-    """Tunes an episode and stores its stream url, expiry and metadata"""
-
+    """Tunes an episode and stores its stream url, expiry and metadata."""
     state.last_tune = time.monotonic()
     data = await tune_episode(session, episode_id)
     if data is None:
@@ -122,8 +120,7 @@ async def _tune(
 
 
 async def _fetch_text(session: SXMSession, url: str) -> str | None:
-    """Fetches a playlist url as text, logging failures"""
-
+    """Fetch a playlist url as text, logging failures."""
     try:
         res = await session.get(url)
     except httpx.RequestError:
@@ -141,8 +138,7 @@ async def _fetch_text(session: SXMSession, url: str) -> str | None:
 
 
 def _select_variant(master: str, quality: QualitySize) -> str | None:
-    """Picks the variant playlist for the stream quality out of a master"""
-
+    """Pick the variant playlist for the stream quality out of a master."""
     token = f"_{QUALITY_VARIANTS[quality]}_"
     variant: str | None = None
     for raw_line in master.split("\n"):
@@ -166,15 +162,15 @@ async def get_playlist(
     quality: QualitySize,
 ) -> str | None:
     """
-    Fetches an episode's variant playlist, rewritten for the proxy
+    Fetch an episode's variant playlist, rewritten for the proxy.
 
     Tunes the episode first when its stream urls are missing or lapsing,
     picks the variant matching `quality` and rewrites its key uris to the
     proxy's `/key/<id>` route. Returns the playlist (None when SXM served
     none).
     """
-
     await ensure_tuned(session, state, episode_id)
+
     if state.master_url is None:
         return state.playlist
     if state.playlist is not None and state.variant_url is not None:
@@ -210,8 +206,7 @@ async def get_playlist(
 async def get_segment(
     session: SXMSession, state: EpisodePlaybackState, name: str
 ) -> bytes | None:
-    """Fetches one episode segment from the variant playlist's directory"""
-
+    """Fetch one episode segment from the variant playlist's directory."""
     if state.directory is None:
         return None
     if "://" in name or name.startswith("/") or ".." in name.split("/"):
@@ -235,8 +230,7 @@ async def get_segment(
 
 
 def _total_size(response: httpx.Response) -> int | None:
-    """Reads a segment's full ciphertext size off a ranged response"""
-
+    """Read a segment's full ciphertext size off a ranged response."""
     content_range = response.headers.get("Content-Range")
     if content_range:
         try:
@@ -257,12 +251,11 @@ async def get_segment_range(
     range_header: str,
 ) -> tuple[bytes, int] | None:
     """
-    Fetches part of one episode segment and its full ciphertext size
+    Fetch part of one episode segment and its full ciphertext size.
 
     Returns `(bytes, total_size)`, where `bytes` is the requested span and
     `total_size` is the whole encrypted segment's size. `None` on failure.
     """
-
     if state.directory is None:
         return None
     if "://" in name or name.startswith("/") or ".." in name.split("/"):

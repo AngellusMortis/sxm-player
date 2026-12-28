@@ -36,7 +36,8 @@ if TYPE_CHECKING:
 class FakeAsyncClient:
     """Stands in for the async SXM client the proxy serves: auth and
     channel fetches are recorded, offset polls return queued values (None,
-    a float, or an exception to raise), and the session close is recorded."""
+    a float, or an exception to raise), and the session close is recorded.
+    """
 
     def __init__(self) -> None:
         self.authenticated = False
@@ -69,7 +70,8 @@ class FakeAsyncClient:
 
 class FakeSXMClient:
     """Stands in for the sync SXM client: construction parameters are
-    recorded and the async client is faked; nothing touches the network."""
+    recorded and the async client is faked; nothing touches the network.
+    """
 
     def __init__(self, **kwargs: Any) -> None:
         self.constructor_kwargs = kwargs
@@ -111,8 +113,8 @@ def _build_server_worker(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[ServerWorker, FakeSXMClient]:
     """ServerWorker with the SXM client patched out; returns the worker
-    alongside the fake client it was handed."""
-
+    alongside the fake client it was handed.
+    """
     created = []
 
     def fake_client(**kwargs: Any) -> FakeSXMClient:
@@ -202,7 +204,6 @@ OCTANE_LONG_SEGMENT_PLAYLIST = (
 
 def test_describe_user_agent_summarizes_client_types() -> None:
     """Test _describe_user_agent summarizing ffmpeg, browser and unknown agents."""
-
     # ffmpeg is named as a client type by recognizing its `Lavf/...` agent;
     # a browser summarizes to its family, version and OS; unknown agents say so
     assert _describe_user_agent(FFMPEG_USER_AGENT) == "ffmpeg 58.76.100"
@@ -214,7 +215,6 @@ def test_describe_user_agent_parses_each_string_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test _describe_user_agent caching its result per user agent string."""
-
     # descriptions are cached per user agent string, so a stream that fetches
     # segments for hours never repeats the ua_parser work
     parses = []
@@ -239,7 +239,6 @@ def test_server_worker_tracks_client_stream_lifecycle(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker stream tracking over a client's stream lifecycle."""
-
     # the first segment fetch of a client logs a start naming the channel and
     # the client; playlist fetches and non-stream requests stay silent, and
     # repeat segment fetches only reschedule the disconnect timer
@@ -292,7 +291,6 @@ def test_server_worker_segment_fetches_reset_the_disconnect_timer(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker segment fetches resetting the disconnect timer."""
-
     # every segment fetch cancels the pending disconnect timer and schedules a
     # fresh one, so a steady stream never logs a stop
     worker, _ = _build_server_worker(runtime, monkeypatch)
@@ -339,7 +337,6 @@ def test_server_worker_playlist_polls_renew_active_streams(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker playlist polls renewing active streams."""
-
     # segment fetches land in bursts (a playlist rotation can hand a client
     # several at once), while a streaming client polls its playlist steadily
     # about once per target-duration window; those polls renew an active
@@ -393,7 +390,6 @@ def test_server_worker_playlist_polls_use_the_poll_window(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker playlist polls renewing on the poll window."""
-
     # a poll renews the stream on the playlist poll window, sized for the
     # steady poll cadence rather than the segment window; the response here
     # carries no playlist to read a target duration from, so that is the
@@ -461,7 +457,6 @@ def test_server_worker_playlist_poll_window_follows_the_target_duration(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker sizing the poll window from the target duration."""
-
     # ffmpeg waits out the last listed segment before it reloads a playlist,
     # which is 19.75s once a clip's long final segment is listed; the poll
     # window follows the target duration of the playlist it served, so that
@@ -527,7 +522,6 @@ def test_server_worker_segment_touches_never_shorten_a_poll_deadline(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker segment fetches never shortening a poll deadline."""
-
     # ffmpeg fetches a playlist then its first segment moments later; the
     # poll renews the stream on the longer poll window and the segment
     # touch that follows must not shrink that deadline back to the segment
@@ -580,7 +574,6 @@ def test_server_worker_logs_disconnect_after_a_missed_window(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker logging a disconnect after a missed window."""
-
     # the disconnect timer fires DISCONNECT_AFTER_SEGMENTS segment windows
     # after the last fetch, logs the stop once, and a resumed fetch logs a
     # fresh start
@@ -639,7 +632,6 @@ def test_server_worker_keeps_clients_sharing_an_ip_distinct(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker keeping clients that share an IP distinct."""
-
     # a stream is keyed by IP, user agent and channel, so the player's own
     # ffmpeg recorder and a browser behind the same IP stream separately
     # and each keeps its own channel attribution
@@ -696,7 +688,6 @@ def test_server_worker_continuous_streams_log_start_and_stop(
     route: str,
 ) -> None:
     """Test ServerWorker logging start and stop for continuous streams."""
-
     # a live.aac/live.m4a/live.mp3 request is one continuous stream: its own
     # request lifetime brackets the start/stop log pair and no inactivity
     # timer applies
@@ -729,7 +720,6 @@ def test_server_worker_ignores_unrouted_paths(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker stream tracking ignoring unrouted paths."""
-
     # paths outside the routed API (canonicalized redirects, 404s that
     # slipped through, unknown routes) touch neither the tracker nor the
     # disconnect timers
@@ -762,7 +752,6 @@ def test_server_worker_attributes_live_segments_from_their_path(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker attributing live segments from their path."""
-
     # live segment paths embed their channel, so a segment fetch attributes
     # with no playlist fetch at all and interleaved playlists of another
     # channel cannot steal the attribution
@@ -819,7 +808,6 @@ def test_server_worker_resolves_guid_segment_paths_to_catalog_ids(
     xm_channels_response: list[dict[str, Any]],
 ) -> None:
     """Test ServerWorker resolving guid segment paths to catalog ids."""
-
     # live segment paths name their channel by guid while playlist files use
     # the channel id; the catalog folds every channel key onto the id so one
     # physical stream keeps one key and the logs name the id
@@ -859,7 +847,6 @@ def test_server_worker_playlist_polls_renew_guid_attributed_segment_stream(
     xm_channels_response: list[dict[str, Any]],
 ) -> None:
     """Test ServerWorker playlist polls renewing a guid-attributed stream."""
-
     # a stream whose segments are attributed by guid and whose playlist is
     # requested by id is still one stream: the polls renew the segment
     # stream's timer instead of letting it fire between segment bursts
@@ -906,7 +893,6 @@ def test_server_worker_attributes_live_segments_from_playlist_contents(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker attributing live segments from playlist contents."""
-
     # live playlists served from token-style urls carry relative segment
     # paths with no channel in them, so serving a playlist records the
     # channel of each segment name it handed out; identical clients (same IP,
@@ -968,7 +954,6 @@ def test_server_worker_attributes_xtra_segments_from_playlist_contents(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker attributing XTRA segments from playlist contents."""
-
     # xtra segment paths carry no channel, so serving a playlist records the
     # channel of each segment name it handed out; identical clients (same IP,
     # same ffmpeg user agent) streaming different xtra channels interleave
@@ -1029,7 +1014,6 @@ def test_server_worker_ships_anchors_for_live_segment_paths(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker shipping anchors for live segment paths."""
-
     # a live segment path names its channel, so its air time anchors that
     # channel's stream file without any per-client bookkeeping
     worker, _ = _build_server_worker(runtime, monkeypatch)
@@ -1047,7 +1031,6 @@ def test_server_worker_prefers_requesting_channel_for_xtra_anchors(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker preferring the requesting channel for XTRA anchors."""
-
     # xtra paths are shared across channels, so the requesting URL channel
     # wins over the playlist-content attribution when no path embeds one
     worker, _ = _build_server_worker(runtime, monkeypatch)
@@ -1066,7 +1049,6 @@ def test_server_worker_ships_anchors_for_xtra_segments_from_playlist_contents(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker shipping XTRA anchors from playlist contents."""
-
     # xtra segment paths carry no channel of their own, so the anchor rides
     # on the playlist-content attribution the same way segment fetches do
     worker, _ = _build_server_worker(runtime, monkeypatch)
@@ -1085,7 +1067,6 @@ def test_server_worker_folds_guid_anchor_channels_onto_catalog_ids(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker folding guid anchor channels onto catalog ids."""
-
     # live segment paths name their channel by guid; the anchor identifies
     # the same stream file the scoped pipeline uses, so it must carry the
     # catalog id
@@ -1107,7 +1088,6 @@ def test_server_worker_skips_anchor_broadcasts_within_a_second_of_drift(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker skipping anchor broadcasts within a second of drift."""
-
     # a segment's air time plus the local clock implies the stream file's
     # radio-time position 0; that relationship is stable while a stream
     # plays straight through, so only a real discontinuity re-anchors it
@@ -1140,7 +1120,6 @@ def test_server_worker_ignores_unattributable_segment_anchors(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker ignoring segment anchors it cannot attribute."""
-
     # a segment no playlist carried and no live path names cannot anchor
     # any stream, so it broadcasts nothing instead of guessing
     worker, _ = _build_server_worker(runtime, monkeypatch)
@@ -1156,7 +1135,6 @@ def test_server_worker_forgets_stale_segment_mappings(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker forgetting stale segment mappings."""
-
     # an xtra segment name no playlist has carried recently is gone from the
     # map, so a client replaying it attributes nothing
     worker, _ = _build_server_worker(runtime, monkeypatch)
@@ -1172,7 +1150,6 @@ def test_server_worker_xtra_streams_disconnect_on_xtra_windows(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker disconnecting XTRA streams on XTRA windows."""
-
     # XTRA playlists carry longer segments than live channels, so an xtra
     # stream's disconnect timer waits 1.5 xtra windows, not live ones
     worker, _ = _build_server_worker(runtime, monkeypatch)
@@ -1215,7 +1192,6 @@ def test_server_worker_hands_credentials_to_sxm_client(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker handing the credentials to the SXM client."""
-
     # the CLI's connection parameters reach the SXM client, which also gets
     # the worker's metadata hook to call on playlist updates
     _, sxm = _build_server_worker(runtime, monkeypatch)
@@ -1230,7 +1206,6 @@ def test_server_worker_update_hook_ships_playlist_metadata(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker update hook shipping playlist metadata."""
-
     # metadata the SXM client reports on playlist updates lands on the
     # shared event queue as UPDATE_METADATA
     _, sxm = _build_server_worker(runtime, monkeypatch)
@@ -1247,7 +1222,6 @@ def test_server_worker_publishes_channel_list(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker.send_channel_list publishing the channel list."""
-
     # send_channel_list ships the startup lineup with the extra channels
     # included, matching what the proxy serves at /api/channels/
     worker, sxm = _build_server_worker(runtime, monkeypatch)
@@ -1283,7 +1257,6 @@ def test_server_worker_run_serves_the_proxy_until_terminated(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker.run serving the proxy until terminated."""
-
     # run wires the whole server: authenticate on the serving loop, ship
     # the channel list, mount the proxy handler on every route, serve on
     # the CLI host/port; a termination during run_app is swallowed so
@@ -1362,7 +1335,6 @@ def test_server_worker_run_raises_when_auth_fails(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker.run raising when authentication fails."""
-
     # a failed login is fatal for the worker: run re-raises so the parent
     # reaps it, and the channel list is never shipped
     worker, sxm = _build_server_worker(runtime, monkeypatch)
@@ -1392,7 +1364,6 @@ def test_server_worker_signals_ready_once_client_is_ready(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker signaling startup once the client is ready."""
-
     # the startup event is the "client ready" signal: it fires from the
     # aiohttp startup context after authentication and the channel lineup
     # ship, not when the worker process launches
@@ -1418,7 +1389,6 @@ def test_server_worker_metronome_ships_offsets(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker metronome loop shipping measured offsets."""
-
     # the metronome poller ships measured offsets and rides out failed
     # measurements; None offsets are not shipped. Driven through the
     # worker's own poller loop (the only entry point that runs it)
@@ -1448,7 +1418,6 @@ def test_server_worker_cleanup_context_releases_client(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test ServerWorker cleanup context releasing the SXM client."""
-
     # while the app serves, the metronome runs; once aiohttp finishes the
     # cleanup context, the poller is cancelled and the SXM session closed
     # on the still-alive loop
@@ -1483,7 +1452,6 @@ def test_server_worker_cleanup_context_cancels_stream_timers(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test ServerWorker cleanup context cancelling stream timers."""
-
     # streams still live at shutdown lose their disconnect timers silently;
     # a stop would be misleading once the server has already stopped
     worker, sxm = _build_server_worker(runtime, monkeypatch)

@@ -56,13 +56,12 @@ SEGMENT_PROBE_SUFFIX = 64
 
 
 async def _format_title(show: str | None, title: str) -> str:
-    """Builds an episode's ICY title: `Show - Episode`, or just the episode"""
-
+    """Build an episode's ICY title: `Show - Episode`, or just the episode."""
     return f"{show} - {title}" if show is not None else title
 
 
 class _EpisodeMediaUnavailableError(Exception):
-    """Raised when an episode's audio cannot be planned or fetched"""
+    """Raised when an episode's audio cannot be planned or fetched."""
 
 
 class _EpisodeMediaPlan(NamedTuple):
@@ -77,7 +76,7 @@ class _EpisodeMediaPlan(NamedTuple):
 
 class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
     """
-    Serves on-demand episode browsing and playback
+    Serves on-demand episode browsing and playback.
 
     `GET /` searches episodes or lists a show's or channel's episodes,
     supported filters:
@@ -303,8 +302,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
             return None
 
     async def _episode_info(self, episode_id: str) -> dict[str, Any] | None:
-        """Builds an episode's payload, or None when SXM does not know it"""
-
+        """Build an episode's payload, or None when SXM does not know it."""
         data = await self._get_episode_data(episode_id)
         if data is None:
             return None
@@ -319,13 +317,13 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
 
     async def _episode_plan(self, episode_id: str) -> _EpisodeMediaPlan:
         """
-        Returns the cached byte layout for an episode, computing it on a miss
+        Return the cached byte layout for an episode, computing it on a miss.
 
         Concurrent listeners for the same episode share one sizing pass
         through a per-episode lock.
         """
-
         key = (episode_id, str(getattr(self._sxm, "stream_quality", None)))
+
         plan = self._plans.get(key)
         if plan is not None:
             return plan
@@ -339,7 +337,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
 
     async def _build_plan(self, episode_id: str) -> _EpisodeMediaPlan:  # noqa: C901, PLR0915
         """
-        Computes an episode's playable byte layout without downloading it
+        Compute an episode's playable byte layout without downloading it.
 
         Probes each segment's first and last bytes to work out the exact
         decrypted size it contributes. The sizes add up to the episode's
@@ -347,7 +345,6 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
         and serve any byte range while audio streams from upstream one
         segment at a time.
         """
-
         try:
             playlist = await self._sxm.get_episode_playlist(episode_id)
         except Exception:  # noqa: BLE001
@@ -458,14 +455,14 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
         filename: str,
     ) -> web.StreamResponse:
         """
-        Streams an episode's decrypted AAC audio with a known length
+        Streams an episode's decrypted AAC audio with a known length.
 
         The plan gives the exact byte layout, so the response announces
         `Content-Length`, accepts single byte ranges, and streams only the
         segments covering the requested span.
         """
-
         size = plan.total
+
         headers = self._stream_headers(request, name, genre, "audio/aac")
         headers["Accept-Ranges"] = "bytes"
         headers["Content-Disposition"] = _content_disposition(filename)
@@ -541,8 +538,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
         start: int,
         end: int,
     ) -> AsyncGenerator[bytes]:
-        """Yields the decrypted audio for one global byte span of an episode"""
-
+        """Yield the decrypted audio for one global byte span of an episode."""
         for index in range(first_index, last_index + 1):
             segment = plan.segments[index]
             if segment.key_id is None:
@@ -579,14 +575,13 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
 
     async def _iter_episode_audio(self, episode_id: str) -> AsyncIterator[bytes]:
         """
-        Yields an episode's decrypted audio, segment by segment
+        Yield an episode's decrypted audio, segment by segment.
 
         A VOD episode is a fixed stream: every segment the playlist lists is
         fetched once, decrypted and passed on in order. Used for progressive
         ICY, M4A and MP3 streaming, where listeners should hear audio before
         the whole episode has been fetched.
         """
-
         try:
             playlist = await self._sxm.get_episode_playlist(episode_id)
         except Exception:  # noqa: BLE001

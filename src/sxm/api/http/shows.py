@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 
 class ShowsRequestHandler(BaseRequestHandler):
     """
-    Serves on-demand show search and detail
+    Serves on-demand show search and detail.
 
     `GET /` searches SXM's catalog for shows, or lists one channel's shows,
     supported filters:

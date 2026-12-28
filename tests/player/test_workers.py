@@ -170,7 +170,6 @@ def _raise_terminate() -> None:
 
 def test_terminate_interrupt_is_not_an_exception() -> None:
     """Test TerminateInterrupt deriving from BaseException."""
-
     # shutdown cannot be swallowed: TerminateInterrupt derives from
     # BaseException so a worker's broad `except Exception` cannot catch it
     caught_as_exception = False
@@ -189,7 +188,6 @@ def test_terminate_interrupt_is_not_an_exception() -> None:
 
 def test_base_worker_run_is_abstract(runtime: Runtime) -> None:
     """Test BaseWorker.run being abstract."""
-
     worker = runtime.build(BaseWorker)
 
     with pytest.raises(NotImplementedError):
@@ -217,7 +215,6 @@ def test_base_worker_signals_stop_only_that_worker(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test BaseWorker signal handlers stopping only that worker."""
-
     # a worker's own SIGINT/SIGTERM must set its local shutdown flag, never
     # the shared one: the supervisor escalates a stuck stop() to terminate(),
     # and a scoped SIGTERM setting the shared flag shut down every worker in
@@ -242,7 +239,6 @@ def test_base_worker_signals_stop_only_that_worker(
 
 def test_base_worker_pushes_events_to_shared_queue(runtime: Runtime) -> None:
     """Test BaseWorker.push_event pushing to the shared queue."""
-
     worker = runtime.build(BaseWorker)
 
     worker.push_event(EventMessage(worker.name, EventTypes.SXM_STATUS, "hello"))
@@ -284,7 +280,6 @@ def test_evented_worker_dispatches_queued_events_in_order(
     runtime: Runtime, clock: FakeClock, queues: Callable[[], Queue]
 ) -> None:
     """Test EventedWorker dispatching queued events in order."""
-
     inbox = queues()
 
     class DispatchingWorker(EventedWorker):
@@ -322,7 +317,6 @@ def test_evented_worker_contains_exceptions(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test EventedWorker containing handler exceptions."""
-
     # a handler bug must not escape the worker: it logs the error, still
     # cleans up, and lets the supervisor see a clean exit
     inbox = queues()
@@ -441,7 +435,6 @@ def test_sxm_looped_worker_tracks_status(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test SXMLoopedWorker tracking the SXM status."""
-
     status_queue = queues()
 
     class StatusWorker(SXMLoopedWorker):
@@ -486,7 +479,6 @@ def test_hls_looped_worker_reacts_to_stream_events(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test HLSLoopedWorker reacting to stream events."""
-
     stream_queue = queues()
 
     class StreamWorker(HLSLoopedWorker):
@@ -553,7 +545,6 @@ def test_combo_looped_worker_subscribes_to_both_feeds(
     runtime: Runtime, clock: FakeClock, queues: Callable[[], Queue]
 ) -> None:
     """Test ComboLoopedWorker subscribing to both feeds."""
-
     status_queue = queues()
     stream_queue = queues()
 
@@ -618,7 +609,6 @@ def test_ffmpeg_error_reader_drains_output_when_child_dies(
     runtime: Runtime, queues: Callable[[], Queue]
 ) -> None:
     """Test the ffmpeg error reader draining output when the child dies."""
-
     # the stream workers read ffmpeg's stderr with a poll loop; once the
     # child dies, the closed pipe reports readable forever, so the reader
     # must drain what was written and then return instead of spinning on
@@ -646,7 +636,6 @@ def test_ffmpeg_stop_kills_child_and_is_safe_twice(
     runtime: Runtime, queues: Callable[[], Queue]
 ) -> None:
     """Test stop_ffmpeg killing the child and being safe to call twice."""
-
     worker = _build_cli_player_worker(runtime, queues)
 
     worker.command = HANG_UNTIL_KILLED
@@ -680,7 +669,6 @@ def test_ffmpeg_stop_asks_before_it_kills(
     runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test stop_ffmpeg letting a recording finalize before any kill."""
-
     worker = _build_cli_player_worker(runtime, queues)
     signals = _record_signals(worker, monkeypatch)
 
@@ -696,7 +684,6 @@ def test_hls_worker_stop_kills_ffmpeg_at_once(
     runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test HLSWorker stopping its ffmpeg without waiting on a graceful exit."""
-
     # the recorder's outputs have nothing to finalize, and its ffmpeg only
     # acts on SIGTERM at the next playlist reload
     worker = _build_hls_worker(runtime, queues, name="hls_octane")
@@ -732,7 +719,6 @@ def test_cli_player_shared_mode_requests_hls_stream(
     runtime: Runtime, queues: Callable[[], Queue]
 ) -> None:
     """Test CLIPlayerWorker requesting the HLS stream in shared mode."""
-
     # without a direct playlist URL, the worker asks the runner to start
     # the shared HLS stream for its channel
     worker = _build_cli_player_worker(runtime, queues)
@@ -750,7 +736,6 @@ def test_cli_player_direct_mode_never_requests_hls_stream(
     runtime: Runtime, queues: Callable[[], Queue]
 ) -> None:
     """Test CLIPlayerWorker never requesting the HLS stream in direct mode."""
-
     # a direct-mode worker reads its own proxy playlist, so a missing
     # shared stream is not a reason to trigger one
     worker = _build_direct_cli_player_worker(runtime, queues)
@@ -766,7 +751,6 @@ def test_cli_player_commands_follow_playback_url_format(
     runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test CLIPlayerWorker ffmpeg commands following the playback URL format."""
-
     # mpegts input framing only fits the shared HLS playback URL; a direct
     # proxy playlist (.m3u8) is fed to ffmpeg untyped
     monkeypatch.setattr("sxm.player.workers.cli.time.sleep", lambda _secs: None)
@@ -808,7 +792,6 @@ def test_cli_player_direct_mode_ignores_shared_stream_kill(
     runtime: Runtime, queues: Callable[[], Queue]
 ) -> None:
     """Test CLIPlayerWorker ignoring a shared stream kill in direct mode."""
-
     # tearing down the shared HLS stream must not stop a direct recorder;
     # a shared-mode worker instead clears its stream data and stops ffmpeg
     direct = _build_direct_cli_player_worker(runtime, queues)
@@ -837,7 +820,6 @@ def test_archiver_removes_strays_only_from_streams_folder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test ArchiveWorker removing strays only from the streams folder."""
-
     # files in the streams folder that do not belong to the live channel
     # are culled — from the streams folder itself. A bare-basename unlink
     # would instead delete an identically-named innocent file in the
@@ -881,7 +863,6 @@ def test_archiver_dropoff_ages_by_modification_time(
     eastern_tz: None,
 ) -> None:
     """Test ArchiveWorker aging archives by modification time."""
-
     # archives are pruned by when the file was last written (mtime), not
     # when it was last read (atime), and the timestamp is interpreted in
     # UTC rather than local time stamped as UTC:
@@ -934,8 +915,8 @@ def _retention_archiver(
     live: dict[str, Any],
 ) -> ArchiveWorker:
     """An archiver whose channel has an airing-but-unspliced show, with a
-    20-minute-old stream file so a chunk gets made and pruning runs."""
-
+    20-minute-old stream file so a chunk gets made and pruning runs.
+    """
     stream_folder = tmp_path / "streams"
     stream_folder.mkdir()
     now = time.time()
@@ -959,7 +940,6 @@ def _aged_chunk(
     channel_folder: pathlib.Path, name: str, hours_old: float = 26
 ) -> pathlib.Path:
     """A chunk past the 24h drop-off, aged by modification time."""
-
     chunk = channel_folder / name
     chunk.write_bytes(b"aged")
     now = time.time()
@@ -969,7 +949,6 @@ def _aged_chunk(
 
 def _show_chunk_name(marker: XMEpisodeMarker) -> str:
     """A chunk name whose window covers the show's entire padded span."""
-
     return (
         f"octane.{create_fs_datetime(marker.time - timedelta(hours=1))}"
         f".{create_fs_datetime(marker.time + marker.duration + timedelta(hours=1))}"
@@ -984,7 +963,6 @@ def test_archiver_keeps_old_chunks_a_pending_show_needs(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ArchiveWorker keeping old chunks a pending show needs."""
-
     # a chunk past the 24h drop-off is normally deleted, but a show that
     # aired and was never spliced still needs its chunks: they survive
     # cleanup until the processor catches up
@@ -1006,7 +984,6 @@ def test_archiver_deletes_old_chunks_once_a_show_is_processed(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ArchiveWorker deleting old chunks once a show is processed."""
-
     # once every show the chunk covers is in the database it is no
     # longer needed, and the 24h prune takes it as usual. the other
     # fixture marker must be registered too: its pending window overlaps
@@ -1045,7 +1022,6 @@ def test_archiver_prunes_unparseable_old_files_even_with_pending_shows(
     xm_live_channel: dict[str, Any],
 ) -> None:
     """Test ArchiveWorker pruning unparseable old files with shows pending."""
-
     # retention only shields files whose names carry a chunk window; a
     # stray file the parser cannot read is still pruned by age
     worker = _retention_archiver(runtime, queues, tmp_path, xm_live_channel)
@@ -1130,7 +1106,6 @@ def test_status_worker_recovery_resets_failure_counters(
     runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test StatusWorker recovery resetting the failure counters."""
-
     # a connection error followed by a healthy response shrinks the failure
     # count back to zero, restores the long delay and publishes the channel
     # refresh
@@ -1184,7 +1159,6 @@ def test_hls_worker_starts_stream_lazily(
     runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test HLSWorker starting its stream lazily."""
-
     # the recorder spawns before the client finishes connecting and must
     # wait for the status event instead of launching ffmpeg into a dead
     # proxy; once started, it announces (channel, playback url)
@@ -1210,7 +1184,6 @@ def test_hls_worker_logs_stderr_when_ffmpeg_dies(
     runtime: Runtime, queues: Callable[[], Queue], caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test HLSWorker logging stderr when ffmpeg dies."""
-
     # ffmpeg's exit reason lives in stderr, and the death-detecting pass
     # is the last one that can still read it: without the drain the log
     # shows only a mystery death, with it the failure is spelled out
@@ -1233,7 +1206,6 @@ def test_hls_worker_logs_exit_code_when_ffmpeg_dies_cleanly(
     runtime: Runtime, queues: Callable[[], Queue], caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test HLSWorker logging the exit code when ffmpeg dies cleanly."""
-
     # a clean exit with empty stderr leaves no reason in the log unless
     # the exit code is logged unconditionally on death
     worker = _build_hls_worker(runtime, queues)
@@ -1255,7 +1227,6 @@ def test_hls_worker_cleanup_pushes_kill_only_for_shared_recorder(
     runtime: Runtime, queues: Callable[[], Queue]
 ) -> None:
     """Test HLSWorker.cleanup pushing a kill only for the shared recorder."""
-
     # the shared recorder's cleanup announces its own kill so the legacy
     # trio comes down on a clean exit; a scoped recorder stays silent:
     # the supervisor synthesizes the per-channel teardown when it reaps
@@ -1278,7 +1249,6 @@ def test_scoped_archiver_ignores_other_channels_files(
     runtime: Runtime, queues: Callable[[], Queue], tmp_path: pathlib.Path
 ) -> None:
     """Test a scoped ArchiveWorker ignoring other channels' files."""
-
     # a scoped archiver owns exactly one stream file: other channels'
     # files — and even strays the shared archiver would cull — survive
     stream_folder = tmp_path / "streams"
@@ -1309,7 +1279,6 @@ def test_scoped_archiver_kill_targets_own_channel(
     runtime: Runtime, queues: Callable[[], Queue], tmp_path: pathlib.Path
 ) -> None:
     """Test a scoped ArchiveWorker kill targeting its own channel."""
-
     # a stalled stream file resets only the scoped archiver's own channel,
     # not every pipeline the runner happens to be running — and only after
     # repeated stalled passes, not on a single paused one
@@ -1345,7 +1314,6 @@ def test_hls_worker_stream_file_options_follow_the_format(
     runtime: Runtime, queues: Callable[[], Queue], tmp_path: pathlib.Path
 ) -> None:
     """Test HLSWorker stream file options following the format."""
-
     # the rolling buffer stays raw ADTS (a growing m4a is unreadable), so the
     # m4a and aac formats bit-exact copy; only --format mp3 transcodes
     stream_folder = tmp_path / "streams"
@@ -1393,7 +1361,6 @@ def test_hls_worker_auto_playback_port_picks_a_free_udp_port(
     runtime: Runtime, queues: Callable[[], Queue], socket_enabled: None
 ) -> None:
     """Test HLSWorker auto playback port picking a free UDP port."""
-
     # --port 0 coexistence: playback_port=0 (auto mode) picks a concrete
     # free UDP port at spawn time instead of deriving proxy port + 1, so
     # a second instance's recorders do not collide with the first's
@@ -1410,7 +1377,6 @@ def test_hls_worker_unix_socket_is_keyed_to_the_instance(
     runtime: Runtime, queues: Callable[[], Queue], tmp_path: pathlib.Path
 ) -> None:
     """Test HLSWorker unix socket being keyed to the instance."""
-
     # coexisting instances recording the same channel over unix sockets
     # must not fight over one socket file: the proxy port keys it. With an
     # output folder the socket lands in its sockets subfolder; without one
@@ -1508,7 +1474,6 @@ def test_hls_worker_scheduled_reset_restarts_overlong_buffer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test HLSWorker scheduled reset restarting an overlong buffer."""
-
     # a buffer older than 12 hours at the scheduled local time is stopped,
     # deleted and restarted, and the fresh start re-announces the stream so
     # the archive anchors re-base against the new file
@@ -1546,7 +1511,6 @@ def test_hls_worker_scheduled_reset_keeps_short_buffer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test HLSWorker scheduled reset keeping a short buffer."""
-
     monkeypatch.setattr(
         "sxm.player.workers.hls.probe_duration", lambda _path: 1 * 60 * 60.0
     )
@@ -1568,7 +1532,6 @@ def test_hls_worker_scheduled_reset_waits_for_scheduled_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test HLSWorker scheduled reset waiting for the scheduled time."""
-
     probes = []
 
     def fake_probe(path: str) -> float:
@@ -1627,7 +1590,6 @@ def test_hls_worker_scheduled_reset_skips_empty_buffer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test HLSWorker scheduled reset skipping an empty buffer."""
-
     # a recorder that just started writes no media for a beat: probing its
     # empty buffer would only log an unreadable-duration warning, so the
     # reset pass waits for actual content — and does not spend the day's
@@ -1765,7 +1727,6 @@ def test_archiver_splices_m4a_chunks_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test ArchiveWorker splicing m4a chunks by default."""
-
     # the default chunk keeps the source AAC in an m4a container
     outputs = _run_archiver_once(
         runtime, queues, tmp_path, monkeypatch, audio_format=AudioFormat.M4A
@@ -1782,7 +1743,6 @@ def test_archiver_splices_mp3_chunks_when_requested(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test ArchiveWorker splicing mp3 chunks when requested."""
-
     # --format mp3 swaps both the watched stream file and the chunk it
     # splices into the lossy MP3 pipeline
     outputs = _run_archiver_once(
@@ -1800,7 +1760,6 @@ def test_archiver_splices_aac_chunks_when_requested(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test ArchiveWorker splicing aac chunks when requested."""
-
     # --format aac keeps the raw ADTS stream all the way through the chunks
     outputs = _run_archiver_once(
         runtime, queues, tmp_path, monkeypatch, audio_format=AudioFormat.AAC
@@ -1817,7 +1776,6 @@ def test_archiver_catches_up_one_chunk_per_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test ArchiveWorker catching up one chunk per window."""
-
     # a stream file that has been recording for 35 minutes yields three
     # consecutive 10-minute chunks, each named for its own radio window
     # rather than one file spanning the whole run
@@ -1846,7 +1804,6 @@ def test_archiver_skips_existing_chunks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test ArchiveWorker skipping existing chunks."""
-
     # re-running a pass over the same stream file only splices the chunks
     # that are not already archived
     calls, _ = _run_archiver_capture(
@@ -1863,7 +1820,6 @@ def test_archiver_anchor_names_chunks_from_radio_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test ArchiveWorker naming chunks from the anchored radio time."""
-
     # a recorder that restarted 1250s ago has two chunks in its fresh
     # stream file; their names follow the radio clock from position 0 of
     # that recording, not the channel's first live update or the file mtime

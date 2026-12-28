@@ -1,3 +1,5 @@
+"""Supervise worker processes for the player."""
+
 from __future__ import annotations
 
 import contextlib
@@ -68,7 +70,7 @@ def worker_wrapper(
     *args: Any,
     **kwargs: Any,
 ) -> None:
-
+    """Wrap a worker class for multiprocessing."""
     kwargs["name"] = name
     kwargs["startup_event"] = startup_event
     kwargs["shutdown_event"] = shutdown_event
@@ -90,6 +92,8 @@ def worker_wrapper(
 
 
 class Worker:
+    """Hold a worker process and its queues."""
+
     startup_event: SharedFlag
     shutdown_event: SharedFlag
     local_shutdown_event: SharedFlag
@@ -172,15 +176,16 @@ class Worker:
 
     def _wait_for_startup(self, timeout: float) -> tuple[bool, str]:
         """
-        Waits for the worker's startup ("ready") event, watching for the
+        Wait for the worker's startup ("ready") event, watching for the.
+
         process dying first.
 
         Readiness is event driven: the poll loop exists only because a
         bare `Event.wait` cannot notice a worker that crashed before
         signalling ready.
         """
-
         deadline = time.monotonic() + timeout
+
         while not self.startup_event.wait(STARTUP_POLL_SECS):
             if not self.process.is_alive():
                 exitcode = self.process.exitcode
@@ -191,6 +196,7 @@ class Worker:
         return True, ""
 
     def full_stop(self, wait_time: float = STOP_WAIT_SECS) -> None:
+        """Stop the worker, waiting up to `wait_time` for it to exit."""
         self.log.debug("stopping: %s", self.name)
         self.local_shutdown_event.set()
         self.process.join(wait_time)
@@ -198,6 +204,7 @@ class Worker:
             self.terminate()
 
     def terminate(self) -> bool:
+        """Terminate the worker process."""
         self.log.debug("Terminating: %s", self.name)
 
         num_tries = 3
@@ -222,7 +229,6 @@ class Worker:
 
     def _kill_tree(self) -> None:
         """SIGKILLs the worker and any grandchildren (e.g. its ffmpeg)."""
-
         try:
             parent = psutil.Process(self.process.pid)
             children = parent.children(recursive=True)
@@ -242,6 +248,8 @@ RunnerType = TypeVar("RunnerType", bound="Runner")
 
 
 class Runner:
+    """Supervise worker processes and their event queues."""
+
     workers: dict[str, Worker]
     queues: list[Queue]
     shutdown_event: SharedFlag
@@ -297,6 +305,7 @@ class Runner:
         self.log_file_handler = log_file_handler
 
     def __enter__(self) -> Self:
+        """Enter the context manager, initializing signal handlers."""
         init_signals(
             self.shutdown_event, default_signal_handler, default_signal_handler
         )
@@ -309,6 +318,7 @@ class Runner:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> bool:
+        """Exit the context manager, stopping all workers."""
         if exc_type:
             self.log.error(
                 "Exception: %s",
@@ -323,6 +333,7 @@ class Runner:
         return not exc_type
 
     def stop_workers(self) -> tuple[int, int]:
+        """Stop all workers and their queues."""
         self.shutdown_event.set()
         end_time = time.monotonic() + STOP_WAIT_SECS
         num_terminated = 0
@@ -348,6 +359,7 @@ class Runner:
         return num_failed, num_terminated
 
     def stop_worker(self, worker: Worker) -> tuple[int, int, bool]:
+        """Stop a single worker."""
         terminated = 0
         failed = 0
         running = False
@@ -371,6 +383,7 @@ class Runner:
         return (terminated, failed, running)
 
     def stop_queues(self) -> int:
+        """Stop all event queues."""
         num_items_left = 0
         # -- Clear the queues list and close all associated queues
         for q in self.queues:
@@ -395,6 +408,7 @@ class Runner:
         return num_items_left
 
     def create_queue(self, *args: Any, **kwargs: Any) -> Queue:
+        """Create an event queue."""
         queue = Queue(*args, **kwargs)
         self.queues.append(queue)
 
@@ -403,7 +417,7 @@ class Runner:
     def create_worker(
         self, worker_class: type[BaseWorker], name: str, *args: Any, **kwargs: Any
     ) -> Worker:
-
+        """Create a worker process."""
         sxm_status_queue: Queue | None = None
         hls_stream_queue: Queue | None = None
         if issubclass(worker_class, SXMStatusSubscriber):
@@ -436,7 +450,6 @@ class Runner:
 
     def rotate_log_file(self) -> bool:
         """Rotates the log file once a day; returns whether it did."""
-
         if self.log_file is None or time.monotonic() < self._next_log_rotation:
             return False
         self._next_log_rotation = time.monotonic() + LOG_ROTATE_INTERVAL.total_seconds()
@@ -452,12 +465,13 @@ class Runner:
 
     def check_dead_workers(self) -> dict[str, WorkerSpec | None]:
         """
-        Reaps dead workers, releasing their queues and pruning them from
+        Reaps dead workers, releasing their queues and pruning them from.
+
         the registry; returns the spawn specs of the reaped workers so the
         caller can decide what to do next.
         """
-
         now = time.monotonic()
+
         if now < self._next_check:
             return {}
         self._next_check = now + DEAD_CHECK_INTERVAL
@@ -495,11 +509,12 @@ class Runner:
 
     def restart_worker(self, name: str, spec: WorkerSpec) -> bool:
         """
-        Respawns a worker from its spawn spec, at most once per
+        Respawns a worker from its spawn spec, at most once per.
+
         `RESTART_COOLDOWN` seconds per worker name.
         """
-
         # `time.monotonic()` has no defined epoch: on a freshly-booted (or
+
         # VM-restored) machine it starts near zero, so "never restarted"
         # must be an absent entry, never epoch 0 — a zero sentinel would
         # land every first restart inside the cooldown window

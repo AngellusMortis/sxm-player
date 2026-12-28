@@ -1,3 +1,5 @@
+"""Provide the custom click command used for the player CLI."""
+
 from __future__ import annotations
 
 import contextlib
@@ -19,6 +21,8 @@ CONFIG_FILE_PARAM_HINT = "'-c' / '--config-file'"
 
 
 class ConfigCommandClass(TyperCommand):
+    """Extend click's command to resolve the player class from options."""
+
     @override
     def make_context(
         self,
@@ -77,8 +81,8 @@ class ConfigCommandClass(TyperCommand):
             The context whose default map holds the loaded config file.
 
         """
-
         config = context.default_map
+
         if config is None:
             return
 
@@ -105,7 +109,6 @@ class ConfigCommandClass(TyperCommand):
 
     def warn_unknown_config_keys(self, context: click.Context) -> None:
         """Report the config file keys that name no option of the command."""
-
         names = {param.name for param in self.params}
         unknown = [key for key in context.default_map or {} if key not in names]
         if unknown:
@@ -115,6 +118,7 @@ class ConfigCommandClass(TyperCommand):
             )
 
     def map_extra_args(self, context: click.Context, extra_args: list[str]) -> None:
+        """Map extra arguments onto the command's options."""
         for arg in extra_args:
             if arg in context.params:
                 param = context.params.pop(arg)
@@ -123,6 +127,7 @@ class ConfigCommandClass(TyperCommand):
     def get_player_class(
         self, context: click.Context, options: dict[str, Any]
     ) -> type[BasePlayer] | None:
+        """Resolve the player class for the current context."""
         player_param = None
         player_class = None
 
@@ -138,6 +143,7 @@ class ConfigCommandClass(TyperCommand):
         return player_class  # type: ignore[ty:unsound-return]  # handle_parse_result returns Any
 
     def get_config_file(self, args: list[Any]) -> str | None:
+        """Find the config file named by the given arguments."""
         config_file = None
         index = -1
 
@@ -157,6 +163,7 @@ class ConfigCommandClass(TyperCommand):
         # the config file is read ahead of click's own `exists`/`file_okay`
         # validation, so load failures must surface as usage errors here
         # rather than raw tracebacks
+        """Load the config file into a dict."""
         try:
             with pathlib.Path(config_file).open("rb") as f:
                 return tomllib.load(f)
@@ -188,6 +195,7 @@ def _get_module(class_name: str) -> tuple[str, str]:
 
 
 def validate_player(value: str | type[BasePlayer]) -> str | type[BasePlayer]:
+    """Validate a player class or its import path."""
     if not isinstance(value, str) and issubclass(value, BasePlayer):
         return value
 

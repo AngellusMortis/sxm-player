@@ -1,3 +1,5 @@
+"""Provide event handlers for the player event queue."""
+
 from __future__ import annotations
 
 import re
@@ -35,12 +37,14 @@ def hls_start_event(
 ) -> None:
     # scoped workers are parent-managed by name, so stream start/kill
     # broadcasts reach only the shared workers
+    """Handle an HLS stream start event."""
     hls_event(
         runner, EventTypes.HLS_STREAM_STARTED, stream_data, src=src, shared_only=True
     )
 
 
 def hls_kill_event(runner: Runner, src: str | None = None) -> None:
+    """Handle an HLS stream kill event."""
     hls_event(runner, EventTypes.KILL_HLS_STREAM, None, src=src, shared_only=True)
 
 
@@ -49,6 +53,7 @@ def hls_metadata_event(
 ) -> None:
     # metadata rides to the shared workers and to the one scoped pipeline
     # it belongs to
+    """Handle an HLS metadata event."""
     hls_event(
         runner, EventTypes.UPDATE_METADATA, live_data, src=src, channel_id=channel_id
     )
@@ -57,6 +62,7 @@ def hls_metadata_event(
 def hls_channels_event(
     runner: Runner, channels: list[Any] | None, src: str | None = None
 ) -> None:
+    """Handle an HLS channels event."""
     hls_event(runner, EventTypes.UPDATE_CHANNELS, channels, src=src)
 
 
@@ -69,6 +75,7 @@ def hls_event(
     *,
     shared_only: bool = False,
 ) -> None:
+    """Push an HLS event to the queue."""
     for worker in runner.workers.values():
         if worker.hls_stream_queue is not None:
             if shared_only and worker.channel_id is not None:
@@ -99,6 +106,7 @@ def hls_event(
 def sxm_status_event(
     runner: Runner, event: EventTypes, *, status: bool, src: str | None = None
 ) -> None:
+    """Handle an SXM status event."""
     for worker in runner.workers.values():
         if worker.sxm_status_queue is not None:
             if src is None:
@@ -120,7 +128,7 @@ def sxm_status_event(
 def push_event(
     runner: Runner, worker: Worker, queue_name: str, event: EventMessage
 ) -> None:
-
+    """Push an event to the named queue."""
     success = getattr(worker, queue_name).safe_put(event)
 
     if not success:
@@ -129,14 +137,13 @@ def push_event(
 
 def _extract_live_channel_data(data: dict[str, Any]) -> dict[str, Any] | None:
     """
-    Returns a live channel update payload, or `None` when it is not one.
+    Return a live channel update payload, or `None` when it is not one.
 
     Linear channels ship `channel-linear` payloads; XTRA channels push raw
     tune/peek responses that share the `channel-xtra` type but have neither
     `items` nor `episodes`. A live payload always carries at least one of
     those lists, so the shape discriminates the raw responses out.
     """
-
     if data.get("type") in {"channel-linear", "channel-xtra"} and (
         isinstance(data.get("items"), list) or isinstance(data.get("episodes"), list)
     ):
@@ -147,8 +154,7 @@ def _extract_live_channel_data(data: dict[str, Any]) -> dict[str, Any] | None:
 def handle_update_channels_event(
     event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
-    """event.msg == `PlayerState.get_raw_channels()`"""
-
+    """event.msg == `PlayerState.get_raw_channels()`."""
     state.update_channels(event.msg)
 
     hls_channels_event(runner, state.get_raw_channels(), src=event.msg_src)
@@ -157,8 +163,7 @@ def handle_update_channels_event(
 def handle_reset_sxm_event(
     _event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
-    """event.msg == None"""
-
+    """event.msg == None."""
     sxm_worker = runner.workers.get(ServerWorker.NAME)
     if sxm_worker is not None:
         sxm_worker.terminate()
@@ -187,8 +192,7 @@ def handle_trigger_hls_stream_event(
     output_folder: str | None,
     **kwargs: Any,
 ) -> None:
-    """event.msg == (channel_name: str, stream_protocol: str)"""
-
+    """event.msg == (channel_name: str, stream_protocol: str)."""
     hls_worker = runner.workers.get(HLSWorker.NAME)
     stream_folder: str | None = None
     socket_folder: str | None = None
@@ -251,8 +255,7 @@ def handle_trigger_hls_stream_event(
 def handle_kill_hls_stream_event(
     event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
-    """event.msg == None (shared stream) or channel_id (scoped pipeline)"""
-
+    """event.msg == None (shared stream) or channel_id (scoped pipeline)."""
     bases = (HLSWorker.NAME, ArchiveWorker.NAME, ProcessorWorker.NAME)
 
     if event.msg is not None:
@@ -287,10 +290,10 @@ def handle_kill_hls_stream_event(
 
 def _scoped_channel(src: str) -> str | None:
     """
-    Returns the channel a scoped recorder worker name (`hls_<channel_id>`)
+    Return the channel a scoped recorder worker name (`hls_<channel_id>`).
+
     is bound to; the shared recorder (`hls`) yields None.
     """
-
     if src != HLSWorker.NAME and src.startswith(f"{HLSWorker.NAME}_"):
         return src[len(HLSWorker.NAME) + 1 :]
     return None
@@ -305,11 +308,12 @@ def _spawn_scoped_pipeline(
     audio_format: AudioFormat,
 ) -> None:
     """
-    Spawns the per-channel archiver and processor behind a scoped
+    Spawns the per-channel archiver and processor behind a scoped.
+
     recorder, skipping any that are already running.
     """
-
     stream_folder = str(Path(output_folder) / "streams")
+
     archive_folder = str(Path(output_folder) / "archive")
     processed_folder = str(Path(output_folder) / "processed")
 
@@ -351,8 +355,7 @@ def handle_hls_stream_started_event(
     output_folder: str | None,
     **kwargs: Any,
 ) -> None:
-    """event.msg == (channel_name: str, stream_url: str)"""
-
+    """event.msg == (channel_name: str, stream_url: str)."""
     channel_id = _scoped_channel(event.msg_src)
     if channel_id is not None:
         # a scoped recorder manages its own channel; the shared stream
@@ -409,8 +412,7 @@ def handle_hls_stream_started_event(
 def handle_update_metadata_event(
     event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
-    """event.msg == (state.get_raw_live())"""
-
+    """event.msg == (state.get_raw_live())."""
     live_channel_data = _extract_live_channel_data(event.msg)
     if live_channel_data is None:
         # XTRA channels push raw tune/peek payloads (a different shape with
@@ -431,8 +433,7 @@ def handle_update_metadata_event(
 def handle_update_offset_event(
     event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
-    """event.msg == metronome offset (timedelta) from the server worker"""
-
+    """event.msg == metronome offset (timedelta) from the server worker."""
     # the offset shifts every wall-clock read into the radio's time base
     # (see PlayerState.update_offset); it is applied at update_live's
     # anchor and rides the raw-live tuple out to the HLS-side workers
@@ -451,8 +452,8 @@ def handle_update_stream_anchor_event(
     stored and broadcast to the channel's scoped pipeline so its processor
     can splice songs straight from the continuous stream file.
     """
-
     channel, radio_epoch, measure_mono = event.msg
+
     spawn = state.get_stream_spawn(channel)
     if spawn is None:
         runner.log.debug(
@@ -473,8 +474,7 @@ def handle_update_stream_anchor_event(
 def handle_hls_stderror_lines_event(
     event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
-    """event.msg == lines: List[str]"""
-
+    """event.msg == lines: List[str]."""
     do_reset = False
     for line in event.msg:
         runner.log.debug("ffmpeg STDERR: %s", line)
@@ -490,13 +490,15 @@ def handle_debug_start_player_event(
     event: EventMessage, runner: Runner, state: PlayerState, **_kwargs: Any
 ) -> None:
     """
-    event.msg ==
+    event.msg ==.
+
     (player_name: str,
      channel_id: str,
      filename: str,
-     stream_protocol: str)"""
-
+     stream_protocol: str).
+    """
     player_name = event.msg[0]
+
     channel_id = event.msg[1]
     filename = event.msg[2]
     stream_protocol = event.msg[3]
@@ -521,8 +523,7 @@ def handle_debug_start_player_event(
 def handle_debug_stop_player_event(
     event: EventMessage, runner: Runner, **_kwargs: Any
 ) -> None:
-    """event.msg == player_name: str"""
-
+    """event.msg == player_name: str."""
     worker = runner.workers.get(event.msg)
     if worker is None:
         runner.log.warning("Debug Player %s is not currently running", event.msg)
