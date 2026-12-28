@@ -216,7 +216,6 @@ class PlayerState(BaseModel):
     stream_url: str | None = None
     stream_channel: str | None = None
     processed_folder: str | None = None
-    db_reset: bool = False
     sxm_running: bool = False
     player_names: list[str] = Field(default_factory=list)
     # channels the active player wants archived; the main loop spawns one
@@ -289,12 +288,10 @@ class PlayerState(BaseModel):
         if self.processed_folder is not None:
             from sxm.player.utils import init_db  # noqa: PLC0415
 
-            # the parent runs reset and missing-file cleanup once per run
-            # before any worker spawns; a worker running them per-process
-            # would clobber songs.db out from under another connection
-            self._db = init_db(
-                self.processed_folder, cleanup=False, reset=self.db_reset
-            )
+            # the parent runs missing-file cleanup once per run before any
+            # worker spawns; a worker running it per-process would clobber
+            # songs.db out from under another connection
+            self._db = init_db(self.processed_folder, cleanup=False)
         return self._db
 
     @property

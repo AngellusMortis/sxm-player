@@ -23,20 +23,13 @@ import psutil
 import structlog
 from rich.logging import RichHandler
 from rich.text import Text
-from sqlalchemy import MetaData, create_engine, event, inspect, text
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import NullPool
 from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.models import XMImage
-from sxm.player.models import DBEpisode, DBSong
+from sxm.player.db import init_db, prepare_db, rebase_db_paths
 
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
-
-    from sqlalchemy.engine import Engine
-    from sqlalchemy.engine.interfaces import DBAPIConnection
-    from sqlalchemy.orm.session import Session
 
 ACTIVE_PROCESS_STATUSES = [
     psutil.STATUS_RUNNING,
@@ -128,14 +121,6 @@ def is_port_in_use(ip: str, port: int) -> bool:
 # shutdown, so an immediate kill would leave the file unusable
 FFMPEG_STOP_TIMEOUT = 3.0
 
-# sqlite files that make up the song database alongside songs.db; they
-# must be removed together when the database is reset
-SQLITE_DB_SUFFIXES = ("", "-wal", "-shm")
-# seconds sqlite waits for a competing writer before failing the commit;
-# each processor owns its own process-local connection
-SQLITE_CONNECT_TIMEOUT = 10.0
-
-
 # third-party loggers that are noisier than the player's INFO root level,
 # keyed by the level each logger is capped at. Routine chatter stays hidden
 # (httpx logs one line per HTTP request at INFO) while warnings and errors
@@ -149,183 +134,9 @@ unrelated_loggers = {
 logger = logging.getLogger("sxm.player.utils")
 
 
-def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
-    """
-    Add columns an older database file predates.
-
-    ``create_all`` only creates missing tables, so a database from before a
-    column was added keeps its old shape and the first ORM query against the
-    new column fails. Columns added this way must be nullable (or carry a
-    server default), which matches every column added since the first
-    release.
-    """
-    inspector = inspect(db_engine)
-
-    preparer = db_engine.dialect.identifier_preparer
-
-    for table in metadata.sorted_tables:
-        if not inspector.has_table(table.name):
-            continue
-
-        existing = {column["name"] for column in inspector.get_columns(table.name)}
-
-        for column in table.columns:
-            if column.name in existing:
-                continue
-
-            if column.nullable is False and column.server_default is None:
-                msg = (
-                    f"cannot add non-null column {table.name}.{column.name} "
-                    "without a server default"
-                )
-                raise ValueError(msg)
-
-            type_sql = column.type.compile(db_engine.dialect)
-            with db_engine.begin() as connection:
-                connection.execute(
-                    text(
-                        f"ALTER TABLE {preparer.format_table(table)} "
-                        f"ADD COLUMN {preparer.format_column(column)} {type_sql}"
-                    )
-                )
-            logger.warning(
-                "added missing database column: %s.%s", table.name, column.name
-            )
-
-
-def init_db(
-    base_folder: str,
-    *,
-    cleanup: bool | None = True,
-    reset: bool | None = False,
-) -> Session:
-    """Initialize song database connection."""
-    from sxm.player.models import Base  # noqa: PLC0415
-
-    Path(base_folder).mkdir(exist_ok=True, parents=True)
-
-    song_db = Path(base_folder) / "songs.db"
-
-    if reset is True and Path(song_db).exists():
-        logger.info("Reseting database...")
-        for suffix in SQLITE_DB_SUFFIXES:
-            Path(f"{song_db}{suffix}").unlink(missing_ok=True)
-
-    db_engine = create_engine(
-        f"sqlite:///{song_db}",
-        # NullPool matches Home Assistant's file-backed sqlite setup: no
-        # connection is shared across threads, each checkout opens fresh
-        poolclass=NullPool,
-        connect_args={"timeout": SQLITE_CONNECT_TIMEOUT},
-    )
-
-    @event.listens_for(db_engine, "connect")
-    def _tune_sqlite_connection(
-        dbapi_connection: DBAPIConnection, _record: object
-    ) -> None:
-        # per-connection pragmas, mirroring Home Assistant's sqlite dialect
-        # setup: WAL lets readers proceed during a writer's commit, NORMAL
-        # keeps commits durable across process death without an fsync storm,
-        # and the 16MB page cache covers the processor's catalog scans
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.execute("PRAGMA synchronous=NORMAL")
-        cursor.execute("PRAGMA cache_size=-16384")
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.close()
-
-    Base.metadata.create_all(db_engine)
-    _add_missing_columns(db_engine, Base.metadata)
-    db_session = sessionmaker(bind=db_engine)()
-
-    if cleanup is True:
-        removed = 0
-        # stored paths are relative to the database's folder; joining keeps
-        # absolute paths absolute, so rows predating that convention still
-        # resolve
-        db_folder = Path(base_folder)
-        for song in db_session.query(DBSong).all():
-            # cast: ty sees the declarative Column descriptor type, not the
-            # attribute's runtime value type
-            if not (db_folder / cast("str", song.file_path)).exists():
-                removed += 1
-                db_session.delete(song)
-
-        for show in db_session.query(DBEpisode).all():
-            if not (db_folder / cast("str", show.file_path)).exists():
-                removed += 1
-                db_session.delete(show)
-
-        if removed > 0:
-            logger.warning("deleted missing songs/shows: %s", removed)
-            db_session.commit()
-
-    logger.info("Database initalized")
-    return db_session
-
-
-def prepare_db(processed_folder: str, *, reset: bool = False) -> None:
-    """
-    Run once-per-run song database housekeeping.
-
-    Spawning processors run this reset and missing-file cleanup once, in the
-    parent, before any worker opens its own connection; a worker running it
-    per-process would unlink songs.db underneath another process's open
-    connection.
-    """
-    db_session = init_db(processed_folder, cleanup=True, reset=reset)
-
-    db_session.close()
-    # cast: get_bind also allows a Connection, but init_db always binds an
-    # engine and only the engine has dispose()
-    cast("Engine", db_session.get_bind()).dispose()
-
-
-def rebase_db_paths(processed_folder: str, old_root: str) -> int:
-    """
-    Rebases stored file paths onto the database's folder.
-
-    Rows rooted at ``old_root`` — the folder a previous run stored its
-    files in — are rewritten relative to ``processed_folder``, where
-    ``songs.db`` lives, so the catalog keeps resolving after the output
-    tree moves. Already-relative rows and rows under any other root are
-    left untouched. Returns the number of rows rebased.
-    """
-    old_root = str(Path(old_root).resolve())
-
-    db_session = init_db(processed_folder, cleanup=False)
-    rebased = 0
-
-    for song in db_session.query(DBSong).all():
-        path = cast("str", song.file_path)
-        if not path.startswith(f"{old_root}{os.sep}"):
-            continue
-        # ty sees the declarative Column descriptor type, not the
-        # attribute's runtime value type
-        song.file_path = os.path.relpath(  # type: ignore[ty:invalid-assignment]
-            path, old_root
-        )
-        rebased += 1
-
-    for show in db_session.query(DBEpisode).all():
-        path = cast("str", show.file_path)
-        if not path.startswith(f"{old_root}{os.sep}"):
-            continue
-        # ty sees the declarative Column descriptor type, not the
-        # attribute's runtime value type
-        show.file_path = os.path.relpath(  # type: ignore[ty:invalid-assignment]
-            path, old_root
-        )
-        rebased += 1
-
-    if rebased > 0:
-        db_session.commit()
-        logger.warning("rebased file paths onto the song database: %s", rebased)
-    db_session.close()
-    # cast: get_bind also allows a Connection, but init_db always binds an
-    # engine and only the engine has dispose()
-    cast("Engine", db_session.get_bind()).dispose()
-    return rebased
+# re-exported here so existing callers keep importing the database
+# helpers from utils; they live in sxm.player.db
+__all__ = ["init_db", "prepare_db", "rebase_db_paths"]
 
 
 def get_art_thumb_url(arts: list[XMImage]) -> str | None:
@@ -409,7 +220,7 @@ def probe_duration(media_file: str) -> float | None:
             args, stdin=subprocess.DEVNULL, capture_output=True, check=True
         ).stdout.strip()
         return float(result)
-    except (ValueError, subprocess.CalledProcessError, OSError):
+    except ValueError, subprocess.CalledProcessError, OSError:
         # ValueError: ffprobe printed something other than a number.
         # CalledProcessError: ffprobe rejected the file. OSError: ffprobe
         # is not installed or could not be launched

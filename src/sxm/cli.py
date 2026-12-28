@@ -439,7 +439,7 @@ def now_playing(
         _fail(f"Could not get live channel data for '{channel_id}'", output)
     try:
         payload = now_playing_payload(channel, data)
-    except (KeyError, ValueError):
+    except KeyError, ValueError:
         _fail("Error parsing SXM live channel response", output)
     if payload is None:
         _fail(f"Could not get latest cut for '{channel_id}'", output)
@@ -1251,12 +1251,15 @@ def _player_unavailable() -> None:
 # explain how to enable them
 try:
     from sxm.player.cli import player_app, server_app
+    from sxm.player.db_cli import db_app
 except ImportError:
     app.command(name="player")(_player_unavailable)
     app.command(name="server")(_player_unavailable)
+    app.command(name="db")(_player_unavailable)
 else:
     app.command(player_app, name="player")
     app.command(server_app, name="server")
+    app.command(db_app, name="db")
 
 
 if __name__ == "__main__":

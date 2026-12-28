@@ -79,12 +79,13 @@ streams
 `processed/songs.db` has a row for every spliced song and show, read with the [metadata models](api.md#metadata-models). Its file paths are relative to `processed`, so the output folder can move.
 
 - Startup removes the rows whose files are gone.
-- `--reset-songs` (`-R`) deletes the database at startup and leaves the audio files alone.
-- `--rebase-paths` adopts a database whose rows point at another location: it rewrites every path under the old `processed` folder to a relative one, then exits without starting the player.
+- `sxm db` manages the database before any player starts, without a player class or credentials: `sxm db search QUERY` looks a song or show up, `sxm db reset` deletes the database and recreates an empty schema, `sxm db rebase OLD_ROOT` rewrites paths under an old `processed` folder to relative ones, and `sxm db merge SOURCE` moves another `songs.db`'s rows and files into the current tree.
 
 ```bash
-sxm player --channel-id octane --output-folder /path/to/output \
-    --rebase-paths /old/path/to/processed
+sxm db search "Song One" --output-folder /path/to/output
+sxm db rebase /old/path/to/processed --output-folder /path/to/output
+sxm db merge /path/to/other/songs.db --output-folder /path/to/output
+sxm db reset --output-folder /path/to/output
 ```
 
 ## Config File

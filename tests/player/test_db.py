@@ -1,0 +1,320 @@
+"""Tests for the song database operations in `sxm.player.db`."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import cast
+
+from sxm.player.db import init_db, merge_db, search_db
+from sxm.player.models import DBEpisode, DBSong
+
+
+def _seed(processed: Path, rows: list[DBSong | DBEpisode]) -> None:
+    """Create a database at `processed` holding `rows`."""
+    session = init_db(str(processed), cleanup=False)
+    for row in rows:
+        session.add(row)
+    session.commit()
+    session.close()
+
+
+def _song(
+    guid: str,
+    *,
+    title: str = "",
+    artist: str = "",
+    album: str | None = None,
+    channel: str = "octane",
+    air_time: datetime | None = None,
+    file_path: str = "",
+) -> DBSong:
+    """Build a DBSong row, defaulting fields to the guid."""
+    return DBSong(
+        guid=guid,
+        title=title or guid,
+        artist=artist or guid,
+        album=album,
+        channel=channel,
+        air_time=air_time or datetime(2019, 5, 13, 13, 0, 0),
+        file_path=file_path or str(Path("octane") / f"{guid}.mp3"),
+    )
+
+
+def _episode(
+    guid: str,
+    *,
+    title: str = "",
+    show: str = "",
+    channel: str = "octane",
+    air_time: datetime | None = None,
+    file_path: str = "",
+) -> DBEpisode:
+    """Build a DBEpisode row, defaulting fields to the guid."""
+    return DBEpisode(
+        guid=guid,
+        title=title or guid,
+        show=show or guid,
+        channel=channel,
+        air_time=air_time or datetime(2019, 5, 13, 13, 0, 0),
+        file_path=file_path or str(Path("octane") / f"{guid}.mp3"),
+    )
+
+
+def test_search_db_matches_case_insensitively_across_tables(tmp_path: Path) -> None:
+    """Test search_db matching both tables case-insensitively."""
+    processed = tmp_path / "processed"
+    _seed(
+        processed,
+        [
+            _song(
+                "song-1", title="Song One", artist="The Artist", album="Greatest Hits"
+            ),
+            _episode("episode-1", title="Show One", show="The Daily Show"),
+            _song("song-2", title="Other Song", artist="Someone Else"),
+        ],
+    )
+
+    results = search_db(str(processed), "artist")
+    assert [result["guid"] for result in results] == ["song-1"]
+
+    results = search_db(str(processed), "show")
+    assert [result["guid"] for result in results] == ["episode-1"]
+
+    results = search_db(str(processed), "song")
+    assert {result["guid"] for result in results} == {"song-1", "song-2"}
+
+
+def test_search_db_matches_exact_guid(tmp_path: Path) -> None:
+    """Test search_db matching an exact guid only."""
+    processed = tmp_path / "processed"
+    _seed(
+        processed,
+        [
+            _song("song-1", title="Untitled", artist="Unknown"),
+            _song("song-12", title="Other", artist="Unknown"),
+        ],
+    )
+
+    results = search_db(str(processed), "song-1")
+    assert [result["guid"] for result in results] == ["song-1"]
+
+
+def test_search_db_escapes_like_wildcards(tmp_path: Path) -> None:
+    """Test search_db treating % and _ as literals."""
+    processed = tmp_path / "processed"
+    _seed(
+        processed,
+        [_song("pct", title="100% Real"), _song("under", title="Under_score")],
+    )
+
+    assert [result["guid"] for result in search_db(str(processed), "100%")] == ["pct"]
+    assert [result["guid"] for result in search_db(str(processed), "Under_score")] == [
+        "under"
+    ]
+    assert search_db(str(processed), "%") == list(search_db(str(processed), "100%"))
+
+
+def test_search_db_filters_channel_kind_and_limit(tmp_path: Path) -> None:
+    """Test search_db filtering by channel, kind, and limit."""
+    processed = tmp_path / "processed"
+    _seed(
+        processed,
+        [
+            _song("octane-song", channel="octane", air_time=datetime(2019, 5, 13)),
+            _song("nitro-song", channel="nitro", air_time=datetime(2019, 5, 14)),
+            _episode(
+                "octane-episode", channel="octane", air_time=datetime(2019, 5, 15)
+            ),
+        ],
+    )
+
+    assert [
+        result["guid"] for result in search_db(str(processed), "song", channel="nitro")
+    ] == ["nitro-song"]
+    assert [
+        result["guid"] for result in search_db(str(processed), "song", kind="episode")
+    ] == []
+    results = search_db(str(processed), "song")
+    assert results[0]["guid"] == "nitro-song"  # newest first
+    assert len(search_db(str(processed), "song", limit=1)) == 1
+
+
+def test_search_db_missing_database_raises(tmp_path: Path) -> None:
+    """Test search_db raising when no songs.db exists."""
+    try:
+        search_db(str(tmp_path / "processed"), "song")
+    except FileNotFoundError:
+        return
+    msg = "expected FileNotFoundError"
+    raise AssertionError(msg)
+
+
+def test_merge_db_moves_rows_and_files(tmp_path: Path) -> None:
+    """Test merge_db moving rows and files into the destination."""
+    source = tmp_path / "source" / "processed"
+    dest = tmp_path / "dest" / "processed"
+    (source / "octane").mkdir(parents=True)
+    (source / "octane" / "song-1.mp3").write_bytes(b"audio")
+    _seed(
+        source,
+        [
+            _song(
+                "song-1", title="Song One", file_path=str(Path("octane") / "song-1.mp3")
+            ),
+            _episode(
+                "episode-1",
+                title="Show One",
+                file_path=str(Path("octane") / "show-1.mp3"),
+            ),
+        ],
+    )
+    (source / "octane" / "show-1.mp3").write_bytes(b"show")
+
+    result = merge_db(str(dest), source / "songs.db")
+
+    assert result.moved == 2
+    assert result.duplicates == 0
+    assert result.dropped == 0
+    assert (dest / "octane" / "song-1.mp3").read_bytes() == b"audio"
+    assert not (source / "octane" / "song-1.mp3").exists()
+
+    reopened = init_db(str(dest), cleanup=False)
+    assert {cast("str", song.guid) for song in reopened.query(DBSong).all()} == {
+        "song-1"
+    }
+    assert {
+        cast("str", episode.guid) for episode in reopened.query(DBEpisode).all()
+    } == {"episode-1"}
+    song = reopened.query(DBSong).first()
+    assert song is not None
+    assert song.file_path == str(Path("octane") / "song-1.mp3")
+    reopened.close()
+
+    source_reopened = init_db(str(source), cleanup=False)
+    assert source_reopened.query(DBSong).count() == 0
+    assert source_reopened.query(DBEpisode).count() == 0
+    source_reopened.close()
+
+
+def test_merge_db_recovers_absolute_paths_after_relocation(tmp_path: Path) -> None:
+    """Test merge_db recovering absolute paths rooted at the old processed folder."""
+    source = tmp_path / "source" / "processed"
+    dest = tmp_path / "dest" / "processed"
+    old_root = tmp_path / "old" / "processed"
+    (source / "octane").mkdir(parents=True)
+    (source / "octane" / "song-1.mp3").write_bytes(b"audio")
+    _seed(
+        source,
+        [
+            _song(
+                "song-1",
+                title="Song One",
+                file_path=str(old_root / "octane" / "song-1.mp3"),
+            ),
+        ],
+    )
+
+    result = merge_db(str(dest), source / "songs.db")
+
+    assert result.moved == 1
+    assert (dest / "octane" / "song-1.mp3").exists()
+    reopened = init_db(str(dest), cleanup=False)
+    song = reopened.query(DBSong).first()
+    assert song is not None
+    assert song.file_path == str(Path("octane") / "song-1.mp3")
+    reopened.close()
+
+
+def test_merge_db_skips_duplicates_and_drops_missing(tmp_path: Path) -> None:
+    """Test merge_db skipping duplicate guids and dropping missing files."""
+    source = tmp_path / "source" / "processed"
+    dest = tmp_path / "dest" / "processed"
+    (source / "octane").mkdir(parents=True)
+    (source / "octane" / "song-1.mp3").write_bytes(b"source")
+    (dest / "octane").mkdir(parents=True)
+    (dest / "octane" / "song-1.mp3").write_bytes(b"destination")
+    _seed(
+        source,
+        [
+            _song(
+                "song-1", title="Song One", file_path=str(Path("octane") / "song-1.mp3")
+            ),
+            _song("gone", title="Gone", file_path=str(Path("octane") / "gone.mp3")),
+        ],
+    )
+    _seed(
+        dest,
+        [
+            _song(
+                "song-1", title="Song One", file_path=str(Path("octane") / "song-1.mp3")
+            )
+        ],
+    )
+
+    result = merge_db(str(dest), source / "songs.db")
+
+    assert result.moved == 0
+    assert result.duplicates == 1
+    assert result.dropped == 1
+    assert (dest / "octane" / "song-1.mp3").read_bytes() == b"destination"
+
+
+def test_merge_db_disambiguates_destination_collisions(tmp_path: Path) -> None:
+    """Test merge_db renaming an incoming file on a destination collision."""
+    source = tmp_path / "source" / "processed"
+    dest = tmp_path / "dest" / "processed"
+    (source / "octane").mkdir(parents=True)
+    (source / "octane" / "song.mp3").write_bytes(b"incoming")
+    (dest / "octane").mkdir(parents=True)
+    (dest / "octane" / "song.mp3").write_bytes(b"existing")
+    _seed(
+        source,
+        [
+            _song(
+                "new-guid", title="New Song", file_path=str(Path("octane") / "song.mp3")
+            )
+        ],
+    )
+    _seed(
+        dest,
+        [
+            _song(
+                "old-guid", title="Old Song", file_path=str(Path("octane") / "song.mp3")
+            )
+        ],
+    )
+
+    result = merge_db(str(dest), source / "songs.db")
+
+    assert result.moved == 1
+    assert (dest / "octane" / "song.new-guid.mp3").read_bytes() == b"incoming"
+    assert (dest / "octane" / "song.mp3").read_bytes() == b"existing"
+    reopened = init_db(str(dest), cleanup=False)
+    rows = {
+        cast("str", song.guid): cast("str", song.file_path)
+        for song in reopened.query(DBSong).all()
+    }
+    assert rows["new-guid"] == str(Path("octane") / "song.new-guid.mp3")
+    reopened.close()
+
+
+def test_merge_db_is_idempotent(tmp_path: Path) -> None:
+    """Test merge_db being a no-op on a second run."""
+    source = tmp_path / "source" / "processed"
+    dest = tmp_path / "dest" / "processed"
+    (source / "octane").mkdir(parents=True)
+    (source / "octane" / "song-1.mp3").write_bytes(b"audio")
+    _seed(
+        source,
+        [
+            _song(
+                "song-1", title="Song One", file_path=str(Path("octane") / "song-1.mp3")
+            )
+        ],
+    )
+
+    assert merge_db(str(dest), source / "songs.db").moved == 1
+    second = merge_db(str(dest), source / "songs.db")
+    assert second.moved == 0
+    assert second.duplicates == 0

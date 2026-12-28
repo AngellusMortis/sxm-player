@@ -29,7 +29,6 @@ from sxm.player.utils import (
     is_port_in_use,
     path_uri,
     prepare_db,
-    rebase_db_paths,
 )
 from sxm.player.workers import HLSWorker, ServerWorker, StatusWorker
 
@@ -189,23 +188,6 @@ OPTION_OUTPUT_FOLDER = Annotated[
         converter=_resolve_path,
     ),
 ]
-OPTION_RESET_SONGS = Annotated[
-    bool,
-    Parameter(
-        alias="-R",
-        help="Reset processed song database",
-    ),
-]
-OPTION_REBASE_PATHS = Annotated[
-    str | None,
-    Parameter(
-        help=(
-            "Rebase stored song database file paths under this old processed "
-            "folder to be relative to the song database, then exit. Requires "
-            "--output-folder"
-        ),
-    ),
-]
 ARG_PLAYER_CLASS = Annotated[
     type[BasePlayer] | str | None,
     Parameter(
@@ -324,8 +306,6 @@ def main(  # noqa: PLR0913
     port: OPTION_PORT = 9999,
     host: OPTION_HOST = "127.0.0.1",
     output_folder: OPTION_OUTPUT_FOLDER = None,
-    reset_songs: OPTION_RESET_SONGS = False,
-    rebase_paths: OPTION_REBASE_PATHS = None,
     precache: OPTION_PRECACHE = True,
     audio_format: OPTION_FORMAT = AudioFormat.M4A,
     stream_reset_time: OPTION_STREAM_RESET_TIME = "03:00",
@@ -378,15 +358,12 @@ def main(  # noqa: PLR0913
             # the parameter name (e.g. channel_id, filename)
             klass=klass,
             output_folder=output_folder,
-            reset_songs=reset_songs,
             audio_format=audio_format,
-            rebase_paths=rebase_paths,
             stream_reset_at=_parse_stream_reset_time(stream_reset_time),
             **player_options,
         )
     except cyclopts.CycloptsError as err:
-        # usage errors raised after parsing (e.g. --rebase-paths without
-        # --output-folder) exit like parse errors
+        # usage errors raised after parsing exit like parse errors
         _report_usage_error(err)
         return 0  # unreachable: _report_usage_error raises SystemExit
 
@@ -457,9 +434,7 @@ def _supervise(  # noqa: PLR0913
     precache: bool,
     klass: type[BasePlayer] | None = None,
     output_folder: Path | None = None,
-    reset_songs: bool = False,
     audio_format: AudioFormat = AudioFormat.M4A,
-    rebase_paths: str | None = None,
     stream_reset_at: tuple[int, int] | None = None,
     **player_options: Any,
 ) -> int:
@@ -478,16 +453,6 @@ def _supervise(  # noqa: PLR0913
         log_file_debug=file_verbose,
     ) as runner:
         state = PlayerState()
-
-        if rebase_paths is not None:
-            if output_folder is None:
-                msg = "--rebase-paths requires --output-folder"
-                raise cyclopts.CycloptsError(msg)
-            rebased = rebase_db_paths(
-                str(Path(output_folder) / "processed"), rebase_paths
-            )
-            runner.log.info("rebased %s song database file paths", rebased)
-            return 0
 
         if auto_ports:
             # resolve before any worker (or player spec) learns the port;
@@ -517,10 +482,10 @@ def _supervise(  # noqa: PLR0913
             )
         if output_folder is not None:
             runner.log.info("output folder: %s", path_uri(output_folder))
-            # reset and missing-file cleanup run exactly once, in the
-            # parent: every processor opens the same songs.db, so a
-            # per-worker reset would unlink it mid-connection
-            prepare_db(str(Path(output_folder) / "processed"), reset=reset_songs)
+            # missing-file cleanup runs exactly once, in the parent:
+            # every processor opens the same songs.db, so a per-worker
+            # cleanup would unlink it mid-connection
+            prepare_db(str(Path(output_folder) / "processed"))
 
         runner.create_worker(
             StatusWorker,

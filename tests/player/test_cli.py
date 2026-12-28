@@ -9,7 +9,6 @@ import signal
 import sys
 import time
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -34,12 +33,11 @@ from sxm.player.cli import (
     start_archive_streams,
 )
 from sxm.player.event_queue import EventMessage, EventTypes
-from sxm.player.models import DBSong, PlayerState
+from sxm.player.models import PlayerState
 from sxm.player.runner import Runner, Worker
 from sxm.player.utils import (
     LogFileHandlerChoice,
     LogHandlerChoice,
-    init_db,
 )
 from sxm.player.workers import (
     ArchiveWorker,
@@ -663,71 +661,19 @@ def _restored_signals_and_root_logger_fixture() -> Iterator[None]:
 
 
 @pytest.mark.usefixtures("_restored_signals_and_root_logger")
-def test_rebase_paths_migrates_the_database_and_exits(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Test main --rebase-paths migrating the database and exiting."""
-    # `--rebase-paths` turns the CLI into a one-shot migration: rows under
-    # the old root come out relative to the song database and the player
-    # never starts
-    _set_credentials(monkeypatch)
-
-    output = tmp_path / "output"
-    processed = output / "processed"
-    old_root = tmp_path / "old" / "processed"
-    moved = processed / "octane" / "song-1.mp3"
-    moved.parent.mkdir(parents=True)
-    moved.write_bytes(b"x")
-
-    session = init_db(str(processed), cleanup=False)
-    session.add(
-        DBSong(
-            guid="song-1",
-            title="song-1",
-            artist="song-1",
-            channel="octane",
-            air_time=datetime(2019, 5, 13, 13, 0, 0),
-            file_path=str(old_root / "octane" / "song-1.mp3"),
-        )
-    )
-    session.commit()
-    session.close()
-
-    code, output = _run(
-        app[0],
-        [
-            "--channel-id",
-            "octane",
-            "--output-folder",
-            str(output),
-            "--rebase-paths",
-            str(old_root),
-        ],
-    )
-
-    assert code == 0
-    reopened = init_db(str(processed), cleanup=False)
-    song = reopened.query(DBSong).first()
-    assert song is not None
-    assert song.file_path == str(Path("octane") / "song-1.mp3")
-    reopened.close()
-
-
-@pytest.mark.usefixtures("_restored_signals_and_root_logger")
-def test_rebase_paths_requires_output_folder(
+def test_database_flags_are_removed_from_player(
     app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test main --rebase-paths without --output-folder."""
-    # the rebase migrates the database inside the output folder, so running
-    # it without one is a usage error
+    """Test main rejecting --reset-songs and --rebase-paths."""
+    # reset and rebase are `sxm db` subcommands now; the player options
+    # leaked into every player class's signature, so they are gone
     _set_credentials(monkeypatch)
 
-    code, output = _run(
-        app[0], ["--channel-id", "octane", "--rebase-paths", "/old/processed"]
-    )
-
+    code, _output = _run(app[0], ["--reset-songs"])
     assert code == 2
-    assert "--rebase-paths requires --output-folder" in _flat(output)
+
+    code, _output = _run(app[0], ["--rebase-paths", "/old/processed"])
+    assert code == 2
 
 
 @pytest.fixture(name="supervisor")
