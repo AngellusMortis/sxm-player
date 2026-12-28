@@ -60,14 +60,19 @@ class StatusWorker(SXMLoopedWorker):
             self._log.debug("Checking SXM Client")
 
             try:
+                # the URL is plain http, so no TLS verification is needed;
+                # verify=False also skips httpx's default SSL context, whose
+                # certifi/SSL_CERT_FILE lookup raises FileNotFoundError (not
+                # an httpx.HTTPError) when the CA file is missing
                 r = httpx.get(
                     f"http://{self._ip}:{self._port}/api/channels/",
                     timeout=CHECK_TIMEOUT,
+                    verify=False,  # noqa: S501  # plain http://, no TLS to verify
                 )
-            except httpx.HTTPError as err:
+            except (httpx.HTTPError, OSError) as err:
                 # connection-level failure (e.g. the server worker restarting
-                # during a reset): same handling as an error response, do not
-                # let it escape and kill the worker
+                # during a reset) or a missing CA file: same handling as an
+                # error response, do not let it escape and kill the worker
                 self._log.warning(f"Could not reach SXM Client: {err}")
                 r = None
 

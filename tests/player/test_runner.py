@@ -296,6 +296,24 @@ def test_create_worker_fails_fast_when_worker_dies_before_ready() -> None:
     assert runner.stop_queues() >= 0
 
 
+def test_create_worker_registers_worker_before_startup_wait() -> None:
+    """Test Runner.create_worker registering the worker before the startup wait."""
+    # regression (issues.md #2): create_worker raised before registering
+    # the worker, so a restart that died during startup was never reaped
+    # by check_dead_workers and never retried
+    runner = Runner(None, debug=False)
+
+    with pytest.raises(RuntimeError, match="died during startup"):
+        runner.create_worker(DyingStartupWorker, DyingStartupWorker.NAME)
+
+    assert DyingStartupWorker.NAME in runner.workers
+    assert runner.check_dead_workers() == {
+        DyingStartupWorker.NAME: (DyingStartupWorker, (), {})
+    }
+
+    assert runner.stop_queues() >= 0
+
+
 def test_create_worker_times_out_when_never_ready() -> None:
     """Test Runner.create_worker timing out when the worker is never ready."""
     # the startup wait only guards against a hung worker: one that stays

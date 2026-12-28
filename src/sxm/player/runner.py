@@ -98,6 +98,7 @@ class Worker:
     shutdown_event: SharedFlag
     local_shutdown_event: SharedFlag
     process: Process
+    worker_class: type[BaseWorker]
     name: str
     sxm_status_queue: Queue | None = None
     hls_stream_queue: Queue | None = None
@@ -122,11 +123,11 @@ class Worker:
         hls_stream_queue: Queue | None,
         name: str,
         *args: Any,
-        debug: bool,
         **kwargs: Any,
     ) -> None:
 
         self.name = name
+        self.worker_class = worker_class
         self.log = logger
         self.startup_event = SharedFlag()
         self.shutdown_event = shutdown_event
@@ -158,20 +159,22 @@ class Worker:
             kwargs=kwargs,
         )
 
-        self.log.debug("Starting worker: %s", name)
+    def start(self, *, debug: bool) -> None:
+        """Start the process and wait for it to signal ready."""
+        self.log.debug("Starting worker: %s", self.name)
         self.process.start()
 
-        timeout = worker_class.STARTUP_TIMEOUT
+        timeout = self.worker_class.STARTUP_TIMEOUT
         if debug:
             # a debug session may sit at a breakpoint before run() starts
             timeout = 999_999_999_999_999
 
         started, detail = self._wait_for_startup(timeout)
 
-        self.log.debug("Startup Event: %s got %s", name, started)
+        self.log.debug("Startup Event: %s got %s", self.name, started)
         if not started:
             self.terminate()
-            msg = f"Process {name} failed to startup: {detail}"
+            msg = f"Process {self.name} failed to startup: {detail}"
             raise RuntimeError(msg)
 
     def _wait_for_startup(self, timeout: float) -> tuple[bool, str]:
@@ -440,12 +443,16 @@ class Runner:
             hls_stream_queue,
             name,
             *args,
-            debug=self.log_level == "DEBUG",
             **kwargs,
         )
         worker.spec = (worker_class, args, kwargs)
         worker.channel_id = kwargs.get("channel_id")
+        # register before starting: _start_process raises when the child
+        # dies before signalling ready, and a worker missing from this
+        # registry can never be reaped by check_dead_workers, so a failed
+        # restart would never be retried
         self.workers[name] = worker
+        worker.start(debug=self.log_level == "DEBUG")
         return worker
 
     def rotate_log_file(self) -> bool:

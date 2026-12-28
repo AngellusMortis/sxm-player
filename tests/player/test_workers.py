@@ -1097,6 +1097,29 @@ def test_status_worker_survives_connection_errors(
     assert worker._delay == 5.0
 
 
+def test_status_worker_survives_missing_ca_file(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test StatusWorker.check_sxm surviving a missing CA file."""
+
+    # regression (issues.md #1): a plain http:// GET still builds an SSL
+    # context, whose certifi/SSL_CERT_FILE lookup raises FileNotFoundError
+    # (not an httpx.HTTPError) when the CA file is missing; it used to
+    # escape check_sxm and permanently kill the worker
+    def missing_ca(*_args: object, **_kwargs: object) -> None:
+        msg = "[Errno 2] No such file or directory"
+        raise FileNotFoundError(msg)
+
+    monkeypatch.setattr("sxm.player.workers.status.httpx.get", missing_ca)
+
+    worker = _build_status_worker(runtime, queues)
+
+    worker.check_sxm()
+
+    assert worker._failures == 1
+    assert worker._delay == 5.0
+
+
 def test_status_worker_resets_sxm_after_repeated_connection_errors(
     runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
 ) -> None:
