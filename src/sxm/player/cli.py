@@ -116,14 +116,30 @@ OPTION_STREAM_RESET_TIME = Annotated[
         ),
     ),
 ]
+
+
+# Typer's `resolve_path=True` made these absolute at parse time; Cyclopts
+# has no equivalent, so resolve here instead. A relative path left bare
+# breaks downstream consumers that build `file://` URIs from it (the HLS
+# worker's stream file): `file://output/...` names the authority `output`,
+# not a path, and ffmpeg cannot open it.
+def _resolve_path(type_: type[Path], tokens: list[Any]) -> Path | None:
+    return type_(tokens[0].value).resolve() if tokens else None
+
+
 OPTION_CONFIG_FILE = Annotated[
     Path | None,
-    Parameter(alias="-c", help="Config file to read vars from"),
+    Parameter(
+        alias="-c",
+        help="Config file to read vars from",
+        converter=_resolve_path,
+    ),
 ]
 OPTION_LOG_FILE = Annotated[
     Path | None,
     Parameter(
         alias="-l",
+        converter=_resolve_path,
         help=(
             "Additional log file written alongside the console log; format via "
             "--log-file-handler (json by default). A file left by an earlier run "
@@ -170,6 +186,7 @@ OPTION_OUTPUT_FOLDER = Annotated[
         alias="-o",
         env_var="SXM_OUTPUT_FOLDER",
         help="output folder to save stream off to as it plays them",
+        converter=_resolve_path,
     ),
 ]
 OPTION_RESET_SONGS = Annotated[

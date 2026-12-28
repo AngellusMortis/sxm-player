@@ -404,6 +404,35 @@ def test_credential_prompts(
     assert "Username" in output
 
 
+@patch("sxm.player.cli._supervise", return_value=0)
+def test_output_folder_resolves_relative_paths(
+    supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test main resolving a relative --output-folder to an absolute path."""
+    # Typer's resolve_path=True made this absolute at parse time; without
+    # it the HLS worker builds file://output/streams/... (authority
+    # `output`, not a path) and ffmpeg cannot open the stream file
+    _set_credentials(monkeypatch)
+
+    code, _output = _run(app[0], ["--output-folder", "output"])
+
+    assert code == 0
+    assert supervise.call_args.kwargs["output_folder"] == Path("output").resolve()
+
+
+@patch("sxm.player.cli._supervise", return_value=0)
+def test_log_file_resolves_relative_paths(
+    supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test main resolving a relative --log-file to an absolute path."""
+    _set_credentials(monkeypatch)
+
+    code, _output = _run(app[0], ["--log-file", "player.log"])
+
+    assert code == 0
+    assert supervise.call_args.kwargs["log_file"] == Path("player.log").resolve()
+
+
 def test_credentials_from_env_skip_prompts(
     app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
 ) -> None:
