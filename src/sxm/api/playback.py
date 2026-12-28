@@ -70,7 +70,7 @@ async def get_key(session: SXMSession, key_id: str) -> bytes | None:
     try:
         key = base64.b64decode(response.json()["key"])
     except (KeyError, TypeError, ValueError):
-        _LOGGER.error("Malformed playback key response for %s", key_id)
+        _LOGGER.exception("Malformed playback key response for %s", key_id)
         return None
 
     if len(key) != KEY_LENGTH:

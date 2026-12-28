@@ -26,9 +26,9 @@ from sxm import (
 from sxm.api.http import proxy_match
 from sxm.api.routing import trailing_slash_middleware
 from sxm.api.session import METRONOME_INTERVAL
+from sxm.player.event_queue import EventMessage, EventTypes
+from sxm.player.signals import TerminateInterrupt
 
-from ..event_queue import EventMessage, EventTypes
-from ..signals import TerminateInterrupt
 from .base import InterruptableWorker
 
 __all__ = ["ServerWorker"]
@@ -487,7 +487,7 @@ class ServerWorker(InterruptableWorker):
         while True:
             try:
                 offset = await self.sxm.async_client.get_offset()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 # transient network/API failures must not kill the poller;
                 # cancellation (a BaseException) still propagates
                 self._log.warning("Metronome offset refresh failed", exc_info=True)

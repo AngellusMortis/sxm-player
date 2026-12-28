@@ -76,7 +76,7 @@ class SXMSession:
                 # fake-useragent loads a database bundled in its wheel,
                 # so this works offline
                 user_agent = UserAgent().chrome
-            except Exception:
+            except Exception:  # noqa: BLE001
                 user_agent = FALLBACK_UA
 
         self.username = username
@@ -117,11 +117,11 @@ class SXMSession:
                 self._close_task = loop.create_task(coro)
             else:
                 loop.run_until_complete(coro)
-        except Exception:
+        except Exception:  # noqa: BLE001
             # the ambient loop is closed or absent; close on a throwaway loop
             try:
                 asyncio.run(coro)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 # last resort: abandon the session quietly instead of raising
                 self._http = None
 
@@ -252,8 +252,8 @@ class SXMSession:
                     json=json_body,
                     headers={"Authorization": f"Bearer {token}"},
                 )
-            except httpx.RequestError as ex:
-                _LOGGER.error("Error making edge-gateway request to %s: %r", path, ex)
+            except httpx.RequestError:
+                _LOGGER.exception("Error making edge-gateway request to %s", path)
                 return None
 
             # a 401 means the token expired or was revoked mid-flight, and
@@ -335,8 +335,8 @@ class SXMSession:
                     "tenant": "sxm",
                 },
             )
-        except httpx.RequestError as ex:
-            _LOGGER.error("Error registering edge-gateway device: %r", ex)
+        except httpx.RequestError:
+            _LOGGER.exception("Error registering edge-gateway device")
             return None, 0.0, False
         if response.is_error:
             _LOGGER.warning("Edge-gateway device registration failed")
@@ -354,8 +354,8 @@ class SXMSession:
                 json={},
                 headers={"Authorization": f"Bearer {device_grant}"},
             )
-        except httpx.RequestError as ex:
-            _LOGGER.error("Error opening anonymous edge session: %r", ex)
+        except httpx.RequestError:
+            _LOGGER.exception("Error opening anonymous edge session")
             return None, 0.0, False
         if response.is_error:
             _LOGGER.warning("Edge-gateway anonymous session failed")
@@ -376,8 +376,8 @@ class SXMSession:
                 json={"handle": self.username, "password": self.password},
                 headers={"Authorization": f"Bearer {token}"},
             )
-        except httpx.RequestError as ex:
-            _LOGGER.error("Error authenticating edge identity: %r", ex)
+        except httpx.RequestError:
+            _LOGGER.exception("Error authenticating edge identity")
             return token, expiry, False
         if response.is_error:
             _LOGGER.warning(
@@ -398,8 +398,8 @@ class SXMSession:
                 json={},
                 headers={"Authorization": f"Bearer {identity_grant}"},
             )
-        except httpx.RequestError as ex:
-            _LOGGER.error("Error opening authenticated edge session: %r", ex)
+        except httpx.RequestError:
+            _LOGGER.exception("Error opening authenticated edge session")
             return token, expiry, False
         if response.is_error:
             _LOGGER.warning(

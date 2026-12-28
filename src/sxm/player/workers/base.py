@@ -4,9 +4,9 @@ import logging
 import time
 from datetime import datetime, timedelta
 
-from ..event_queue import EventMessage, EventTypes, Queue
-from ..models import PlayerState
-from ..signals import (
+from sxm.player.event_queue import EventMessage, EventTypes, Queue
+from sxm.player.models import PlayerState
+from sxm.player.signals import (
     SharedFlag,
     TerminateInterrupt,
     default_signal_handler,
@@ -82,7 +82,8 @@ class BaseWorker:
         return self.run()
 
     def run(self):
-        raise NotImplementedError("run method not implemented")
+        msg = "run method not implemented"
+        raise NotImplementedError(msg)
 
     def push_event(self, event: EventMessage):
         success = self.event_queue.safe_put(event)
@@ -115,7 +116,8 @@ class LoopedWorker(BaseWorker):
         pass
 
     def loop(self):
-        raise NotImplementedError("loop method not implemented")
+        msg = "loop method not implemented"
+        raise NotImplementedError(msg)
 
 
 class SXMStatusSubscriber:
@@ -167,7 +169,7 @@ class EventedWorker(LoopedWorker):
             except (KeyboardInterrupt, TerminateInterrupt):
                 # a deliberate stop signalled mid-loop: not an error
                 self._log.debug(f"{self.name} interrupted, stopping")
-            except Exception:
+            except Exception:  # noqa: BLE001
                 # the supervisor in cli.py restarts this worker; the
                 # traceback says why it died
                 self._log.exception(f"Exception occurred in {self.name}")
@@ -199,7 +201,8 @@ class EventedWorker(LoopedWorker):
             pass
 
     def _handle_event(self, event: EventMessage):
-        raise NotImplementedError("_handle_event method not implemented")
+        msg = "_handle_event method not implemented"
+        raise NotImplementedError(msg)
 
 
 class SXMLoopedWorker(EventedWorker, SXMStatusSubscriber):

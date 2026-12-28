@@ -3,8 +3,9 @@ from __future__ import annotations
 import shlex
 import time
 
-from ..event_queue import EventMessage, EventTypes
-from ..utils import FFmpeg, ffmpeg_audio_options, path_uri
+from sxm.player.event_queue import EventMessage, EventTypes
+from sxm.player.utils import FFmpeg, ffmpeg_audio_options, path_uri
+
 from .base import ComboLoopedWorker
 
 FFMPEG_MPEGTS_COMMAND = "ffmpeg -nostdin -y -loglevel fatal -f mpegts -i {} {} {}"
@@ -36,7 +37,8 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
         if channel_id is None:
             channel_id = self._state.stream_channel
         if channel_id is None:
-            raise RuntimeError("No channel_id or stream_url provided")
+            msg = "No channel_id or stream_url provided"
+            raise RuntimeError(msg)
 
         self.channel_id = channel_id
         self.direct_url = stream_url

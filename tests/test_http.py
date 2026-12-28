@@ -928,7 +928,8 @@ def test_stream_skips_refused_segment(
 
     def get_segment(uri: str, **_kwargs: object) -> bytes:
         if uri == first_uri:
-            raise SegmentRetrievalException("Segment refused, stream urls lapsed")
+            msg = "Segment refused, stream urls lapsed"
+            raise SegmentRetrievalException(msg)
         return encrypt_segment(payload)
 
     stub_sxm.get_segment.side_effect = get_segment
@@ -2217,7 +2218,8 @@ def _sample_channel(slug: str) -> XMChannel:
         entity = raw["entity"]
         if entity.get("texts", {}).get("slug", {}).get("default") == slug:
             return XMChannel.from_dict(raw)
-    raise AssertionError(f"no {slug} channel in fixture")
+    msg = f"no {slug} channel in fixture"
+    raise AssertionError(msg)
 
 
 def test_shows_search_requires_query(

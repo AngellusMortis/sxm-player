@@ -306,8 +306,12 @@ def test_json_log_line_carries_the_traceback() -> None:
         configure_root_logger("INFO", log_handler=LogHandlerChoice.JSON)
         console = root.handlers[-1]
 
+        def _boom() -> None:
+            msg = "boom"
+            raise ValueError(msg)
+
         try:
-            raise ValueError("boom")
+            _boom()
         except ValueError as ex:
             exc_info = (type(ex), ex, ex.__traceback__)
         record = logging.LogRecord(
@@ -814,7 +818,7 @@ def test_rebase_db_paths_rewrites_rows_under_the_old_root(tmp_path: Path) -> Non
     # cast: ty sees the declarative Column descriptor types, not the
     # attribute's runtime value types
     song_paths = {
-        cast(str, song.guid): cast(str, song.file_path)
+        cast("str", song.guid): cast("str", song.file_path)
         for song in reopened.query(DBSong).all()
     }
     assert song_paths["song-1"] == os.path.join("octane", "song-1.mp3")

@@ -230,9 +230,12 @@ def _resolve_log_destinations(
         return None, log_file_handler
 
     if log_handler is LogHandlerChoice.RICH:
-        raise typer.BadParameter(
+        msg = (
             "rich is a console-only format and --quiet suppresses the console; "
-            "pick the file's format with --log-file-handler",
+            "pick the file's format with --log-file-handler"
+        )
+        raise typer.BadParameter(
+            msg,
             param_hint="--log-handler",
         )
     if log_handler is LogHandlerChoice.PLAIN:
@@ -256,10 +259,11 @@ def _parse_stream_reset_time(value: str) -> tuple[int, int]:
     """Parses an --stream-reset-time HH:MM value into (hour, minute)."""
 
     try:
-        parsed = datetime.strptime(value, "%H:%M")
+        parsed = datetime.strptime(value, "%H:%M")  # noqa: DTZ007
     except ValueError:
+        msg = "expected a HH:MM local time like 03:00"
         raise typer.BadParameter(
-            "expected a HH:MM local time like 03:00",
+            msg,
             param_hint="--stream-reset-time",
         ) from None
 
@@ -406,40 +410,45 @@ def _supervise(
 
         if rebase_paths is not None:
             if output_folder is None:
+                msg = "--rebase-paths requires --output-folder"
                 raise typer.BadParameter(
-                    "--rebase-paths requires --output-folder",
+                    msg,
                     param_hint="--rebase-paths",
                 )
             rebased = rebase_db_paths(
                 os.path.join(output_folder, "processed"), rebase_paths
             )
-            runner.log.info(f"rebased {rebased} song database file paths")
+            runner.log.info("rebased %s song database file paths", rebased)
             return 0
 
         if auto_ports:
             # resolve before any worker (or player spec) learns the port;
             # every downstream consumer then sees the concrete value
             port = find_free_port(host)
-            runner.log.info(f"Auto-selected SXM server port: {port}")
+            runner.log.info("Auto-selected SXM server port: %s", port)
         elif is_port_in_use(host, port):
             # a second fixed-port instance fails when the proxy binds;
             # pointing at --port 0 beats guessing what is holding it
             runner.log.warning(
-                f"Port {host}:{port} is already in use — another "
-                "sxm instance running? Use --port 0 to auto-select a free port"
+                "Port %s:%s is already in use — another sxm instance "
+                "running? Use --port 0 to auto-select a free port",
+                host,
+                port,
             )
 
         runner.log.info(
-            f"SXM client setup: quality {quality.name}, precache {precache}"
+            "SXM client setup: quality %s, precache %s", quality.name, precache
         )
         if stream_reset_at is not None:
             reset_hour, reset_minute = stream_reset_at
             runner.log.info(
-                f"Stream buffer reset: daily at {reset_hour:02d}:{reset_minute:02d} "
-                "local time when the buffer is over 12 hours long"
+                "Stream buffer reset: daily at %02d:%02d local time when "
+                "the buffer is over 12 hours long",
+                reset_hour,
+                reset_minute,
             )
         if output_folder is not None:
-            runner.log.info(f"output folder: {path_uri(output_folder)}")
+            runner.log.info("output folder: %s", path_uri(output_folder))
             # reset and missing-file cleanup run exactly once, in the
             # parent: every processor opens the same songs.db, so a
             # per-worker reset would unlink it mid-connection
@@ -458,7 +467,7 @@ def _supervise(
             for worker_class, name, params in worker_specs or []:
                 state.player_names.append(name)
                 runner.create_worker(worker_class, name, **params)
-                runner.log.info(f"Player {klass.__name__} running as worker {name}")
+                runner.log.info("Player %s running as worker %s", klass.__name__, name)
         else:
             runner.log.info("Serving the HLS proxy only")
 
@@ -517,7 +526,7 @@ def start_archive_streams(
         if name in runner.workers:
             continue
 
-        runner.log.info(f"Starting archive stream for channel {channel_id}")
+        runner.log.info("Starting archive stream for channel %s", channel_id)
         try:
             runner.create_worker(
                 HLSWorker,
@@ -537,7 +546,7 @@ def start_archive_streams(
             )
         except RuntimeError as e:
             # one bad channel must not stop the others from recording
-            runner.log.warning(f"Failed to start archive stream worker {name}: {e}")
+            runner.log.warning("Failed to start archive stream worker %s: %s", name, e)
 
 
 def event_loop(runner: Runner, state: PlayerState, **kwargs):
@@ -555,7 +564,7 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
             # the worker never finished starting up (and was already
             # terminated by the runner); mark_attempt already advanced
             # the cooldown ladder for this failure, so nothing else to do
-            runner.log.warning(f"Failed to start SXM worker: {e}")
+            runner.log.warning("Failed to start SXM worker: %s", e)
 
     check_workers(runner, state, **kwargs)
     runner.rotate_log_file()
@@ -565,7 +574,7 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
     if not event:
         return
 
-    runner.log.debug(f"Received event: {event.msg_src}, {event.msg_type.name}")
+    runner.log.debug("Received event: %s, %s", event.msg_src, event.msg_type.name)
 
     was_connected: bool | None = None
     if event.msg_src == ServerWorker.NAME:
@@ -580,13 +589,16 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs):
             # children killed by the same Ctrl-C die during startup: an
             # expected part of a deliberate shutdown, not an error
             runner.log.info(
-                f"Ignoring failure handling {event.msg_type.name} event during shutdown"
+                "Ignoring failure handling %s event during shutdown",
+                event.msg_type.name,
             )
         else:
-            runner.log.exception(f"Error while handling {event.msg_type.name} event")
+            runner.log.exception("Error while handling %s event", event.msg_type.name)
 
     if was_connected is False and state.is_connected:
-        runner.log.info(f"SXM Client started. {len(state.channels)} channels available")
+        runner.log.info(
+            "SXM Client started. %s channels available", len(state.channels)
+        )
 
         state.sxm_running = True
         handlers.sxm_status_event(runner, EventTypes.SXM_STATUS, state.sxm_running)
@@ -608,7 +620,9 @@ def handle_event(event: EventMessage, **kwargs):
     if hasattr(handlers, handler_name) and (not is_debug_event or debug):
         getattr(handlers, handler_name)(event, **kwargs)
     else:
-        runner.log.warning(f"Unknown event received: {event.msg_src}, {event.msg_type}")
+        runner.log.warning(
+            "Unknown event received: %s, %s", event.msg_src, event.msg_type
+        )
 
 
 def check_workers(runner: Runner, state: PlayerState, **kwargs):
@@ -684,7 +698,7 @@ def _supervise_dead_worker(
         elif spec is not None:
             runner.restart_worker(name, spec)
     except RuntimeError:
-        runner.log.exception(f"Supervision recovery for {name} failed")
+        runner.log.exception("Supervision recovery for %s failed", name)
 
 
 def check_player(runner: Runner, state: PlayerState):

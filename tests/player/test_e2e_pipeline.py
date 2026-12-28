@@ -156,7 +156,8 @@ def _player_run(args: list, output_folder: Path) -> Generator[_PlayerRun]:
 
 def _fail(run: _PlayerRun, message: str) -> None:
     tail = "\n".join(run.tail(LOG_TAIL_LINES))
-    raise AssertionError(f"{message}\n--- player log tail ---\n{tail}")
+    msg = f"{message}\n--- player log tail ---\n{tail}"
+    raise AssertionError(msg)
 
 
 def _wait_until(
@@ -242,7 +243,7 @@ def _ffprobe(path: Path) -> dict:
         capture_output=True,
         text=True,
     )
-    return cast(dict, json.loads(result.stdout))
+    return cast("dict", json.loads(result.stdout))
 
 
 def _splice_catalog_song(output: Path, chunk: Path) -> Path:
@@ -491,7 +492,7 @@ def test_live_full_pipeline(tmp_path: Path, socket_enabled: None) -> None:
     session = init_db(str(output / "processed"), cleanup=False)
     try:
         row = session.query(DBSong).filter_by(guid="e2e-0001").one()
-        stored = Path(cast(str, row.file_path))
+        stored = Path(cast("str", row.file_path))
     finally:
         session.close()
     assert not stored.is_absolute()

@@ -79,8 +79,8 @@ async def _get_lookaround_items(session: SXMSession, channel: XMChannel) -> list
 
     try:
         response = await session.get(LOOKAROUND_URL, params={"delta": ""})
-    except httpx.RequestError as ex:
-        _LOGGER.error("Error getting lookAround feed: %s", ex)
+    except httpx.RequestError:
+        _LOGGER.exception("Error getting lookAround feed")
         return []
 
     if response.is_error:

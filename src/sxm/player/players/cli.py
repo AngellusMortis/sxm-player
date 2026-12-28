@@ -71,9 +71,8 @@ class CLIPlayer(BasePlayer):
         filename: str | None = context.meta["filename"]
 
         if len(channels) > 1 and filename is not None:
-            raise click.UsageError(
-                "--filename can only be used with a single --channel-id"
-            )
+            msg = "--filename can only be used with a single --channel-id"
+            raise click.UsageError(msg)
 
         audio_format = AudioFormat(kwargs.get("audio_format") or AudioFormat.M4A)
         default_filename = f"player.{audio_format.value}"

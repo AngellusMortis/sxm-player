@@ -57,7 +57,8 @@ class CrashingWorker(InterruptableWorker):
     NAME = "crashing_worker"
 
     def run(self) -> None:
-        raise ValueError("worker exploded")
+        msg = "worker exploded"
+        raise ValueError(msg)
 
 
 class DyingStartupWorker(InterruptableWorker):
@@ -67,7 +68,8 @@ class DyingStartupWorker(InterruptableWorker):
 
     def start(self) -> None:
         self.init_signals()
-        raise ValueError("setup exploded")
+        msg = "setup exploded"
+        raise ValueError(msg)
 
 
 class WedgedStartupWorker(InterruptableWorker):
@@ -240,8 +242,9 @@ def test_runner_context_manager_stops_workers(no_signals: None) -> None:
 def test_runner_exit_propagates_exceptions(no_signals: None) -> None:
     """Test Runner.__exit__ propagating exceptions."""
 
+    msg = "boom"
     with pytest.raises(RuntimeError), Runner(None, False):
-        raise RuntimeError("boom")
+        raise RuntimeError(msg)
 
 
 def test_stop_workers_reports_crashed_worker() -> None:

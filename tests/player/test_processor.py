@@ -129,7 +129,8 @@ def _with_episode_arts(live: dict, show_title: str, show_images: dict) -> dict:
         if episode.get("showName") == show_title:
             episode["showImages"] = show_images
             return data
-    raise AssertionError(f"no episode for show {show_title}")
+    msg = f"no episode for show {show_title}"
+    raise AssertionError(msg)
 
 
 def _variant(name: str) -> dict:

@@ -7,8 +7,8 @@ from http import HTTPStatus
 
 from aiohttp import web
 
-from ..openapi import DOCS_URL, OPENAPI_URL, SWAGGER_UI_HTML, build_openapi_spec
-from ..routing import BaseRequestHandler, route
+from sxm.api.openapi import DOCS_URL, OPENAPI_URL, SWAGGER_UI_HTML, build_openapi_spec
+from sxm.api.routing import BaseRequestHandler, route
 
 
 class DocsRequestHandler(BaseRequestHandler):

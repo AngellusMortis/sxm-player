@@ -168,10 +168,11 @@ def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
                 continue
 
             if not column.nullable and column.server_default is None:
-                raise ValueError(
+                msg = (
                     f"cannot add non-null column {table.name}.{column.name} "
                     "without a server default"
                 )
+                raise ValueError(msg)
 
             type_sql = column.type.compile(db_engine.dialect)
             with db_engine.begin() as connection:
@@ -181,7 +182,9 @@ def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
                         f"ADD COLUMN {preparer.format_column(column)} {type_sql}"
                     )
                 )
-            logger.warning(f"added missing database column: {table.name}.{column.name}")
+            logger.warning(
+                "added missing database column: %s.%s", table.name, column.name
+            )
 
 
 def init_db(
@@ -191,7 +194,7 @@ def init_db(
 ) -> Session:
     """Initializes song database connection"""
 
-    from .models import Base
+    from sxm.player.models import Base  # noqa: PLC0415
 
     Path(base_folder).mkdir(exist_ok=True, parents=True)
 
@@ -236,17 +239,17 @@ def init_db(
         for song in db_session.query(DBSong).all():
             # cast: ty sees the declarative Column descriptor type, not the
             # attribute's runtime value type
-            if not (db_folder / cast(str, song.file_path)).exists():
+            if not (db_folder / cast("str", song.file_path)).exists():
                 removed += 1
                 db_session.delete(song)
 
         for show in db_session.query(DBEpisode).all():
-            if not (db_folder / cast(str, show.file_path)).exists():
+            if not (db_folder / cast("str", show.file_path)).exists():
                 removed += 1
                 db_session.delete(show)
 
         if removed > 0:
-            logger.warning(f"deleted missing songs/shows: {removed}")
+            logger.warning("deleted missing songs/shows: %s", removed)
             db_session.commit()
 
     logger.info("Database initalized")
@@ -267,7 +270,7 @@ def prepare_db(processed_folder: str, reset: bool = False) -> None:
     db_session.close()
     # cast: get_bind also allows a Connection, but init_db always binds an
     # engine and only the engine has dispose()
-    cast(Engine, db_session.get_bind()).dispose()
+    cast("Engine", db_session.get_bind()).dispose()
 
 
 def rebase_db_paths(processed_folder: str, old_root: str) -> int:
@@ -286,7 +289,7 @@ def rebase_db_paths(processed_folder: str, old_root: str) -> int:
     rebased = 0
 
     for song in db_session.query(DBSong).all():
-        path = cast(str, song.file_path)
+        path = cast("str", song.file_path)
         if not path.startswith(f"{old_root}{os.sep}"):
             continue
         # ty sees the declarative Column descriptor type, not the
@@ -297,7 +300,7 @@ def rebase_db_paths(processed_folder: str, old_root: str) -> int:
         rebased += 1
 
     for show in db_session.query(DBEpisode).all():
-        path = cast(str, show.file_path)
+        path = cast("str", show.file_path)
         if not path.startswith(f"{old_root}{os.sep}"):
             continue
         # ty sees the declarative Column descriptor type, not the
@@ -309,11 +312,11 @@ def rebase_db_paths(processed_folder: str, old_root: str) -> int:
 
     if rebased > 0:
         db_session.commit()
-        logger.warning(f"rebased file paths onto the song database: {rebased}")
+        logger.warning("rebased file paths onto the song database: %s", rebased)
     db_session.close()
     # cast: get_bind also allows a Connection, but init_db always binds an
     # engine and only the engine has dispose()
-    cast(Engine, db_session.get_bind()).dispose()
+    cast("Engine", db_session.get_bind()).dispose()
     return rebased
 
 
@@ -403,7 +406,7 @@ def probe_duration(media_file: str) -> float | None:
         # ValueError: ffprobe printed something other than a number.
         # CalledProcessError: ffprobe rejected the file. OSError: ffprobe
         # is not installed or could not be launched
-        logger.warning(f"could not probe duration of {path_uri(media_file)}")
+        logger.warning("could not probe duration of %s", path_uri(media_file))
         return None
 
 
@@ -458,18 +461,18 @@ def splice_file(
         # not installed or could not be launched — skip this splice instead
         # of letting the failure kill the worker
         reason = _ffmpeg_reason(ex)
-        logger.exception(f"failed to split file: {reason}")
+        logger.exception("failed to split file: %s", reason)
         return None
 
     # ffmpeg exits 0 when the window lies past the end of the input and
     # leaves a file with no audio
     if not probe_duration(output_file):
-        logger.warning(f"spliced file holds no media: {path_uri(output_file)}")
+        logger.warning("spliced file holds no media: %s", path_uri(output_file))
         if os.path.exists(output_file):
             os.remove(output_file)
         return None
 
-    logger.info(f"spliced file: {path_uri(output_file)}")
+    logger.info("spliced file: %s", path_uri(output_file))
     return output_file
 
 
@@ -526,12 +529,12 @@ def splice_files(windows: list[tuple[str, int, int]], output_file: str) -> str |
         # CalledProcessError: ffmpeg rejected a piece or the join. OSError:
         # ffmpeg is not installed or could not be launched
         reason = _ffmpeg_reason(ex)
-        logger.exception(f"failed to join spliced files: {reason}")
+        logger.exception("failed to join spliced files: %s", reason)
         return None
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
-    logger.info(f"spliced files: {path_uri(output_file)} ({len(windows)} chunks)")
+    logger.info("spliced files: %s (%s chunks)", path_uri(output_file), len(windows))
     return output_file
 
 
@@ -556,7 +559,7 @@ def create_fs_datetime(dt):
 
 
 def from_fs_datetime(dt_string):
-    return datetime.strptime(dt_string, FS_DATETIME_FORMAT)
+    return datetime.strptime(dt_string, FS_DATETIME_FORMAT)  # noqa: DTZ007
 
 
 # log line shape shared by the plain console and file handlers: timestamp,
@@ -608,11 +611,11 @@ class _WorkerRichHandler(RichHandler):
     def render_message(self, record: logging.LogRecord, message: str) -> Text:
         # cast: upstream annotates ConsoleRenderable, but RichHandler always
         # builds the message from a Text internally
-        message_text = cast(Text, super().render_message(record, message))
+        message_text = cast("Text", super().render_message(record, message))
         worker_text = Text.styled(
             # cast: typeshed marks processName optional, but logging always
             # populates it ("MainProcess" for the runner, per-worker otherwise)
-            cast(str, record.processName).ljust(RICH_WORKER_WIDTH),
+            cast("str", record.processName).ljust(RICH_WORKER_WIDTH),
             RICH_WORKER_STYLE,
         )
         return Text.assemble(worker_text, " ", message_text)
@@ -782,7 +785,7 @@ class FFmpeg:
     _log: logging.Logger
 
     def start_ffmpeg(self) -> None:
-        self._log.info(f"ffmpeg starting: {self.command}")
+        self._log.info("ffmpeg starting: %s", self.command)
         ffmpeg_args = shlex.split(self.command)
 
         # own process group so a stop signals the whole subtree: a child
@@ -829,7 +832,7 @@ class FFmpeg:
         if self.process is None:
             return
 
-        self._log.info(f"ffmpeg stopping (pid {self.process.pid})")
+        self._log.info("ffmpeg stopping (pid %s)", self.process.pid)
 
         if self._stderr_poll is not None and self.process.stderr is not None:
             # drop the watcher before kill/communicate close the pipe, so
@@ -849,8 +852,9 @@ class FFmpeg:
                 stopped = True
             except subprocess.TimeoutExpired:
                 self._log.warning(
-                    f"ffmpeg did not stop gracefully in {FFMPEG_STOP_TIMEOUT:g}s, "
-                    f"killing (pid {self.process.pid})"
+                    "ffmpeg did not stop gracefully in %gs, killing (pid %s)",
+                    FFMPEG_STOP_TIMEOUT,
+                    self.process.pid,
                 )
 
         if not stopped:
@@ -881,7 +885,7 @@ class FFmpeg:
                 # EOF: ffmpeg died and closed the pipe. keep watching the
                 # fd and poll reports a permanent hangup event, spinning
                 # this loop forever — so stop watching it instead
-                self._log.info(f"ffmpeg exited (pid {self.process.pid})")
+                self._log.info("ffmpeg exited (pid %s)", self.process.pid)
                 self._stderr_poll.unregister(stderr)
                 break
             lines.append(line)

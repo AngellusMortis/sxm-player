@@ -7,10 +7,10 @@ from http import HTTPStatus
 
 from aiohttp import web
 
-from ..client import SXMClientAsync
-from ..payloads import show_detail_payload, show_payload
-from ..routing import BaseRequestHandler, route
-from ..shows import filter_items_by_channel
+from sxm.api.client import SXMClientAsync
+from sxm.api.payloads import show_detail_payload, show_payload
+from sxm.api.routing import BaseRequestHandler, route
+from sxm.api.shows import filter_items_by_channel
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ class ShowsRequestHandler(BaseRequestHandler):
         if channel_id:
             try:
                 channel = await self._sxm.get_channel(channel_id)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
             if channel is None:
                 return web.json_response(
@@ -63,7 +63,7 @@ class ShowsRequestHandler(BaseRequestHandler):
                 items = await self._sxm.search_shows(query)
             elif channel is not None:
                 items = await self._sxm.get_channel_shows(channel)
-        except Exception:
+        except Exception:  # noqa: BLE001
             items = None
         if items is None:
             # SXM is unreachable or its catalog answered unusably
@@ -76,7 +76,7 @@ class ShowsRequestHandler(BaseRequestHandler):
     async def _show(self, request: web.Request, show_id: str) -> web.Response:
         try:
             entity = await self._sxm.get_show(show_id)
-        except Exception:
+        except Exception:  # noqa: BLE001
             entity = None
         if entity is None:
             # an unknown show is a permanent miss, not a service failure
@@ -84,7 +84,7 @@ class ShowsRequestHandler(BaseRequestHandler):
 
         try:
             episodes = await self._sxm.get_show_episodes(show_id)
-        except Exception:
+        except Exception:  # noqa: BLE001
             episodes = None
         if episodes is None:
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)

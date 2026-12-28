@@ -148,13 +148,15 @@ class ConfigCommandClass(TyperCommand):
             with pathlib.Path(config_file).open("rb") as f:
                 return tomllib.load(f)
         except OSError as err:
+            msg = f"could not read config file {config_file}: {err.strerror or err}"
             raise typer.BadParameter(
-                f"could not read config file {config_file}: {err.strerror or err}",
+                msg,
                 param_hint=CONFIG_FILE_PARAM_HINT,
             ) from err
         except tomllib.TOMLDecodeError as err:
+            msg = f"invalid TOML in config file {config_file}: {err}"
             raise typer.BadParameter(
-                f"invalid TOML in config file {config_file}: {err}",
+                msg,
                 param_hint=CONFIG_FILE_PARAM_HINT,
             ) from err
 
@@ -166,7 +168,8 @@ def _get_module(class_name):
         try:
             module_path, class_name = class_name.rsplit(".", 1)
         except ValueError as err:
-            raise typer.BadParameter(f"{class_name} is not a Python path") from err
+            msg = f"{class_name} is not a Python path"
+            raise typer.BadParameter(msg) from err
 
     return (module_path, class_name)
 
@@ -180,19 +183,21 @@ def validate_player(value: str | type[BasePlayer]):
     try:
         module = importlib.import_module(module_path)
     except ModuleNotFoundError as err:
-        raise typer.BadParameter(f"{module_path} is not a Python module") from err
+        msg = f"{module_path} is not a Python module"
+        raise typer.BadParameter(msg) from err
 
     try:
         klass = getattr(module, class_name)
     except AttributeError as err:
-        raise typer.BadParameter(
-            f"{class_name} does not exist in {module_path}"
-        ) from err
+        msg = f"{class_name} does not exist in {module_path}"
+        raise typer.BadParameter(msg) from err
 
     if not inspect.isclass(klass):
-        raise typer.BadParameter(f"{class_name} is not a class")
+        msg = f"{class_name} is not a class"
+        raise typer.BadParameter(msg)
 
     if not issubclass(klass, BasePlayer):
-        raise typer.BadParameter(f"{class_name} does not inherit from {BASE_PLAYER}")
+        msg = f"{class_name} does not inherit from {BASE_PLAYER}"
+        raise typer.BadParameter(msg)
 
     return klass

@@ -6,8 +6,8 @@ from http import HTTPStatus
 
 from aiohttp import web
 
-from ..client import SXMClientAsync
-from ..routing import BaseRequestHandler, route
+from sxm.api.client import SXMClientAsync
+from sxm.api.routing import BaseRequestHandler, route
 
 
 class KeyRequestHandler(BaseRequestHandler):

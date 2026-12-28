@@ -27,8 +27,8 @@ from urllib.parse import quote
 
 from aiohttp import web
 
-from ..audio import m4a_stream_args, mp3_bitrate, mp3_stream_args
-from ..client import SXMClientAsync
+from sxm.api.audio import m4a_stream_args, mp3_bitrate, mp3_stream_args
+from sxm.api.client import SXMClientAsync
 
 log = logging.getLogger(__name__)
 
@@ -105,7 +105,8 @@ def parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
         except ValueError:
             return None
         if suffix <= 0 or size == 0:
-            raise ValueError("unsatisfiable range")
+            msg = "unsatisfiable range"
+            raise ValueError(msg)
         start = max(size - suffix, 0)
         end = size - 1
     else:
@@ -116,7 +117,8 @@ def parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
             return None
 
     if size == 0 or start >= size or end < start:
-        raise ValueError("unsatisfiable range")
+        msg = "unsatisfiable range"
+        raise ValueError(msg)
     if end >= size:
         end = size - 1
     return start, end
@@ -208,7 +210,7 @@ class StreamingMixin:
         title = ""
         try:
             title = await fetch_title()
-        except Exception:
+        except Exception:  # noqa: BLE001
             # a malformed SXM payload must not take the stream down
             title = ""
 
@@ -469,7 +471,7 @@ class StreamingMixin:
 
         try:
             # PIPE-backed, so present whenever the transcoder spawned
-            stdout = cast(StreamReader, process.stdout)
+            stdout = cast("StreamReader", process.stdout)
             first = await stdout.read(TRANSCODER_CHUNK)
             if not first:
                 return response
@@ -527,7 +529,7 @@ class StreamingMixin:
     ) -> AsyncIterator[bytes]:
         """Yields a running transcoder's output as it is produced"""
 
-        stdout = cast(StreamReader, process.stdout)
+        stdout = cast("StreamReader", process.stdout)
         yield first
         while True:
             chunk = await stdout.read(TRANSCODER_CHUNK)
@@ -540,7 +542,7 @@ class StreamingMixin:
     ) -> None:
         """Pipes an audio iterator into the transcoder's stdin"""
 
-        stdin = cast(StreamWriter, process.stdin)
+        stdin = cast("StreamWriter", process.stdin)
         try:
             async for chunk in audio:
                 stdin.write(chunk)

@@ -146,8 +146,9 @@ class Queue(mpq.Queue):
         if feeder.is_alive():
             self.cancel_join_thread()
             logger.warning(
-                f"queue feeder thread did not finish within {timeout}s; "
-                "abandoning it (any undrained events are lost)"
+                "queue feeder thread did not finish within %ss; abandoning "
+                "it (any undrained events are lost)",
+                timeout,
             )
             return False
 

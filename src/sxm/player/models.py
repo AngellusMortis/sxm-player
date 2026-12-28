@@ -268,7 +268,7 @@ class PlayerState(BaseModel):
         if self._db is not None:
             return self._db
         if self.processed_folder is not None:
-            from .utils import init_db
+            from sxm.player.utils import init_db  # noqa: PLC0415
 
             # the parent runs reset and missing-file cleanup once per run
             # before any worker spawns; a worker running them per-process
@@ -407,8 +407,8 @@ class PlayerState(BaseModel):
             # skipped attempts say so once instead of on every pass
             remaining = self._cooldown - time.monotonic()
             logger.info(
-                f"SXM Client connection on cooldown, "
-                f"retrying in {remaining:.0f} seconds"
+                "SXM Client connection on cooldown, retrying in %.0f seconds",
+                remaining,
             )
             self._cooldown_announced = True
         return False

@@ -62,7 +62,7 @@ class FakeClock:
 def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
     fake = FakeClock()
 
-    import sxm.player.models
+    import sxm.player.models  # noqa: PLC0415
 
     monkeypatch.setattr(sxm.player.models, "time", fake)
     return fake

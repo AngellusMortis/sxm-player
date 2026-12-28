@@ -125,9 +125,8 @@ async def _probe_live_pair(
             utc_after = datetime.now(UTC)
 
         if data is None:
-            raise AssertionError(
-                f"no channel returned live metadata within {probes} probes"
-            )
+            msg = f"no channel returned live metadata within {probes} probes"
+            raise AssertionError(msg)
 
         assert utc_before is not None
         assert utc_after is not None

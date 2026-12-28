@@ -172,7 +172,7 @@ def test_terminate_interrupt_is_not_an_exception() -> None:
     try:
         try:
             _raise_terminate()
-        except Exception:
+        except Exception:  # noqa: BLE001
             caught_as_exception = True
     except TerminateInterrupt:
         raised = True
@@ -322,7 +322,8 @@ def test_evented_worker_contains_exceptions(
             self._event_queues = [inbox]
 
         def _handle_event(self, event: EventMessage) -> None:
-            raise ValueError("boom")
+            msg = "boom"
+            raise ValueError(msg)
 
         def cleanup(self) -> None:
             self.cleaned_up = True
@@ -1060,7 +1061,8 @@ def test_status_worker_survives_connection_errors(
     # check_sxm into the run loop's swallow-and-exit, permanently killing
     # the worker and its 503 failover
     def refused(*args: object, **kwargs: object) -> None:
-        raise httpx.ConnectError("Connection refused")
+        msg = "Connection refused"
+        raise httpx.ConnectError(msg)
 
     monkeypatch.setattr("sxm.player.workers.status.httpx.get", refused)
 
@@ -1081,7 +1083,8 @@ def test_status_worker_resets_sxm_after_repeated_connection_errors(
     # the RESET_SXM failover must also fire for connection-level failures,
     # not just for error responses
     def refused(*args: object, **kwargs: object) -> None:
-        raise httpx.ConnectError("Connection refused")
+        msg = "Connection refused"
+        raise httpx.ConnectError(msg)
 
     monkeypatch.setattr("sxm.player.workers.status.httpx.get", refused)
 
@@ -1575,7 +1578,8 @@ def test_hls_worker_scheduled_reset_skips_shared_recorder(
     # the shared recorder backs a live player; a scheduled restart would
     # kill playback, so it is never probed or restarted
     def boom(path: str) -> None:
-        raise AssertionError("the shared recorder must not be probed")
+        msg = "the shared recorder must not be probed"
+        raise AssertionError(msg)
 
     monkeypatch.setattr("sxm.player.workers.hls.probe_duration", boom)
     worker, stream_file, lifecycle = _drive_reset_worker(

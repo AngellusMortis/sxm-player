@@ -273,10 +273,12 @@ class FakeSXM:
         path = request.url.path
 
         if request.url.host in self.unreachable or path in self.unreachable:
-            raise httpx.ConnectError("host unreachable", request=request)
+            msg = "host unreachable"
+            raise httpx.ConnectError(msg, request=request)
 
         if path in self.timeout_paths:
-            raise httpx.ConnectTimeout("", request=request)
+            msg = ""
+            raise httpx.ConnectTimeout(msg, request=request)
 
         if path in self.error_paths:
             return httpx.Response(500)
@@ -408,7 +410,8 @@ class FakeSXM:
         if path.startswith("/clips/"):
             if self.clip_failures > 0:
                 self.clip_failures -= 1
-                raise httpx.ConnectError("clip host unreachable", request=request)
+                msg = "clip host unreachable"
+                raise httpx.ConnectError(msg, request=request)
             return self._clip_response(request)
 
         if path.startswith("/v1/"):
@@ -774,7 +777,8 @@ class LoopBoundTransport(httpx.MockTransport):
         if self.loop is None:
             self.loop = loop
         if self.loop is not loop:
-            raise RuntimeError("HTTP session used on a second event loop")
+            msg = "HTTP session used on a second event loop"
+            raise RuntimeError(msg)
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         self.claim_loop()
@@ -3911,7 +3915,8 @@ def test_del_abandons_session_when_teardown_fails(fake_sxm: FakeSXM) -> None:
     # if every teardown path fails, __del__ drops the session quietly
     # instead of raising
     async def boom() -> None:
-        raise RuntimeError("teardown exploded")
+        msg = "teardown exploded"
+        raise RuntimeError(msg)
 
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)

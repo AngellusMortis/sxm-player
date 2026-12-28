@@ -992,19 +992,21 @@ def _download_segment(
     """Fetches and decrypts one episode segment with its audio seconds"""
 
     if segment.key_id is None:
-        raise _EpisodeDownloadError(f"segment '{segment.uri}' has no playback key")
+        msg = f"segment '{segment.uri}' has no playback key"
+        raise _EpisodeDownloadError(msg)
     data = sxm.get_episode_segment(episode_id, segment.uri)
     if not data:
-        raise _EpisodeDownloadError(f"could not fetch segment '{segment.uri}'")
+        msg = f"could not fetch segment '{segment.uri}'"
+        raise _EpisodeDownloadError(msg)
     key = sxm.get_playback_key(segment.key_id)
     if key is None:
-        raise _EpisodeDownloadError("could not fetch the playback key")
+        msg = "could not fetch the playback key"
+        raise _EpisodeDownloadError(msg)
     try:
         audio = decrypt_segment(segment, data, key)
     except ValueError:
-        raise _EpisodeDownloadError(
-            f"segment '{segment.uri}' could not be decrypted"
-        ) from None
+        msg = f"segment '{segment.uri}' could not be decrypted"
+        raise _EpisodeDownloadError(msg) from None
     seconds = fallback
     if segment.duration is not None and segment.duration > 0:
         seconds = segment.duration
@@ -1133,10 +1135,11 @@ def _write_audio_file(
         if seconds > 0:
             progress.set_completed(seconds)
 
+    stdin = process.stdin
+    if stdin is None:
+        msg = "ffmpeg did not open a stdin pipe"
+        raise _EpisodeDownloadError(msg)
     try:
-        stdin = process.stdin
-        if stdin is None:
-            raise _EpisodeDownloadError("ffmpeg did not open a stdin pipe")
         try:
             for chunk, _segment_seconds in audio_chunks:
                 stdin.write(chunk)
@@ -1161,11 +1164,11 @@ def _write_audio_file(
         progress_reader.join(timeout=5)
     if returncode != 0:
         detail = b"".join(stderr_chunks).decode("utf-8", "replace").strip()
-        raise _EpisodeDownloadError(
-            f"ffmpeg could not write {path}: {detail or f'exit code {returncode}'}"
-        )
+        msg = f"ffmpeg could not write {path}: {detail or f'exit code {returncode}'}"
+        raise _EpisodeDownloadError(msg)
     if not path.exists():
-        raise _EpisodeDownloadError(f"ffmpeg did not create {path}")
+        msg = f"ffmpeg did not create {path}"
+        raise _EpisodeDownloadError(msg)
     if progress is not None:
         progress.finish()
 

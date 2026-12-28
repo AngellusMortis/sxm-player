@@ -215,7 +215,7 @@ class ArchiveWorker(HLSLoopedWorker):
         done_guids: set[str] = set()
         if self._state.db is not None:
             done_guids = {
-                cast(str, episode.guid)
+                cast("str", episode.guid)
                 for episode in self._state.db.query(DBEpisode).all()
             }
 

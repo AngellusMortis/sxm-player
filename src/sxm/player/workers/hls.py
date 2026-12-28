@@ -7,8 +7,8 @@ import tempfile
 import time
 from datetime import date, datetime
 
-from ..event_queue import EventMessage, EventTypes
-from ..utils import (
+from sxm.player.event_queue import EventMessage, EventTypes
+from sxm.player.utils import (
     AudioFormat,
     FFmpeg,
     ffmpeg_audio_options,
@@ -16,6 +16,7 @@ from ..utils import (
     path_uri,
     probe_duration,
 )
+
 from .base import SXMLoopedWorker
 
 __all__ = ["HLSWorker"]
@@ -241,7 +242,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         ):
             return False
 
-        local = datetime.now()
+        local = datetime.now()  # noqa: DTZ005
         today = local.date()
         if self._reset_last_check == today:
             return False

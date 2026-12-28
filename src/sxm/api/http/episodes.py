@@ -15,22 +15,23 @@ from typing import (
 
 from aiohttp import web
 
-from ..audio import (
+from sxm.api.audio import (
     episode_filename,
     estimate_m4a_size,
     estimate_mp3_size,
     mp3_bitrate,
 )
-from ..client import SXMClientAsync
-from ..hls import (
+from sxm.api.client import SXMClientAsync
+from sxm.api.hls import (
     StreamSegment,
     decrypt_segment,
     parse_stream_playlist,
     segment_audio_length,
 )
-from ..payloads import episode_payload
-from ..routing import BaseRequestHandler, route
-from ..shows import filter_items_by_channel
+from sxm.api.payloads import episode_payload
+from sxm.api.routing import BaseRequestHandler, route
+from sxm.api.shows import filter_items_by_channel
+
 from .streaming import (
     StreamingMixin,
     _content_disposition,
@@ -121,7 +122,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
         if channel_id:
             try:
                 channel = await self._sxm.get_channel(channel_id)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
             if channel is None:
                 return web.json_response(
@@ -137,7 +138,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
                 items = await self._sxm.get_show_episodes(show_id)
             elif channel is not None:
                 items = await self._sxm.get_channel_episodes(channel)
-        except Exception:
+        except Exception:  # noqa: BLE001
             items = None
 
         if items is None:
@@ -150,7 +151,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
     async def _episode(self, request: web.Request, episode_id: str) -> web.Response:
         try:
             data = await self._sxm.get_episode(episode_id)
-        except Exception:
+        except Exception:  # noqa: BLE001
             data = None
         if data is None:
             # an unknown episode is a permanent miss, not a service failure
@@ -163,7 +164,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
     ) -> web.Response:
         try:
             playlist = await self._sxm.get_episode_playlist(episode_id)
-        except Exception:
+        except Exception:  # noqa: BLE001
             playlist = None
         if playlist:
             return web.Response(
@@ -276,7 +277,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
     ) -> web.Response:
         try:
             data = await self._sxm.get_episode_segment(episode_id, tail)
-        except Exception:
+        except Exception:  # noqa: BLE001
             data = None
         if not data:
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
@@ -293,7 +294,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
     async def _get_episode_data(self, episode_id: str) -> dict[str, object] | None:
         try:
             return await self._sxm.get_episode(episode_id)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return None
 
     async def _episode_info(self, episode_id: str) -> dict | None:
@@ -344,32 +345,35 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
 
         try:
             playlist = await self._sxm.get_episode_playlist(episode_id)
-        except Exception:
+        except Exception:  # noqa: BLE001
             playlist = None
         if not playlist:
-            raise _EpisodeMediaUnavailableError("episode playlist unavailable")
+            msg = "episode playlist unavailable"
+            raise _EpisodeMediaUnavailableError(msg)
 
         try:
             segments = parse_stream_playlist(playlist)
         except ValueError:
-            raise _EpisodeMediaUnavailableError(
-                "episode playlist is malformed"
-            ) from None
+            msg = "episode playlist is malformed"
+            raise _EpisodeMediaUnavailableError(msg) from None
         if not segments:
-            raise _EpisodeMediaUnavailableError("episode playlist has no segments")
+            msg = "episode playlist has no segments"
+            raise _EpisodeMediaUnavailableError(msg)
 
         keys: dict[str, bytes] = {}
         for segment in segments:
             if segment.key_id is None:
-                raise _EpisodeMediaUnavailableError("episode segment has no key")
+                msg = "episode segment has no key"
+                raise _EpisodeMediaUnavailableError(msg)
             if segment.key_id in keys:
                 continue
             try:
                 key = await self._sxm.get_playback_key(segment.key_id)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 key = None
             if key is None:
-                raise _EpisodeMediaUnavailableError("episode playback key unavailable")
+                msg = "episode playback key unavailable"
+                raise _EpisodeMediaUnavailableError(msg)
             keys[segment.key_id] = key
 
         semaphore = asyncio.Semaphore(EPISODE_PROBE_CONCURRENCY)
@@ -389,14 +393,15 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
                             f"bytes=-{SEGMENT_PROBE_SUFFIX}",
                         ),
                     )
-                except Exception:
-                    raise _EpisodeMediaUnavailableError(
-                        "episode segment unavailable"
-                    ) from None
+                except Exception:  # noqa: BLE001
+                    msg = "episode segment unavailable"
+                    raise _EpisodeMediaUnavailableError(msg) from None
             if prefix_result is None or suffix_result is None:
-                raise _EpisodeMediaUnavailableError("episode segment unavailable")
+                msg = "episode segment unavailable"
+                raise _EpisodeMediaUnavailableError(msg)
             if segment.key_id is None:
-                raise _EpisodeMediaUnavailableError("episode segment has no key")
+                msg = "episode segment has no key"
+                raise _EpisodeMediaUnavailableError(msg)
 
             prefix, total_size = prefix_result
             suffix, _suffix_total = suffix_result
@@ -409,9 +414,8 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
                 prefix, suffix, total_size, keys[segment.key_id], iv
             )
             if length is None:
-                raise _EpisodeMediaUnavailableError(
-                    "episode segment could not be decrypted"
-                )
+                msg = "episode segment could not be decrypted"
+                raise _EpisodeMediaUnavailableError(msg)
             return length
 
         results = await asyncio.gather(
@@ -422,9 +426,8 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
             if isinstance(result, BaseException):
                 if isinstance(result, _EpisodeMediaUnavailableError):
                     raise result
-                raise _EpisodeMediaUnavailableError(
-                    "episode segment probe failed"
-                ) from result
+                msg = "episode segment probe failed"
+                raise _EpisodeMediaUnavailableError(msg) from result
             lengths.append(result)
 
         starts: list[int] = []
@@ -433,7 +436,8 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
             starts.append(total)
             total += length
         if total <= 0:
-            raise _EpisodeMediaUnavailableError("episode contained no audio")
+            msg = "episode contained no audio"
+            raise _EpisodeMediaUnavailableError(msg)
         return _EpisodeMediaPlan(
             segments=segments, lengths=lengths, starts=starts, total=total
         )
@@ -537,28 +541,30 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
         for index in range(first_index, last_index + 1):
             segment = plan.segments[index]
             if segment.key_id is None:
-                raise _EpisodeMediaUnavailableError("episode segment has no key")
+                msg = "episode segment has no key"
+                raise _EpisodeMediaUnavailableError(msg)
 
             try:
                 data = await self._sxm.get_episode_segment(episode_id, segment.uri)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 data = None
             if not data:
-                raise _EpisodeMediaUnavailableError("episode segment unavailable")
+                msg = "episode segment unavailable"
+                raise _EpisodeMediaUnavailableError(msg)
 
             try:
                 key = await self._sxm.get_playback_key(segment.key_id)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 key = None
             if key is None:
-                raise _EpisodeMediaUnavailableError("episode playback key unavailable")
+                msg = "episode playback key unavailable"
+                raise _EpisodeMediaUnavailableError(msg)
 
             try:
                 audio = decrypt_segment(segment, data, key)
             except ValueError:
-                raise _EpisodeMediaUnavailableError(
-                    "episode segment could not be decrypted"
-                ) from None
+                msg = "episode segment could not be decrypted"
+                raise _EpisodeMediaUnavailableError(msg) from None
 
             segment_start = plan.starts[index]
             local_start = max(start - segment_start, 0)
@@ -578,7 +584,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
 
         try:
             playlist = await self._sxm.get_episode_playlist(episode_id)
-        except Exception:
+        except Exception:  # noqa: BLE001
             playlist = None
         if not playlist:
             return

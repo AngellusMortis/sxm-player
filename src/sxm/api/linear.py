@@ -116,7 +116,7 @@ class LinearPlaybackState:
             if edge_clock is not None and None not in clocks:
                 index = min(
                     range(len(clocks)),
-                    key=lambda i: abs(cast(float, clocks[i]) - edge_clock),
+                    key=lambda i: abs(cast("float", clocks[i]) - edge_clock),
                 )
             self.sequence_offset = edge_sequence - (first + index)
 
@@ -281,12 +281,11 @@ async def _fetch_stream(
 
     try:
         res = await session.get(url)
-    except httpx.RequestError as ex:
-        _LOGGER.error(
-            "Error getting playlist for channel %s from %s: %r",
+    except httpx.RequestError:
+        _LOGGER.exception(
+            "Error getting playlist for channel %s from %s",
             channel.pretty_name,
             redact_url(url),
-            ex,
         )
         return None
 
@@ -329,9 +328,9 @@ async def _get_variant_url(
 
     try:
         res = await session.get(url)
-    except httpx.RequestError as ex:
-        _LOGGER.error(
-            "Error retrieving playlist variant url from %s: %r", redact_url(url), ex
+    except httpx.RequestError:
+        _LOGGER.exception(
+            "Error retrieving playlist variant url from %s", redact_url(url)
         )
         return None
 

@@ -14,12 +14,12 @@ from time import monotonic
 
 from aiohttp import web
 
+from sxm.api.client import SegmentRetrievalException, SXMClientAsync
+from sxm.api.hls import decrypt_segment, parse_stream_playlist
+from sxm.api.payloads import channel_payload, channels_payload, now_playing_payload
+from sxm.api.routing import BaseRequestHandler, route
 from sxm.models import XMChannel
 
-from ..client import SegmentRetrievalException, SXMClientAsync
-from ..hls import decrypt_segment, parse_stream_playlist
-from ..payloads import channel_payload, channels_payload, now_playing_payload
-from ..routing import BaseRequestHandler, route
 from .streaming import (
     STREAM_JOIN_SEGMENTS,
     STREAM_REMEMBERED_SEGMENTS,
@@ -107,7 +107,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             if monotonic() >= end:
                 return
 
-            while len(self._aac_cache) > 10:
+            while len(self._aac_cache) > 10:  # noqa: ASYNC110
                 await sleep(1)
 
             if not item.startswith(("live/", "xtra/")):
@@ -190,7 +190,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             raw_channels = await self._sxm.get_channels(
                 xtra_channels=True, channel_type=channel_type, sort=sort
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             raw_channels = []
 
         if len(raw_channels) > 0:

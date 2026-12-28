@@ -151,7 +151,7 @@ class Worker:
             kwargs=kwargs,
         )
 
-        self.log.debug(f"Starting worker: {name}")
+        self.log.debug("Starting worker: %s", name)
         self.process.start()
 
         timeout = worker_class.STARTUP_TIMEOUT
@@ -161,10 +161,11 @@ class Worker:
 
         started, detail = self._wait_for_startup(timeout)
 
-        self.log.debug(f"Startup Event: {name} got {started}")
+        self.log.debug("Startup Event: %s got %s", name, started)
         if not started:
             self.terminate()
-            raise RuntimeError(f"Process {name} failed to startup: {detail}")
+            msg = f"Process {name} failed to startup: {detail}"
+            raise RuntimeError(msg)
 
     def _wait_for_startup(self, timeout: float) -> tuple[bool, str]:
         """
@@ -187,14 +188,14 @@ class Worker:
         return True, ""
 
     def full_stop(self, wait_time=STOP_WAIT_SECS):
-        self.log.debug(f"stopping: {self.name}")
+        self.log.debug("stopping: %s", self.name)
         self.local_shutdown_event.set()
         self.process.join(wait_time)
         if self.process.is_alive():
             self.terminate()
 
     def terminate(self):
-        self.log.debug(f"Terminating: {self.name}")
+        self.log.debug("Terminating: %s", self.name)
 
         num_tries = 3
         tries = num_tries
@@ -204,16 +205,16 @@ class Worker:
             tries -= 1
 
         if self.process.is_alive():
-            self.log.warning(f"{self.name} ignored SIGTERM, escalating to SIGKILL")
+            self.log.warning("%s ignored SIGTERM, escalating to SIGKILL", self.name)
             self._kill_tree()
 
         if self.process.is_alive():
             self.log.error(
-                f"Failed to terminate {self.name} after {num_tries} attempts"
+                "Failed to terminate %s after %s attempts", self.name, num_tries
             )
             return False
         self.process.join()
-        self.log.info(f"Terminated {self.name} after {num_tries - tries} attempt(s)")
+        self.log.info("Terminated %s after %s attempt(s)", self.name, num_tries - tries)
         return True
 
     def _kill_tree(self):
@@ -301,7 +302,7 @@ class Runner:
     def __exit__(self, exc_type, exc_val, exc_tb):
         if exc_type:
             self.log.error(
-                f"Exception: {exc_val}", exc_info=(exc_type, exc_val, exc_tb)
+                "Exception: %s", exc_val, exc_info=(exc_type, exc_val, exc_tb)
             )
 
         self.stop_workers()
@@ -349,10 +350,12 @@ class Runner:
         else:
             exitcode = worker.process.exitcode
             if exitcode:
-                self.log.error(f"Process {worker.name} ended with exitcode {exitcode}")
+                self.log.error(
+                    "Process %s ended with exitcode %s", worker.name, exitcode
+                )
                 terminated = 2
             else:
-                self.log.debug(f"Process {worker.name} stopped successfully")
+                self.log.debug("Process %s stopped successfully", worker.name)
 
         return (terminated, failed, running)
 
@@ -374,8 +377,9 @@ class Runner:
 
         if num_wedged:
             self.log.error(
-                f"{num_wedged} queue feeder(s) still hold undelivered events; "
-                "abandoned to unblock shutdown"
+                "%s queue feeder(s) still hold undelivered events; "
+                "abandoned to unblock shutdown",
+                num_wedged,
             )
         return num_items_left
 
@@ -432,7 +436,7 @@ class Runner:
             self.log.exception("could not rotate the log file")
             return False
 
-        self.log.info(f"rotated the log file: {path_uri(self.log_file)}")
+        self.log.info("rotated the log file: %s", path_uri(self.log_file))
         return True
 
     def check_dead_workers(self) -> dict[str, WorkerSpec | None]:
@@ -459,9 +463,11 @@ class Runner:
             # `EventedWorker.run` catches exceptions and still exits 0, so
             # only the shutdown flags mark a deliberate stop
             if self.shutdown_event.is_set() or worker.local_shutdown_event.is_set():
-                self.log.info(f"Worker {name} stopped (exitcode {exitcode})")
+                self.log.info("Worker %s stopped (exitcode %s)", name, exitcode)
             else:
-                self.log.error(f"Worker {name} died unexpectedly (exitcode {exitcode})")
+                self.log.error(
+                    "Worker %s died unexpectedly (exitcode %s)", name, exitcode
+                )
 
             # its subscriber queues are now unread; close and untrack them
             # so events stop being delivered to a ghost reader
@@ -491,13 +497,14 @@ class Runner:
             time.monotonic() - last_restart < RESTART_COOLDOWN
         ):
             self.log.debug(
-                f"Not restarting {name}: died again within the "
-                f"{RESTART_COOLDOWN} second restart cooldown"
+                "Not restarting %s: died again within the %s second restart cooldown",
+                name,
+                RESTART_COOLDOWN,
             )
             return False
 
         worker_class, args, kwargs = spec
         self._restarts[name] = time.monotonic()
-        self.log.warning(f"Restarting {name} after it died unexpectedly")
+        self.log.warning("Restarting %s after it died unexpectedly", name)
         self.create_worker(worker_class, name, *args, **kwargs)
         return True

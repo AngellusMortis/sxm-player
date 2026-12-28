@@ -114,7 +114,7 @@ def push_event(runner: Runner, worker: Worker, queue_name: str, event: EventMess
     success = getattr(worker, queue_name).safe_put(event)
 
     if not success:
-        runner.log.error(f"Could not pass status event to {worker.name}")
+        runner.log.error("Could not pass status event to %s", worker.name)
 
 
 def _extract_live_channel_data(data: dict) -> dict | None:
@@ -161,7 +161,7 @@ def handle_reset_sxm_event(
     cooldown = state.increase_cooldown()
 
     runner.log.warning(
-        f"SXM Client acting up, restarting it (cooldown: {cooldown} seconds)"
+        "SXM Client acting up, restarting it (cooldown: %s seconds)", cooldown
     )
 
     state.sxm_running = False
@@ -198,18 +198,21 @@ def handle_trigger_hls_stream_event(
                 ),
             )
             runner.log.info(
-                f"Could not start new {HLSWorker.NAME}, one is "
-                "already running passing "
-                f"{EventTypes.HLS_STREAM_STARTED} instead"
+                "Could not start new %s, one is already running passing %s instead",
+                HLSWorker.NAME,
+                EventTypes.HLS_STREAM_STARTED,
             )
         else:
             runner.log.warning(
-                f"Could not start new {HLSWorker.NAME}, one is "
-                "already running and no request was not HLSPlayer"
+                "Could not start new %s, one is already running and no "
+                "request was not HLSPlayer",
+                HLSWorker.NAME,
             )
     elif state.get_channel(event.msg[0]) is not None:
         runner.log.info(
-            f"Starting HLS stream for channel {event.msg[0]} (protocol: {event.msg[1]})"
+            "Starting HLS stream for channel %s (protocol: %s)",
+            event.msg[0],
+            event.msg[1],
         )
         runner.create_worker(
             HLSWorker,
@@ -229,7 +232,9 @@ def handle_trigger_hls_stream_event(
         state.stream_channel = event.msg[0]
     else:
         runner.log.warning(
-            f"Could not start new {HLSWorker.NAME}, invalid channel id: {event.msg}"
+            "Could not start new %s, invalid channel id: %s",
+            HLSWorker.NAME,
+            event.msg,
         )
 
 
@@ -250,7 +255,7 @@ def handle_kill_hls_stream_event(
             if worker is not None:
                 worker.full_stop()
 
-                runner.log.info(f"Terminated {worker_name} worker")
+                runner.log.info("Terminated %s worker", worker_name)
 
                 del runner.workers[worker_name]
         return
@@ -265,7 +270,7 @@ def handle_kill_hls_stream_event(
         if worker is not None:
             worker.full_stop()
 
-            runner.log.info(f"Terminated {base} worker")
+            runner.log.info("Terminated %s worker", base)
 
             del runner.workers[base]
 
@@ -423,7 +428,7 @@ def handle_update_offset_event(
     # (see PlayerState.update_offset); it is applied at update_live's
     # anchor and rides the raw-live tuple out to the HLS-side workers
     state.update_offset(event.msg)
-    runner.log.info(f"Metronome clock offset: {event.msg} (radio vs wall clock)")
+    runner.log.info("Metronome clock offset: %s (radio vs wall clock)", event.msg)
 
 
 def handle_update_stream_anchor_event(
@@ -442,7 +447,7 @@ def handle_update_stream_anchor_event(
     spawn = state.get_stream_spawn(channel)
     if spawn is None:
         runner.log.debug(
-            f"Ignoring stream anchor for {channel}: no recorder spawn recorded"
+            "Ignoring stream anchor for %s: no recorder spawn recorded", channel
         )
         return
 
@@ -463,7 +468,7 @@ def handle_hls_stderror_lines_event(
 
     do_reset = False
     for line in event.msg:
-        runner.log.debug(f"ffmpeg STDERR: {line}")
+        runner.log.debug("ffmpeg STDERR: %s", line)
 
         if SXM_503_RE.search(line):
             do_reset = True
@@ -489,7 +494,8 @@ def handle_debug_start_player_event(
 
     if state.stream_channel is not None and channel_id not in state.stream_channel:
         runner.log.warning(
-            f"Cannot start player, different HLS stream playing: {state.stream_url}"
+            "Cannot start player, different HLS stream playing: %s",
+            state.stream_url,
         )
     else:
         runner.create_worker(
@@ -508,6 +514,6 @@ def handle_debug_stop_player_event(event: EventMessage, runner: Runner, **kwargs
 
     worker = runner.workers.get(event.msg)
     if worker is None:
-        runner.log.warning(f"Debug Player {event.msg} is not currently running")
+        runner.log.warning("Debug Player %s is not currently running", event.msg)
     else:
         worker.full_stop()

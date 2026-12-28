@@ -120,8 +120,8 @@ async def _fetch_text(session: SXMSession, url: str) -> str | None:
 
     try:
         res = await session.get(url)
-    except httpx.RequestError as ex:
-        _LOGGER.error("Error getting playlist from %s: %r", redact_url(url), ex)
+    except httpx.RequestError:
+        _LOGGER.exception("Error getting playlist from %s", redact_url(url))
         return None
 
     if res.is_error:
@@ -214,8 +214,8 @@ async def get_segment(
     url = f"{state.directory}/{name}"
     try:
         res = await session.get(url)
-    except httpx.RequestError as ex:
-        _LOGGER.error("Error getting episode segment from %s: %r", redact_url(url), ex)
+    except httpx.RequestError:
+        _LOGGER.exception("Error getting episode segment from %s", redact_url(url))
         return None
 
     if res.is_error:
@@ -265,8 +265,8 @@ async def get_segment_range(
     url = f"{state.directory}/{name}"
     try:
         res = await session.get(url, headers={"Range": range_header})
-    except httpx.RequestError as ex:
-        _LOGGER.error("Error getting episode segment from %s: %r", redact_url(url), ex)
+    except httpx.RequestError:
+        _LOGGER.exception("Error getting episode segment from %s", redact_url(url))
         return None
 
     if res.is_error:

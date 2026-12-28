@@ -87,7 +87,8 @@ def first_item(search: dict[str, Any], entity_type: str) -> dict[str, Any]:
         for item in set_.get("items") or []:
             if (item.get("entity") or {}).get("type") == entity_type:
                 return item
-    raise AssertionError(f"no {entity_type} item in fixture")
+    msg = f"no {entity_type} item in fixture"
+    raise AssertionError(msg)
 
 
 def epoch_ms(iso_stamp: str) -> int:
@@ -671,15 +672,14 @@ def test_get_playlist_returns_none_when_playlist_unavailable() -> None:
     )
 
 
-def test_playlist_fetch_error_logs_exception_repr(
+def test_playlist_fetch_error_logs_exception(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test _fetch_text logging the exception repr on a fetch error."""
+    """Test _fetch_text logging the exception on a fetch error."""
 
-    # httpx errors can carry an empty message; the repr keeps the exception
-    # type in the log line instead of printing a blank failure
     def failing(url: str) -> NoReturn:
-        raise httpx.ConnectError("")
+        msg = ""
+        raise httpx.ConnectError(msg)
 
     session = fake_session(get_response=failing)
 
@@ -689,7 +689,9 @@ def test_playlist_fetch_error_logs_exception_repr(
             is None
         )
 
-    assert "ConnectError('')" in caplog.text
+    assert (
+        "Error getting playlist from https://cdn.test/...//master.m3u8" in caplog.text
+    )
 
 
 def test_get_segment_requires_a_resolved_directory_and_rejects_traversal() -> None:
@@ -718,7 +720,7 @@ def test_get_segment_requires_a_resolved_directory_and_rejects_traversal() -> No
 def make_client(session: FakeSession) -> SXMClientAsync:
     client = SXMClientAsync("user", "password")
     # the fake session replaces the real one before any request is made
-    cast(Any, client)._session = session
+    cast("Any", client)._session = session
     return client
 
 

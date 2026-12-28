@@ -76,12 +76,12 @@ class _SyncLoop:
                 def run() -> None:
                     try:
                         anyio.run(run_portal)
-                    except BaseException as exc:
+                    except BaseException as exc:  # noqa: BLE001
                         if not ready.done():
                             ready.set_exception(exc)
 
                 threading.Thread(target=run, name="sxm-sync-loop", daemon=True).start()
-                self._portal = cast(BlockingPortal, ready.result())
+                self._portal = cast("BlockingPortal", ready.result())
             return self._portal
 
     def run(self, coro: Coroutine[Any, Any, T]) -> T:
@@ -110,7 +110,7 @@ def _drain(generator: AsyncGenerator[dict]) -> Iterator[dict]:
             more, item = _sync_loop.run(step())
             if not more:
                 return
-            yield cast(dict, item)
+            yield cast("dict", item)
     finally:
         _sync_loop.run(generator.aclose())
 
@@ -119,7 +119,7 @@ class SXMError(Exception):
     """Base class for all other SXM Errors"""
 
 
-class SegmentRetrievalException(SXMError):
+class SegmentRetrievalException(SXMError):  # noqa: N818
     """failed to get HLS segment because its stream urls lapsed"""
 
 
@@ -463,7 +463,8 @@ class SXMClientAsync:
             if state is not None:
                 # makes the channel's next playlist tune fresh stream urls
                 state.invalidate()
-            raise SegmentRetrievalException("Segment refused, stream urls lapsed")
+            msg = "Segment refused, stream urls lapsed"
+            raise SegmentRetrievalException(msg)
 
         return None
 

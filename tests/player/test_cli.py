@@ -1070,7 +1070,8 @@ def test_event_loop_failed_spawn_enters_cooldown(
     fake_runner, state, created, _ = supervisor
 
     def boom(*args: object, **kwargs: object) -> None:
-        raise RuntimeError("never started")
+        msg = "never started"
+        raise RuntimeError(msg)
 
     monkeypatch.setattr("sxm.player.cli.spawn_sxm_worker", boom)
 
@@ -1140,7 +1141,8 @@ def test_event_loop_survives_failed_worker_spawn(
         worker_class: type[BaseWorker], name: str, *args: Any, **kwargs: Any
     ) -> Worker:
         if name == HLSWorker.NAME:
-            raise RuntimeError("no ffmpeg")
+            msg = "no ffmpeg"
+            raise RuntimeError(msg)
         return original_create_worker(worker_class, name, *args, **kwargs)
 
     monkeypatch.setattr(fake_runner, "create_worker", fail_hls_spawn)
@@ -1171,7 +1173,8 @@ def test_event_loop_does_not_error_on_spawn_failure_during_shutdown(
     def fail_hls_spawn(
         worker_class: type[HLSWorker], name: str, *args: object, **kwargs: object
     ) -> None:
-        raise RuntimeError("died during startup (exitcode -2)")
+        msg = "died during startup (exitcode -2)"
+        raise RuntimeError(msg)
 
     monkeypatch.setattr(fake_runner, "create_worker", fail_hls_spawn)
     state.update_channels(xm_channels_response)
