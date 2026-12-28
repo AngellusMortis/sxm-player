@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import csv
 import io
 import json
@@ -1633,7 +1635,7 @@ def _wire_episode_download(client: MagicMock, payloads: List[bytes]) -> bytes:
 class FakePopen:
     # stands in for the ffmpeg process an episode download spawns
 
-    last: Optional["FakePopen"] = None
+    last: Optional[FakePopen] = None
 
     def __init__(
         self,

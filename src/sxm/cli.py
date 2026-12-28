@@ -1,5 +1,7 @@
 """Console script for sxm."""
 
+from __future__ import annotations
+
 import csv
 import io
 import json
@@ -852,7 +854,7 @@ class _AudioTimeColumn(ProgressColumn):
 class _DownloadSpeedColumn(ProgressColumn):
     """Progress column showing the average download speed"""
 
-    def __init__(self, progress: "_DownloadProgress"):
+    def __init__(self, progress: _DownloadProgress):
         super().__init__()
         self._progress = progress
 
@@ -878,7 +880,7 @@ class _DownloadProgress:
         self._bytes = 0
         self._started_at: Optional[float] = None
 
-    def __enter__(self) -> "_DownloadProgress":  # noqa: PYI034
+    def __enter__(self) -> _DownloadProgress:  # noqa: PYI034
         if self._enabled:
             console = Console(stderr=True, highlight=False)
             console.print(self._description)

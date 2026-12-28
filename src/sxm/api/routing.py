@@ -1,5 +1,7 @@
 """Generic HTTP routing machinery for aiohttp request handlers"""
 
+from __future__ import annotations
+
 import re
 from http import HTTPStatus
 from typing import (
@@ -35,7 +37,7 @@ FILE_ENDPOINT_RE = re.compile(r"\.(?:aac|m3u8|m4a|mp3|json)$")
 _ROUTE_PARAM_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)(?::(.+?))?\}")
 
 
-def compile_route_pattern(path: str) -> "re.Pattern[str]":
+def compile_route_pattern(path: str) -> re.Pattern[str]:
     """
     Builds the full-match pattern for a route path
 
@@ -64,7 +66,7 @@ class _RouteSpec(NamedTuple):
     method: str
     path: str
     kind: str
-    pattern: "re.Pattern[str]"
+    pattern: re.Pattern[str]
     handler: Callable[..., Any]
     name: str
 
@@ -101,7 +103,7 @@ class ProxyRoute(NamedTuple):
     method: str
     path: str
     kind: str
-    pattern: "re.Pattern[str]"
+    pattern: re.Pattern[str]
     handler: Callable[..., Awaitable[web.StreamResponse]]
 
 

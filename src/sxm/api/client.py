@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import datetime
 import logging
 import os
@@ -246,7 +248,7 @@ class SXMClientAsync:
         self.update_handler = update_handler
 
     # typing.Self needs py3.11+ or a typing_extensions dependency
-    async def __aenter__(self) -> "SXMClientAsync":  # noqa: PYI034
+    async def __aenter__(self) -> SXMClientAsync:  # noqa: PYI034
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -1082,7 +1084,7 @@ class SXMClient:
         return _sync_loop.run(coro)
 
     # typing.Self needs py3.11+ or a typing_extensions dependency
-    def __enter__(self) -> "SXMClient":  # noqa: PYI034
+    def __enter__(self) -> SXMClient:  # noqa: PYI034
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:

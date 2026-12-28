@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import contextlib
 import logging
 import time
@@ -289,7 +291,7 @@ class Runner:
         self.log_handler = log_handler
         self.log_file_handler = log_file_handler
 
-    def __enter__(self) -> "Runner":  # noqa: PYI034
+    def __enter__(self) -> Runner:  # noqa: PYI034
         # "Runner" as a string annotation (not Self): typing_extensions is
         # pinned below 4.0 in the frozen dependency set, and `Self` is 4.0+
         init_signals(

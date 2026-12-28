@@ -18,7 +18,10 @@ install:
 # Run `just install` first: --no-sync keeps the synced environment intact.
 lint:
     uv run --no-sync ruff check --fix .
-    uv run --no-sync ruff format .
+    # ruff format targets the package floor (py311) via --target-version, not
+    # the lint target (py314): py314 would rewrite parenthesized `except`
+    # tuples to the 3.14-only unparenthesized form, breaking the floor.
+    uv run --no-sync ruff format --target-version py311 .
     uv run --no-sync rumdl check --fix .
     uv run --no-sync ty check --error-on-warning
 
@@ -26,7 +29,7 @@ lint:
 # Run `just install` first: --no-sync keeps the synced environment intact.
 lint-check:
     uv run --no-sync ruff check .
-    uv run --no-sync ruff format --check .
+    uv run --no-sync ruff format --target-version py311 --check .
     uv run --no-sync rumdl check .
     uv run --no-sync ty check --error-on-warning
 

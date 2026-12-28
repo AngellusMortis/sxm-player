@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import logging
@@ -171,7 +173,7 @@ class ServerWorker(InterruptableWorker):
     # Each segment fetch or playlist poll extends the stream's disconnect
     # deadline, so the timer only fires once the client stops fetching
     # entirely
-    _active_streams: Dict[Tuple[str, str, str], "asyncio.Task[None]"]
+    _active_streams: Dict[Tuple[str, str, str], asyncio.Task[None]]
     # (IP, user agent, channel) -> monotonic time the stream's disconnect
     # timer fires. Deadlines only ever extend: a playlist poll renews at a
     # longer window than the segment touch that follows it by ~40ms, and
