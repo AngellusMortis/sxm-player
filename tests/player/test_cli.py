@@ -11,7 +11,7 @@ import time
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, Self, cast, override
 from unittest.mock import MagicMock, patch
 
 import cyclopts
@@ -23,11 +23,15 @@ from sxm import QualitySize
 from sxm.player import __main__ as sxm_player_main
 from sxm.player.cli import (
     _parse_stream_reset_time,
+    _report_usage_error,
     _resolve_log_destinations,
     _resolve_log_levels,
+    _supervise,
+    _supervise_dead_worker,
     check_player,
     check_workers,
     event_loop,
+    main,
     spawn_sxm_worker,
     start_archive_streams,
 )
@@ -802,6 +806,250 @@ def test_start_archive_streams_honors_stream_reset_time(
     )
 
     assert [worker.spawn_kwargs["stream_reset_at"] for worker in created] == [(4, 30)]
+
+
+def test_report_usage_error_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
+    """Test _report_usage_error printing the panel and exiting 2."""
+    with pytest.raises(SystemExit) as excinfo:
+        _report_usage_error(cyclopts.CycloptsError("boom"))
+
+    assert excinfo.value.code == 2
+    assert "boom" in capsys.readouterr().err
+
+
+def test_main_clears_screen_when_tty(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test main clearing the screen when stdout is a tty."""
+    _set_credentials(monkeypatch)
+    written: list[str] = []
+
+    def _write(text: str) -> None:
+        written.append(text)
+
+    fake_stdout = SimpleNamespace(isatty=lambda: True, write=_write)
+    monkeypatch.setattr("sys.stdout", fake_stdout)
+    monkeypatch.setattr("sxm.player.cli._supervise", MagicMock(return_value=0))
+
+    result = main(username="u", password="p")
+
+    assert result == 0
+    assert any("\x1b[2J\x1b[H" in chunk for chunk in written)
+
+
+def test_main_with_player_class_none(
+    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test main passing klass=None through to _supervise."""
+    _set_credentials(monkeypatch)
+    monkeypatch.setenv("SXM_PLAYER_CLASS", "")
+    monkeypatch.setattr("sxm.player.cli._supervise", MagicMock(return_value=0))
+    monkeypatch.setattr("sxm.player.cli.validate_player", lambda _name: None)
+
+    code, _output = _run(app[0], [])
+
+    assert code == 0
+
+
+def test_main_cyclopts_error_from_supervise(
+    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test main turning a _supervise CycloptsError into a usage exit."""
+    _set_credentials(monkeypatch)
+    monkeypatch.setattr(
+        "sxm.player.cli._supervise",
+        MagicMock(side_effect=cyclopts.CycloptsError("late usage"), return_value=0),
+    )
+
+    code, output = _run(app[0], [])
+
+    assert code == 2
+    assert "late usage" in output
+
+
+def test_supervise_proxy_only_with_fixed_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test _supervise serving the proxy only on a fixed port."""
+    fake = _fake_supervise_runner(monkeypatch)
+    monkeypatch.setattr("sxm.player.cli.is_port_in_use", lambda _host, _port: False)
+    monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
+
+    result = _supervise(
+        None,
+        console_verbose=False,
+        console_handler=None,
+        file_handler_choice=LogFileHandlerChoice.JSON,
+        file_verbose=False,
+        verbose=False,
+        host="127.0.0.1",
+        port=9999,
+        username="u",
+        password="p",
+        quality=QualitySize.LARGE_256k,
+        precache=False,
+    )
+
+    assert result == 0
+    assert fake["created"][0]["name"] == StatusWorker.NAME
+    assert fake["is_set_calls"] > 1
+
+
+def test_supervise_auto_port_and_player_spawns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test _supervise resolving an auto port and spawning a player."""
+    fake = _fake_supervise_runner(monkeypatch)
+    monkeypatch.setattr("sxm.player.cli.find_free_port", lambda _host: 54321)
+    monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
+    monkeypatch.setattr("sxm.player.cli.prepare_db", lambda _path: None)
+    monkeypatch.setattr("sxm.player.cli.path_uri", lambda _path: "file:///tmp/out")
+
+    class FakePlayer:
+        @staticmethod
+        def get_worker_args(
+            **_kwargs: Any,
+        ) -> list[tuple[type[BaseWorker], str, dict[str, Any]]]:
+            return [(FakeWorker, "my_player", {})]  # ty: ignore[invalid-explicit-return]
+
+    result = _supervise(
+        None,
+        console_verbose=False,
+        console_handler=None,
+        file_handler_choice=LogFileHandlerChoice.JSON,
+        file_verbose=False,
+        verbose=False,
+        host="127.0.0.1",
+        port=0,
+        username="u",
+        password="p",
+        quality=QualitySize.LARGE_256k,
+        precache=False,
+        klass=FakePlayer,  # ty: ignore[invalid-argument-type]
+        output_folder=Path("/tmp/out"),
+        stream_reset_at=(3, 0),
+    )
+
+    assert result == 0
+    assert [call["name"] for call in fake["created"]] == [
+        StatusWorker.NAME,
+        "my_player",
+    ]
+    assert fake["created"][0]["kwargs"]["port"] == 54321
+
+
+def _fake_supervise_runner(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    # a Runner stand-in whose context manager flips shutdown_event on exit
+    # and whose create_worker records instead of spawning real processes
+    fake: dict[str, Any] = {"created": [], "is_set_calls": 0}
+
+    def _is_set() -> bool:
+        # the shutdown flag flips after the first event_loop iteration, so
+        # _supervise's while loop runs event_loop exactly once
+        fake["is_set_calls"] += 1
+        return int(fake["is_set_calls"]) > 1
+
+    class FakeRunner:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            self.log = logging.getLogger("sxm.player")
+            self.shutdown_event = SimpleNamespace(is_set=_is_set)
+            self.workers: dict[str, Any] = {}
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def create_worker(
+            self, _worker_class: type[BaseWorker], name: str, *args: Any, **kwargs: Any
+        ) -> FakeWorker:
+            fake["created"].append({"name": name, "args": args, "kwargs": kwargs})
+            return FakeWorker(name)
+
+    monkeypatch.setattr("sxm.player.cli.Runner", FakeRunner)
+    return fake
+
+
+def test_start_archive_streams_skips_existing_worker(
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
+    tmp_path: Path,
+) -> None:
+    """Test start_archive_streams skipping a channel already running."""
+    fake_runner, state, created, _ = supervisor
+    state.archive_channels = ["octane", "nitro"]
+    fake_runner.workers[f"{HLSWorker.NAME}_octane"] = FakeWorker("hls_octane")
+
+    start_archive_streams(fake_runner, state, "127.0.0.1", 9999, tmp_path)
+
+    assert [worker.name for worker in created] == [f"{HLSWorker.NAME}_nitro"]
+
+
+def test_start_archive_streams_survives_runtime_error(
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
+    tmp_path: Path,
+) -> None:
+    """Test start_archive_streams continuing after a RuntimeError spawn."""
+    fake_runner, state, _, _ = supervisor
+    state.archive_channels = ["octane", "nitro"]
+    original = fake_runner.create_worker
+
+    def flaky(
+        worker_class: type[BaseWorker], name: str, *_args: object, **kwargs: Any
+    ) -> FakeWorker:
+        if name.endswith("_octane"):
+            msg = "spawn died"
+            raise RuntimeError(msg)
+        return cast("FakeWorker", original(worker_class, name, *_args, **kwargs))
+
+    fake_runner.create_worker = flaky
+
+    start_archive_streams(fake_runner, state, "127.0.0.1", 9999, tmp_path)
+
+    assert f"{HLSWorker.NAME}_nitro" in fake_runner.workers
+
+
+def test_supervise_dead_worker_restarts_scoped_hls(
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
+) -> None:
+    """Test _supervise_dead_worker restarting a scoped HLS worker."""
+    fake_runner, state, created, _ = supervisor
+    state.sxm_running = True
+    fake_runner.workers["archiver_octane"] = FakeWorker("archiver_octane")
+
+    _supervise_dead_worker(
+        fake_runner,
+        state,
+        "hls_octane",
+        (HLSWorker, (), {"channel_id": "octane"}),
+        verbose=False,
+    )
+
+    assert [worker.name for worker in created] == ["hls_octane"]
+
+
+def test_supervise_dead_worker_restarts_generic_worker(
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
+) -> None:
+    """Test _supervise_dead_worker restarting a generic worker from spec."""
+    fake_runner, state, created, _ = supervisor
+    spec = (StatusWorker, (), {"port": 8000})
+
+    _supervise_dead_worker(fake_runner, state, StatusWorker.NAME, spec, verbose=False)
+
+    assert [worker.name for worker in created] == [StatusWorker.NAME]
+
+
+def test_supervise_dead_worker_logs_runtime_error(
+    supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
+) -> None:
+    """Test _supervise_dead_worker logging a RuntimeError on restart."""
+    fake_runner, state, _, _ = supervisor
+    fake_runner.create_worker = MagicMock(side_effect=RuntimeError("boom"))  # type: ignore[method-assign]
+
+    _supervise_dead_worker(
+        fake_runner,
+        state,
+        StatusWorker.NAME,
+        (StatusWorker, (), {}),
+        verbose=False,
+    )
+
+    assert fake_runner.workers == {}
 
 
 def _event_loop_kwargs() -> dict[str, Any]:

@@ -23,6 +23,7 @@ htmlcov/
 .coverage
 .coverage.*
 coverage.xml
+/coverage.md
 .hypothesis/
 .pytest_cache/
 

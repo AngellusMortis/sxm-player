@@ -13,6 +13,9 @@
 #                                           #   (needs SXM creds; skips without)
 #   ./.bin/test.sh --python 3.12             # run on another supported version
 #                                           #   (re-syncs .venv on it first)
+#   ./.bin/test.sh --coverage-markdown       # branch coverage as markdown
+#                                           #   (--cov-branch +
+#                                           #   --cov-report=markdown:coverage.md)
 #   ./.bin/test.sh ./tests/test_cli.py       # targeted pytest paths
 #   ./.bin/test.sh -- --no-cov ./tests/test_cli.py   # raw pytest args after `--`
 #
@@ -40,6 +43,9 @@
 #   lists every test as it runs; it does NOT add --rich.
 # * --ci does NOT strip credentials (CI may inject them as secrets later);
 #   pair it with --no-sxm-creds for a credential-free CI run.
+# * --coverage-markdown adds --cov-branch and a markdown report
+#   (coverage.md); CI passes it only on the default (3.15) Python job so
+#   the step summary carries one canonical report.
 # * A full run (no path args, nothing after `--`) erases coverage data first
 #   so --cov-append in the pytest addopts starts clean; targeted runs keep
 #   appending so partial coverage accumulates across them.
@@ -67,6 +73,7 @@ E2E=0
 RICH=1
 VERBOSE=0
 PYTHON_VERSION=""
+COVERAGE_MARKDOWN=0
 paths=()
 pytest_args=()
 
@@ -88,6 +95,7 @@ while [ $# -gt 0 ]; do
         --no-sxm-creds) STRIP_CREDS=1 ;;
         --e2e) E2E=1 ;;
         --no-rich) RICH=0 ;;
+        --coverage-markdown) COVERAGE_MARKDOWN=1 ;;
         --python)
             shift
             PYTHON_VERSION="$1"
@@ -135,6 +143,9 @@ if [ "$RICH" -eq 1 ]; then
 fi
 if [ "$VERBOSE" -eq 1 ]; then
     args+=(-v)
+fi
+if [ "$COVERAGE_MARKDOWN" -eq 1 ]; then
+    args+=(--cov-branch --cov-report=markdown:coverage.md)
 fi
 if [ "${#paths[@]}" -gt 0 ]; then
     args+=("${paths[@]}")

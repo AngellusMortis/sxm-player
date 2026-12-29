@@ -88,4 +88,10 @@ jobs:
               # --python re-syncs .venv on the matrix version (the script
               # keeps it --no-sync after that); .python-version tracks
               # the latest supported version for linting
-              run: ./.bin/test.sh --ci --python ${{ matrix.python-version }}
+              run: >-
+                  ./.bin/test.sh --ci --python ${{ matrix.python-version }}
+                  ${{ matrix.python-version == '3.15' && '--coverage-markdown' || '' }}
+
+            - name: 📊 Publish coverage report
+              if: matrix.python-version == '3.15'
+              run: cat coverage.md >> "$GITHUB_STEP_SUMMARY"
