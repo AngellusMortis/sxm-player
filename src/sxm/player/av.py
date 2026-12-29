@@ -100,29 +100,57 @@ class AvRecorder:
                     container.close()
 
     def _iter_packets(self, source: InputContainer) -> Iterator[Packet[AudioStream]]:
-        # hold one packet so a leading zero-duration packet can be fixed
-        # before the caller muxes it: the HLS demuxer emits it at the same
-        # PTS as its successor, and shifting the successor forward by its
-        # own duration can land it on the next packet's PTS, which the
-        # mpegts muxer rejects (EINVAL). Shift the held packet backward
-        # instead, once its successor's duration is known.
+        # hold one packet so it can be rebased before the caller muxes
+        # it: the HLS demuxer re-bases each segment's first packet to a
+        # fixed PTS, so a zero-duration leading packet shares its PTS
+        # with its successor and a later segment can start at an earlier
+        # PTS than the previous packet. Either duplicate or backward
+        # PTS makes the mpegts muxer reject the packet (EINVAL). Fix
+        # the held packet once its successor is known, keeping yielded
+        # PTS strictly increasing.
         held: Packet[AudioStream] | None = None
+        prev_pts: int | None = None
         for packet in source.demux(audio=0):
             if self._stop.is_set():
                 return
             if packet.pts is None:
                 return
             if held is not None:
-                if held.duration == 0:
-                    held.duration = packet.duration or 2089
-                    if held.pts is not None:
-                        held.pts -= held.duration
-                    if held.dts is not None:
-                        held.dts -= held.duration
+                prev_pts = self._rebase(held, packet, prev_pts)
                 yield held
             held = packet
         if held is not None and not self._stop.is_set():
+            prev_pts = self._rebase(held, None, prev_pts)
             yield held
+
+    @staticmethod
+    def _rebase(
+        held: Packet[AudioStream],
+        successor: Packet[AudioStream] | None,
+        prev_pts: int | None,
+    ) -> int | None:
+        # return the PTS of the packet as yielded, so the caller can
+        # keep yielded PTS strictly increasing
+        if held.pts is None:
+            return prev_pts
+        if held.duration == 0:
+            held.duration = (successor.duration if successor else 0) or 2089
+            # step back one tick so the packet precedes its successor;
+            # if that would land on or before the previous packet, step
+            # back only enough to land one tick after it (the successor's
+            # duplicate/backward check then fixes the successor)
+            shift = 1
+            if prev_pts is not None and held.pts - shift <= prev_pts:
+                shift = held.pts - prev_pts - 1
+            held.pts -= shift
+            if held.dts is not None:
+                held.dts -= shift
+        elif prev_pts is not None and held.pts <= prev_pts:
+            delta = prev_pts + 1 - held.pts
+            held.pts += delta
+            if held.dts is not None:
+                held.dts += delta
+        return held.pts
 
     def _copy(
         self,

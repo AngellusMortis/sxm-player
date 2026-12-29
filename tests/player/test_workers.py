@@ -722,6 +722,70 @@ def test_av_recorder_survives_zero_duration_leading_packet(
     assert (tmp_path / "out.aac").stat().st_size > 0
 
 
+# the HLS demuxer re-bases each segment's first packet to a fixed PTS, so
+# a playlist whose second segment also starts at that base yields a
+# packet with an earlier PTS than its predecessor, and the mpegts muxer
+# rejects it (EINVAL) even when the zero-duration leading packet is fixed
+@pytest.fixture(scope="session", name="hls_rebased_playlist")
+def hls_rebased_playlist_fixture(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Path:
+    """HLS playlist fixture whose second segment re-bases to a fixed PTS."""
+    folder = tmp_path_factory.mktemp("hls_rebased")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=1",
+            "-c:a",
+            "aac",
+            "-strict",
+            "experimental",
+            "-f",
+            "mpegts",
+            str(folder / "tiny.ts"),
+        ],
+        check=True,
+    )
+    playlist = folder / "rebased.m3u8"
+    playlist.write_text(
+        "#EXTM3U\n"
+        "#EXT-X-VERSION:3\n"
+        "#EXT-X-MEDIA-SEQUENCE:10\n"
+        "#EXT-X-TARGETDURATION:3\n"
+        "#EXTINF:1.0,\n"
+        "tiny.ts\n"
+        "#EXTINF:1.0,\n"
+        "tiny.ts\n"
+        "#EXT-X-ENDLIST\n"
+    )
+    return playlist
+
+
+def test_av_recorder_survives_rebased_second_segment(
+    hls_rebased_playlist: Path, tmp_path: pathlib.Path
+) -> None:
+    """Test AvRecorder rebasing a second segment that starts at an earlier PTS."""
+    recorder = AvRecorder(
+        str(hls_rebased_playlist),
+        [str(tmp_path / "out.ts"), str(tmp_path / "out.aac")],
+        input_format="hls",
+    )
+    recorder.start()
+    deadline = time.monotonic() + 30
+    while recorder.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not recorder.is_alive()
+    assert recorder.read_errors() == []
+    assert (tmp_path / "out.ts").stat().st_size > 0
+    assert (tmp_path / "out.aac").stat().st_size > 0
+
+
 def test_av_recorder_stop_is_safe_twice(adts: bytes, tmp_path: pathlib.Path) -> None:
     """Test AvRecorder.stop being safe to call twice."""
     source = tmp_path / "tone.aac"
