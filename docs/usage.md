@@ -77,8 +77,8 @@ The data and stream routes all live under `/api/`:
 | `/api/channels/{channel}/now-playing/`      | The cut airing on the channel                                                                         | `application/json`      |
 | `/api/channels/{channel}/live.m3u8`         | The channel as an HLS playlist, for HLS players: VLC, mpv, ffmpeg, QuickTime                          | `application/x-mpegURL` |
 | `/api/channels/{channel}/live.aac`          | The channel as one continuous AAC stream, for players that take a plain audio URL: MPD, moOde, ffplay | `audio/aac`             |
-| `/api/channels/{channel}/live.m4a`          | The same audio in an M4A container, for players that need MP4 (needs ffmpeg)                          | `audio/mp4`             |
-| `/api/channels/{channel}/live.mp3`          | The channel transcoded to MP3, for players that take neither HLS nor AAC (needs ffmpeg)               | `audio/mpeg`            |
+| `/api/channels/{channel}/live.m4a`          | The same audio in an M4A container, for players that need MP4                                         | `audio/mp4`             |
+| `/api/channels/{channel}/live.mp3`          | The channel transcoded to MP3, for players that take neither HLS nor AAC                              | `audio/mpeg`            |
 | `/api/channels/{channel}/{segment-path}`    | An AAC segment a channel playlist lists                                                               | `audio/x-aac`           |
 | `/api/shows/`                               | Shows matching `q`, or one channel's shows with `channel_id`                                          | `application/json`      |
 | `/api/shows/{show_id}/`                     | One show and its latest episodes                                                                      | `application/json`      |
@@ -86,8 +86,8 @@ The data and stream routes all live under `/api/`:
 | `/api/episodes/{episode_id}/`               | One episode                                                                                           | `application/json`      |
 | `/api/episodes/{episode_id}/stream.m3u8`    | The episode as an HLS playlist, for HLS players                                                       | `application/x-mpegURL` |
 | `/api/episodes/{episode_id}/stream.aac`     | The episode as AAC with an exact length and byte ranges, for players that seek and for downloads      | `audio/aac`             |
-| `/api/episodes/{episode_id}/stream.m4a`     | The episode in an M4A container, without seeking (needs ffmpeg)                                       | `audio/mp4`             |
-| `/api/episodes/{episode_id}/stream.mp3`     | The episode transcoded to MP3, without seeking (needs ffmpeg)                                         | `audio/mpeg`            |
+| `/api/episodes/{episode_id}/stream.m4a`     | The episode in an M4A container, without seeking                                                      | `audio/mp4`             |
+| `/api/episodes/{episode_id}/stream.mp3`     | The episode transcoded to MP3, without seeking                                                        | `audio/mpeg`            |
 | `/api/episodes/{episode_id}/{segment-path}` | An AAC segment an episode playlist lists                                                              | `audio/x-aac`           |
 
 This table lists what the API's OpenAPI 3.0 schema documents. The schema is at `/api/docs/openapi.json`, and `/api/docs/` browses it with Swagger UI, which loads its assets from the unpkg CDN. `/` and `/api/` redirect there.
@@ -97,7 +97,7 @@ This table lists what the API's OpenAPI 3.0 schema documents. The schema is at `
 - **Song titles in the stream.** `live.aac`, `live.mp3`, `stream.aac` and `stream.mp3` carry icecast ICY metadata for a request that sends an `Icy-MetaData: 1` header.
 - **Keys.** `/key/{key-id}/` serves the AES-128 key a playlist's `#EXT-X-KEY` line names. It sits outside `/api/` and the schema, because playlists embed its absolute path.
 - **Trailing slashes.** A JSON or docs route ends in a slash, and a request without it answers `308` to the canonical URL. A file route (`live.m3u8`, `stream.mp3`, `openapi.json`, a segment) never does, and answers `404` with one.
-- **Errors.** An unknown channel, show or episode answers `404`, a missing query parameter `400`, and a failed lookup at SXM `503`. A route that needs ffmpeg answers `404` when it is not installed.
+- **Errors.** An unknown channel, show or episode answers `404`, a missing query parameter `400`, and a failed lookup at SXM `503`.
 
 Record a channel with `ffmpeg` to check the proxy. Both commands run until `ffmpeg` is stopped, and both keep the source AAC audio:
 
@@ -186,7 +186,7 @@ The ID column of a listing (`guid` in JSON) is the ID the other commands take. `
 sxm episodes download <episode_id> --format mp3 --output-file episode.mp3
 ```
 
-- `--format` is `m4a` (the source AAC in an M4A container), `mp3` (transcoded) or `aac` (the raw stream). `m4a` and `mp3` need `ffmpeg`. The default is `m4a`, or `aac` when `ffmpeg` is not installed.
+- `--format` is `m4a` (the source AAC in an M4A container), `mp3` (transcoded) or `aac` (the raw stream). The default is `m4a`.
 - `--output-file` sets the path, and warns when its extension does not match the format. The default is `<Show> - <Title>.<format>` in the working directory.
 - `--output json` prints the path, the format and the size in bytes, and hides the progress bar.
 

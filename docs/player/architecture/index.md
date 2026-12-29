@@ -64,7 +64,7 @@ Every cross-process signal is an `EventMessage` pushed onto one of a worker's qu
 | `HLS_STREAM_STARTED`                       | HLS worker                     | A recorder started and its stream is playable              |
 | `TRIGGER_HLS_STREAM`                       | Player worker                  | Requests a shared HLS stream for a channel                 |
 | `KILL_HLS_STREAM`                          | HLS worker, archiver, handlers | Tears a stream pipeline down                               |
-| `HLS_STDERROR_LINES`                       | HLS worker                     | ffmpeg stderr, watched for upstream failures               |
+| `HLS_STDERROR_LINES`                       | HLS worker                     | Recorder error lines, watched for upstream failures        |
 | `RESET_SXM`                                | Status worker                  | The proxy is unhealthy — restart the server worker         |
 | `DEBUG_START_PLAYER` / `DEBUG_STOP_PLAYER` | Debug tooling                  | Only handled with `--verbose`                              |
 
@@ -85,6 +85,6 @@ Every cross-process signal is an `EventMessage` pushed onto one of a worker's qu
 
 An `EventedWorker` always runs `cleanup()` on exit — including after a SIGINT/SIGTERM interrupt mid-loop — and then flushes its event queue with a bounded wait, abandoning unsent events rather than letting a wedged feeder thread hang the process (and the runner's shutdown).
 
-Two more pieces cut across workers: the `FFmpeg` mixin (`sxm.player.utils`) spawns, health-checks and drains the stderr of ffmpeg processes, and the shared `PlayerState` holds everything the workers need to agree on — channel catalog, live data, the metronome offset, stream anchors and the song database.
+Two more pieces cut across workers: the `AvRecorder` (`sxm.player.av`) demuxes HLS/MPEG-TS inputs and muxes packets to file and playback outputs, and the shared `PlayerState` holds everything the workers need to agree on — channel catalog, live data, the metronome offset, stream anchors and the song database.
 
 Scoped workers repeat one pattern everywhere: a per-channel worker is named `<base>_<channel_id>` (say `hls_octane`), owns exactly that channel's files, and the parent's handlers spawn and tear down the whole per-channel pipeline together — while the un-scoped legacy workers (`hls`, `archiver`, `processor`) follow whatever channel the shared state names.

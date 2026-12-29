@@ -65,7 +65,7 @@ flowchart TD
     EQ ==>|"to PlayerState and<br />HLS / archiver / processor workers"| OUT["see [HLS Worker](hls-worker.md),<br />[Archiver Worker](archiver-worker.md),<br />[Processor Worker](processor-worker.md)"]
 ```
 
-Death of this worker takes every dependent down with it: recorders watch `sxm_running` and stop their ffmpeg processes, and the whole player waits on the backoff ladder to rebuild.
+Death of this worker takes every dependent down with it: recorders watch `sxm_running` and stop their recorders, and the whole player waits on the backoff ladder to rebuild.
 
 ## Related
 

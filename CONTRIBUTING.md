@@ -4,7 +4,7 @@ Bug reports, fixes, features and docs are all welcome. Report a bug or propose a
 
 ## Set Up
 
-You need [uv](https://docs.astral.sh/uv/), [just](https://just.systems/) and `ffmpeg`, which `sxm player` runs. The dev tools run on Python 3.15 (`.python-version`), and uv downloads it when it is missing.
+You need [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/). The dev tools run on Python 3.15 (`.python-version`), and uv downloads it when it is missing. `ffmpeg` is only needed for the `just ffmpeg` record check and the test fixtures.
 
 Fork the repo, clone your fork and install it:
 

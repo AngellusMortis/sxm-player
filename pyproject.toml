@@ -33,6 +33,7 @@ dependencies = [
     "rich",
     "tenacity",
     "cyclopts>=5.10,<5.11",
+    "av==19.1.0",
 ]
 dynamic = ["version"]
 
@@ -50,7 +51,14 @@ sxm = "sxm.__main__:main"
 [project.optional-dependencies]
 # the player half of the package needs deps beyond the client; mirror of the
 # `player` dependency group (uv dev-only) so pip users can install the extra
-player = ["ipython", "psutil", "sqlalchemy", "structlog", "ua-parser"]
+player = [
+    "av==19.1.0",
+    "ipython",
+    "psutil",
+    "sqlalchemy",
+    "structlog",
+    "ua-parser",
+]
 
 [dependency-groups]
 player = [

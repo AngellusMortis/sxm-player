@@ -1,4 +1,4 @@
-"""Shared audio helpers: ffmpeg command lines, bitrates and download names."""
+"""Shared audio helpers: bitrates, size estimates and download names."""
 
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ MP3_BITRATES: dict[QualitySize, str] = {
     QualitySize.LARGE_256k: "256k",
 }
 
-# fragment duration for streamed m4a output: short fragments let ffmpeg
-# flush audio while the input is still arriving instead of holding the
-# whole container until end of input
+# fragment duration for streamed m4a output: short fragments let the
+# muxer flush audio while the input is still arriving instead of
+# holding the whole container until end of input
 M4A_FRAGMENT_MICROSECONDS = 1000000
 
 # how much the estimated Content-Length of a transcoded stream overshoots
@@ -26,7 +26,7 @@ M4A_FRAGMENT_MICROSECONDS = 1000000
 # so the responses advertise a deliberate upper bound and pad the tail:
 # overshooting costs a little trailing padding, undershooting would cut
 # audio off. The mp3 cushion is a fraction of the audio plus a second of
-# bitrate (for encoder delay and frame rounding) and room for ffmpeg's ID3
+# bitrate (for encoder delay and frame rounding) and room for the ID3
 # header; the m4a cushion is a fraction of the AAC stream plus room for the
 # MP4 boxes (fragment headers grow relative to the audio at low sample
 # rates).
@@ -38,7 +38,7 @@ M4A_SIZE_CONTAINER_SLACK = 65536
 
 
 def _parse_bitrate(bitrate: str) -> int:
-    """Parse an ffmpeg bitrate string like `256k` into bits per second."""
+    """Parse a bitrate string like `256k` into bits per second."""
     text = bitrate.strip().lower()
     if text.endswith("k"):
         return int(float(text[:-1]) * 1000)
@@ -52,8 +52,8 @@ def estimate_mp3_size(duration_ms: int | None, bitrate: str) -> int | None:
     Estimates the byte size of a CBR MP3 transcode of an episode.
 
     A constant-bitrate MP3's size follows from the duration, so a small
-    upper-bound cushion covers encoder delay, frame rounding and ffmpeg's
-    ID3 header. Returns None when the duration is unknown.
+    upper-bound cushion covers encoder delay, frame rounding and the ID3
+    header. Returns None when the duration is unknown.
     """
     if duration_ms is None or duration_ms <= 0:
         return None
@@ -87,120 +87,6 @@ def estimate_m4a_size(aac_bytes: int | None) -> int | None:
 def mp3_bitrate(quality: QualitySize | None) -> str:
     """libmp3lame bitrate matching a stream quality (128k when unknown)."""
     return MP3_BITRATES.get(quality, "128k")
-
-
-def mp3_stream_args(bitrate: str) -> list[str]:
-    """
-    Ffmpeg argv transcoding piped ADTS AAC to an MP3 stream on stdout.
-
-    Decrypted audio goes in on stdin and MP3 comes out on stdout; used by
-    the per-listener `live.mp3` and episode `stream.mp3` routes.
-    """
-    return [
-        "ffmpeg",
-        "-loglevel",
-        "error",
-        "-f",
-        "aac",
-        "-i",
-        "pipe:0",
-        "-c:a",
-        "libmp3lame",
-        "-b:a",
-        bitrate,
-        "-f",
-        "mp3",
-        "pipe:1",
-    ]
-
-
-def m4a_stream_args() -> list[str]:
-    """
-    Ffmpeg argv losslessly remuxing piped ADTS AAC into an M4A stream.
-
-    Writes fragmented MP4 on stdout and flushes each fragment as it
-    completes, so a listener hears audio long before the episode ends.
-    """
-    return [
-        "ffmpeg",
-        "-loglevel",
-        "error",
-        "-f",
-        "aac",
-        "-i",
-        "pipe:0",
-        "-c:a",
-        "copy",
-        "-bsf:a",
-        "aac_adtstoasc",
-        "-movflags",
-        "frag_keyframe+empty_moov+default_base_moof",
-        "-frag_duration",
-        str(M4A_FRAGMENT_MICROSECONDS),
-        "-flush_packets",
-        "1",
-        "-f",
-        "mp4",
-        "pipe:1",
-    ]
-
-
-def m4a_file_command(path: str, *, progress: bool = False) -> list[str]:
-    """
-    Ffmpeg argv losslessly remuxing piped ADTS AAC into an M4A file.
-
-    With `progress` ffmpeg reports its progress on stdout as key=value
-    lines (`-progress pipe:1`); the output path stays last.
-    """
-    return [
-        "ffmpeg",
-        "-nostdin",
-        "-y",
-        "-loglevel",
-        "error",
-        "-f",
-        "aac",
-        "-i",
-        "pipe:0",
-        "-c:a",
-        "copy",
-        "-bsf:a",
-        "aac_adtstoasc",
-        "-movflags",
-        "+faststart",
-        *(["-progress", "pipe:1"] if progress else []),
-        "-f",
-        "ipod",
-        path,
-    ]
-
-
-def mp3_file_command(bitrate: str, path: str, *, progress: bool = False) -> list[str]:
-    """
-    Ffmpeg argv transcoding piped ADTS AAC into an MP3 file.
-
-    With `progress` ffmpeg reports its progress on stdout as key=value
-    lines (`-progress pipe:1`); the output path stays last.
-    """
-    return [
-        "ffmpeg",
-        "-nostdin",
-        "-y",
-        "-loglevel",
-        "error",
-        "-f",
-        "aac",
-        "-i",
-        "pipe:0",
-        "-c:a",
-        "libmp3lame",
-        "-b:a",
-        bitrate,
-        *(["-progress", "pipe:1"] if progress else []),
-        "-f",
-        "mp3",
-        path,
-    ]
 
 
 def episode_filename(info: dict[str, Any], episode_id: str, ext: str) -> str:

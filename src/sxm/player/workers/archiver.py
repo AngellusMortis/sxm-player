@@ -34,7 +34,7 @@ ARCHIVE_CHUNK = timedelta(minutes=10)
 ARCHIVE_BUFFER = timedelta(seconds=5)
 # consecutive no-growth passes (10 minutes each) tolerated before the
 # channel is reset: an upstream playlist rewrite can stall the recorder's
-# ffmpeg for a while without the recorder being wedged, and resetting the
+# the recorder for a while without the recorder being wedged, and resetting the
 # channel tears its whole pipeline down for a rebuild
 STALLED_PASSES_BEFORE_RESET = 3
 # segment air times jitter by a few seconds pass to pass, so a fresh

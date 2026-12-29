@@ -2,28 +2,24 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import logging.handlers
-import os
-import select
-import shlex
-import shutil
-import signal
 import socket
-import subprocess
 import sys
-import tempfile
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
+import av
 import psutil
 import structlog
 from rich.logging import RichHandler
 from rich.text import Text
 
+from sxm.api.av import probe_duration as _probe_duration
+from sxm.api.av import splice as _splice
+from sxm.api.av import splice_concat as _splice_concat
 from sxm.models import XMImage
 from sxm.player.db import init_db, prepare_db, rebase_db_paths
 
@@ -115,11 +111,6 @@ def is_port_in_use(ip: str, port: int) -> bool:
     return False
 
 
-# seconds to let a stopped ffmpeg flush and exit on its own before a
-# hard kill; an mp4 container only writes its moov atom at a clean
-# shutdown, so an immediate kill would leave the file unusable
-FFMPEG_STOP_TIMEOUT = 3.0
-
 # third-party loggers that are noisier than the player's INFO root level,
 # keyed by the level each logger is capped at. Routine chatter stays hidden
 # (httpx logs one line per HTTP request at INFO) while warnings and errors
@@ -171,30 +162,6 @@ def get_files(folder: str) -> list[str]:
     return files
 
 
-def ffmpeg_audio_options(filename: str) -> str:
-    """
-    Build the ffmpeg codec options an output filename needs to keep.
-
-    SXM's source audio intact.
-
-    SXM's HLS segments are raw AAC in ADTS framing. Recordings therefore
-    default to a bit-exact copy: `.aac` and `.ts` containers hold ADTS
-    as-is, while `.m4a` requires the `aac_adtstoasc` bitstream filter to
-    repack the framing into the form the mp4 container mandates. MP3
-    cannot hold AAC, so `.mp3` re-encodes at the highest distribution
-    bitrate. Unknown extensions pass no options and let ffmpeg pick.
-    """
-    ext = Path(filename).suffix.lower()
-
-    if ext in (".aac", ".ts"):
-        return "-c:a copy"
-    if ext == ".m4a":
-        return "-c:a copy -bsf:a aac_adtstoasc"
-    if ext == ".mp3":
-        return f"-c:a libmp3lame -b:a {MP3_BITRATE}"
-    return ""
-
-
 def probe_duration(media_file: str) -> float | None:
     """
     Real play time of a media file in seconds, or None if unreadable.
@@ -203,152 +170,53 @@ def probe_duration(media_file: str) -> float | None:
     truncates its output), so anything mapping a time window onto media on
     disk should measure the media instead of trusting the name.
     """
-    args = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "csv=p=0",
-        media_file,
-    ]
-
     try:
-        result = subprocess.run(  # noqa: S603
-            args, stdin=subprocess.DEVNULL, capture_output=True, check=True
-        ).stdout.strip()
-        return float(result)
-    except (ValueError, subprocess.CalledProcessError, OSError):
-        # ValueError: ffprobe printed something other than a number.
-        # CalledProcessError: ffprobe rejected the file. OSError: ffprobe
-        # is not installed or could not be launched
+        return _probe_duration(media_file)
+    except av.error.FFmpegError as ex:
         logger.warning("could not probe duration of %s", path_uri(media_file))
+        logger.debug("av error: %s", ex)
         return None
-
-
-def _ffmpeg_reason(ex: Exception) -> str:
-    """Return what ffmpeg printed before it failed, or the error itself."""
-    stderr = getattr(ex, "stderr", None)
-    if stderr:
-        return str(stderr.decode(errors="replace").strip())
-    return str(ex)
 
 
 def splice_file(
     input_file: str, output_file: str, start_time: int, end_time: int
 ) -> str | None:
-    """Splices a chunk off of the input file and saves it."""
-    # a splice always copies the audio: raw ADTS input needs aac_adtstoasc
-    # to land in an mp4-family container, but the same filter errors on the
-    # already-repacked AAC an `.m4a` input holds — and a raw ADTS output
-    # (`.aac`) must stay ADTS unfiltered
-    audio_options = ["-c:a", "copy"]
-    input_ext = Path(input_file).suffix.lower()
-    output_ext = Path(output_file).suffix.lower()
-    if input_ext == ".aac" and output_ext in (".m4a", ".mp4", ".mov", ".m4b"):
-        audio_options += ["-bsf:a", "aac_adtstoasc"]
+    """
+    Splice a chunk off the input file and save it.
 
-    # an argv list, not a shell-quoted string: titles with quotes in them
-    # (e.g. `Turn Me On "Mr. Deadman"`) would otherwise split mid-argument
-    args = [
-        "ffmpeg",
-        "-nostdin",
-        "-y",
-        "-loglevel",
-        "error",
-        "-i",
-        input_file,
-        *audio_options,
-        "-ss",
-        str(start_time),
-        "-to",
-        str(end_time),
-        output_file,
-    ]
-
-    Path(Path(output_file).parent).mkdir(exist_ok=True, parents=True)
-
+    Stream-copies the audio (no re-encode), rebasing each piece's PTS/DTS
+    so the output starts at zero. Returns None on an `av` error or when
+    the window lies past the end of the input, instead of letting a
+    failure kill the worker.
+    """
     try:
-        subprocess.run(args, check=True, stderr=subprocess.PIPE)  # noqa: S603
-    except (subprocess.CalledProcessError, OSError) as ex:
-        # CalledProcessError: ffmpeg rejected the input. OSError: ffmpeg is
-        # not installed or could not be launched — skip this splice instead
-        # of letting the failure kill the worker
-        reason = _ffmpeg_reason(ex)
-        logger.exception("failed to split file: %s", reason)
+        result = _splice(input_file, output_file, start_time, end_time)
+    except av.error.FFmpegError:
+        logger.exception("failed to split file")
         return None
-
-    # ffmpeg exits 0 when the window lies past the end of the input and
-    # leaves a file with no audio
-    if probe_duration(output_file) is None:
+    if result is None:
         logger.warning("spliced file holds no media: %s", path_uri(output_file))
-        if Path(output_file).exists():
-            Path(output_file).unlink()
         return None
-
     logger.info("spliced file: %s", path_uri(output_file))
     return output_file
 
 
 def splice_files(windows: list[tuple[str, int, int]], output_file: str) -> str | None:
     """
-    Splices one continuous cut out of ordered media chunk windows.
+    Splice one continuous cut out of ordered media chunk windows.
 
     A cut longer than a single archive chunk arrives as one window per
     chunk, each on that chunk's own timeline. Each window is spliced off
-    with a stream copy, then the pieces are stitched by the concat
-    demuxer — a straight copy again, keeping the source audio bit-exact.
+    with a stream copy, then the pieces are stitched with per-piece PTS
+    rebasing — a straight copy again, keeping the source audio bit-exact.
     """
-    temp_dir = tempfile.mkdtemp(prefix="sxm_splice_")
-
     try:
-        pieces: list[str] = []
-        for i, (input_file, start_time, end_time) in enumerate(windows):
-            ext = Path(input_file).suffix
-            piece = str(Path(temp_dir) / f"piece-{i}{ext}")
-            if splice_file(input_file, piece, start_time, end_time) is None:
-                return None
-            pieces.append(piece)
-
-        list_file = Path(temp_dir) / "concat.txt"
-        with Path(list_file).open("w") as handle:
-            for piece in pieces:
-                # a single quote inside the concat list's quoting closes the
-                # string: escape it the way the concat demuxer expects
-                escaped = piece.replace("'", "'\\''")
-                handle.write(f"file '{escaped}'\n")
-
-        # pieces share a codec and container, so a plain copy joins them;
-        # each keeps the framing splice_file gave it
-        args = [
-            "ffmpeg",
-            "-nostdin",
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(list_file),
-            "-c:a",
-            "copy",
-            output_file,
-        ]
-
-        Path(Path(output_file).parent).mkdir(exist_ok=True, parents=True)
-        subprocess.run(args, check=True, stderr=subprocess.PIPE)  # noqa: S603
-    except (subprocess.CalledProcessError, OSError) as ex:
-        # CalledProcessError: ffmpeg rejected a piece or the join. OSError:
-        # ffmpeg is not installed or could not be launched
-        reason = _ffmpeg_reason(ex)
-        logger.exception("failed to join spliced files: %s", reason)
+        result = _splice_concat(windows, output_file)
+    except av.error.FFmpegError:
+        logger.exception("failed to join spliced files")
         return None
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-
+    if result is None:
+        return None
     logger.info("spliced files: %s (%s chunks)", path_uri(output_file), len(windows))
     return output_file
 
@@ -583,130 +451,3 @@ def configure_root_logger(
 
     for name, cap in unrelated_loggers.items():
         logging.getLogger(name).setLevel(cap)
-
-
-class FFmpeg:
-    """Run ffmpeg as a subprocess."""
-
-    command: str
-    process: subprocess.Popen[bytes] | None = None
-
-    _stderr_poll: select.poll | None = None
-
-    # whether a stop waits for ffmpeg to finalize its output. A worker
-    # whose outputs carry no trailer turns it off
-    _finalize_output: bool = True
-
-    # mixed into workers, which own the logger; declaring the attribute
-    # here lets the ffmpeg lifecycle log through the worker's logger
-    _log: logging.Logger
-
-    def start_ffmpeg(self) -> None:
-        """Start the ffmpeg process."""
-        self._log.info("ffmpeg starting: %s", self.command)
-        ffmpeg_args = shlex.split(self.command)
-
-        # own process group so a stop signals the whole subtree: a child
-        # of a wrapper command would otherwise hold the stderr pipe open
-        # after the direct process is gone, stalling communicate()
-        self.process = subprocess.Popen(  # noqa: S603
-            ffmpeg_args, stderr=subprocess.PIPE, start_new_session=True
-        )
-
-        self._stderr_poll = select.poll()
-
-        if self.process.stderr is not None:
-            self._stderr_poll.register(self.process.stderr, select.POLLIN)
-
-    def check_process(self) -> bool:
-        """
-        Return whether this worker's ffmpeg child is still alive.
-
-        ``Popen.poll`` decides instead of a psutil status snapshot: the
-        kernel answer for one's own child cannot misread a live process
-        as dead (the psutil status allow-list misses exotic states), and
-        it reaps a just-exited child so no zombie lingers.
-        """
-        if self.process is None:
-            return False
-
-        return self.process.poll() is None
-
-    def _signal_ffmpeg(self, signal_num: int) -> None:
-        """
-        Signals the ffmpeg process group (ffmpeg is started as its own.
-
-        session leader, so its pid is the group id).
-        """
-        if self.process is None:
-            return
-
-        with contextlib.suppress(ProcessLookupError):
-            # the whole group already exited
-            os.killpg(self.process.pid, signal_num)
-
-    def stop_ffmpeg(self) -> None:
-        """Stop the ffmpeg process."""
-        if self.process is None:
-            return
-
-        self._log.info("ffmpeg stopping (pid %s)", self.process.pid)
-
-        if self._stderr_poll is not None and self.process.stderr is not None:
-            # drop the watcher before kill/communicate close the pipe, so
-            # the poll object does not hold a dead fd; read_errors already
-            # releases it when it drains the pipe to EOF
-            with contextlib.suppress(KeyError):
-                self._stderr_poll.unregister(self.process.stderr)
-
-        stopped = False
-        if self._finalize_output:
-            # a graceful stop lets ffmpeg finalize its output (an mp4
-            # container only writes its moov atom at a clean shutdown);
-            # escalate to a hard kill if it does not exit within the window
-            self._signal_ffmpeg(signal.SIGTERM)
-            try:
-                self.process.communicate(timeout=FFMPEG_STOP_TIMEOUT)
-                stopped = True
-            except subprocess.TimeoutExpired:
-                self._log.warning(
-                    "ffmpeg did not stop gracefully in %gs, killing (pid %s)",
-                    FFMPEG_STOP_TIMEOUT,
-                    self.process.pid,
-                )
-
-        if not stopped:
-            self._signal_ffmpeg(signal.SIGKILL)
-            try:
-                self.process.communicate(timeout=FFMPEG_STOP_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                # a descendant that escaped the process group still holds
-                # the stderr pipe open; reap ffmpeg and stop waiting
-                self.process.wait()
-                if self.process.stderr is not None:
-                    self.process.stderr.close()
-
-        self.process = None
-
-    def read_errors(self) -> list[str]:
-        """Read ffmpeg stderr lines."""
-        if self.process is None or self._stderr_poll is None:
-            return []
-
-        lines: list[str] = []
-        while self._stderr_poll.poll(0.1):
-            stderr = self.process.stderr
-            if stderr is None:
-                break
-
-            line = stderr.readline().decode("utf8")
-            if not line:
-                # EOF: ffmpeg died and closed the pipe. keep watching the
-                # fd and poll reports a permanent hangup event, spinning
-                # this loop forever — so stop watching it instead
-                self._log.info("ffmpeg exited (pid %s)", self.process.pid)
-                self._stderr_poll.unregister(stderr)
-                break
-            lines.append(line)
-
-        return lines

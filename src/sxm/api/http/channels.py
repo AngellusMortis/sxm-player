@@ -48,8 +48,8 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
     `GET /{channel_id}/now-playing/` returns live now-playing data
     `GET /{channel_id}/live.m3u8` serves the channel's HLS playlist
     `GET /{channel_id}/live.aac` streams decrypted AAC audio
-    `GET /{channel_id}/live.m4a` streams remuxed M4A audio (ffmpeg required)
-    `GET /{channel_id}/live.mp3` streams transcoded MP3 audio (ffmpeg required)
+    `GET /{channel_id}/live.m4a` streams remuxed M4A audio
+    `GET /{channel_id}/live.mp3` streams transcoded MP3 audio
     `GET /{channel_id}/{tail}` proxies a raw upstream segment
     """
 

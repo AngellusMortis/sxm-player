@@ -2,26 +2,24 @@
 
 from __future__ import annotations
 
-import shlex
 import time
 from typing import Any, override
 
+from sxm.player.av import AvRecorder
 from sxm.player.event_queue import EventMessage, EventTypes
-from sxm.player.utils import FFmpeg, ffmpeg_audio_options, path_uri
+from sxm.player.utils import path_uri
 
 from .base import ComboLoopedWorker
 
-FFMPEG_MPEGTS_COMMAND = "ffmpeg -nostdin -y -loglevel fatal -f mpegts -i {} {} {}"
-FFMPEG_HLS_COMMAND = "ffmpeg -nostdin -y -loglevel fatal -i {} {} {}"
 
-
-class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
+class CLIPlayerWorker(ComboLoopedWorker):
     """Play audio through the CLI player."""
 
     channel_id: str | None
     stream_protocol: str
     direct_url: str | None
 
+    _recorder: AvRecorder | None = None
     _event_cooldown: float = 0
 
     def __init__(
@@ -69,31 +67,36 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
             self._invalid_stream_loop()
 
     def _valid_stream_loop(self) -> None:
-        if self.process is None:
+        if self._recorder is None:
             url = self._playback_url
             if url is not None:
                 self._log.info(f"Starting new HLS player: {url}")
-                # the output filename decides the codec options, so a
-                # .m4a recording keeps the source AAC while a .mp3 one
-                # transcodes
-                options = ffmpeg_audio_options(self.filename)
-                filename = shlex.quote(self.filename)
-                if url.endswith(".m3u8"):
-                    self.command = FFMPEG_HLS_COMMAND.format(url, options, filename)
-                else:
-                    self.command = FFMPEG_MPEGTS_COMMAND.format(url, options, filename)
-
                 time.sleep(3)
-                self.start_ffmpeg()
-        elif not self.check_process():
-            self._log.info("ffmpeg process is not active, removing ffmpeg process")
+                # the output filename decides the codec: a .mp3 recording
+                # transcodes, everything else stream-copies
+                if self.filename.endswith(".mp3"):
+                    self._recorder = AvRecorder(
+                        url,
+                        [],
+                        input_format="hls" if url.endswith(".m3u8") else "mpegts",
+                        mp3_output=self.filename,
+                    )
+                else:
+                    self._recorder = AvRecorder(
+                        url,
+                        [self.filename],
+                        input_format="hls" if url.endswith(".m3u8") else "mpegts",
+                    )
+                self._recorder.start()
+        elif not self._recorder.is_alive():
+            self._log.info("av recorder is not active, removing av recorder")
             self.cleanup()
         else:
             # read errors must be ran to prevent deadlock
-            self.read_errors()
+            self._recorder.read_errors()
 
     def _invalid_stream_loop(self) -> None:
-        if self.process is None:
+        if self._recorder is None:
             # direct mode records straight from the SXM proxy and never
             # builds the shared single-channel HLS stream
             if (
@@ -113,12 +116,14 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
                         )
                     )
         else:
-            self._log.info("stream is dead, killing ffmpeg")
+            self._log.info("stream is dead, killing av recorder")
             self.cleanup()
 
     @override
     def cleanup(self) -> None:
-        self.stop_ffmpeg()
+        if self._recorder is not None:
+            self._recorder.stop()
+            self._recorder = None
         self._state.update_stream_data((None, None))
 
     @override
@@ -133,7 +138,7 @@ class CLIPlayerWorker(ComboLoopedWorker, FFmpeg):
             self._state.update_channels(event.msg)
         elif event.msg_type == EventTypes.KILL_HLS_STREAM:
             if self.direct_url is None:
-                self._log.info("stream is stopping, killing ffmpeg")
+                self._log.info("stream is stopping, killing av recorder")
                 self.cleanup()
             else:
                 # a direct recorder reads its own proxy playlist, so the

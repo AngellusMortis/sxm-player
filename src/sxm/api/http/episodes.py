@@ -90,10 +90,10 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
         a finite file with `Content-Length` and byte-range support, streamed
         from upstream one segment at a time
     `GET /{episode_id}/stream.m4a` serves the episode's AAC audio remuxed
-        losslessly into an M4A (MP4) container (ffmpeg required), with an
+        losslessly into an M4A (MP4) container, with an
         estimated `Content-Length` so downloads show progress
     `GET /{episode_id}/stream.mp3` serves the episode's MP3 audio as a
-        progressive transcoded stream (ffmpeg required), also with an
+        progressive transcoded stream, also with an
         estimated `Content-Length` for downloads
     `GET /{episode_id}/{tail}` proxies a raw episode segment
     """

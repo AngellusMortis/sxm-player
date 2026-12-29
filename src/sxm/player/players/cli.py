@@ -163,7 +163,7 @@ class CLIPlayer(BasePlayer):
         """
         Warns when an explicit `--filename` names a container that fights.
 
-        the requested `--format`. The extension decides what ffmpeg writes
+        the requested `--format`. The extension decides what the recorder writes
         (it must, or the file would not be playable), so the warning spells
         out the consequence instead of overriding either side.
         """
@@ -183,7 +183,7 @@ class CLIPlayer(BasePlayer):
         message = (
             f'--filename "{filename}" ends in "{ext}", but --format is '
             f'"{audio_format.value}". The filename extension decides what '
-            f"ffmpeg writes, so the recording will contain {target}. "
+            f"the recorder writes, so the recording will contain {target}. "
             f'Name the file "{expected}" to keep the selected format, or pass '
             f"--format {ext.lstrip('.')}."
         )

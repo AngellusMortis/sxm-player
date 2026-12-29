@@ -8,11 +8,8 @@ import io
 import json
 import logging
 import pathlib
-import shutil
-import subprocess
 import sys
 import textwrap
-import threading
 import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -20,6 +17,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, NoReturn, Self, override
 
+import av
 from cyclopts import App, Parameter
 from rich.console import Console
 from rich.progress import (
@@ -42,14 +40,13 @@ from sxm.api import (
     episode_filename,
     episode_payload,
     filter_items_by_channel,
-    m4a_file_command,
     mp3_bitrate,
-    mp3_file_command,
     now_playing_payload,
     parse_stream_playlist,
     show_detail_payload,
     show_payload,
 )
+from sxm.api.av import remux_m4a, split_adts, transcode_mp3
 from sxm.player.command import PlayerApp
 
 if TYPE_CHECKING:
@@ -202,8 +199,8 @@ OPTION_DOWNLOAD_FORMAT = Annotated[
         converter=_by_value,
         choices=[member.value for member in DownloadFormat],
         help=(
-            "Audio format to save: m4a, mp3 or aac (defaults to m4a, or aac when "
-            "ffmpeg is not installed; m4a and mp3 require ffmpeg)"
+            "Audio format to save: m4a, mp3 or aac (defaults to m4a; "
+            "m4a and mp3 need the PyAV library)"
         ),
     ),
 ]
@@ -886,34 +883,6 @@ class _DownloadProgress:
             self.set_completed(self._total)
 
 
-def _parse_ffmpeg_progress_line(line: str) -> float | None:
-    """
-    Parse one `ffmpeg -progress` line into elapsed audio seconds.
-
-    Both `out_time_us` and `out_time_ms` are microseconds (despite the
-    latter's name), and `out_time` is an `HH:MM:SS.ffffff` clock.
-    """
-    stripped = line.strip()
-
-    if stripped.startswith(("out_time_us=", "out_time_ms=")):
-        raw = stripped.split("=", 1)[1].strip()
-        try:
-            microseconds = int(raw)
-        except ValueError:
-            return None
-        if microseconds < 0:
-            return None
-        return microseconds / 1_000_000
-    if stripped.startswith("out_time="):
-        raw = stripped.split("=", 1)[1].strip()
-        try:
-            hours, minutes, seconds = raw.split(":")
-            return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-        except ValueError:
-            return None
-    return None
-
-
 def _episode_audio_seconds(
     segments: list[StreamSegment], duration_ms: int | None
 ) -> float | None:
@@ -1004,24 +973,24 @@ def _iter_download_audio(
             yield audio, seconds
 
 
-def _write_audio_file(  # noqa: C901, PLR0912, PLR0915
+def _write_audio_file(
     path: pathlib.Path,
-    command: list[str] | None,
+    kind: str | None,
     audio_chunks: Iterator[tuple[bytes, float]],
+    bitrate: str = "",
     progress: _DownloadProgress | None = None,
 ) -> None:
     """
     Write an episode's decrypted audio to `path`.
 
-    With `command` the audio is piped through ffmpeg (a lossless M4A remux
-    or an MP3 transcode); without it the raw ADTS AAC is written directly.
-    With `progress` the bar advances per AAC segment, or follows ffmpeg's
-    own `-progress` output for the transcoded formats, and the download
-    speed reflects the bytes written.
+    With `kind` the audio is encoded with `av`: a lossless M4A remux or
+    an MP3 transcode at `bitrate`. Without it the raw ADTS AAC is written
+    directly. With `progress` the bar advances per AAC segment and the
+    download speed reflects the bytes written.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    if command is None:
+    if kind is None:
         with path.open("wb") as handle:
             for chunk, seconds in audio_chunks:
                 handle.write(chunk)
@@ -1030,93 +999,35 @@ def _write_audio_file(  # noqa: C901, PLR0912, PLR0915
                     progress.advance(seconds)
         return
 
-    if progress is not None:
-        process = subprocess.Popen(  # noqa: S603
-            command,
-            stdin=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-        )
-    else:
-        process = subprocess.Popen(  # noqa: S603
-            command, stdin=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-    stderr_chunks: list[bytes] = []
-
-    def drain_stderr() -> None:
-        stderr = process.stderr
-        if stderr is not None:
-            stderr_chunks.append(stderr.read())
-
-    drainer = threading.Thread(target=drain_stderr, daemon=True)
-    drainer.start()
-
-    holder = {"seconds": 0.0}
-    holder_lock = threading.Lock()
-    progress_reader: threading.Thread | None = None
-    if progress is not None and process.stdout is not None:
-        stdout = process.stdout
-
-        def drain_progress() -> None:
-            for raw_line in stdout:
-                line = raw_line.decode("utf-8", "replace")
-                seconds = _parse_ffmpeg_progress_line(line)
-                if seconds is None:
-                    continue
-                with holder_lock:
-                    holder["seconds"] = max(holder["seconds"], seconds)
-
-        progress_reader = threading.Thread(target=drain_progress, daemon=True)
-        progress_reader.start()
-
-    def sync_progress() -> None:
-        if progress is None:
-            return
-        with holder_lock:
-            seconds = holder["seconds"]
-        if seconds > 0:
-            progress.set_completed(seconds)
-
-    stdin = process.stdin
-    if stdin is None:
-        msg = "ffmpeg did not open a stdin pipe"
-        raise _EpisodeDownloadError(msg)
-    try:
+    with path.open("wb") as handle:
         try:
-            for chunk, _segment_seconds in audio_chunks:
-                stdin.write(chunk)
-                if progress is not None:
-                    progress.add_bytes(len(chunk))
-                sync_progress()
-        except BrokenPipeError:
-            # ffmpeg exited early; the return code below reports why
-            pass
-        finally:
-            stdin.close()
-        while process.poll() is None:
-            sync_progress()
-            time.sleep(0.05)
-        returncode = process.wait()
-    except BaseException:
-        process.kill()
-        process.wait()
-        raise
-    drainer.join(timeout=5)
-    if progress_reader is not None:
-        progress_reader.join(timeout=5)
-    if returncode != 0:
-        detail = b"".join(stderr_chunks).decode("utf-8", "replace").strip()
-        msg = f"ffmpeg could not write {path}: {detail or f'exit code {returncode}'}"
-        raise _EpisodeDownloadError(msg)
+            if kind == "m4a":
+                remux_m4a(_packets(audio_chunks, progress), handle)
+            else:
+                transcode_mp3(_packets(audio_chunks, progress), bitrate, handle)
+        except av.error.FFmpegError as ex:
+            msg = f"av could not write {path}: {ex}"
+            raise _EpisodeDownloadError(msg) from None
     if not path.exists():
-        msg = f"ffmpeg did not create {path}"
+        msg = f"av did not create {path}"
         raise _EpisodeDownloadError(msg)
     if progress is not None:
         progress.finish()
 
 
+def _packets(
+    audio_chunks: Iterator[tuple[bytes, float]], progress: _DownloadProgress | None
+) -> Iterator[bytes]:
+    """Split each decrypted chunk into ADTS packets, advancing `progress`."""
+    for chunk, seconds in audio_chunks:
+        if progress is not None:
+            progress.add_bytes(len(chunk))
+            progress.advance(seconds)
+        yield from split_adts(chunk)
+
+
 @episodes_app.command(name="download")
-def episodes_download(  # noqa: PLR0915
+def episodes_download(
     episode_id: Annotated[str, Parameter(help="SXM episode to download")],
     *,
     audio_format: OPTION_DOWNLOAD_FORMAT = None,
@@ -1136,21 +1047,13 @@ def episodes_download(  # noqa: PLR0915
     """
     Download an on-demand episode as an M4A, MP3 or AAC file.
 
-    M4A (the default when ffmpeg is installed) and MP3 need ffmpeg; AAC is
-    the raw stream and the default when ffmpeg is missing.
+    M4A is the default; AAC is the raw stream and MP3 needs a transcode.
     """
     _setup_logging(verbose=verbose, quiet=quiet)
     username, password = _resolve_credentials(username, password)
 
-    ffmpeg = shutil.which("ffmpeg")
     if audio_format is None:
-        audio_format = DownloadFormat.M4A if ffmpeg is not None else DownloadFormat.AAC
-    if audio_format is not DownloadFormat.AAC and ffmpeg is None:
-        _fail(
-            f"{audio_format.value.upper()} download requires ffmpeg, "
-            "which is not installed",
-            output,
-        )
+        audio_format = DownloadFormat.M4A
 
     sxm = SXMClient(username, password, quality=quality, channel_cache=True)
     data = sxm.get_episode(episode_id)
@@ -1172,14 +1075,13 @@ def episodes_download(  # noqa: PLR0915
     # final extension
     part_path = path.parent / f".{path.name}.part"
     progress_enabled = not _wants_json(output)
-    if audio_format is DownloadFormat.AAC:
-        command: list[str] | None = None
-    elif audio_format is DownloadFormat.MP3:
-        command = mp3_file_command(
-            mp3_bitrate(quality), str(part_path), progress=progress_enabled
-        )
-    else:
-        command = m4a_file_command(str(part_path), progress=progress_enabled)
+    kind: str | None = None
+    bitrate = ""
+    if audio_format is DownloadFormat.MP3:
+        kind = "mp3"
+        bitrate = mp3_bitrate(quality)
+    elif audio_format is DownloadFormat.M4A:
+        kind = "m4a"
 
     playlist = sxm.get_episode_playlist(episode_id)
     if playlist is None:
@@ -1201,9 +1103,10 @@ def episodes_download(  # noqa: PLR0915
         with progress:
             _write_audio_file(
                 part_path,
-                command,
+                kind,
                 _iter_download_audio(sxm, episode_id, segments, total_seconds),
-                progress if progress_enabled else None,
+                bitrate=bitrate,
+                progress=progress if progress_enabled else None,
             )
     except _EpisodeDownloadError as ex:
         _remove_partial_download(part_path)

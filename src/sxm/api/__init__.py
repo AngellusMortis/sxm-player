@@ -12,12 +12,7 @@ the top-level `sxm` package.
 
 from __future__ import annotations
 
-from sxm.api.audio import (
-    episode_filename,
-    m4a_file_command,
-    mp3_bitrate,
-    mp3_file_command,
-)
+from sxm.api.audio import episode_filename, mp3_bitrate
 from sxm.api.client import (
     SegmentRetrievalException,
     SXMClient,
@@ -87,12 +82,10 @@ __all__ = [
     "episode_filename",
     "episode_payload",
     "filter_items_by_channel",
-    "m4a_file_command",
     "make_apis",
     "make_http_application",
     "make_http_dispatcher",
     "mp3_bitrate",
-    "mp3_file_command",
     "now_playing_payload",
     "parse_stream_playlist",
     "proxy_match",

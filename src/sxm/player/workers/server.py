@@ -127,7 +127,7 @@ def _poll_disconnect_seconds(response: object) -> float:
     Seconds a stream stays attached after a playlist poll.
 
     A client waits up to one target duration before it reloads its
-    playlist: ffmpeg waits out the last listed segment, and a stitched
+    playlist: a client waits out the last listed segment, and a stitched
     XTRA playlist lists the long final segment some clips end on (close
     to 20s). The window therefore follows the target duration of the
     playlist the poll was served, and falls back to the nominal window

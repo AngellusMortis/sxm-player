@@ -477,7 +477,7 @@ def handle_hls_stderror_lines_event(
     """event.msg == lines: List[str]."""
     do_reset = False
     for line in event.msg:
-        runner.log.debug("ffmpeg STDERR: %s", line)
+        runner.log.debug("av error: %s", line)
 
         if SXM_503_RE.search(line):
             do_reset = True

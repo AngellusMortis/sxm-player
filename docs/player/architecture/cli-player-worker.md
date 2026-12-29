@@ -7,20 +7,20 @@
 
 ## Recording
 
-One ffmpeg process runs per worker. The output filename decides the codec treatment: an `.m4a` recording copies the source AAC untouched, while a `.mp3` filename transcodes — so `CLIPlayer` derives `player.<channel>.m4a` names by default and warns loudly when an explicit `--filename` fights the requested codec. Depending on the input URL the ffmpeg command reads HLS (`-f hls`) or the MPEG-TS playback stream (`-f mpegts`). ffmpeg runs in its own session and process group; stopping it signals the group with SIGTERM, waits 3 seconds for a clean shutdown, then escalates to SIGKILL.
+One `AvRecorder` (PyAV) demux loop runs per worker. The output filename decides the codec treatment: an `.m4a` recording copies the source AAC untouched, while a `.mp3` filename transcodes — so `CLIPlayer` derives `player.<channel>.m4a` names by default and warns loudly when an explicit `--filename` fights the requested codec. Depending on the input URL the loop reads HLS or the MPEG-TS playback stream. `stop()` closes the output containers instead of signalling a subprocess.
 
 ## Loop and Events
 
-The loop reconciles three states: whether SXM is up (`SXM_STATUS`), whether a playback URL exists, and whether ffmpeg is running. When everything lines up and no process exists it starts one; when the stream dies it stops it. Events update the worker's local view — fresh channels and live data arrive through the queues, and `KILL_HLS_STREAM` tears down a shared-mode recording (a direct-mode recorder is deliberately unaffected, since it reads its own playlist).
+The loop reconciles three states: whether SXM is up (`SXM_STATUS`), whether a playback URL exists, and whether the recorder is alive. When everything lines up and no recorder exists it starts one; when the stream dies it stops it. Events update the worker's local view — fresh channels and live data arrive through the queues, and `KILL_HLS_STREAM` tears down a shared-mode recording (a direct-mode recorder is deliberately unaffected, since it reads its own playlist).
 
 ```mermaid
 flowchart TD
     subgraph cw["CLIPlayerWorker (cli_player / cli_player_octane)"]
-        LP{"ffmpeg running?"}
+        LP{"recorder alive?"}
         NP{"SXM up and<br />playback URL known?"}
-        START["start ffmpeg<br />HLS or MPEG-TS input, filename-driven codec"]
-        READ["read stderr<br />(must run to avoid deadlock)"]
-        STOP["stop ffmpeg<br />clear the shared stream data"]
+        START["start recorder<br />HLS or MPEG-TS input, filename-driven codec"]
+        READ["drain recorder errors"]
+        STOP["stop recorder<br />clear the shared stream data"]
         TRIG["publish TRIGGER_HLS_STREAM<br />(10s cooldown, shared mode only)"]
     end
 

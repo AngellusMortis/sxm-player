@@ -5,13 +5,7 @@
 ## Requirements
 
 - A SiriusXM account with access to online streaming, not only a car-radio account.
-- [ffmpeg](https://ffmpeg.org/download.html) on the `PATH`, for the features in this table. Everything else works without it.
-
-| Feature                                                          | Without `ffmpeg`                                                |
-| ---------------------------------------------------------------- | --------------------------------------------------------------- |
-| `sxm player`                                                     | Nothing is recorded, archived or spliced                        |
-| The `live.m4a`, `live.mp3`, `stream.m4a` and `stream.mp3` routes | The route answers `404`                                         |
-| `sxm episodes download` as `m4a` or `mp3`                        | The download fails, and a download with no `--format` saves AAC |
+- PyAV (`av`), which bundles libav* — no `ffmpeg` binary needed for the runtime. `ffmpeg` is only needed for the `just ffmpeg` record check and the test fixtures.
 
 ## Install
 

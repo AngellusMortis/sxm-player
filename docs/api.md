@@ -24,7 +24,7 @@ Errors raise from the `SXMError` family. The one the clients raise on purpose me
 
 ## HTTP Proxy Server
 
-The proxy re-serves SXM's HLS streams without authentication under the unified `/api/channels/` API, and exposes on-demand shows and episodes under `/api/shows/` and `/api/episodes/`. The API describes itself: a hand-maintained OpenAPI 3.0 schema (built by `build_openapi_spec`) is served at `/api/docs/openapi.json`, with Swagger UI at `/api/docs/`. `OPENAPI_URL` and `DOCS_URL` hold those two paths. For how the server works internally — routes, decryption, audio streaming and the ffmpeg transcoder — see the [HTTP Server](http-server.md) page.
+The proxy re-serves SXM's HLS streams without authentication under the unified `/api/channels/` API, and exposes on-demand shows and episodes under `/api/shows/` and `/api/episodes/`. The API describes itself: a hand-maintained OpenAPI 3.0 schema (built by `build_openapi_spec`) is served at `/api/docs/openapi.json`, with Swagger UI at `/api/docs/`. `OPENAPI_URL` and `DOCS_URL` hold those two paths. For how the server works internally — routes, decryption, audio streaming and the PyAV transcoder — see the [HTTP Server](http-server.md) page.
 
 ::: sxm.build_openapi_spec
 

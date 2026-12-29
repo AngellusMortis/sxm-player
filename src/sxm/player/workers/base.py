@@ -199,7 +199,7 @@ class EventedWorker(LoopedWorker):
                 # traceback says why it died
                 self._log.exception(f"Exception occurred in {self.name}")
             finally:
-                # an interrupt must not skip cleanup (it stops ffmpeg)
+                # an interrupt must not skip cleanup (it stops the recorder)
                 self.cleanup()
         except (KeyboardInterrupt, TerminateInterrupt):
             # the stop signal repeated while cleaning up: nothing left to

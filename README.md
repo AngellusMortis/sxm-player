@@ -36,7 +36,7 @@ Installing the `player` extra (`pip install 'sxm[player]'`) adds the supervised 
 pip install 'sxm[player]'
 ```
 
-`pip install sxm` leaves out `sxm server` and `sxm player`. Recording needs [ffmpeg](https://ffmpeg.org/download.html). [Installation](https://angellusmortis.github.io/sxm-player/installation/) has the details.
+`pip install sxm` leaves out `sxm server` and `sxm player`. [Installation](https://angellusmortis.github.io/sxm-player/installation/) has the details.
 
 ## Quick Start
 

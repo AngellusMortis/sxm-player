@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import pathlib
+import queue
 import re
 from asyncio.exceptions import CancelledError
 from http import HTTPStatus
@@ -45,7 +45,8 @@ from sxm.api.routing import BaseRequestHandler, ProxyMatch, trailing_slash_middl
 from sxm.models import QualitySize, XMChannel
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Generator, Sequence
+    import contextlib
+    from collections.abc import Awaitable, Callable, Sequence
 
 T = TypeVar("T")
 
@@ -1094,88 +1095,42 @@ def test_stream_icy_title_is_fetched_once_within_ttl(
 # ----------------------------------------------------------------------
 
 
-class FakeStdin:
-    # stands in for the transcoder's stdin, recording what is piped in
-    """Fake stdin that can break mid-write."""
-
-    def __init__(self) -> None:
-        self.written: list[bytes] = []
-        self.closed = False
-        self.broken = False
-
-    def write(self, data: bytes) -> None:
-        """Write to the fake stdin, failing when broken."""
-        if self.broken:
-            raise BrokenPipeError
-        self.written.append(data)
-
-    async def drain(self) -> None:
-        """Drain the fake stdin, failing when broken."""
-        if self.broken:
-            raise BrokenPipeError
-
-    def close(self) -> None:
-        """Close the fake stdin."""
-        self.closed = True
-
-
-class FakeReader:
-    # stands in for a process pipe, handing out its chunks then EOF
-    """Fake reader yielding canned chunks."""
-
-    def __init__(self, chunks: Sequence[bytes]) -> None:
-        self.chunks = list(chunks)
-
-    async def read(self, _size: int = -1) -> bytes:
-        """Return the next canned chunk, or empty bytes."""
-        return self.chunks.pop(0) if self.chunks else b""
-
-
 class FakeTranscoder:
-    # stands in for the ffmpeg process a live.mp3 request spawns
-    """Fake ffmpeg transcoder yielding canned chunks."""
+    # stands in for the AvTranscoder a live.mp3 request builds, handing
+    # out canned chunks through the output queue then a None sentinel
+    """Fake AvTranscoder yielding canned chunks."""
 
     def __init__(self, chunks: Sequence[bytes] = ()) -> None:
-        self.stdin = FakeStdin()
-        self.stdout = FakeReader(chunks)
-        self.stderr = FakeReader([])
-        self.pid = 1234
-        self.returncode = None
-        self.terminated = False
-        self.killed = False
+        self._queue: queue.Queue[bytes | None] = queue.Queue()
+        for chunk in chunks:
+            self._queue.put(chunk)
+        self._queue.put(None)
+        self.feeded: list[bytes] = []
+        self.finished = False
+        self.broken = False
 
-    def terminate(self) -> None:
-        """Mark the transcoder terminated."""
-        self.terminated = True
-        # a polite transcoder exits on SIGTERM
-        self.returncode = 0
+    @property
+    def output(self) -> queue.Queue[bytes | None]:
+        """The output queue the handler drains."""
+        return self._queue
 
-    def kill(self) -> None:
-        """Mark the transcoder killed."""
-        self.killed = True
-        self.returncode = -9
+    def feed(self, data: bytes) -> None:
+        """Record one fed chunk, failing when broken."""
+        if self.broken:
+            raise BrokenPipeError
+        self.feeded.append(data)
 
-    async def wait(self) -> int | None:
-        """Return the recorded exit code."""
-        return self.returncode
-
-
-@contextlib.contextmanager
-def ffmpeg_installed() -> Generator[None]:
-    # tests fake an installed ffmpeg; only the no-ffmpeg test opts out
-    """Patch shutil.which to report ffmpeg installed."""
-    with patch("sxm.api.http.streaming.shutil.which", return_value="/usr/bin/ffmpeg"):
-        yield
+    def finish(self) -> None:
+        """Mark the transcoder finished."""
+        self.finished = True
 
 
 def patch_transcoder(
     proc: FakeTranscoder,
-) -> contextlib.AbstractContextManager[AsyncMock]:
-    # wires a fake transcoder in place of a real ffmpeg spawn
+) -> contextlib.AbstractContextManager[object]:
+    # wires a fake transcoder in place of a real AvTranscoder
     """Patch the transcoder factory for a test."""
-    return patch(
-        "sxm.api.http.streaming._spawn_transcoder", AsyncMock(return_value=proc)
-    )
+    return patch("sxm.api.http.streaming.AvTranscoder", return_value=proc)
 
 
 def test_mp3_stream_unknown_channel_404(
@@ -1188,24 +1143,6 @@ def test_mp3_stream_unknown_channel_404(
 
     assert response.status == HTTPStatus.NOT_FOUND
     stub_sxm.get_playlist.assert_not_awaited()
-
-
-def test_mp3_stream_without_ffmpeg_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
-    stub_sxm: StubSXM,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test the live MP3 stream without ffmpeg installed."""
-    serve_segments(stub_sxm, [adts_frames(1)])
-
-    with patch("sxm.api.http.streaming.shutil.which", return_value=None):
-        response = fetch(handler, "/api/channels/octane/live.mp3")
-
-    assert response.status == HTTPStatus.NOT_FOUND
-    assert response.text is not None
-    assert "ffmpeg" in response.text
-    # the console warning tells the operator how to enable the endpoint
-    assert "install ffmpeg" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -1226,35 +1163,19 @@ def test_mp3_stream_transcodes_the_configured_quality(
     serve_segments(stub_sxm, [adts_frames(2)])
     stub_sxm.stream_quality = quality
     proc = FakeTranscoder(chunks=[b"mp3-a", b"mp3-b"])
-    spawn = AsyncMock(return_value=proc)
+    build = MagicMock(return_value=proc)
 
-    with ffmpeg_installed(), patch("sxm.api.http.streaming._spawn_transcoder", spawn):
+    with patch("sxm.api.http.streaming.AvTranscoder", build):
         response = run_stream(handler, "/api/channels/octane/live.mp3")
 
     assert response.headers is not None
     assert response.headers["Content-Type"] == "audio/mpeg"
     assert response.headers["icy-name"] == "Octane"
     assert response.chunks == [b"mp3-a", b"mp3-b"]
-    # one transcoder per listener: decrypted aac in, mp3 out, no file io
-    spawn.assert_awaited_once_with(
-        "ffmpeg",
-        "-loglevel",
-        "error",
-        "-f",
-        "aac",
-        "-i",
-        "pipe:0",
-        "-c:a",
-        "libmp3lame",
-        "-b:a",
-        bitrate,
-        "-f",
-        "mp3",
-        "pipe:1",
-    )
-    # a healthy transcoder is asked to terminate politely
-    assert proc.terminated
-    assert not proc.killed
+    # one transcoder per listener: decrypted aac in, mp3 out at the
+    # configured quality
+    build.assert_called_once_with("mp3", bitrate)
+    assert proc.finished
 
 
 def test_mp3_stream_interleaves_icy_blocks(
@@ -1266,7 +1187,7 @@ def test_mp3_stream_interleaves_icy_blocks(
     audio = b"M" * (ICY_METAINT + 4000)
     proc = FakeTranscoder(chunks=[audio])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = run_stream(
             handler, "/api/channels/octane/live.mp3", headers=ICY_HEADERS
         )
@@ -1289,11 +1210,11 @@ def test_mp3_stream_dead_transcoder_503(
     serve_segments(stub_sxm, [adts_frames(2)])
     proc = FakeTranscoder(chunks=[])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = fetch(handler, "/api/channels/octane/live.mp3")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
-    assert proc.terminated
+    assert proc.finished
 
 
 @pytest.mark.parametrize("drop_error", DROP_ERRORS)
@@ -1307,7 +1228,7 @@ def test_mp3_stream_disconnect_stops_the_transcoder(
     proc = FakeTranscoder(chunks=[b"mp3-a", b"mp3-b", b"mp3-c"])
 
     # the listener hangs up after the first write
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = run_stream(
             handler,
             "/api/channels/octane/live.mp3",
@@ -1316,7 +1237,7 @@ def test_mp3_stream_disconnect_stops_the_transcoder(
         )
 
     assert response.chunks == [b"mp3-a"]
-    assert proc.terminated
+    assert proc.finished
 
 
 # ----------------------------------------------------------------------
@@ -1336,32 +1257,15 @@ def test_m4a_stream_unknown_channel_404(
     stub_sxm.get_playlist.assert_not_awaited()
 
 
-def test_m4a_stream_without_ffmpeg_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
-    stub_sxm: StubSXM,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test the live M4A stream without ffmpeg installed."""
-    serve_segments(stub_sxm, [adts_frames(1)])
-
-    with patch("sxm.api.http.streaming.shutil.which", return_value=None):
-        response = fetch(handler, "/api/channels/octane/live.m4a")
-
-    assert response.status == HTTPStatus.NOT_FOUND
-    assert response.text is not None
-    assert "ffmpeg" in response.text
-    # the console warning tells the operator how to enable the endpoint
-    assert "install ffmpeg" in caplog.text
-
-
 def test_m4a_stream_remuxes_the_source_audio(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
 ) -> None:
     """Test the live M4A stream remuxing the source audio."""
     serve_segments(stub_sxm, [adts_frames(2)])
     proc = FakeTranscoder(chunks=[b"m4a-a", b"m4a-b"])
+    build = MagicMock(return_value=proc)
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch("sxm.api.http.streaming.AvTranscoder", build):
         response = run_stream(handler, "/api/channels/octane/live.m4a")
 
     assert response.headers is not None
@@ -1369,29 +1273,23 @@ def test_m4a_stream_remuxes_the_source_audio(
     assert response.headers["icy-name"] == "Octane"
     assert "Content-Length" not in response.headers
     assert response.chunks == [b"m4a-a", b"m4a-b"]
-    assert proc.terminated
-    assert not proc.killed
+    # the remux encoder is built with no bitrate: it stream-copies
+    build.assert_called_once_with("m4a", "")
+    assert proc.finished
 
 
 def test_m4a_stream_remuxes_losslessly(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
 ) -> None:
-    """Test the live M4A stream spawning ffmpeg for a lossless remux."""
-    serve_segments(stub_sxm, [adts_frames(2)])
+    """Test the live M4A stream feeding decrypted audio to the remuxer."""
+    payload = adts_frames(2)
+    serve_segments(stub_sxm, [payload])
     proc = FakeTranscoder(chunks=[b"m4a"])
-    spawn = AsyncMock(return_value=proc)
 
-    with ffmpeg_installed(), patch("sxm.api.http.streaming._spawn_transcoder", spawn):
+    with patch_transcoder(proc):
         run_stream(handler, "/api/channels/octane/live.m4a")
 
-    call = spawn.await_args
-    assert call is not None
-    args = call.args
-    assert args[args.index("-c:a") + 1] == "copy"
-    assert args[args.index("-bsf:a") + 1] == "aac_adtstoasc"
-    assert "frag_keyframe+empty_moov+default_base_moof" in args
-    assert "-frag_duration" in args
-    assert args[-1] == "pipe:1"
+    assert proc.feeded == [payload]
 
 
 def test_m4a_stream_does_not_interleave_icy(
@@ -1402,7 +1300,7 @@ def test_m4a_stream_does_not_interleave_icy(
     serve_segments(stub_sxm, [adts_frames(1)])
     proc = FakeTranscoder(chunks=[b"M" * (ICY_METAINT + 4000)])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = run_stream(
             handler, "/api/channels/octane/live.m4a", headers=ICY_HEADERS
         )
@@ -1421,11 +1319,11 @@ def test_m4a_stream_dead_transcoder_503(
     serve_segments(stub_sxm, [adts_frames(2)])
     proc = FakeTranscoder(chunks=[])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = fetch(handler, "/api/channels/octane/live.m4a")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
-    assert proc.terminated
+    assert proc.finished
 
 
 # ----------------------------------------------------------------------
@@ -1456,7 +1354,6 @@ def test_feed_transcoder_pipes_decrypted_audio(
             patch("sxm.api.http.channels.sleep", stop_sleep),
             pytest.raises(StopFeedError),
         ):
-            # the fake transcoder stands in for the ffmpeg `Process`
             await channels_handler._feed_transcoder(
                 proc,  # type: ignore[ty:invalid-argument-type]
                 channels_handler._iter_audio("octane"),
@@ -1464,26 +1361,27 @@ def test_feed_transcoder_pipes_decrypted_audio(
 
     asyncio.run(scenario())
 
-    assert proc.stdin.written == payloads
-    assert proc.stdin.closed
+    assert proc.feeded == payloads
 
 
 def test_feed_transcoder_ignores_a_dead_transcoder(
     channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
 ) -> None:
-    """Test _feed_transcoder ignoring a transcoder whose pipe broke."""
-    # a transcoder whose pipe broke must not take the request down; the
+    """Test _feed_transcoder ignoring a transcoder whose queue broke."""
+    # a transcoder whose input broke must not take the request down; the
     # read side reports the death instead
     serve_segments(stub_sxm, [adts_frames(2)])
     proc = FakeTranscoder()
-    proc.stdin.broken = True
+    proc.broken = True
 
-    # the fake transcoder stands in for the ffmpeg `Process`
     asyncio.run(
-        channels_handler._feed_transcoder(proc, channels_handler._iter_audio("octane"))  # type: ignore[ty:invalid-argument-type]
+        channels_handler._feed_transcoder(
+            proc,  # type: ignore[ty:invalid-argument-type]
+            channels_handler._iter_audio("octane"),
+        )
     )
 
-    assert proc.stdin.closed
+    assert proc.finished
 
 
 # ----------------------------------------------------------------------
@@ -2923,21 +2821,6 @@ def test_episode_m4a_stream_unknown_episode_404(
     assert response.status == HTTPStatus.NOT_FOUND
 
 
-def test_episode_m4a_stream_404_without_ffmpeg(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
-    stub_sxm: StubSXM,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test the episode M4A stream without ffmpeg installed."""
-    wire_episode_audio(stub_sxm, adts_frames(1))
-
-    with patch("sxm.api.http.streaming.shutil.which", return_value=None):
-        response = fetch(handler, "/api/episodes/ep1/stream.m4a")
-
-    assert response.status == HTTPStatus.NOT_FOUND
-    assert "install ffmpeg" in caplog.text
-
-
 def test_episode_m4a_stream_remuxes_audio(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
 ) -> None:
@@ -2945,7 +2828,7 @@ def test_episode_m4a_stream_remuxes_audio(
     wire_episode_audio(stub_sxm, adts_frames(1))
     proc = FakeTranscoder(chunks=[b"m4a-a", b"m4a-b"])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = run_stream(handler, "/api/episodes/ep1/stream.m4a")
 
     assert response.status == HTTPStatus.OK
@@ -2962,7 +2845,7 @@ def test_episode_m4a_stream_remuxes_audio(
     assert int.from_bytes(pad[:4], "big") == len(pad)
     assert pad[4:8] == b"free"
     assert set(pad[8:]) <= {0}
-    assert proc.terminated
+    assert proc.finished
 
 
 def test_episode_m4a_stream_chunked_when_plan_unavailable(
@@ -2973,36 +2856,28 @@ def test_episode_m4a_stream_chunked_when_plan_unavailable(
     stub_sxm.get_episode_playlist.return_value = None
     proc = FakeTranscoder(chunks=[b"m4a-a", b"m4a-b"])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = run_stream(handler, "/api/episodes/ep1/stream.m4a")
 
     assert response.status == HTTPStatus.OK
     assert response.headers is not None
     assert "Content-Length" not in response.headers
     assert response.chunks == [b"m4a-a", b"m4a-b"]
-    assert proc.terminated
+    assert proc.finished
 
 
 def test_episode_m4a_stream_remuxes_losslessly(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
 ) -> None:
-    """Test the episode M4A stream spawning ffmpeg for a lossless remux."""
+    """Test the episode M4A stream feeding decrypted audio to the remuxer."""
     payload = adts_frames(2)
     wire_episode_audio(stub_sxm, payload)
     proc = FakeTranscoder(chunks=[b"m4a"])
-    spawn = AsyncMock(return_value=proc)
 
-    with ffmpeg_installed(), patch("sxm.api.http.streaming._spawn_transcoder", spawn):
+    with patch_transcoder(proc):
         run_stream(handler, "/api/episodes/ep1/stream.m4a")
 
-    call = spawn.await_args
-    assert call is not None
-    args = call.args
-    assert args[args.index("-c:a") + 1] == "copy"
-    assert args[args.index("-bsf:a") + 1] == "aac_adtstoasc"
-    assert "frag_keyframe+empty_moov+default_base_moof" in args
-    assert "-frag_duration" in args
-    assert args[-1] == "pipe:1"
+    assert proc.feeded == [payload]
 
 
 def test_episode_m4a_stream_does_not_interleave_icy(
@@ -3012,7 +2887,7 @@ def test_episode_m4a_stream_does_not_interleave_icy(
     wire_episode_audio(stub_sxm, adts_frames(1))
     proc = FakeTranscoder(chunks=[b"M" * (ICY_METAINT + 4000)])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = run_stream(
             handler, "/api/episodes/ep1/stream.m4a", headers=ICY_HEADERS
         )
@@ -3029,26 +2904,11 @@ def test_episode_m4a_stream_dead_transcoder_503(
     wire_episode_audio(stub_sxm, adts_frames(1))
     proc = FakeTranscoder(chunks=[])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = fetch(handler, "/api/episodes/ep1/stream.m4a")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
-    assert proc.terminated
-
-
-def test_episode_mp3_stream_404_without_ffmpeg(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
-    stub_sxm: StubSXM,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test the episode MP3 stream without ffmpeg installed."""
-    wire_episode_audio(stub_sxm, adts_frames(1))
-
-    with patch("sxm.api.http.streaming.shutil.which", return_value=None):
-        response = fetch(handler, "/api/episodes/ep1/stream.mp3")
-
-    assert response.status == HTTPStatus.NOT_FOUND
-    assert "install ffmpeg" in caplog.text
+    assert proc.finished
 
 
 def test_episode_mp3_stream_transcodes_audio(
@@ -3058,7 +2918,7 @@ def test_episode_mp3_stream_transcodes_audio(
     wire_episode_audio(stub_sxm, adts_frames(1))
     proc = FakeTranscoder(chunks=[b"mp3-a", b"mp3-b"])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = run_stream(handler, "/api/episodes/ep1/stream.mp3")
 
     assert response.status == HTTPStatus.OK
@@ -3067,7 +2927,7 @@ def test_episode_mp3_stream_transcodes_audio(
     assert "Content-Length" not in response.headers
     assert "filename=" in response.headers["Content-Disposition"]
     assert response.chunks == [b"mp3-a", b"mp3-b"]
-    assert proc.terminated
+    assert proc.finished
 
 
 def test_episode_mp3_stream_estimates_content_length(
@@ -3079,7 +2939,7 @@ def test_episode_mp3_stream_estimates_content_length(
     stub_sxm.get_episode.return_value["metadata"] = {"duration": 1000}
     proc = FakeTranscoder(chunks=[b"mp3-a", b"mp3-b"])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = run_stream(handler, "/api/episodes/ep1/stream.mp3")
 
     assert response.status == HTTPStatus.OK
@@ -3091,7 +2951,7 @@ def test_episode_mp3_stream_estimates_content_length(
     assert body.startswith(b"mp3-amp3-b")
     # an MP3 pads its tail with zero bytes
     assert set(body[len(b"mp3-amp3-b") :]) <= {0}
-    assert proc.terminated
+    assert proc.finished
 
 
 def test_episode_mp3_stream_icy_skips_estimated_length(
@@ -3102,7 +2962,7 @@ def test_episode_mp3_stream_icy_skips_estimated_length(
     stub_sxm.get_episode.return_value["metadata"] = {"duration": 1000}
     proc = FakeTranscoder(chunks=[b"mp3-a", b"mp3-b"])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = run_stream(
             handler, "/api/episodes/ep1/stream.mp3", headers=ICY_HEADERS
         )
@@ -3111,7 +2971,7 @@ def test_episode_mp3_stream_icy_skips_estimated_length(
     assert response.headers is not None
     assert "Content-Length" not in response.headers
     assert response.headers["icy-metaint"] == str(ICY_METAINT)
-    assert proc.terminated
+    assert proc.finished
 
 
 def test_episode_mp3_stream_truncates_when_estimate_short(
@@ -3125,7 +2985,7 @@ def test_episode_mp3_stream_truncates_when_estimate_short(
     stub_sxm.get_episode.return_value["metadata"] = {"duration": 1}
     proc = FakeTranscoder(chunks=[b"x" * 40000])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = run_stream(handler, "/api/episodes/ep1/stream.mp3")
 
     assert response.status == HTTPStatus.OK
@@ -3135,7 +2995,7 @@ def test_episode_mp3_stream_truncates_when_estimate_short(
     assert len(body) == length
     assert body == b"x" * length
     assert "estimated MP3 stream length was too short" in caplog.text
-    assert proc.terminated
+    assert proc.finished
 
 
 def test_episode_mp3_stream_dead_transcoder_503(
@@ -3145,11 +3005,11 @@ def test_episode_mp3_stream_dead_transcoder_503(
     wire_episode_audio(stub_sxm, adts_frames(1))
     proc = FakeTranscoder(chunks=[])
 
-    with ffmpeg_installed(), patch_transcoder(proc):
+    with patch_transcoder(proc):
         response = fetch(handler, "/api/episodes/ep1/stream.mp3")
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
-    assert proc.terminated
+    assert proc.finished
 
 
 def test_estimate_mp3_size_is_an_upper_bound() -> None:

@@ -121,7 +121,7 @@ OPTION_STREAM_RESET_TIME = Annotated[
 # has no equivalent, so resolve here instead. A relative path left bare
 # breaks downstream consumers that build `file://` URIs from it (the HLS
 # worker's stream file): `file://output/...` names the authority `output`,
-# not a path, and ffmpeg cannot open it.
+# not a path, and the recorder cannot open it.
 def _resolve_path(type_: type[Path], tokens: list[Any]) -> Path | None:
     return type_(tokens[0].value).resolve() if tokens else None
 
@@ -619,7 +619,7 @@ def event_loop(runner: Runner, state: PlayerState, **kwargs: Any) -> None:
     try:
         handle_event(event=event, runner=runner, state=state, **kwargs)
     except RuntimeError:
-        # a failed spawn (e.g. missing ffmpeg) must not take down the
+        # a failed spawn must not take down the
         # main loop with it; log and keep serving events
         if runner.shutdown_event.is_set():
             # children killed by the same Ctrl-C die during startup: an

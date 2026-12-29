@@ -231,7 +231,7 @@ class Worker:
         return True
 
     def _kill_tree(self) -> None:
-        """SIGKILLs the worker and any grandchildren (e.g. its ffmpeg)."""
+        """SIGKILLs the worker and any grandchildren."""
         try:
             parent = psutil.Process(self.process.pid)
             children = parent.children(recursive=True)

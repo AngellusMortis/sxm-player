@@ -1,6 +1,6 @@
 # Archiver Worker
 
-`ArchiveWorker` (`sxm.player.workers.archiver`) turns a channel's continuous [stream buffer](hls-worker.md#the-ffmpeg-process) into immutable archive chunks: fixed ten-minute M4A files (or `.aac` / `.mp3` with `--format aac` / `--format mp3`) whose filenames carry their radio-time span, written under `archive/<channel>/` in the output folder. Those chunks are the durable record the [processor](processor-worker.md) splices songs and shows from — durable because they survive a recorder restart, unlike the rolling buffer.
+`ArchiveWorker` (`sxm.player.workers.archiver`) turns a channel's continuous [stream buffer](hls-worker.md#the-recorder) into immutable archive chunks: fixed ten-minute M4A files (or `.aac` / `.mp3` with `--format aac` / `--format mp3`) whose filenames carry their radio-time span, written under `archive/<channel>/` in the output folder. Those chunks are the durable record the [processor](processor-worker.md) splices songs and shows from — durable because they survive a recorder restart, unlike the rolling buffer.
 
 The shared worker is named `archiver`; one per archived channel, the workers are scoped and named `archiver_<channel_id>`.
 
@@ -10,7 +10,7 @@ The worker wakes every 10 minutes (its first pass runs after 11 minutes, guarant
 
 1. **Validates the buffer's name** — anything in `streams/` that is not this channel's buffer is a stray file and is deleted.
 
-2. **Checks the buffer is growing** — a buffer that is byte-for-byte unchanged since the previous pass is tolerated for a few passes, since an upstream playlist rewrite can stall the recorder's ffmpeg temporarily. After three consecutive stalled passes (about 30 minutes without growth) the buffer is considered wedged, so the worker publishes `KILL_HLS_STREAM` and the main loop tears the channel's pipeline down for a rebuild.
+2. **Checks the buffer is growing** — a buffer that is byte-for-byte unchanged since the previous pass is tolerated for a few passes, since an upstream playlist rewrite can stall the recorder temporarily. After three consecutive stalled passes (about 30 minutes without growth) the buffer is considered wedged, so the worker publishes `KILL_HLS_STREAM` and the main loop tears the channel's pipeline down for a rebuild.
 
 3. **Splices completed chunks** — with the buffer's position 0 [anchored](server-worker.md#stream-tracking) in radio time, every completed 10-minute window after the initial 5-second buffer offset is spliced out as `archive/<channel>/<channel>.<start>.<end>.m4a` and never touched again. Chunk names stay truthful even across recorder restarts, because the anchor maps position 0 to when the recorder actually spawned.
 

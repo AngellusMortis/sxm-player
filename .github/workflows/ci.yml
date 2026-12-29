@@ -56,6 +56,13 @@ jobs:
             - name: 🔍 ty type check
               run: uv run --no-sync ty check --error-on-warning --output-format github
 
+            - name: 🔍 ffmpeg grep gate
+              # a stray ffmpeg spawn cannot sneak back into src/
+              run: |
+                  if grep -rnE 'ffmpeg|ffprobe|Popen|subprocess|shutil\.which' src/ --include='*.py' | grep -vE 'av\.error\.FFmpegError|#|Lavf|"""|ffmpeg \{version\}|"ffmpeg"'; then
+                    exit 1
+                  fi
+
     test:
         name: 🧺 Test Suite
         runs-on: ubuntu-latest

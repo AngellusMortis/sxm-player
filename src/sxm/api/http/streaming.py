@@ -4,31 +4,27 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import shutil
-from asyncio import (
-    StreamReader,
-    StreamWriter,
-    Task,
-    create_subprocess_exec,
-    get_event_loop,
-    wait_for,
-)
-from asyncio import subprocess as async_subprocess
-from asyncio.exceptions import CancelledError
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
-from concurrent.futures import TimeoutError as AsyncTimeoutError
+import queue
+import threading
+from asyncio import CancelledError, get_event_loop
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from http import HTTPStatus
 from pathlib import Path
 from time import monotonic
-from typing import (
-    TYPE_CHECKING,
-    cast,
-)
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from aiohttp import web
 
-from sxm.api.audio import m4a_stream_args, mp3_bitrate, mp3_stream_args
+from sxm.api.audio import mp3_bitrate
+from sxm.api.av import (
+    _PacketReader,
+    _QueueReader,
+    _QueueSink,
+    remux_m4a_stream,
+    split_adts,
+    transcode_mp3,
+)
 
 if TYPE_CHECKING:
     from sxm.api.client import SXMClientAsync
@@ -49,10 +45,6 @@ ICY_METAINT = 16000
 # block does not cost another SXM request
 ICY_TITLE_TTL = 30.0
 
-# how long a finished transcoder has to exit gracefully before it is killed
-TRANSCODER_STOP_TIMEOUT = 5.0
-# how much transcoder output to move per read
-TRANSCODER_CHUNK = 4096
 # how much trailing Content-Length padding to write at once
 PAD_CHUNK = 65536
 # an mp4 `free` box header is 8 bytes: size + type
@@ -72,20 +64,60 @@ def _wants_icy(request: web.Request) -> bool:
     return headers is not None and bool(headers.get("Icy-MetaData"))
 
 
-async def _spawn_transcoder(*args: str) -> async_subprocess.Process:
+class AvTranscoder:
     """
-    Start one ffmpeg transcoder, isolated here so tests can fake it.
+    One `av` encoder per listener, fed decrypted ADTS audio.
 
-    The transcoder reads decrypted ADTS audio on stdin and writes its
-    output format on stdout; stderr is piped so a failed startup can be
-    diagnosed.
+    The encode loop runs in a thread; input arrives through a blocking
+    queue-backed reader/packet iterable and output leaves through a
+    queue-backed sink, so `_serve_transcoded` drains the output queue
+    into `response.write`. `feed` pushes one
+    decrypted chunk; `finish` closes the input and joins the thread.
     """
-    return await create_subprocess_exec(
-        *args,
-        stdin=async_subprocess.PIPE,
-        stdout=async_subprocess.PIPE,
-        stderr=async_subprocess.PIPE,
-    )
+
+    def __init__(self, kind: str, bitrate: str = "") -> None:
+        self._queue: queue.Queue[bytes | None] = queue.Queue()
+        self._reader: _QueueReader | _PacketReader = (
+            _QueueReader() if kind == "m4a" else _PacketReader()
+        )
+        self._thread = threading.Thread(
+            target=self._run,
+            args=(kind, bitrate),
+            daemon=True,
+        )
+        self._thread.start()
+
+    @property
+    def output(self) -> queue.Queue[bytes | None]:
+        """The output queue: chunks of encoded bytes, then a `None` sentinel."""
+        return self._queue
+
+    def feed(self, data: bytes) -> None:
+        """Push one decrypted ADTS chunk into the encoder."""
+        if isinstance(self._reader, _QueueReader):
+            self._reader.put(data)
+        else:
+            for packet in split_adts(data):
+                self._reader.put(packet)
+
+    def finish(self) -> None:
+        """Close the input and wait for the encode loop to finish."""
+        self._reader.close()
+        self._thread.join()
+
+    def _run(self, _kind: str, bitrate: str) -> None:
+        try:
+            if isinstance(self._reader, _QueueReader):
+                remux_m4a_stream(self._reader, _QueueSink(self._queue))  # type: ignore[arg-type]
+            else:
+                transcode_mp3(self._reader, bitrate, _QueueSink(self._queue))  # type: ignore[arg-type]
+        except Exception:
+            # a dead encoder leaves the queue empty; the 503 check
+            # reports it, and the consumer stops draining at the
+            # sentinel below
+            log.warning("av encoder failed", exc_info=True)
+        finally:
+            self._queue.put(None)
 
 
 def parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
@@ -345,13 +377,13 @@ class StreamingMixin:
         """
         Serve a live-transcoded MP3 stream to one listener.
 
-        One `ffmpeg` process per listener: the decrypted ADTS audio goes in
-        on stdin and MP3 comes out on stdout. Needs `ffmpeg` on the server.
-        The stream is chunked because transcoded output has no known length;
-        `filename`, when given, sets the `Content-Disposition` download name.
-        `content_length`, when given, advertises an estimated length and pads
-        the tail instead of chunking (skipped when ICY metadata is requested,
-        because those blocks add bytes of their own).
+        One `av` encoder per listener: the decrypted ADTS audio goes in
+        and MP3 comes out. The stream is chunked because transcoded
+        output has no known length; `filename`, when given, sets the
+        `Content-Disposition` download name. `content_length`, when
+        given, advertises an estimated length and pads the tail instead
+        of chunking (skipped when ICY metadata is requested, because
+        those blocks add bytes of their own).
         """
         bitrate = mp3_bitrate(getattr(self._sxm, "stream_quality", None))
 
@@ -361,7 +393,8 @@ class StreamingMixin:
             genre=genre,
             content_type="audio/mpeg",
             label="MP3",
-            command=mp3_stream_args(bitrate),
+            kind="mp3",
+            bitrate=bitrate,
             audio_factory=audio_factory,
             filename=filename,
             icy=(title_key, fetch_title, fallback_title),
@@ -381,14 +414,14 @@ class StreamingMixin:
         """
         Serve an episode's AAC audio losslessly remuxed into M4A (MP4).
 
-        One `ffmpeg` process per listener copies the decrypted ADTS audio
-        into a fragmented MP4 container on stdout, flushing each fragment
-        as it completes. Needs `ffmpeg` on the server. The stream is
-        chunked because the fragmented container's length is not known in
-        advance; `content_length`, when given, advertises an estimated
-        length and pads the tail with a `free` box instead. ICY metadata is
-        deliberately not offered: interleaving metadata blocks would
-        corrupt the MP4 box structure.
+        One `av` encoder per listener copies the decrypted ADTS audio
+        into a fragmented MP4 container, flushing each fragment as it
+        completes. The stream is chunked because the fragmented
+        container's length is not known in advance; `content_length`,
+        when given, advertises an estimated length and pads the tail
+        with a `free` box instead. ICY metadata is deliberately not
+        offered: interleaving metadata blocks would corrupt the MP4
+        box structure.
         """
         return await self._serve_transcoded(
             request,
@@ -396,14 +429,14 @@ class StreamingMixin:
             genre=genre,
             content_type="audio/mp4",
             label="M4A",
-            command=m4a_stream_args(),
+            kind="m4a",
             audio_factory=audio_factory,
             filename=filename,
             content_length=content_length,
             pad_box=True,
         )
 
-    async def _serve_transcoded(  # noqa: PLR0912
+    async def _serve_transcoded(
         self,
         request: web.Request,
         *,
@@ -411,7 +444,8 @@ class StreamingMixin:
         genre: str | None,
         content_type: str,
         label: str,
-        command: Sequence[str],
+        kind: str,
+        bitrate: str = "",
         audio_factory: AudioFactory,
         filename: str | None = None,
         icy: tuple[str, TitleFetcher, str] | None = None,
@@ -419,49 +453,29 @@ class StreamingMixin:
         pad_box: bool = False,
     ) -> web.StreamResponse:
         """
-        Serve an audio stream produced live by one ffmpeg process per listener.
+        Serve an audio stream produced live by one `av` encoder per listener.
 
-        `command` is the full ffmpeg argv reading piped audio on stdin and
-        writing its output on stdout, and `label` names the format in
-        warnings. Without `content_length` the stream is chunked because the
-        output has no known length; with it the response advertises that
-        estimated length and pads the tail to match, so downloads show a
-        progress bar (the estimate is an upper bound, so the audio itself is
-        never cut short). `filename`, when given, sets the
-        `Content-Disposition` download name. `icy` (`title_key`,
-        `fetch_title`, `fallback_title`) interleaves ICY metadata blocks
-        when the listener asked for them, in which case the estimated length
-        is not used: metadata bytes would be counted against the audio.
+        `kind` picks the encoder (`"m4a"` remux, `"mp3"` transcode at
+        `bitrate`) and `label` names the format in warnings. Without
+        `content_length` the stream is chunked because the output has no
+        known length; with it the response advertises that estimated
+        length and pads the tail to match, so downloads show a progress
+        bar (the estimate is an upper bound, so the audio itself is never
+        cut short). `filename`, when given, sets the `Content-Disposition`
+        download name. `icy` (`title_key`, `fetch_title`, `fallback_title`)
+        interleaves ICY metadata blocks when the listener asked for them,
+        in which case the estimated length is not used: metadata bytes
+        would be counted against the audio.
         """
-        if shutil.which("ffmpeg") is None:
-            log.warning(
-                "%s's %s stream was requested, but ffmpeg is not installed; "
-                "install ffmpeg to enable %s output (the AAC stream works "
-                "without it)",
-                name,
-                label,
-                label,
-            )
-            return web.Response(
-                status=HTTPStatus.NOT_FOUND,
-                text=(
-                    f"{label} output requires ffmpeg, which is not "
-                    "installed on the server"
-                ),
-            )
-
-        process = await _spawn_transcoder(*command)
-        feeder = get_event_loop().create_task(
-            self._feed_transcoder(process, audio_factory())
-        )
-        drainer = get_event_loop().create_task(
-            self._drain_transcoder_stderr(process, label)
-        )
-
         if content_length is not None and icy is not None and _wants_icy(request):
             # ICY metadata blocks add bytes beyond the audio, so an
             # estimated audio length would cut the stream short
             content_length = None
+
+        transcoder = AvTranscoder(kind, bitrate)
+        feeder = get_event_loop().create_task(
+            self._feed_transcoder(transcoder, audio_factory())
+        )
 
         response: web.StreamResponse = web.Response(
             status=HTTPStatus.SERVICE_UNAVAILABLE,
@@ -469,9 +483,7 @@ class StreamingMixin:
         )
 
         try:
-            # PIPE-backed, so present whenever the transcoder spawned
-            stdout = cast("StreamReader", process.stdout)
-            first = await stdout.read(TRANSCODER_CHUNK)
+            first = await self._next_chunk(transcoder)
             if not first:
                 return response
 
@@ -491,7 +503,7 @@ class StreamingMixin:
                 response.enable_chunked_encoding()
             await response.prepare(request)
 
-            audio: AsyncIterator[bytes] = self._iter_transcoded(process, first)
+            audio: AsyncIterator[bytes] = self._iter_transcoded(transcoder, first)
             if icy is not None and _wants_icy(request):
                 title_key, fetch_title, fallback_title = icy
                 audio = self._iter_icy(title_key, fetch_title, fallback_title, audio)
@@ -519,65 +531,40 @@ class StreamingMixin:
             # the listener hung up or the server is shutting down
             pass
         finally:
-            await self._stop_transcoder(process, feeder, drainer)
+            feeder.cancel()
+            with contextlib.suppress(CancelledError):
+                await feeder
+            transcoder.finish()
 
         return response
 
+    async def _next_chunk(self, transcoder: AvTranscoder) -> bytes:
+        """Await the next encoded chunk, or `b""` at the sentinel."""
+        item: bytes | None = await get_event_loop().run_in_executor(
+            None, transcoder.output.get
+        )
+        return item if item is not None else b""
+
     async def _iter_transcoded(
-        self, process: async_subprocess.Process, first: bytes
+        self, transcoder: AvTranscoder, first: bytes
     ) -> AsyncIterator[bytes]:
         """Yield a running transcoder's output as it is produced."""
-        stdout = cast("StreamReader", process.stdout)
         yield first
         while True:
-            chunk = await stdout.read(TRANSCODER_CHUNK)
+            chunk = await self._next_chunk(transcoder)
             if not chunk:
                 return
             yield chunk
 
     async def _feed_transcoder(
-        self, process: async_subprocess.Process, audio: AsyncIterator[bytes]
+        self, transcoder: AvTranscoder, audio: AsyncIterator[bytes]
     ) -> None:
-        """Pipes an audio iterator into the transcoder's stdin."""
-        stdin = cast("StreamWriter", process.stdin)
+        """Feed an audio iterator into the transcoder's input queue."""
         try:
             async for chunk in audio:
-                stdin.write(chunk)
-                await stdin.drain()
+                transcoder.feed(chunk)
         except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
             # the transcoder died; the read side notices and reports it
             pass
         finally:
-            stdin.close()
-
-    async def _drain_transcoder_stderr(
-        self, process: async_subprocess.Process, label: str
-    ) -> None:
-        """Keep the transcoder's stderr empty so it cannot deadlock."""
-        stderr = process.stderr
-        if stderr is None:
-            return
-        data = await stderr.read()
-        if data:
-            log.warning(
-                "%s transcoder stderr: %s", label, data.decode("utf-8", "replace")
-            )
-
-    async def _stop_transcoder(
-        self, process: async_subprocess.Process, *helpers: Task[None]
-    ) -> None:
-        """Cancel a transcoder's helper tasks and ends the transcoder itself."""
-        for task in helpers:
-            task.cancel()
-            with contextlib.suppress(CancelledError):
-                await task
-
-        if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                process.terminate()
-                try:
-                    await wait_for(process.wait(), TRANSCODER_STOP_TIMEOUT)
-                except AsyncTimeoutError:
-                    process.kill()
-                    with contextlib.suppress(ProcessLookupError):
-                        await process.wait()
+            transcoder.finish()

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Drops Python 3.11: the floor is now Python 3.12 (`requires-python >=3.12`), so `override` comes from `typing` instead of `typing_extensions` and the `typing_extensions` dependency is gone
+- Replaces every `ffmpeg`/`ffprobe` subprocess with PyAV (`av==19.1.0`): the proxy's `live.m4a`/`live.mp3` and episode `stream.m4a`/`stream.mp3` routes, `sxm episodes download`, the player's `probe_duration`/`splice_file(s)` helpers and the `AvRecorder` demux loops behind `HLSWorker` and `CLIPlayerWorker` all run in-process, so no `ffmpeg` binary is needed at runtime (only for the `just ffmpeg` record check and the test fixtures)
 - Fixes XTRA channel streams resolving shared `xtra/` segment paths against the wrong channel's timeline: the requesting channel's id is threaded from the segment route through segment fetching and air-time resolution, so `get_segment` and `segment_air_time` accept an optional `channel` and the served-segment callback receives it too
 - Merges the [sxm-player](https://github.com/AngellusMortis/sxm-player) application into this package: `sxm player` runs the supervised player (the built-in `CLIPlayer` by default) and `sxm server` runs the supervised HLS proxy without a player. Both need the `player` extra: `pip install 'sxm[player]'`
 - Retires the separate `sxm-player` distribution and its `sxm-player` CLI; the archiver-related options (`--output-folder`, `--export-mp3`, `--stream-reset-time`, …) only exist on `sxm player`

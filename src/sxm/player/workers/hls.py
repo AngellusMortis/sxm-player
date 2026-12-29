@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import pathlib
-import shlex
 import tempfile
 import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, override
 
+from sxm.player.av import AvRecorder
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.utils import (
     AudioFormat,
-    FFmpeg,
-    ffmpeg_audio_options,
     find_free_port,
     path_uri,
     probe_duration,
@@ -25,18 +23,12 @@ from .base import SXMLoopedWorker
 __all__ = ["HLSWorker"]
 
 
-# `-c:a copy` belongs to the playback output that follows it, so the
-# relayed stream keeps SXM's source AAC untouched; the optional stream
-# file is a second output and appends its own options after
-FFMPEG_COMMAND = (
-    "ffmpeg -nostdin -y -loglevel warning -f hls -i {} -c:a copy -f mpegts {} "
-)
-FFMPEG_PROTOCOLS = [
+RELAY_PROTOCOLS = [
     "udp",
     "unix",
 ]
 # fetching the first segment from upstream (login, HLS ladder, segment
-# fetch latency) can lag ffmpeg's launch by several seconds; the
+# fetch latency) can lag the recorder's launch by several seconds; the
 # missing-stream-file check only fires once this window has passed
 STREAM_FILE_GRACE = 30.0
 
@@ -49,22 +41,21 @@ SOCKET_TEMP_DIR = "sxm-sockets"
 STREAM_RESET_MIN_DURATION = 12 * 60 * 60
 
 
-class HLSWorker(SXMLoopedWorker, FFmpeg):
+class HLSWorker(SXMLoopedWorker):
     """Fetch and serve HLS streams."""
 
     NAME = "hls"
 
-    # the relay and the raw stream buffer have no trailer to write, and
-    # ffmpeg only acts on SIGTERM at its next playlist reload, up to a
-    # segment length away
-    _finalize_output = False
-
+    # the relay and the raw stream buffer have no trailer to write, so
+    # the recorder closes its containers when the loop ends rather than
+    # flushing a trailer
     channel_id: str
     stream_file: str | None = None
     stream_url: str
     stream_protocol: str
     playback_url: str
 
+    _recorder: AvRecorder | None = None
     _start: float = 0
     _stream_started: bool = False
     _stream_reset_at: tuple[int, int] | None = None
@@ -97,7 +88,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         elif playback_port == 0:
             playback_port = find_free_port(ip, udp=True)
 
-        self.playback_url, output_options = self._get_playback_url(
+        self.playback_url = self._get_playback_url(
             stream_protocol, ip, playback_port, channel_id, port, socket_folder
         )
 
@@ -114,17 +105,9 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
 
             log_message += f" ({path_uri(self.stream_file)})"
 
-            output_options = (
-                f"{output_options} {ffmpeg_audio_options(self.stream_file)} "
-                # stream_file is absolute, so the doubled slash completes a
-                # canonical file:///authority-free URI
-                f"file://{shlex.quote(self.stream_file)}"
-            )
-
         self._stream_reset_at = stream_reset_at
 
         self._log.info(log_message)
-        self.command = FFMPEG_COMMAND.format(self.stream_url, output_options)
 
     def _get_playback_url(
         self,
@@ -134,33 +117,27 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         channel_id: str,
         proxy_port: int,
         socket_folder: str | None,
-    ) -> tuple[str, str]:
-        if stream_protocol not in FFMPEG_PROTOCOLS:
+    ) -> str:
+        if stream_protocol not in RELAY_PROTOCOLS:
             self._log.warning(
                 f"Unknown stream protocol: {stream_protocol}, defaulting to udp"
             )
             stream_protocol = "udp"
 
-        output_options = ""
         if stream_protocol == "udp":
-            playback_url = f"udp://{ip}:{port}"
-            output_options = f"{playback_url}"
-        else:
-            if socket_folder is None:
-                socket_folder = str(Path(tempfile.gettempdir()) / SOCKET_TEMP_DIR)
+            return f"udp://{ip}:{port}"
+        if socket_folder is None:
+            socket_folder = str(Path(tempfile.gettempdir()) / SOCKET_TEMP_DIR)
 
-            # the proxy port keys the socket to this instance, so
-            # coexisting players recording the same channel do not
-            # fight over one socket file in the shared folder
-            pathlib.Path(socket_folder).mkdir(parents=True, exist_ok=True)
-            socket_file = str(Path(socket_folder) / f"{channel_id}.{proxy_port}.sock")
-            if pathlib.Path(socket_file).exists():
-                pathlib.Path(socket_file).unlink()
+        # the proxy port keys the socket to this instance, so
+        # coexisting players recording the same channel do not
+        # fight over one socket file in the shared folder
+        pathlib.Path(socket_folder).mkdir(parents=True, exist_ok=True)
+        socket_file = str(Path(socket_folder) / f"{channel_id}.{proxy_port}.sock")
+        if pathlib.Path(socket_file).exists():
+            pathlib.Path(socket_file).unlink()
 
-            playback_url = f"unix:/{socket_file}"
-            output_options = f"-listen 1 {playback_url}"
-
-        return (playback_url, output_options)
+        return f"unix:/{socket_file}"
 
     @override
     def loop(self) -> None:
@@ -172,7 +149,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
 
             self._stream_started = True
             self._start = time.monotonic()
-            self.start_ffmpeg()
+            self._start_recorder()
             self.push_event(
                 EventMessage(
                     self.name,
@@ -188,20 +165,15 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             self._log.info(f"SXM Client is dead, stopping {self.name}")
             self.local_shutdown_event.set()
             return
-        if not self.check_process():
-            # drain stderr before shutting down: the exit reason is the
-            # one thing that explains why the recorder died, and this is
-            # the last loop pass that can still read the pipe. Capture the
-            # exit code here too, before anything else can reap it, and
-            # log both unconditionally so even a clean exit with empty
-            # stderr leaves a reason in the log.
-            lines = self.read_errors()
+        if self._recorder is None or not self._recorder.is_alive():
+            # drain errors before shutting down: the exit reason is the
+            # one thing that explains why the recorder died
+            lines = self._recorder.read_errors() if self._recorder is not None else []
             if lines:
                 self._log.warning(
-                    "ffmpeg exited with stderr:\n" + "".join(lines).rstrip("\n")
+                    "av exited with stderr:\n" + "".join(lines).rstrip("\n")
                 )
-            exit_code = self.process.returncode if self.process is not None else None
-            self._log.info(f"ffmpeg exited with code {exit_code}, stopping {self.name}")
+            self._log.info(f"av recorder exited, stopping {self.name}")
             self.local_shutdown_event.set()
             return
         if (
@@ -214,11 +186,11 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             return
 
         if self._check_scheduled_reset():
-            # the buffer reset swapped ffmpeg underneath us; stderr from
-            # the old process was drained at its stop, so this pass is done
+            # the buffer reset swapped the recorder underneath us; errors
+            # from the old one were drained at its stop, so this pass is done
             return
 
-        lines = self.read_errors()
+        lines = self._recorder.read_errors()
 
         if len(lines) > 0:
             self._log.debug(f"adding {len(lines)} of stderr to shared memory")
@@ -234,7 +206,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         math against the fresh stream file.
 
         The reset lands on a hard recorder restart (the buffer cannot be
-        trimmed while ffmpeg appends to it), so the scheduled time defaults
+        trimmed while the recorder appends to it), so the scheduled time defaults
         to a low-contention hour; only the archive block straddling the
         reset loses its tail, nothing spliced from the archive is affected.
         """
@@ -266,7 +238,7 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             return False
 
         # the moment the reset time passes, one probe decides for the day;
-        # probing on every loop pass would hammer ffprobe
+        # probing on every loop pass would hammer av
         self._reset_last_check = today
 
         duration = probe_duration(self.stream_file)
@@ -277,12 +249,12 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
             f"stream file is {duration / 3600:.1f} hours long, resetting it "
             f"at the scheduled {reset_hour:02d}:{reset_minute:02d} local time"
         )
-        self.stop_ffmpeg()
+        self._stop_recorder()
         if pathlib.Path(self.stream_file).exists():
             pathlib.Path(self.stream_file).unlink()
-        # the missing-file grace must start over with the new ffmpeg
+        # the missing-file grace must start over with the new recorder
         self._start = time.monotonic()
-        self.start_ffmpeg()
+        self._start_recorder()
         # a fresh start re-anchors the parent's spawn time for this
         # channel; the server's next segment refreshes the anchor
         self.push_event(
@@ -294,9 +266,30 @@ class HLSWorker(SXMLoopedWorker, FFmpeg):
         )
         return True
 
+    def _start_recorder(self) -> None:
+        outputs = [self.playback_url]
+        mp3_output = None
+        if self.stream_file is not None:
+            if self.stream_file.endswith(".mp3"):
+                mp3_output = self.stream_file
+            else:
+                outputs.append(self.stream_file)
+        self._recorder = AvRecorder(
+            self.stream_url,
+            outputs,
+            input_format="hls",
+            mp3_output=mp3_output,
+        )
+        self._recorder.start()
+
+    def _stop_recorder(self) -> None:
+        if self._recorder is not None:
+            self._recorder.stop()
+            self._recorder = None
+
     @override
     def cleanup(self) -> None:
-        self.stop_ffmpeg()
+        self._stop_recorder()
 
         # scoped recorders stay silent: the supervisor synthesizes the
         # per-channel teardown (and restart) once it reaps the worker, so a

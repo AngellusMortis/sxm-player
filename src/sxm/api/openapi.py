@@ -409,8 +409,8 @@ def build_openapi_spec() -> dict[str, Any]:
                     "tags": ["Channels"],
                     "summary": "Play the channel as a live-transcoded MP3 stream",
                     "description": (
-                        "One `ffmpeg` process per listener transcodes the "
-                        "AAC stream to MP3, so the route needs `ffmpeg` on "
+                        "One PyAV encoder per listener transcodes the "
+                        "AAC stream to MP3 (bundled with PyAV) "
                         "the server"
                     ),
                     "operationId": "getLiveMp3",
@@ -421,9 +421,7 @@ def build_openapi_spec() -> dict[str, Any]:
                             "The transcoded MP3 stream",
                             headers=_icy_response_headers(),
                         ),
-                        "404": _empty_response(
-                            "No channel matches the id, or `ffmpeg` is not installed"
-                        ),
+                        "404": _empty_response("No channel matches the id"),
                         "503": _empty_response("The transcoder produced no audio"),
                     },
                 }
@@ -433,9 +431,9 @@ def build_openapi_spec() -> dict[str, Any]:
                     "tags": ["Channels"],
                     "summary": "Play the channel as a live-remuxed M4A stream",
                     "description": (
-                        "One `ffmpeg` process per listener remuxes the "
+                        "One PyAV encoder per listener remuxes the "
                         "AAC stream losslessly into a fragmented MP4 "
-                        "container, so the route needs `ffmpeg` on the server. "
+                        "container (bundled with PyAV). "
                         "The output is chunked with no known length and no "
                         "byte ranges; ICY metadata is not offered because "
                         "interleaved metadata would corrupt the MP4 box "
@@ -448,9 +446,7 @@ def build_openapi_spec() -> dict[str, Any]:
                             "audio/mp4",
                             "The losslessly remuxed M4A stream",
                         ),
-                        "404": _empty_response(
-                            "No channel matches the id, or `ffmpeg` is not installed"
-                        ),
+                        "404": _empty_response("No channel matches the id"),
                         "503": _empty_response("The transcoder produced no audio"),
                     },
                 }
@@ -672,11 +668,11 @@ def build_openapi_spec() -> dict[str, Any]:
                     "description": (
                         "The episode's decrypted AAC audio is losslessly "
                         "remuxed into a fragmented MP4 (M4A) container with "
-                        "`ffmpeg` and streamed progressively. The response "
+                        "and streamed progressively. The response "
                         "advertises an estimated `Content-Length` (a "
                         "deliberate upper bound, padded with a trailing "
                         "`free` box) so downloads show progress, but there "
-                        "is no byte-range support. Needs `ffmpeg` on the "
+                        "is no byte-range support. "
                         "server. ICY metadata is not interleaved, because "
                         "metadata blocks would corrupt the MP4 box structure"
                     ),
@@ -704,9 +700,7 @@ def build_openapi_spec() -> dict[str, Any]:
                                 },
                             },
                         ),
-                        "404": _empty_response(
-                            "No episode matches the id, or `ffmpeg` is not installed"
-                        ),
+                        "404": _empty_response("No episode matches the id"),
                         "503": _empty_response(
                             "The episode's audio could not be fetched or remuxed"
                         ),
@@ -719,11 +713,11 @@ def build_openapi_spec() -> dict[str, Any]:
                     "summary": "Stream the episode transcoded to MP3 audio",
                     "description": (
                         "The episode's decrypted AAC audio is transcoded to "
-                        "MP3 on the fly with `ffmpeg` and streamed "
+                        "MP3 on the fly and streamed "
                         "progressively. The response advertises an estimated "
                         "`Content-Length` (a deliberate upper bound, padded "
                         "with a zero tail) so downloads show progress, but "
-                        "there is no byte-range support. Needs `ffmpeg` on "
+                        "there is no byte-range support. "
                         "the server; requests with `Icy-MetaData: 1` "
                         "interleave metadata blocks and fall back to chunked "
                         "encoding without a `Content-Length`"
@@ -755,9 +749,7 @@ def build_openapi_spec() -> dict[str, Any]:
                                 },
                             },
                         ),
-                        "404": _empty_response(
-                            "No episode matches the id, or `ffmpeg` is not installed"
-                        ),
+                        "404": _empty_response("No episode matches the id"),
                         "503": _empty_response(
                             "The episode's audio could not be fetched or transcoded"
                         ),
