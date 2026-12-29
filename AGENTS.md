@@ -21,6 +21,19 @@ Python library and CLI for the SiriusXM internet radio service, published to PyP
 - `tests/`: client pytest suite + sample SXM API JSON fixtures (fixtures live in `tests/conftest.py`); `tests/player/` is the player suite; `tests/test_style.py` checks the suite's own style.
 - `docs/`: markdown docs built with zensical (`zensical.toml`) and published to GitHub Pages by `.github/workflows/docs.yml`. `docs/` covers the client (including `docs/http-server.md`, the proxy's internals), `docs/player/` the player app, and `docs/player/architecture/` a page per worker/player class; the API references render via mkdocstrings. `docs/channels.md` renders its tables from `docs/_data/channels.csv` through the `channel_table` macro in `docs/macros.py`; regenerating the CSV means updating the snapshot date on the page in the same change. `docs/usage.md` takes the proxy option defaults from `docs/_data/cli.json`, and `docs/player/usage.md` includes its player class example from `docs/_examples/my_player.py`; tests compare both with the code. Zensical needs py3.12+, so it runs in an isolated uvx py3.13 environment. Root CONTRIBUTING/HISTORY/AUTHORS.md are pulled in with snippet includes.
 
+## Agent scratch space
+
+- `.scratch/` at the repo root is the only place for throwaway agent
+  experiments (uv probes, ad-hoc scripts, temp files). It is gitignored.
+  Clean it before starting a new task or thread, and at the end of a
+  task: `rm -rf .scratch/*`.
+- Never put scratch files in `.cache/` or `site/`: zensical owns them
+  (`.cache/mkdocstrings.json` cache, `site/` build output).
+- The uv global cache is `~/.cache/uv` and the uv tool dir is
+  `~/.local/share/uv`; both are in `agent.sandbox_permissions.write_paths`
+  in the global and project Zed settings, so `uv run`/`uvx` may write
+  there without approval prompts. Do not redirect them into the repo.
+
 ## Conventions
 
 - NEVER read `.json` or any other sample/fixture file directly into context (no `read_file` on them, no dumping them into output). If you need their contents, use `terminal` to extract only the specific pieces you need.

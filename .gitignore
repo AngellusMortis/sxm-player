@@ -42,4 +42,5 @@ venv/
 .ty_cache/
 
 # agent scratch space
+.scratch/
 .cache/
