@@ -10,7 +10,7 @@ import re
 from asyncio.exceptions import CancelledError
 from http import HTTPStatus
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast, overload, override
 from unittest.mock import AsyncMock, MagicMock, _Call, patch
 
 import pytest
@@ -38,6 +38,7 @@ from sxm.api.http import (
     proxy_match,
     run_http_server,
 )
+from sxm.api.http.episodes import EpisodesRequestHandler
 from sxm.api.http.streaming import ICY_METAINT, STREAM_JOIN_SEGMENTS
 from sxm.api.openapi import DOCS_URL, OPENAPI_URL, build_openapi_spec, spec_path
 from sxm.api.payloads import episode_payload, show_detail_payload, show_payload
@@ -46,7 +47,8 @@ from sxm.models import QualitySize, XMChannel
 
 if TYPE_CHECKING:
     import contextlib
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Awaitable, Callable, Iterator, Sequence
+    from typing import SupportsIndex
 
 T = TypeVar("T")
 
@@ -127,7 +129,10 @@ def stub_request(
     return cast(
         "web.Request",
         SimpleNamespace(
-            path=path, query=query or {}, headers=headers, query_string=query_string
+            path=path,
+            query=query or {},
+            headers=headers,
+            query_string=query_string,
         ),
     )
 
@@ -173,7 +178,8 @@ def by_path(mapping: dict[str, T]) -> Callable[..., T]:  # noqa: UP047
 
 @pytest.fixture(name="isolate_cache", autouse=True)
 def isolate_cache_fixture(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
 ) -> pathlib.Path:
     # episode audio files are cached on disk; keep every test off the real
     # XDG cache directory and hand back the temp root so tests can inspect it
@@ -228,7 +234,9 @@ def adts_frames(count: int, frame_len: int = 400) -> bytes:
 
 
 def stream_playlist(
-    uris: list[str], iv_hex: str | None = None, media_sequence: int = 100
+    uris: list[str],
+    iv_hex: str | None = None,
+    media_sequence: int = 100,
 ) -> str:
     """Build a stream playlist for the tests."""
     key_line = '#EXT-X-KEY:METHOD=AES-128,URI="/key/stream-key"'
@@ -250,7 +258,9 @@ def encrypted_segments(payloads: list[bytes]) -> tuple[list[str], dict[str, byte
 
 
 def serve_segments(
-    stub_sxm: StubSXM, payloads: list[bytes], iv_hex: str | None = None
+    stub_sxm: StubSXM,
+    payloads: list[bytes],
+    iv_hex: str | None = None,
 ) -> list[str]:
     # wires the stub client so a stream of these payloads is playable
     """Serve encrypted segments through a handler."""
@@ -273,7 +283,10 @@ class FakeStreamResponse:
     drop_error: type[Exception] = ConnectionResetError
 
     def __init__(
-        self, *, status: int = 200, headers: dict[str, str] | None = None
+        self,
+        *,
+        status: int = 200,
+        headers: dict[str, str] | None = None,
     ) -> None:
         self.status = status
         self.headers = headers
@@ -349,14 +362,17 @@ def run_stream(
 
 
 def run_middleware(
-    path: str, handler_stub: AsyncMock, query_string: str = ""
+    path: str,
+    handler_stub: AsyncMock,
+    query_string: str = "",
 ) -> web.StreamResponse:
     # invokes the middleware directly with a namespace request
     """Run middleware against a stub request."""
     return asyncio.run(
         trailing_slash_middleware(
-            stub_request(path, query_string=query_string), handler_stub
-        )
+            stub_request(path, query_string=query_string),
+            handler_stub,
+        ),
     )
 
 
@@ -458,7 +474,8 @@ def test_decrypt_segment_uses_explicit_iv() -> None:
 def test_parse_stream_playlist_reads_segments_in_order() -> None:
     """Test parse_stream_playlist reading the segments in order."""
     playlist = stream_playlist(
-        ["live/guid/primary/0.aac", "live/guid/primary/1.aac"], iv_hex=STREAM_IV.hex()
+        ["live/guid/primary/0.aac", "live/guid/primary/1.aac"],
+        iv_hex=STREAM_IV.hex(),
     )
 
     segments = parse_stream_playlist(playlist)
@@ -480,7 +497,7 @@ def test_parse_stream_playlist_tracks_key_lines() -> None:
             "xtra/clip-a/0.aac",
             '#EXT-X-KEY:METHOD=AES-128,URI="/key/second",IV=0x' + "cd" * 16,
             "xtra/clip-b/0.aac",
-        ]
+        ],
     )
 
     segments = parse_stream_playlist(playlist)
@@ -563,7 +580,9 @@ def test_parse_stream_playlist_extinf_attaches_to_next_segment() -> None:
     ],
 )
 def test_proxy_match_kinds(
-    path: str, expected_kind: str, expected_params: dict[str, str]
+    path: str,
+    expected_kind: str,
+    expected_params: dict[str, str],
 ) -> None:
     """Test proxy_match naming the kind and params of each route."""
     assert proxy_match(path) == ProxyMatch(expected_kind, expected_params)
@@ -708,7 +727,8 @@ def test_middleware_rejects_slashed_file_paths(path: str) -> None:
 
 
 def test_stream_unknown_channel_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream for an unknown channel."""
     stub_sxm.get_channel.return_value = None
@@ -720,7 +740,8 @@ def test_stream_unknown_channel_404(
 
 
 def test_stream_serves_decrypted_segments(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream serving each decrypted segment once."""
     payloads = [adts_frames(2), adts_frames(3), adts_frames(4)]
@@ -737,7 +758,8 @@ def test_stream_serves_decrypted_segments(
 
 
 def test_stream_trims_lead_in_before_first_frame(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream trimming the lead-in before the first frame."""
     lead_in = b"ID3" + b"\x00" * 49
@@ -750,7 +772,8 @@ def test_stream_trims_lead_in_before_first_frame(
 
 
 def test_stream_derives_iv_from_media_sequence(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream deriving the IV from the media sequence."""
     # a key line without an iv leaves it to the media sequence number
@@ -758,7 +781,8 @@ def test_stream_derives_iv_from_media_sequence(
     payload = adts_frames(2)
     stub_sxm.get_playlist.return_value = stream_playlist([uri], media_sequence=100)
     stub_sxm.get_segment.return_value = encrypt_segment(
-        payload, iv=(100).to_bytes(16, "big")
+        payload,
+        iv=(100).to_bytes(16, "big"),
     )
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
@@ -768,7 +792,8 @@ def test_stream_derives_iv_from_media_sequence(
 
 
 def test_stream_joins_near_the_live_edge(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream joining near the live edge."""
     uris = [f"live/guid/primary/{i}.aac" for i in range(6)]
@@ -788,7 +813,8 @@ def test_stream_joins_near_the_live_edge(
 
 
 def test_stream_join_does_not_dump_backlog(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream not replaying the backlog after it joins."""
     uris = [f"live/guid/primary/{i}.aac" for i in range(6)]
@@ -808,7 +834,8 @@ def test_stream_join_does_not_dump_backlog(
 
 
 def test_stream_rotates_keys(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream rotating keys between segments."""
     second_key = bytes(range(16, 32))
@@ -819,16 +846,17 @@ def test_stream_rotates_keys(
     # encrypted with different keys
     second_pad = 16 - len(second) % 16
     second_encryptor = Cipher(
-        algorithms.AES(second_key), modes.CBC(STREAM_IV)
+        algorithms.AES(second_key),
+        modes.CBC(STREAM_IV),
     ).encryptor()
     stub_sxm.get_segment.side_effect = by_path(
         {
             first_uri: encrypt_segment(first),
             second_uri: second_encryptor.update(
-                second + bytes([second_pad]) * second_pad
+                second + bytes([second_pad]) * second_pad,
             )
             + second_encryptor.finalize(),
-        }
+        },
     )
     stub_sxm.get_playback_key.side_effect = {
         "first": STREAM_KEY,
@@ -843,7 +871,7 @@ def test_stream_rotates_keys(
             first_uri,
             '#EXT-X-KEY:METHOD=AES-128,URI="/key/second",IV=0x' + STREAM_IV.hex(),
             second_uri,
-        ]
+        ],
     )
     stub_sxm.get_playlist.return_value = playlist
 
@@ -854,7 +882,8 @@ def test_stream_rotates_keys(
 
 
 def test_stream_skips_segments_without_a_key(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream skipping segments without a key."""
     uri = "live/guid/primary/0.aac"
@@ -869,11 +898,12 @@ def test_stream_skips_segments_without_a_key(
 
 
 def test_stream_skips_upstream_passthrough_urls(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream skipping upstream passthrough URLs."""
     stub_sxm.get_playlist.return_value = stream_playlist(
-        ["http://ads.example.com/preroll.ts"]
+        ["http://ads.example.com/preroll.ts"],
     )
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
@@ -884,7 +914,8 @@ def test_stream_skips_upstream_passthrough_urls(
 
 
 def test_stream_drops_undecryptable_segment(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream dropping a segment it cannot decrypt."""
     # a segment that is not block aligned is corrupt; it is skipped
@@ -892,13 +923,14 @@ def test_stream_drops_undecryptable_segment(
     good_uri, bad_uri = "live/guid/primary/0.aac", "live/guid/primary/1.aac"
     payload = adts_frames(2)
     stub_sxm.get_playlist.return_value = stream_playlist(
-        [good_uri, bad_uri], iv_hex=STREAM_IV.hex()
+        [good_uri, bad_uri],
+        iv_hex=STREAM_IV.hex(),
     )
     stub_sxm.get_segment.side_effect = by_path(
         {
             good_uri: encrypt_segment(payload),
             bad_uri: b"not-aligned",
-        }
+        },
     )
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
@@ -908,7 +940,8 @@ def test_stream_drops_undecryptable_segment(
 
 
 def test_stream_skips_refused_segment(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream skipping a segment SXM refuses."""
     # a segment whose stream urls lapsed is skipped like any other missing
@@ -916,7 +949,8 @@ def test_stream_skips_refused_segment(
     first_uri, second_uri = "live/guid/primary/0.aac", "live/guid/primary/1.aac"
     payload = adts_frames(2)
     stub_sxm.get_playlist.return_value = stream_playlist(
-        [first_uri, second_uri], iv_hex=STREAM_IV.hex()
+        [first_uri, second_uri],
+        iv_hex=STREAM_IV.hex(),
     )
 
     def get_segment(uri: str, **_kwargs: object) -> bytes:
@@ -934,7 +968,8 @@ def test_stream_skips_refused_segment(
 
 
 def test_stream_sends_unseen_segment_after_sequence_rewind(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream sending an unseen segment after a sequence rewind."""
     # a playlist restart rewinds its sequence numbers; segments the stream
@@ -951,7 +986,7 @@ def test_stream_sends_unseen_segment_after_sequence_rewind(
         {
             first_uri: encrypt_segment(first),
             second_uri: encrypt_segment(second),
-        }
+        },
     )
     stub_sxm.get_playback_key.return_value = STREAM_KEY
 
@@ -983,7 +1018,8 @@ def test_stream_disconnect_stops_writing(
 
 
 def test_stream_disconnect_before_the_response_starts(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream when the listener hangs up before it starts."""
     serve_segments(stub_sxm, [adts_frames(1)])
@@ -1010,7 +1046,8 @@ def expected_icy_block(stream_title: str) -> bytes:
 
 
 def test_stream_without_icy_header_carries_no_metadata(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream without the Icy-MetaData header."""
     # 18000 bytes, past one metadata boundary, but a plain listener asked
@@ -1027,7 +1064,8 @@ def test_stream_without_icy_header_carries_no_metadata(
 
 
 def test_stream_interleaves_icy_blocks_on_boundaries(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream interleaving ICY blocks on ICY_METAINT boundaries."""
     # XTRA channels and SXM failures fall back to the channel's name
@@ -1036,7 +1074,10 @@ def test_stream_interleaves_icy_blocks_on_boundaries(
     serve_segments(stub_sxm, [payload])
 
     response = run_stream(
-        handler, "/api/channels/octane/live.aac", sleeps=1, headers=ICY_HEADERS
+        handler,
+        "/api/channels/octane/live.aac",
+        sleeps=1,
+        headers=ICY_HEADERS,
     )
 
     assert response.headers is not None
@@ -1050,7 +1091,8 @@ def test_stream_interleaves_icy_blocks_on_boundaries(
 
 
 def test_stream_icy_title_comes_from_now_playing(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream taking its ICY title from now playing."""
     payload = adts_frames(45)
@@ -1061,14 +1103,18 @@ def test_stream_icy_title_comes_from_now_playing(
         return_value={"artist": "Artist", "title": "Song"},
     ):
         response = run_stream(
-            handler, "/api/channels/octane/live.aac", sleeps=1, headers=ICY_HEADERS
+            handler,
+            "/api/channels/octane/live.aac",
+            sleeps=1,
+            headers=ICY_HEADERS,
         )
 
     assert expected_icy_block("Artist - Song") in response.chunks
 
 
 def test_stream_icy_title_is_fetched_once_within_ttl(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live AAC stream fetching the ICY title once within its TTL."""
     # 33200 bytes crosses two boundaries, but one title serves both blocks
@@ -1077,7 +1123,10 @@ def test_stream_icy_title_is_fetched_once_within_ttl(
     serve_segments(stub_sxm, [payload])
 
     response = run_stream(
-        handler, "/api/channels/octane/live.aac", sleeps=1, headers=ICY_HEADERS
+        handler,
+        "/api/channels/octane/live.aac",
+        sleeps=1,
+        headers=ICY_HEADERS,
     )
 
     assert response.chunks == [
@@ -1134,7 +1183,8 @@ def patch_transcoder(
 
 
 def test_mp3_stream_unknown_channel_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live MP3 stream for an unknown channel."""
     stub_sxm.get_channel.return_value = None
@@ -1179,7 +1229,8 @@ def test_mp3_stream_transcodes_the_configured_quality(
 
 
 def test_mp3_stream_interleaves_icy_blocks(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live MP3 stream interleaving ICY blocks."""
     stub_sxm.get_now_playing.return_value = None
@@ -1189,7 +1240,9 @@ def test_mp3_stream_interleaves_icy_blocks(
 
     with patch_transcoder(proc):
         response = run_stream(
-            handler, "/api/channels/octane/live.mp3", headers=ICY_HEADERS
+            handler,
+            "/api/channels/octane/live.mp3",
+            headers=ICY_HEADERS,
         )
 
     assert response.headers is not None
@@ -1202,7 +1255,8 @@ def test_mp3_stream_interleaves_icy_blocks(
 
 
 def test_mp3_stream_dead_transcoder_503(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live MP3 stream with a transcoder that produces no audio."""
     # a transcoder that exits before producing any audio is a service
@@ -1246,7 +1300,8 @@ def test_mp3_stream_disconnect_stops_the_transcoder(
 
 
 def test_m4a_stream_unknown_channel_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live M4A stream for an unknown channel."""
     stub_sxm.get_channel.return_value = None
@@ -1258,7 +1313,8 @@ def test_m4a_stream_unknown_channel_404(
 
 
 def test_m4a_stream_remuxes_the_source_audio(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live M4A stream remuxing the source audio."""
     serve_segments(stub_sxm, [adts_frames(2)])
@@ -1279,7 +1335,8 @@ def test_m4a_stream_remuxes_the_source_audio(
 
 
 def test_m4a_stream_remuxes_losslessly(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live M4A stream feeding decrypted audio to the remuxer."""
     payload = adts_frames(2)
@@ -1293,7 +1350,8 @@ def test_m4a_stream_remuxes_losslessly(
 
 
 def test_m4a_stream_does_not_interleave_icy(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live M4A stream not interleaving ICY blocks."""
     stub_sxm.get_now_playing.return_value = None
@@ -1302,7 +1360,9 @@ def test_m4a_stream_does_not_interleave_icy(
 
     with patch_transcoder(proc):
         response = run_stream(
-            handler, "/api/channels/octane/live.m4a", headers=ICY_HEADERS
+            handler,
+            "/api/channels/octane/live.m4a",
+            headers=ICY_HEADERS,
         )
 
     assert response.headers is not None
@@ -1311,7 +1371,8 @@ def test_m4a_stream_does_not_interleave_icy(
 
 
 def test_m4a_stream_dead_transcoder_503(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the live M4A stream with a transcoder that produces no audio."""
     # a transcoder that exits before producing any audio is a service
@@ -1342,7 +1403,8 @@ async def stop_sleep(_delay: float) -> None:
 
 
 def test_feed_transcoder_pipes_decrypted_audio(
-    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+    channels_handler: ChannelsRequestHandler,
+    stub_sxm: StubSXM,
 ) -> None:
     """Test _feed_transcoder piping the decrypted audio to the transcoder."""
     payloads = [adts_frames(2), adts_frames(3)]
@@ -1365,7 +1427,8 @@ def test_feed_transcoder_pipes_decrypted_audio(
 
 
 def test_feed_transcoder_ignores_a_dead_transcoder(
-    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+    channels_handler: ChannelsRequestHandler,
+    stub_sxm: StubSXM,
 ) -> None:
     """Test _feed_transcoder ignoring a transcoder whose queue broke."""
     # a transcoder whose input broke must not take the request down; the
@@ -1378,7 +1441,7 @@ def test_feed_transcoder_ignores_a_dead_transcoder(
         channels_handler._feed_transcoder(
             proc,  # type: ignore[ty:invalid-argument-type]
             channels_handler._iter_audio("octane"),
-        )
+        ),
     )
 
     assert proc.finished
@@ -1390,7 +1453,8 @@ def test_feed_transcoder_ignores_a_dead_transcoder(
 
 
 def test_channels(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the channels route serving the lineup with XTRA channels."""
     stub_sxm.get_channels.return_value = [{"entity": {"id": "octane-guid"}}]
@@ -1403,12 +1467,15 @@ def test_channels(
     assert response.headers["Content-Type"] == "application/json; charset=utf-8"
     # the unified lineup served over the proxy includes XTRA channels
     stub_sxm.get_channels.assert_awaited_once_with(
-        xtra_channels=True, channel_type=None, sort=None
+        xtra_channels=True,
+        channel_type=None,
+        sort=None,
     )
 
 
 def test_channels_filters(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the channels route passing its filters to get_channels."""
     stub_sxm.get_channels.return_value = [{"entity": {"id": "octane-guid"}}]
@@ -1428,7 +1495,8 @@ def test_channels_filters(
 
 
 def test_channels_unavailable(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the channels route with an empty lineup."""
     # an empty lineup means the SXM session is broken, so it is a service
@@ -1441,7 +1509,8 @@ def test_channels_unavailable(
 
 
 def test_channels_retrieval_error(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the channels route when get_channels raises."""
     stub_sxm.get_channels.side_effect = RuntimeError("session gone")
@@ -1452,7 +1521,8 @@ def test_channels_retrieval_error(
 
 
 def test_channel_serves_one_channel(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the channel route serving one channel."""
     stub_sxm.get_channel.return_value = fake_channel()
@@ -1472,7 +1542,8 @@ def test_channel_serves_one_channel(
 
 
 def test_channel_unknown_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the channel route for an unknown channel."""
     stub_sxm.get_channel.return_value = None
@@ -1484,7 +1555,8 @@ def test_channel_unknown_404(
 
 
 def test_now_playing_unknown_channel(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the now-playing route for an unknown channel."""
     stub_sxm.get_channel.return_value = None
@@ -1496,12 +1568,14 @@ def test_now_playing_unknown_channel(
 
 
 def test_now_playing_xtra_channel(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the now-playing route rejecting an XTRA channel."""
     # XTRA channels stream curated clips on demand and never have live data
     stub_sxm.get_channel.return_value = fake_channel(
-        id="octane-just-music", is_xtra=True
+        id="octane-just-music",
+        is_xtra=True,
     )
 
     response = fetch(handler, "/api/channels/octane-just-music/now-playing/")
@@ -1514,7 +1588,7 @@ def test_now_playing_xtra_channel(
         "error": (
             "'octane-just-music' is an XTRA channel (curated clips streamed "
             "on demand), so it has no live now-playing data"
-        )
+        ),
     }
     stub_sxm.get_now_playing.assert_not_awaited()
 
@@ -1548,7 +1622,7 @@ def test_now_playing(
                 "url": "https://imgsrv-sxm-prod-device.streaming.siriusxm.com/eyJrZXkiOiJsaXZlLzg5Lzg5M2M1YTEyYjBkYzRlN2E3YjNkODZmNjBmMmZiOTU0XzE3OTc0NjcwOTQuanBlZyIsImVkaXRzIjpbeyJyZXNpemUiOnsid2lkdGgiOjQ1MCwiaGVpZ2h0Ijo0NTB9fSx7ImZvcm1hdCI6eyJ0eXBlIjoianBlZyJ9fV19",
                 "width": 450,
                 "height": 450,
-            }
+            },
         ],
         "played_at_ms": 1797468238000,
     }
@@ -1556,7 +1630,8 @@ def test_now_playing(
 
 
 def test_now_playing_no_data(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the now-playing route without live data."""
     stub_sxm.get_channel.return_value = fake_channel()
@@ -1568,7 +1643,8 @@ def test_now_playing_no_data(
 
 
 def test_now_playing_malformed_payload(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the now-playing route with a malformed live payload."""
     # live channel data always names the channel it is for
@@ -1596,7 +1672,8 @@ def test_now_playing_without_cuts(
 
 
 def test_playback_key(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the key route resolving a key through the client."""
     # playlists reference their AES keys by id; the proxy resolves them
@@ -1609,12 +1686,13 @@ def test_playback_key(
     assert response.body == b"x" * 16
     assert response.headers["Content-Type"] == "text/plain"
     stub_sxm.get_playback_key.assert_awaited_once_with(
-        "deadbeef-0000-0000-0000-000000000001"
+        "deadbeef-0000-0000-0000-000000000001",
     )
 
 
 def test_playback_key_unavailable(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the key route when the key is unavailable."""
     stub_sxm.get_playback_key.return_value = None
@@ -1625,7 +1703,8 @@ def test_playback_key_unavailable(
 
 
 def test_playlist(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the playlist route serving the playlist."""
     stub_sxm.get_playlist.return_value = "#EXTM3U\nsegment.aac\n"
@@ -1639,7 +1718,8 @@ def test_playlist(
 
 
 def test_playlist_service_unavailable(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the playlist route when the playlist is unavailable."""
     stub_sxm.get_playlist.return_value = None
@@ -1650,7 +1730,8 @@ def test_playlist_service_unavailable(
 
 
 def test_playlist_unknown_channel_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the playlist route for an unknown channel."""
     # an unknown channel is a permanent miss, not a service failure
@@ -1663,7 +1744,8 @@ def test_playlist_unknown_channel_404(
 
 
 def test_segment(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the segment route serving a segment for its channel."""
     stub_sxm.get_segment.return_value = b"audio-bytes"
@@ -1676,12 +1758,14 @@ def test_segment(
     # the tail is the raw SXM segment path; the url's channel id names the
     # requesting channel so shared xtra paths resolve against it
     stub_sxm.get_segment.assert_awaited_once_with(
-        "live/octane-guid/primary/0001.aac", channel="octane"
+        "live/octane-guid/primary/0001.aac",
+        channel="octane",
     )
 
 
 def test_segment_service_unavailable(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the segment route when the segment is unavailable."""
     stub_sxm.get_segment.return_value = None
@@ -1692,12 +1776,13 @@ def test_segment_service_unavailable(
 
 
 def test_segment_refused_service_unavailable(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the segment route when SXM refuses the segment."""
     # lapsed stream urls are a missing segment, not an unhandled error
     stub_sxm.get_segment.side_effect = SegmentRetrievalException(
-        "Segment refused, stream urls lapsed"
+        "Segment refused, stream urls lapsed",
     )
 
     response = fetch(handler, "/api/channels/octane/xtra/clip-a/0.aac")
@@ -1716,7 +1801,8 @@ def test_unknown_path(
 
 @pytest.mark.parametrize("path", ["/", "/api/"])
 def test_root_redirects_to_docs(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], path: str
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    path: str,
 ) -> None:
     """Test make_http_dispatcher redirecting the root paths to the docs."""
     response = fetch(handler, path)
@@ -1739,7 +1825,7 @@ def test_precache_task_refreshes_live_playlist(stub_sxm: StubSXM) -> None:
         handler = _make_apis(stub_sxm, precache=True)["channels"]
         dispatch = make_http_dispatcher({"channels": handler})
         response = await dispatch(
-            stub_request("/api/channels/octane/live.m3u8", headers=None)
+            stub_request("/api/channels/octane/live.m3u8", headers=None),
         )
 
         await asyncio.sleep(0.05)
@@ -1798,13 +1884,13 @@ def test_unavailable_playlist_stops_precaching(stub_sxm: StubSXM) -> None:
         dispatch = make_http_dispatcher({"channels": handler})
 
         ok = await dispatch(
-            stub_request("/api/channels/octane/live.m3u8", headers=None)
+            stub_request("/api/channels/octane/live.m3u8", headers=None),
         )
         await asyncio.sleep(0.02)
         assert ok.status == HTTPStatus.OK
 
         degraded = await dispatch(
-            stub_request("/api/channels/bpm/live.m3u8", headers=None)
+            stub_request("/api/channels/bpm/live.m3u8", headers=None),
         )
         assert degraded.status == HTTPStatus.SERVICE_UNAVAILABLE
 
@@ -1886,7 +1972,9 @@ def test_run_http_server_passes_precache_flag() -> None:
             run_http_server(sxm, 9999, precache=False, logger=MagicMock())
 
     make_apis_mock.assert_called_once_with(
-        sxm.async_client, precache=False, on_segment=None
+        sxm.async_client,
+        precache=False,
+        on_segment=None,
     )
 
 
@@ -2080,7 +2168,8 @@ def test_shows_search_requires_query(
 
 
 def test_shows_search_returns_show_payloads(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route searching shows by q."""
     search = sample_json("shows_search.json")
@@ -2096,7 +2185,8 @@ def test_shows_search_returns_show_payloads(
 
 
 def test_shows_search_returns_503_when_sxm_fails(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route when the SXM search fails."""
     stub_sxm.search_shows.return_value = None
@@ -2107,7 +2197,8 @@ def test_shows_search_returns_503_when_sxm_fails(
 
 
 def test_shows_search_returns_503_when_sxm_raises(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route when the SXM search raises."""
     stub_sxm.search_shows.side_effect = RuntimeError("boom")
@@ -2118,7 +2209,8 @@ def test_shows_search_returns_503_when_sxm_raises(
 
 
 def test_shows_search_filters_by_channel_lookup(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route filtering a search by channel_id."""
     search = sample_json("shows_search.json")
@@ -2135,7 +2227,8 @@ def test_shows_search_filters_by_channel_lookup(
 
 
 def test_shows_search_channel_filter_excludes_other_channels(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route filter excluding the shows of other channels."""
     search = sample_json("shows_search.json")
@@ -2143,7 +2236,9 @@ def test_shows_search_channel_filter_excludes_other_channels(
     stub_sxm.get_channel.return_value = _sample_channel("siriusxm-turbo")
 
     response = fetch(
-        handler, "/api/shows/", query={"q": "howard", "channel_id": "turbo"}
+        handler,
+        "/api/shows/",
+        query={"q": "howard", "channel_id": "turbo"},
     )
 
     assert response.status == HTTPStatus.OK
@@ -2152,13 +2247,16 @@ def test_shows_search_channel_filter_excludes_other_channels(
 
 
 def test_shows_search_unknown_channel_filter_400(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route rejecting an unknown channel filter."""
     stub_sxm.get_channel.return_value = None
 
     response = fetch(
-        handler, "/api/shows/", query={"q": "howard", "channel_id": "bogus"}
+        handler,
+        "/api/shows/",
+        query={"q": "howard", "channel_id": "bogus"},
     )
 
     assert response.status == HTTPStatus.BAD_REQUEST
@@ -2168,13 +2266,16 @@ def test_shows_search_unknown_channel_filter_400(
 
 
 def test_shows_search_channel_lookup_failure_503(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route when the channel lookup raises."""
     stub_sxm.get_channel.side_effect = RuntimeError("session gone")
 
     response = fetch(
-        handler, "/api/shows/", query={"q": "howard", "channel_id": "octane"}
+        handler,
+        "/api/shows/",
+        query={"q": "howard", "channel_id": "octane"},
     )
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
@@ -2182,7 +2283,8 @@ def test_shows_search_channel_lookup_failure_503(
 
 
 def test_shows_by_channel_id_lists_channel_shows(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route listing the shows of one channel."""
     search = sample_json("shows_search.json")
@@ -2200,7 +2302,8 @@ def test_shows_by_channel_id_lists_channel_shows(
 
 
 def test_shows_by_channel_id_unknown_channel_400(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route by channel_id for an unknown channel."""
     stub_sxm.get_channel.return_value = None
@@ -2212,7 +2315,8 @@ def test_shows_by_channel_id_unknown_channel_400(
 
 
 def test_shows_by_channel_id_returns_503_on_failure(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route by channel_id when the listing fails."""
     stub_sxm.get_channel_shows.return_value = None
@@ -2224,7 +2328,8 @@ def test_shows_by_channel_id_returns_503_on_failure(
 
 
 def test_shows_by_channel_id_returns_503_when_sxm_raises(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the shows route by channel_id when the listing raises."""
     stub_sxm.get_channel_shows.side_effect = RuntimeError("boom")
@@ -2236,7 +2341,8 @@ def test_shows_by_channel_id_returns_503_when_sxm_raises(
 
 
 def test_show_detail_returns_show_with_episodes(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the show route serving a show with its episodes."""
     page = sample_json("show_page.json")
@@ -2253,7 +2359,8 @@ def test_show_detail_returns_show_with_episodes(
 
 
 def test_show_detail_unknown_show_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the show route for an unknown show."""
     stub_sxm.get_show.return_value = None
@@ -2265,7 +2372,8 @@ def test_show_detail_unknown_show_404(
 
 
 def test_show_detail_episodes_failure_503(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the show route when its episodes cannot be fetched."""
     page = sample_json("show_page.json")
@@ -2287,7 +2395,8 @@ def test_episodes_listing_requires_q_or_show_id(
 
 
 def test_episodes_search_returns_episode_payloads(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episodes route searching episodes by q."""
     search = sample_json("shows_search.json")
@@ -2304,7 +2413,8 @@ def test_episodes_search_returns_episode_payloads(
 
 
 def test_episodes_by_show_id_lists_show_episodes(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episodes route listing the episodes of one show."""
     page = sample_json("show_page.json")
@@ -2321,7 +2431,8 @@ def test_episodes_by_show_id_lists_show_episodes(
 
 
 def test_episodes_listing_returns_503_when_sxm_fails(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episodes route when the SXM search fails."""
     stub_sxm.search_episodes.return_value = None
@@ -2332,7 +2443,8 @@ def test_episodes_listing_returns_503_when_sxm_fails(
 
 
 def test_episodes_search_filters_by_channel(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episodes route filtering a search by channel_id."""
     search = sample_json("shows_search.json")
@@ -2341,7 +2453,9 @@ def test_episodes_search_filters_by_channel(
     stub_sxm.get_channel.return_value = _sample_channel("octane")
 
     response = fetch(
-        handler, "/api/episodes/", query={"q": "howard", "channel_id": "octane"}
+        handler,
+        "/api/episodes/",
+        query={"q": "howard", "channel_id": "octane"},
     )
 
     assert response.status == HTTPStatus.OK
@@ -2351,7 +2465,8 @@ def test_episodes_search_filters_by_channel(
 
 
 def test_episodes_by_channel_id_lists_channel_episodes(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episodes route listing the episodes of one channel."""
     search = sample_json("shows_search.json")
@@ -2370,7 +2485,8 @@ def test_episodes_by_channel_id_lists_channel_episodes(
 
 
 def test_episodes_by_channel_id_unknown_channel_400(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episodes route by channel_id for an unknown channel."""
     stub_sxm.get_channel.return_value = None
@@ -2382,7 +2498,8 @@ def test_episodes_by_channel_id_unknown_channel_400(
 
 
 def test_episodes_by_channel_id_returns_503_on_failure(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episodes route by channel_id when the listing fails."""
     stub_sxm.get_channel_episodes.return_value = None
@@ -2394,7 +2511,8 @@ def test_episodes_by_channel_id_returns_503_on_failure(
 
 
 def test_episodes_by_channel_id_returns_503_when_sxm_raises(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episodes route by channel_id when the listing raises."""
     stub_sxm.get_channel_episodes.side_effect = RuntimeError("boom")
@@ -2406,7 +2524,8 @@ def test_episodes_by_channel_id_returns_503_when_sxm_raises(
 
 
 def test_episodes_by_show_id_filters_by_channel(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episodes route filtering the episodes of a show by channel_id."""
     page = sample_json("show_page.json")
@@ -2426,13 +2545,16 @@ def test_episodes_by_show_id_filters_by_channel(
 
 
 def test_episodes_unknown_channel_filter_400(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episodes route rejecting an unknown channel filter."""
     stub_sxm.get_channel.return_value = None
 
     response = fetch(
-        handler, "/api/episodes/", query={"q": "howard", "channel_id": "bogus"}
+        handler,
+        "/api/episodes/",
+        query={"q": "howard", "channel_id": "bogus"},
     )
 
     assert response.status == HTTPStatus.BAD_REQUEST
@@ -2442,7 +2564,8 @@ def test_episodes_unknown_channel_filter_400(
 
 
 def test_episode_detail_returns_episode_payload(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode route serving one episode."""
     page = sample_json("episode_page.json")
@@ -2457,7 +2580,8 @@ def test_episode_detail_returns_episode_payload(
 
 
 def test_episode_detail_unknown_episode_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode route for an unknown episode."""
     stub_sxm.get_episode.return_value = None
@@ -2468,7 +2592,8 @@ def test_episode_detail_unknown_episode_404(
 
 
 def test_episode_playlist_served(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode-playlist route serving the playlist."""
     playlist = '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="/key/k"\nseg.aac\n'
@@ -2482,7 +2607,8 @@ def test_episode_playlist_served(
 
 
 def test_episode_playlist_unknown_episode_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode-playlist route for an unknown episode."""
     stub_sxm.get_episode_playlist.return_value = None
@@ -2494,7 +2620,8 @@ def test_episode_playlist_unknown_episode_404(
 
 
 def test_episode_playlist_failure_503(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode-playlist route when the playlist is unavailable."""
     page = sample_json("episode_page.json")
@@ -2507,7 +2634,8 @@ def test_episode_playlist_failure_503(
 
 
 def test_episode_segment_proxied(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode-segment route proxying a segment."""
     stub_sxm.get_episode_segment.return_value = b"segment"
@@ -2521,7 +2649,8 @@ def test_episode_segment_proxied(
 
 
 def test_episode_segment_failure_503(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode-segment route when the segment is unavailable."""
     stub_sxm.get_episode_segment.return_value = None
@@ -2558,11 +2687,13 @@ def wire_episode_segments(stub_sxm: StubSXM, payloads: list[bytes]) -> dict[str,
         '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="/key/k"\n' + "\n".join(uris) + "\n"
     )
     stub_sxm.get_episode_segment.side_effect = lambda _episode_id, name: encrypted.get(
-        name
+        name,
     )
 
     def ranged(
-        _episode_id: str, name: str, range_header: str
+        _episode_id: str,
+        name: str,
+        range_header: str,
     ) -> tuple[bytes, int] | None:
         data = encrypted.get(name)
         if data is None:
@@ -2603,14 +2734,19 @@ def test_segment_audio_length_probes_large_segments() -> None:
     assert len(prefix) < len(ciphertext)
 
     length = segment_audio_length(
-        prefix, ciphertext[-64:], len(ciphertext), STREAM_KEY, bytes(16)
+        prefix,
+        ciphertext[-64:],
+        len(ciphertext),
+        STREAM_KEY,
+        bytes(16),
     )
 
     assert length == len(payload)
 
 
 def test_episode_aac_stream_serves_decrypted_audio(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream serving the decrypted audio."""
     payload = adts_frames(3)
@@ -2628,7 +2764,8 @@ def test_episode_aac_stream_serves_decrypted_audio(
 
 
 def test_episode_aac_stream_joins_multiple_segments(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream joining multiple segments."""
     payloads = [adts_frames(1), adts_frames(2), adts_frames(3)]
@@ -2642,7 +2779,8 @@ def test_episode_aac_stream_joins_multiple_segments(
 
 
 def test_episode_aac_stream_supports_byte_ranges(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream serving a byte range."""
     payload = adts_frames(3)
@@ -2650,7 +2788,9 @@ def test_episode_aac_stream_supports_byte_ranges(
     size = len(payload)
 
     response = run_stream(
-        handler, "/api/episodes/ep1/stream.aac", headers={"Range": "bytes=10-19"}
+        handler,
+        "/api/episodes/ep1/stream.aac",
+        headers={"Range": "bytes=10-19"},
     )
 
     assert response.status == HTTPStatus.PARTIAL_CONTENT
@@ -2661,7 +2801,8 @@ def test_episode_aac_stream_supports_byte_ranges(
 
 
 def test_episode_aac_stream_range_crosses_segments(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream serving a range that crosses segments."""
     payloads = [adts_frames(1), adts_frames(2)]
@@ -2669,7 +2810,9 @@ def test_episode_aac_stream_range_crosses_segments(
     joined = b"".join(payloads)
 
     response = run_stream(
-        handler, "/api/episodes/ep1/stream.aac", headers={"Range": "bytes=390-410"}
+        handler,
+        "/api/episodes/ep1/stream.aac",
+        headers={"Range": "bytes=390-410"},
     )
 
     assert response.status == HTTPStatus.PARTIAL_CONTENT
@@ -2680,7 +2823,8 @@ def test_episode_aac_stream_range_crosses_segments(
 
 
 def test_episode_aac_stream_supports_suffix_ranges(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream serving a suffix range."""
     payload = adts_frames(3)
@@ -2688,7 +2832,9 @@ def test_episode_aac_stream_supports_suffix_ranges(
     size = len(payload)
 
     response = run_stream(
-        handler, "/api/episodes/ep1/stream.aac", headers={"Range": "bytes=-5"}
+        handler,
+        "/api/episodes/ep1/stream.aac",
+        headers={"Range": "bytes=-5"},
     )
 
     assert response.status == HTTPStatus.PARTIAL_CONTENT
@@ -2698,7 +2844,8 @@ def test_episode_aac_stream_supports_suffix_ranges(
 
 
 def test_episode_aac_stream_rejects_unsatisfiable_ranges(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream rejecting an unsatisfiable range."""
     payload = adts_frames(1)
@@ -2715,14 +2862,17 @@ def test_episode_aac_stream_rejects_unsatisfiable_ranges(
 
 
 def test_episode_aac_stream_serves_icy_metadata_chunked(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream serving ICY metadata chunked."""
     payload = adts_frames(50)
     wire_episode_audio(stub_sxm, payload)
 
     response = run_stream(
-        handler, "/api/episodes/ep1/stream.aac", headers={"Icy-MetaData": "1"}
+        handler,
+        "/api/episodes/ep1/stream.aac",
+        headers={"Icy-MetaData": "1"},
     )
 
     assert response.headers is not None
@@ -2735,7 +2885,8 @@ def test_episode_aac_stream_serves_icy_metadata_chunked(
 
 
 def test_episode_aac_stream_sizing_failure_503(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream when sizing its segments fails."""
     payload = adts_frames(1)
@@ -2748,7 +2899,8 @@ def test_episode_aac_stream_sizing_failure_503(
 
 
 def test_episode_aac_stream_segment_failure_503(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream when a segment cannot be fetched."""
     payload = adts_frames(1)
@@ -2761,7 +2913,8 @@ def test_episode_aac_stream_segment_failure_503(
 
 
 def test_episode_aac_stream_reuses_plan(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream reusing its sizing plan."""
     payload = adts_frames(3)
@@ -2793,14 +2946,18 @@ def test_episode_aac_stream_disconnect_stops_writing(
 
     # the listener hangs up after the first write
     response = run_stream(
-        handler, "/api/episodes/ep1/stream.aac", writes_limit=1, drop_error=drop_error
+        handler,
+        "/api/episodes/ep1/stream.aac",
+        writes_limit=1,
+        drop_error=drop_error,
     )
 
     assert len(response.chunks) == 1
 
 
 def test_episode_aac_stream_disconnect_before_the_response_starts(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode AAC stream when the listener hangs up before it starts."""
     wire_episode_audio(stub_sxm, adts_frames(3))
@@ -2811,7 +2968,8 @@ def test_episode_aac_stream_disconnect_before_the_response_starts(
 
 
 def test_episode_m4a_stream_unknown_episode_404(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode M4A stream for an unknown episode."""
     stub_sxm.get_episode.return_value = None
@@ -2822,7 +2980,8 @@ def test_episode_m4a_stream_unknown_episode_404(
 
 
 def test_episode_m4a_stream_remuxes_audio(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode M4A stream remuxing audio to its estimated length."""
     wire_episode_audio(stub_sxm, adts_frames(1))
@@ -2849,7 +3008,8 @@ def test_episode_m4a_stream_remuxes_audio(
 
 
 def test_episode_m4a_stream_chunked_when_plan_unavailable(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode M4A stream chunking when no plan is available."""
     wire_episode_audio(stub_sxm, adts_frames(1))
@@ -2867,7 +3027,8 @@ def test_episode_m4a_stream_chunked_when_plan_unavailable(
 
 
 def test_episode_m4a_stream_remuxes_losslessly(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode M4A stream feeding decrypted audio to the remuxer."""
     payload = adts_frames(2)
@@ -2881,7 +3042,8 @@ def test_episode_m4a_stream_remuxes_losslessly(
 
 
 def test_episode_m4a_stream_does_not_interleave_icy(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode M4A stream not interleaving ICY blocks."""
     wire_episode_audio(stub_sxm, adts_frames(1))
@@ -2889,7 +3051,9 @@ def test_episode_m4a_stream_does_not_interleave_icy(
 
     with patch_transcoder(proc):
         response = run_stream(
-            handler, "/api/episodes/ep1/stream.m4a", headers=ICY_HEADERS
+            handler,
+            "/api/episodes/ep1/stream.m4a",
+            headers=ICY_HEADERS,
         )
 
     assert response.headers is not None
@@ -2898,7 +3062,8 @@ def test_episode_m4a_stream_does_not_interleave_icy(
 
 
 def test_episode_m4a_stream_dead_transcoder_503(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode M4A stream with a transcoder that produces no audio."""
     wire_episode_audio(stub_sxm, adts_frames(1))
@@ -2912,7 +3077,8 @@ def test_episode_m4a_stream_dead_transcoder_503(
 
 
 def test_episode_mp3_stream_transcodes_audio(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode MP3 stream transcoding the audio."""
     wire_episode_audio(stub_sxm, adts_frames(1))
@@ -2931,7 +3097,8 @@ def test_episode_mp3_stream_transcodes_audio(
 
 
 def test_episode_mp3_stream_estimates_content_length(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode MP3 stream estimating its Content-Length."""
     wire_episode_audio(stub_sxm, adts_frames(1))
@@ -2955,7 +3122,8 @@ def test_episode_mp3_stream_estimates_content_length(
 
 
 def test_episode_mp3_stream_icy_skips_estimated_length(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode MP3 stream skipping the estimated length with ICY."""
     wire_episode_audio(stub_sxm, adts_frames(1))
@@ -2964,7 +3132,9 @@ def test_episode_mp3_stream_icy_skips_estimated_length(
 
     with patch_transcoder(proc):
         response = run_stream(
-            handler, "/api/episodes/ep1/stream.mp3", headers=ICY_HEADERS
+            handler,
+            "/api/episodes/ep1/stream.mp3",
+            headers=ICY_HEADERS,
         )
 
     assert response.status == HTTPStatus.OK
@@ -2999,7 +3169,8 @@ def test_episode_mp3_stream_truncates_when_estimate_short(
 
 
 def test_episode_mp3_stream_dead_transcoder_503(
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]], stub_sxm: StubSXM
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
 ) -> None:
     """Test the episode MP3 stream with a transcoder that produces no audio."""
     wire_episode_audio(stub_sxm, adts_frames(1))
@@ -3010,6 +3181,550 @@ def test_episode_mp3_stream_dead_transcoder_503(
 
     assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
     assert proc.finished
+
+
+def test_episodes_channel_id_exception_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episodes route when resolving the channel raises."""
+    stub_sxm.get_channel.side_effect = RuntimeError("boom")
+
+    response = fetch(handler, "/api/episodes/", query={"channel_id": "octane"})
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_detail_exception_404(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode route when fetching the episode raises."""
+    stub_sxm.get_episode.side_effect = RuntimeError("boom")
+
+    response = fetch(handler, "/api/episodes/bogus/")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+
+
+def test_episode_playlist_exception_404(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode-playlist route when the playlist fetch raises."""
+    stub_sxm.get_episode_playlist.side_effect = RuntimeError("boom")
+    stub_sxm.get_episode.return_value = None
+
+    response = fetch(handler, "/api/episodes/bogus/stream.m3u8")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+
+
+def test_episode_aac_unknown_episode_404(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream for an unknown episode."""
+    stub_sxm.get_episode.return_value = None
+
+    response = fetch(handler, "/api/episodes/bogus/stream.aac")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+
+
+def test_episode_mp3_unknown_episode_404(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode MP3 stream for an unknown episode."""
+    stub_sxm.get_episode.return_value = None
+
+    response = fetch(handler, "/api/episodes/bogus/stream.mp3")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+
+
+def test_episode_segment_exception_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode-segment route when the fetch raises."""
+    stub_sxm.get_episode_segment.side_effect = RuntimeError("boom")
+
+    response = fetch(handler, "/api/episodes/ep1/episode-1.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_playlist_exception_with_known_episode_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode-playlist route when the episode lookup raises."""
+    sample_json("episode_page.json")
+    stub_sxm.get_episode_playlist.side_effect = RuntimeError("boom")
+    stub_sxm.get_episode.side_effect = RuntimeError("boom")
+
+    response = fetch(handler, "/api/episodes/ep1/stream.m3u8")
+
+    assert response.status == HTTPStatus.NOT_FOUND
+
+
+def test_episode_aac_plan_playlist_exception_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream when planning the playlist raises."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_episode_playlist.side_effect = RuntimeError("boom")
+
+    response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_plan_malformed_playlist_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream when the playlist is malformed."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    # a media sequence line that is not an integer makes the parse raise
+    stub_sxm.get_episode_playlist.return_value = (
+        "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:not-a-number\n"
+    )
+
+    response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_plan_no_segments_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream when the playlist lists no segments."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_episode_playlist.return_value = "#EXTM3U\n"
+
+    response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_plan_segment_without_key_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream when a segment has no key line."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_episode_playlist.return_value = "#EXTM3U\nepd-0.aac\n"
+
+    response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_plan_key_fetch_exception_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream when the playback key fetch raises."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_playback_key.side_effect = RuntimeError("boom")
+
+    response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_plan_probe_exception_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream when a segment probe raises."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_episode_segment_range = AsyncMock(side_effect=RuntimeError("boom"))
+
+    response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_plan_probe_no_key_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream when a probed segment loses its key."""
+
+    # the key-fetch loop sees a keyed segment, then the probe sees an
+    # unkeyed one: a list that answers differently on its second pass
+    class KeyThenUnkeyed(list[StreamSegment]):
+        def __init__(self) -> None:
+            super().__init__([StreamSegment(0, "episode-0.aac", "k", None)])
+            self._passes = 0
+
+        @override
+        def __iter__(self) -> Iterator[StreamSegment]:
+            self._passes += 1
+            if self._passes == 1:
+                return super().__iter__()
+            return iter([StreamSegment(0, "episode-0.aac", None, None)])
+
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    with patch(
+        "sxm.api.http.episodes.parse_stream_playlist",
+        return_value=KeyThenUnkeyed(),
+    ):
+        response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_plan_explicit_iv(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream probing a segment with an explicit IV."""
+    payload = adts_frames(1)
+    encrypted = encrypt_segment(payload, STREAM_IV)
+    stub_sxm.get_episode.return_value = {
+        "entity": sample_json("episode_page.json")["page"]["entity"],
+    }
+    stub_sxm.get_episode_playlist.return_value = stream_playlist(
+        ["episode-0.aac"],
+        iv_hex=STREAM_IV.hex(),
+    )
+    stub_sxm.get_episode_segment.side_effect = lambda _episode_id, name: encrypted
+
+    def ranged(
+        _episode_id: str,
+        name: str,
+        range_header: str,
+    ) -> tuple[bytes, int] | None:
+        return encrypted_range(encrypted, range_header)
+
+    stub_sxm.get_episode_segment_range = AsyncMock(side_effect=ranged)
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+
+    response = run_stream(handler, "/api/episodes/ep1/stream.aac")
+
+    assert b"".join(response.chunks) == payload
+
+
+def test_episode_aac_plan_undecryptable_segment_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream when a segment cannot be decrypted."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    # a single byte is not a whole CBC block, so the probe cannot decrypt
+    stub_sxm.get_episode_segment_range = AsyncMock(return_value=(b"x", 1))
+
+    response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_plan_non_media_probe_error_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream wrapping a non-media probe failure."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_episode_segment_range = AsyncMock(return_value=(b"x", 1))
+    with patch(
+        "sxm.api.http.episodes.segment_audio_length",
+        side_effect=RuntimeError("boom"),
+    ):
+        response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_plan_no_audio_503(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream when every segment holds no audio."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    # a zero-length audio length for every segment leaves the total at zero
+    with patch("sxm.api.http.episodes.segment_audio_length", return_value=0):
+        response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_stream_empty_slice(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream serving an empty first slice."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    # the plan overstates the segment by one byte, so a range at the
+    # overstated end yields nothing and the first pull is empty
+    with patch("sxm.api.http.episodes.segment_audio_length", return_value=401):
+        response = run_stream(
+            handler,
+            "/api/episodes/ep1/stream.aac",
+            headers={"Range": "bytes=400-400"},
+        )
+
+    assert response.chunks == []
+
+
+def test_episode_aac_stream_non_byte_range_serves_whole_file(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream serving the whole file on a non-byte range."""
+    payload = adts_frames(1)
+    wire_episode_audio(stub_sxm, payload)
+
+    response = run_stream(
+        handler,
+        "/api/episodes/ep1/stream.aac",
+        headers={"Range": "items=0-5"},
+    )
+
+    assert response.status == HTTPStatus.OK
+    assert b"".join(response.chunks) == payload
+
+
+def test_episode_aac_stream_segment_fetch_fails_mid_stream(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream logging when a later segment fetch fails."""
+    payloads = [adts_frames(1), adts_frames(1)]
+    wire_episode_segments(stub_sxm, payloads)
+    stub_sxm.get_episode_segment.side_effect = [
+        encrypt_segment(payloads[0], (0).to_bytes(16, "big")),
+        RuntimeError("boom"),
+    ]
+
+    response = run_stream(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.chunks == [payloads[0]]
+
+
+def test_episode_aac_stream_key_fetch_fails_mid_stream(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream logging when a key fetch fails."""
+    payloads = [adts_frames(1), adts_frames(1)]
+    wire_episode_segments(stub_sxm, payloads)
+    # the plan fetches one key per segment; the slice's second fetch raises
+    calls = 0
+
+    def key_fetch(_key_id: str) -> bytes:
+        nonlocal calls
+        calls += 1
+        if calls > 2:
+            msg = "boom"
+            raise RuntimeError(msg)
+        return STREAM_KEY
+
+    stub_sxm.get_playback_key.side_effect = key_fetch
+
+    response = run_stream(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.chunks == [payloads[0]]
+
+
+def test_episode_aac_stream_undecryptable_mid_stream(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream logging when a later segment decrypts badly."""
+    payloads = [adts_frames(1), adts_frames(1)]
+    wire_episode_segments(stub_sxm, payloads)
+    stub_sxm.get_episode_segment.side_effect = [
+        encrypt_segment(payloads[0], (0).to_bytes(16, "big")),
+        b"x",  # one byte is not a whole CBC block
+    ]
+
+    response = run_stream(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.chunks == [payloads[0]]
+
+
+def test_episode_aac_stream_segment_without_key(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream when a plan segment has no key."""
+
+    # the plan is built from a keyed segment, but the slice indexes an
+    # unkeyed one, so the slice raises before fetching anything
+    class KeyedThenUnkeyed(list[StreamSegment]):
+        def __init__(self) -> None:
+            super().__init__([StreamSegment(0, "episode-0.aac", "k", None)])
+
+        @overload
+        def __getitem__(self, index: SupportsIndex) -> StreamSegment: ...
+
+        @overload
+        def __getitem__(self, index: slice) -> list[StreamSegment]: ...
+
+        @override
+        def __getitem__(self, index: SupportsIndex | slice) -> Any:
+            return StreamSegment(0, "episode-0.aac", None, None)
+
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    with patch(
+        "sxm.api.http.episodes.parse_stream_playlist",
+        return_value=KeyedThenUnkeyed(),
+    ):
+        response = fetch(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.status == HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def test_episode_aac_stream_segment_fetch_none_mid_stream(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode AAC stream logging when a later segment fetch misses."""
+    payloads = [adts_frames(1), adts_frames(1)]
+    wire_episode_segments(stub_sxm, payloads)
+    stub_sxm.get_episode_segment.side_effect = [
+        encrypt_segment(payloads[0], (0).to_bytes(16, "big")),
+        None,
+    ]
+
+    response = run_stream(handler, "/api/episodes/ep1/stream.aac")
+
+    assert response.chunks == [payloads[0]]
+
+
+def test_episode_m4a_stream_playlist_exception_chunked(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode M4A stream chunking when the playlist fetch raises."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_episode_playlist.side_effect = RuntimeError("boom")
+    proc = FakeTranscoder(chunks=[b"m4a-a", b"m4a-b"])
+
+    with patch_transcoder(proc):
+        response = run_stream(handler, "/api/episodes/ep1/stream.m4a")
+
+    assert response.status == HTTPStatus.OK
+    assert response.headers is not None
+    assert "Content-Length" not in response.headers
+    assert response.chunks == [b"m4a-a", b"m4a-b"]
+
+
+def test_episode_m4a_stream_playlist_malformed_chunked(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode M4A stream chunking when the playlist is malformed."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_episode_playlist.return_value = (
+        "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:not-a-number\n"
+    )
+    proc = FakeTranscoder(chunks=[b"m4a-a", b"m4a-b"])
+
+    with patch_transcoder(proc):
+        response = run_stream(handler, "/api/episodes/ep1/stream.m4a")
+
+    assert response.status == HTTPStatus.OK
+    assert response.headers is not None
+    assert "Content-Length" not in response.headers
+    assert response.chunks == [b"m4a-a", b"m4a-b"]
+
+
+def test_episode_m4a_stream_skips_unkeyed_segment(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode M4A stream skipping a segment with no key line."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_episode_playlist.return_value = "#EXTM3U\nepisode-0.aac\n"
+    proc = FakeTranscoder(chunks=[b"m4a-a"])
+
+    with patch_transcoder(proc):
+        response = run_stream(handler, "/api/episodes/ep1/stream.m4a")
+
+    assert response.status == HTTPStatus.OK
+    assert proc.feeded == []
+
+
+def test_episode_m4a_stream_skips_missing_segment(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode M4A stream skipping a segment that cannot be fetched."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_episode_segment = AsyncMock(return_value=None)
+    proc = FakeTranscoder(chunks=[b"m4a-a"])
+
+    with patch_transcoder(proc):
+        response = run_stream(handler, "/api/episodes/ep1/stream.m4a")
+
+    assert response.status == HTTPStatus.OK
+    assert proc.feeded == []
+
+
+def test_episode_m4a_stream_skips_missing_key(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode M4A stream skipping a segment whose key is missing."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_playback_key = AsyncMock(return_value=None)
+    proc = FakeTranscoder(chunks=[b"m4a-a"])
+
+    with patch_transcoder(proc):
+        response = run_stream(handler, "/api/episodes/ep1/stream.m4a")
+
+    assert response.status == HTTPStatus.OK
+    assert proc.feeded == []
+
+
+def test_episode_m4a_stream_skips_undecryptable_segment(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the episode M4A stream skipping a segment that cannot decrypt."""
+    wire_episode_audio(stub_sxm, adts_frames(1))
+    stub_sxm.get_episode_segment = AsyncMock(return_value=b"x")
+    proc = FakeTranscoder(chunks=[b"m4a-a"])
+
+    with patch_transcoder(proc):
+        response = run_stream(handler, "/api/episodes/ep1/stream.m4a")
+
+    assert response.status == HTTPStatus.OK
+    assert proc.feeded == []
+
+
+def test_episode_plan_lock_reuses_lock(stub_sxm: StubSXM) -> None:
+    """Test _plan_lock returning the same lock for a key."""
+    episodes = EpisodesRequestHandler(cast("SXMClientAsync", stub_sxm))
+
+    first = episodes._plan_lock(("ep1", "256k"))
+    second = episodes._plan_lock(("ep1", "256k"))
+
+    assert first is second
+
+
+def test_episode_plan_concurrent_calls_share_one_build(stub_sxm: StubSXM) -> None:
+    """Test concurrent _episode_plan calls building the plan once."""
+    episodes = EpisodesRequestHandler(cast("SXMClientAsync", stub_sxm))
+    wire_episode_audio(stub_sxm, adts_frames(1))
+
+    async def scenario() -> None:
+        first, second = await asyncio.gather(
+            episodes._episode_plan("ep1"),
+            episodes._episode_plan("ep1"),
+        )
+        assert first is second
+        stub_sxm.get_episode_playlist.assert_awaited_once()
+
+    asyncio.run(scenario())
 
 
 def test_estimate_mp3_size_is_an_upper_bound() -> None:
