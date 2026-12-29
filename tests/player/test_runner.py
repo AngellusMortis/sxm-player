@@ -5,10 +5,9 @@ from __future__ import annotations
 import logging
 import signal
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.player.event_queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes
 from sxm.player.runner import RESTART_COOLDOWN, Runner

@@ -25,6 +25,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     TypeVar,
+    override,
 )
 from unittest.mock import MagicMock
 
@@ -32,7 +33,6 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from tenacity import RetryError
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm import (
     ChannelSort,

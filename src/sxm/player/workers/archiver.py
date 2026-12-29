@@ -6,9 +6,7 @@ import pathlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
-from typing import Any, ClassVar, cast
-
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
+from typing import Any, ClassVar, cast, override
 
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import DBEpisode

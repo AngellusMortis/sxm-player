@@ -17,13 +17,12 @@ import tempfile
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import psutil
 import structlog
 from rich.logging import RichHandler
 from rich.text import Text
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.models import XMImage
 from sxm.player.db import init_db, prepare_db, rebase_db_paths

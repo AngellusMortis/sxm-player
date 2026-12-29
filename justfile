@@ -18,10 +18,10 @@ install:
 # Run `just install` first: --no-sync keeps the synced environment intact.
 lint:
     uv run --no-sync ruff check --fix .
-    # ruff format targets the package floor (py311) via --target-version, not
+    # ruff format targets the package floor (py312) via --target-version, not
     # the lint target (py315): py315 would rewrite parenthesized `except`
     # tuples to the 3.14-only unparenthesized form, breaking the floor.
-    uv run --no-sync ruff format --target-version py311 .
+    uv run --no-sync ruff format --target-version py312 .
     uv run --no-sync rumdl check --fix .
     uv run --no-sync ty check --error-on-warning
 
@@ -29,7 +29,7 @@ lint:
 # Run `just install` first: --no-sync keeps the synced environment intact.
 lint-check:
     uv run --no-sync ruff check .
-    uv run --no-sync ruff format --target-version py311 --check .
+    uv run --no-sync ruff format --target-version py312 --check .
     uv run --no-sync rumdl check .
     uv run --no-sync ty check --error-on-warning
 
@@ -77,7 +77,7 @@ ffmpeg CHANNEL="octane" FORMAT="hls" *ARGS:
     ffmpeg -nostdin -y -i http://127.0.0.1:9999/api/channels/{{ CHANNEL }}/live.$src_ext $opts streams/{{ CHANNEL }}.$out_ext {{ ARGS }}
 
 # Serve the docs site with live reload (extra args pass through: `just docs --port 8000`)
-# zensical and the API-reference toolchain need py3.11+, so they run in an
+# zensical and the API-reference toolchain need py3.12+, so they run in an
 # isolated uvx environment instead of the dev toolchain;
 # mkdocstrings reads the sources from the repo root (paths option), not a wheel
 docs *ARGS:

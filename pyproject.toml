@@ -7,7 +7,7 @@ name = "sxm"
 description = "A Python client for the SiriusXM internet radio service, with a pluggable player"
 readme = "README.md"
 keywords = ["sxm", "SiriusXM", "XM Radio"]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE.md"]
 classifiers = [
@@ -17,7 +17,6 @@ classifiers = [
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -34,7 +33,6 @@ dependencies = [
     "rich",
     "tenacity",
     "cyclopts>=5.10,<5.11",
-    "typing_extensions",
 ]
 dynamic = ["version"]
 
@@ -102,7 +100,7 @@ packages = ["src/sxm"]
 [tool.ruff]
 exclude = [".*", "dist", "venv", "docs"]
 line-length = 88
-# the pinned dev toolchain (see .python-version); the package floor is >=3.11
+# the pinned dev toolchain (see .python-version); the package floor is >=3.12
 target-version = "py315"
 src = ["src", "tests"]
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Drops Python 3.11: the floor is now Python 3.12 (`requires-python >=3.12`), so `override` comes from `typing` instead of `typing_extensions` and the `typing_extensions` dependency is gone
 - Fixes XTRA channel streams resolving shared `xtra/` segment paths against the wrong channel's timeline: the requesting channel's id is threaded from the segment route through segment fetching and air-time resolution, so `get_segment` and `segment_air_time` accept an optional `channel` and the served-segment callback receives it too
 - Merges the [sxm-player](https://github.com/AngellusMortis/sxm-player) application into this package: `sxm player` runs the supervised player (the built-in `CLIPlayer` by default) and `sxm server` runs the supervised HLS proxy without a player. Both need the `player` extra: `pip install 'sxm[player]'`
 - Retires the separate `sxm-player` distribution and its `sxm-player` CLI; the archiver-related options (`--output-folder`, `--export-mp3`, `--stream-reset-time`, …) only exist on `sxm player`

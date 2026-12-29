@@ -11,14 +11,13 @@ import time
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 from unittest.mock import MagicMock, patch
 
 import cyclopts
 import psutil
 import pytest
 from cyclopts import App
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm import QualitySize
 from sxm.player import __main__ as sxm_player_main

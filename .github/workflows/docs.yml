@@ -47,7 +47,7 @@ jobs:
                   python-version: "3.13"
 
             - name: 🔨 Build docs site
-              # zensical needs py3.11+, so it runs in an isolated uvx
+              # zensical needs py3.12+, so it runs in an isolated uvx
               # environment; mkdocstrings reads the sources from src/
               # (paths option)
               run: >-

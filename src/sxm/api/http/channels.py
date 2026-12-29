@@ -10,10 +10,9 @@ from asyncio.exceptions import CancelledError
 from collections import deque
 from http import HTTPStatus
 from time import monotonic
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 from aiohttp import web
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.api.client import SegmentRetrievalException, SXMClientAsync
 from sxm.api.hls import decrypt_segment, parse_stream_playlist

@@ -70,7 +70,7 @@ A pull request needs:
     - for a worker or player class, its page under `docs/player/architecture/`.
 - **The CLI and the HTTP API in sync.** `sxm channels`, `sxm shows` and `sxm episodes` build their JSON with the same helpers as the `/api/` routes (`src/sxm/api/payloads.py`), so a payload change lands in both.
 - **[Conventional Commits](https://www.conventionalcommits.org) messages**: `feat:`, `fix:`, `docs:`, `chore:` and so on.
-- **Code that works on Python 3.11 and above.**
+- **Code that works on Python 3.12 and above.**
 
 ## Releasing
 

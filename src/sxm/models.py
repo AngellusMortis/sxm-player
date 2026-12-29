@@ -6,10 +6,9 @@ import base64
 import json
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any
+from typing import Any, override
 
 from pydantic import BaseModel, PrivateAttr
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.utils import parse_time, parse_timestamp
 

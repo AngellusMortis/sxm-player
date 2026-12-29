@@ -5,10 +5,9 @@ from __future__ import annotations
 import sys
 import textwrap
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, override
 
 import cyclopts
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.player.players.base import BasePlayer, PlayerParam
 from sxm.player.utils import MP3_BITRATE, AudioFormat

@@ -12,10 +12,10 @@ from time import monotonic
 from typing import (
     TYPE_CHECKING,
     Any,
+    override,
 )
 
 from aiohttp import web
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 from ua_parser import user_agent_parser
 
 from sxm import (

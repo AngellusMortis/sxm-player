@@ -11,7 +11,7 @@
 #   ./.bin/test.sh --no-rich                # plain pytest output (no rich reporter)
 #   ./.bin/test.sh --e2e                     # opt in to live E2E pipeline tests
 #                                           #   (needs SXM creds; skips without)
-#   ./.bin/test.sh --python 3.11             # run on another supported version
+#   ./.bin/test.sh --python 3.12             # run on another supported version
 #                                           #   (re-syncs .venv on it first)
 #   ./.bin/test.sh ./tests/test_cli.py       # targeted pytest paths
 #   ./.bin/test.sh -- --no-cov ./tests/test_cli.py   # raw pytest args after `--`

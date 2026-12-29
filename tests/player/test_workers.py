@@ -15,11 +15,11 @@ from typing import (
     TYPE_CHECKING,
     Any,
     TypeVar,
+    override,
 )
 
 import httpx
 import pytest
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 import sxm.player.workers.base as worker_base
 from sxm.models import XMEpisodeMarker, XMLiveChannel

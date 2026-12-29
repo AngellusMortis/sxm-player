@@ -9,9 +9,7 @@ from enum import Enum, auto
 from multiprocessing import get_context
 from queue import Empty, Full
 from threading import Thread
-from typing import TYPE_CHECKING, Any
-
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
+from typing import TYPE_CHECKING, Any, override
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

@@ -10,11 +10,10 @@ import os
 import pathlib
 import sys
 import tomllib
-from typing import Any
+from typing import Any, override
 
 import cyclopts
 from cyclopts import App
-from typing_extensions import override  # noqa: UP035  # typing.override is 3.12+, floor is 3.11
 
 from sxm.player.players import BasePlayer
 
