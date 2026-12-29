@@ -2674,8 +2674,19 @@ def test_python_m_sxm_help(tmp_path: pathlib.Path) -> None:
     # coverage into a parallel data file (pytest-cov combines it into the
     # session report) so line 19 of __main__.py is measured, not just the
     # exit code. A non-parallel child would clobber the parent's .coverage.
+    # branch mode must match the parent run: statement-only parents
+    # (3.12-3.14) cannot combine with branch data, so read the parent
+    # pytest process's cmdline for --cov-branch (3.15 only)
+    try:
+        parent_cmdline = pathlib.Path(f"/proc/{os.getppid()}/cmdline").read_bytes()
+    except OSError:
+        parent_cmdline = b""
     config = tmp_path / "coverage.toml"
-    config.write_text('[run]\nbranch = true\nsource = ["sxm"]\n')
+    config.write_text(
+        "[run]\nbranch = "
+        + ("true" if b"--cov-branch" in parent_cmdline else "false")
+        + '\nsource = ["sxm"]\n'
+    )
     env = {
         **os.environ,
         "COVERAGE_PROCESS_START": str(config),
