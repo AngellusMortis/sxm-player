@@ -11,6 +11,8 @@ import av
 from sxm.player.utils import MP3_BITRATE
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from av.audio.stream import AudioStream
     from av.container import InputContainer, OutputContainer
     from av.packet import Packet
@@ -97,31 +99,41 @@ class AvRecorder:
                 for container in containers:
                     container.close()
 
+    def _iter_packets(self, source: InputContainer) -> Iterator[Packet[AudioStream]]:
+        # hold one packet so a leading zero-duration packet can be fixed
+        # before the caller muxes it: the HLS demuxer emits it at the same
+        # PTS as its successor, and shifting the successor forward by its
+        # own duration can land it on the next packet's PTS, which the
+        # mpegts muxer rejects (EINVAL). Shift the held packet backward
+        # instead, once its successor's duration is known.
+        held: Packet[AudioStream] | None = None
+        for packet in source.demux(audio=0):
+            if self._stop.is_set():
+                return
+            if packet.pts is None:
+                return
+            if held is not None:
+                if held.duration == 0:
+                    held.duration = packet.duration or 2089
+                    if held.pts is not None:
+                        held.pts -= held.duration
+                    if held.dts is not None:
+                        held.dts -= held.duration
+                yield held
+            held = packet
+        if held is not None and not self._stop.is_set():
+            yield held
+
     def _copy(
         self,
         source: InputContainer,
         destinations: list[AudioStream],
         containers: list[OutputContainer],
     ) -> None:
-        previous: Packet[AudioStream] | None = None
-        for packet in source.demux(audio=0):
-            if self._stop.is_set():
-                break
-            if packet.pts is None:
-                break
-            if previous is not None and previous.duration == 0:
-                # the HLS demuxer emits a leading packet with duration 0
-                # at the same PTS as its successor; give it the successor's
-                # duration and shift the successor forward so the mpegts
-                # muxer accepts the sequence
-                previous.duration = packet.duration or 2089
-                packet.pts += previous.duration
-                if packet.dts is not None:
-                    packet.dts += previous.duration
+        for packet in self._iter_packets(source):
             for container, dst in zip(containers, destinations, strict=True):
                 packet.stream = dst
                 container.mux(packet)
-            previous = packet
 
     def _transcode_mp3(
         self,
@@ -134,17 +146,7 @@ class AvRecorder:
             encoder = mp3_container.add_stream("libmp3lame", rate=44100)
             encoder.cctx.bit_rate = int(MP3_BITRATE.rstrip("k")) * 1000
             decoder = av.CodecContext.create(stream.codec_context.name, "r")
-            previous: Packet[AudioStream] | None = None
-            for packet in source.demux(audio=0):
-                if self._stop.is_set():
-                    break
-                if packet.pts is None:
-                    break
-                if previous is not None and previous.duration == 0:
-                    previous.duration = packet.duration or 2089
-                    packet.pts += previous.duration
-                    if packet.dts is not None:
-                        packet.dts += previous.duration
+            for packet in self._iter_packets(source):
                 for container, dst in zip(containers, destinations, strict=True):
                     packet.stream = dst
                     container.mux(packet)
@@ -153,7 +155,6 @@ class AvRecorder:
                         continue
                     for encoded in encoder.encode(frame):
                         mp3_container.mux(encoded)
-                previous = packet
             for encoded in encoder.drain():
                 mp3_container.mux(encoded)
 
