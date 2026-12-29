@@ -2648,7 +2648,7 @@ def test_player_unavailable(capsys: pytest.CaptureFixture[str]) -> None:
         _player_unavailable()
 
     assert excinfo.value.code == 1
-    assert "pip install 'sxm[player]'" in capsys.readouterr().err
+    assert "pip install 'sxm-player[player]'" in capsys.readouterr().err
 
 
 def test_main_module_entry() -> None:

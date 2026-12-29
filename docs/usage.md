@@ -10,7 +10,7 @@
 - `sxm shows` finds and prints [on-demand shows](#on-demand-shows-and-episodes).
 - `sxm episodes` finds, prints and downloads [on-demand episodes](#on-demand-shows-and-episodes).
 
-`server` and `player` come with the `player` extra (`pip install 'sxm[player]'`). Without it they print an install hint.
+`server` and `player` come with the `player` extra (`pip install 'sxm-player[player]'`). Without it they print an install hint.
 
 `channels`, `shows` and `episodes` print formatted text on a terminal and JSON when piped. `--output rich` or `--output json` (or `SXM_OUTPUT`) picks one. An error comes in the same format, with an `error` key in JSON, and the command exits non-zero.
 

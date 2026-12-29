@@ -1627,7 +1627,7 @@ wheels = [
 ]
 
 [[package]]
-name = "sxm"
+name = "sxm-player"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

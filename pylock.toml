@@ -1381,7 +1381,7 @@ sdist = { url = "https://files.pythonhosted.org/packages/5e/89/b4a0bcfdf4f71a3de
 wheels = [{ url = "https://files.pythonhosted.org/packages/a9/18/489c97b834dfff9cf2fc2507cede4bcd4b11e67f84bc462acd1992496f86/structlog-26.1.0-py3-none-any.whl", upload-time = 2026-06-06T07:33:38Z, size = 73764, hashes = { sha256 = "e081a26d6c373e6d201eca24eede26d8ffab07f88f477822e679183428d3d91e" } }]
 
 [[packages]]
-name = "sxm"
+name = "sxm-player"
 directory = { path = ".", editable = true }
 
 [[packages]]

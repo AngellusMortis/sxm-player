@@ -9,22 +9,22 @@
 
 ## Install
 
-Install from [PyPI](https://pypi.org/project/sxm/):
+Install from [PyPI](https://pypi.org/project/sxm-player/):
 
 ```bash
-pip install sxm
+pip install sxm-player
 ```
 
 That installs the Python clients, the proxy as a library, and the `sxm channels`, `sxm shows` and `sxm episodes` commands. `sxm server` and `sxm player` need the `player` extra:
 
 ```bash
-pip install 'sxm[player]'
+pip install 'sxm-player[player]'
 ```
 
 To get the `sxm` command without installing it into a project, use `uv tool` or `pipx`:
 
 ```bash
-uv tool install 'sxm[player]'
+uv tool install 'sxm-player[player]'
 ```
 
 ## From Source

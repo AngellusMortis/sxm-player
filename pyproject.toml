@@ -3,7 +3,7 @@ requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 [project]
-name = "sxm"
+name = "sxm-player"
 description = "A Python client for the SiriusXM internet radio service, with a pluggable player"
 readme = "README.md"
 keywords = ["sxm", "SiriusXM", "XM Radio"]

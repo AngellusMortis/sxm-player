@@ -12,7 +12,7 @@
 A Python library and CLI for the SiriusXM internet radio service, with a pluggable music player built on top.
 
 - Free software: MIT license
-- Available on [PyPI](https://pypi.org/project/sxm/)
+- Available on [PyPI](https://pypi.org/project/sxm-player/)
 - Documentation: <https://angellusmortis.github.io/sxm-player/>
 - Supported platforms: Linux, macOS, and containers (e.g. Docker) — Windows is not supported
 
@@ -24,7 +24,7 @@ The base `sxm` package is a client for the SXM web-player API:
 - An HTTP proxy server, started from Python with `run_http_server`, that serves any SXM channel as an anonymous HLS stream playable by VLC, ffmpeg, QuickTime, and friends
 - A `sxm` CLI: list the channel lineup, check what is playing, and browse or download on-demand shows and episodes
 
-Installing the `player` extra (`pip install 'sxm[player]'`) adds the supervised player application on top:
+Installing the `player` extra (`pip install 'sxm-player[player]'`) adds the supervised player application on top:
 
 - `sxm server` runs the HLS proxy supervised: network blips and SXM errors tear the client down and reconnect automatically
 - `sxm player` records channels to audio files on disk (source-quality M4A by default, with an optional MP3 export), archives live streams, and splices the songs/shows out of them, cataloged in a SQLite database
@@ -33,7 +33,7 @@ Installing the `player` extra (`pip install 'sxm[player]'`) adds the supervised 
 ## Install
 
 ```bash
-pip install 'sxm[player]'
+pip install 'sxm-player[player]'
 ```
 
 `pip install sxm` leaves out `sxm server` and `sxm player`. [Installation](https://angellusmortis.github.io/sxm-player/installation/) has the details.

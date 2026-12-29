@@ -1142,7 +1142,7 @@ def _player_unavailable() -> None:
     """Stands in for the player commands without the player extra installed."""
     print(  # noqa: T201
         "the player and server commands need the 'player' extra: "
-        "pip install 'sxm[player]'",
+        "pip install 'sxm-player[player]'",
         file=sys.stderr,
     )
     raise SystemExit(1)
