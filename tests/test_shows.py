@@ -836,3 +836,233 @@ def test_client_get_episode_playlist_and_segment() -> None:
     assert asyncio.run(client.get_episode_segment(guid, segment_name)) == (
         b"segment-bytes"
     )
+
+
+# ----------------------------------------------------------------------
+# api.shows edge cases
+# ----------------------------------------------------------------------
+
+
+def test_get_show_page_returns_none_on_empty_decoded_body() -> None:
+    """Test get_show_page and get_episode_page returning None on empty bodies."""
+    session = fake_session(request_response=httpx.Response(200, content=b"[]"))
+    assert asyncio.run(shows.get_show_page(session, "guid")) is None
+
+    session = fake_session(request_response=httpx.Response(200, content=b"{"))
+    assert asyncio.run(shows.get_episode_page(session, "guid")) is None
+
+
+def test_get_channel_page_returns_none_on_empty_decoded_body() -> None:
+    """Test get_channel_catalog returning None on an empty decoded page body."""
+    session = fake_session(request_response=httpx.Response(200, content=b"[]"))
+
+    assert (
+        asyncio.run(
+            shows.get_channel_catalog(session, "channel-linear", "guid", "show")
+        )
+        is None
+    )
+
+
+def test_get_container_set_returns_none_on_empty_decoded_body() -> None:
+    """Test the container fetch returning None on an empty decoded body."""
+    page = {
+        "page": {
+            "containers": [
+                _channel_container(
+                    "shows", _channel_set("set-1", [_channel_item("s1", "show")], 2)
+                )
+            ]
+        }
+    }
+
+    def request_response(
+        _method: str, path: str, _body: dict[str, Any] | None
+    ) -> httpx.Response:
+        if "/containers/" in path:
+            return httpx.Response(200, content=b"[]")
+        return httpx.Response(200, json=page)
+
+    session = fake_session(request_response=request_response)
+
+    assert (
+        asyncio.run(
+            shows.get_channel_catalog(session, "channel-linear", "guid", "show")
+        )
+        is None
+    )
+
+
+def test_get_container_set_returns_empty_when_the_set_is_missing() -> None:
+    """Test the container fetch returning no items when the set is absent."""
+    page = {
+        "page": {
+            "containers": [
+                _channel_container(
+                    "shows", _channel_set("set-1", [_channel_item("s1", "show")], 2)
+                )
+            ]
+        }
+    }
+    container = {"container": {"sets": [{"id": "other-set", "items": []}]}}
+
+    def request_response(
+        _method: str, path: str, _body: dict[str, Any] | None
+    ) -> httpx.Response:
+        if "/containers/" in path:
+            return httpx.Response(200, json=container)
+        return httpx.Response(200, json=page)
+
+    session = fake_session(request_response=request_response)
+
+    items = asyncio.run(
+        shows.get_channel_catalog(session, "channel-linear", "guid", "show")
+    )
+
+    assert items is not None
+    assert [item["entity"]["id"] for item in items] == ["s1"]
+
+
+def test_channel_catalog_stops_pagination_on_an_empty_batch() -> None:
+    """Test get_channel_catalog stopping pagination on an empty batch."""
+    page = {
+        "page": {
+            "containers": [
+                _channel_container(
+                    "shows", _channel_set("set-1", [_channel_item("s1", "show")], 2)
+                )
+            ]
+        }
+    }
+    container = {"container": {"sets": [{"id": "set-1", "items": []}]}}
+
+    def request_response(
+        _method: str, path: str, _body: dict[str, Any] | None
+    ) -> httpx.Response:
+        if "/containers/" in path:
+            return httpx.Response(200, json=container)
+        return httpx.Response(200, json=page)
+
+    session = fake_session(request_response=request_response)
+
+    items = asyncio.run(
+        shows.get_channel_catalog(session, "channel-linear", "guid", "show")
+    )
+
+    assert items is not None
+    assert [item["entity"]["id"] for item in items] == ["s1"]
+
+
+def test_channel_catalog_skips_items_of_other_types() -> None:
+    """Test get_channel_catalog dropping items whose entity type differs."""
+    page = {
+        "page": {
+            "containers": [
+                _channel_container(
+                    "mixed",
+                    _channel_set(
+                        "set-1",
+                        [
+                            _channel_item("e1", "episode-audio"),
+                            _channel_item("x1", "show"),
+                        ],
+                        2,
+                    ),
+                )
+            ]
+        }
+    }
+    session = fake_session(request_response=httpx.Response(200, json=page))
+
+    items = asyncio.run(
+        shows.get_channel_catalog(session, "channel-linear", "guid", "episode-audio")
+    )
+
+    assert items is not None
+    assert [item["entity"]["id"] for item in items] == ["e1"]
+
+
+def test_channel_catalog_dedupes_across_containers() -> None:
+    """Test get_channel_catalog deduplicating items across containers."""
+    page = {
+        "page": {
+            "containers": [
+                _channel_container(
+                    "first", _channel_set("s", [_channel_item("s1", "show")], 1)
+                ),
+                _channel_container(
+                    "second", _channel_set("s", [_channel_item("s1", "show")], 1)
+                ),
+            ]
+        }
+    }
+    session = fake_session(request_response=httpx.Response(200, json=page))
+
+    items = asyncio.run(
+        shows.get_channel_catalog(session, "channel-linear", "guid", "show")
+    )
+
+    assert items is not None
+    assert [item["entity"]["id"] for item in items] == ["s1"]
+
+
+def test_tune_episode_returns_none_on_empty_decoded_body() -> None:
+    """Test tune_episode returning None when the decoded body is empty."""
+    session = fake_session(request_response=httpx.Response(200, content=b"{}"))
+
+    assert asyncio.run(shows.tune_episode(session, "guid")) is None
+
+
+def test_page_entities_dedupes_across_containers() -> None:
+    """Test page_entities deduplicating items across containers."""
+    page = {
+        "page": {
+            "containers": [
+                {
+                    "sets": [
+                        {
+                            "items": [
+                                {"entity": {"type": "show", "id": "a"}},
+                                {"entity": {"type": "show", "id": "a"}},
+                                {"entity": {"type": "episode-audio", "id": "e1"}},
+                            ]
+                        }
+                    ]
+                },
+                {"sets": [{"items": [{"entity": {"type": "show", "id": "b"}}]}]},
+            ]
+        }
+    }
+
+    result = shows.page_entities(page, "show")
+
+    assert [item["entity"]["id"] for item in result] == ["a", "b"]
+
+
+def test_filter_items_by_channel_matches_item_without_entity_wrapper() -> None:
+    """Test filter_items_by_channel matching an item without an entity wrapper."""
+    turbo = XMChannel(
+        guid="turbo-guid",
+        id="siriusxm-turbo",
+        name="SiriusXM Turbo",
+        short_description="",
+        medium_description="",
+        is_available=True,
+        is_favorite=False,
+        is_mature=False,
+        ip_only=False,
+        channel_number=41,
+        images=[],
+    )
+    items = [
+        {
+            "id": "by-title",
+            "texts": {"related": {"channel": {"title": {"default": "Turbo"}}}},
+            "decorations": {},
+        },
+        {"id": "other", "texts": {}, "decorations": {}},
+    ]
+
+    result = shows.filter_items_by_channel(items, turbo)
+
+    assert [item["id"] for item in result] == ["by-title"]

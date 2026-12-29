@@ -17,6 +17,7 @@ from typing import (
     cast,
     override,
 )
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -44,7 +45,7 @@ from sxm.player.workers import (
     SXMLoopedWorker,
 )
 from sxm.player.workers.archiver import STALLED_PASSES_BEFORE_RESET
-from sxm.player.workers.hls import SOCKET_TEMP_DIR
+from sxm.player.workers.hls import SOCKET_TEMP_DIR, STREAM_FILE_GRACE
 from sxm.player.workers.status import StatusWorker
 from tests._adts import adts_bytes, mpegts_file, segment_folder
 
@@ -1910,3 +1911,520 @@ def test_archiver_anchor_names_chunks_from_radio_time(
         _chunk_name(base, 1),
     ]
     assert [(start, end) for _, start, end in calls] == [(5, 605), (605, 1205)]
+
+
+def test_base_worker_push_event_logs_on_failure(
+    runtime: Runtime, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test BaseWorker.push_event logging when safe_put fails."""
+    worker = runtime.build(BaseWorker)
+    worker.event_queue.safe_put = lambda event: False  # type: ignore[ty:invalid-assignment]  # stubbing a bound method
+
+    with caplog.at_level(logging.ERROR):
+        worker.push_event(EventMessage("test-src", EventTypes.SXM_STATUS, "hello"))
+
+    assert "Could not pass event" in caplog.text
+
+
+def test_looped_worker_loop_is_abstract(runtime: Runtime, clock: FakeClock) -> None:
+    """Test LoopedWorker.loop being abstract."""
+    worker = runtime.build(LoopedWorker)
+
+    with pytest.raises(NotImplementedError):
+        worker.loop()
+
+
+def test_evented_worker_handle_event_is_abstract(
+    runtime: Runtime, clock: FakeClock
+) -> None:
+    """Test EventedWorker._handle_event being abstract."""
+    worker = runtime.build(EventedWorker)
+
+    with pytest.raises(NotImplementedError):
+        worker._handle_event(_event("trigger"))
+
+
+def test_evented_worker_repeats_loop_while_deadline_pending(
+    runtime: Runtime,
+    clock: FakeClock,
+    queues: Callable[[], Queue],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test EventedWorker looping again while the deadline is pending."""
+    # the `191→177` partial: a loop() that does not shut the worker down
+    # must be followed by another queue-drain pass, not a second loop()
+    inbox = queues()
+
+    class PendingDeadlineWorker(EventedWorker):
+        _delay = 600
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.loops = 0
+            super().__init__(*args, **kwargs)
+            self._event_queues = [inbox]
+
+        @override
+        def _handle_event(self, event: EventMessage) -> None:
+            self.local_shutdown_event.set()
+
+        @override
+        def loop(self) -> None:
+            self.loops += 1
+
+    # deliver the shutdown event only on the second drain pass, so the
+    # first loop's deadline is still pending when the worker exits
+    real_safe_get = inbox.safe_get
+    calls = []
+
+    def delayed_safe_get() -> EventMessage | None:
+        calls.append(1)
+        return real_safe_get() if len(calls) > 1 else None
+
+    inbox.safe_put(_event("shutdown"))
+    monkeypatch.setattr(inbox, "safe_get", delayed_safe_get)
+
+    worker = runtime.build(PendingDeadlineWorker)
+    worker.start()
+
+    assert worker.loops == 1
+
+
+def test_evented_worker_runs_loop_when_deadline_expires(
+    runtime: Runtime,
+    clock: FakeClock,
+    queues: Callable[[], Queue],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test EventedWorker running loop again when the deadline expires."""
+    # the `191→177` partial, other arm: once the deadline passes, the
+    # next pass runs loop() again instead of only draining the queues
+    inbox = queues()
+
+    class ExpiredDeadlineWorker(EventedWorker):
+        _delay = 0
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.loops = 0
+            super().__init__(*args, **kwargs)
+            self._event_queues = [inbox]
+
+        @override
+        def _handle_event(self, event: EventMessage) -> None:
+            pass
+
+        @override
+        def loop(self) -> None:
+            self.loops += 1
+            if self.loops >= 2:
+                self.local_shutdown_event.set()
+
+    worker = runtime.build(ExpiredDeadlineWorker)
+    worker.start()
+
+    assert worker.loops == 2
+
+
+def test_evented_worker_skips_empty_queues(
+    runtime: Runtime, clock: FakeClock, queues: Callable[[], Queue]
+) -> None:
+    """Test EventedWorker skipping empty queues without handling events."""
+    # the `184→181` partial: a queue with nothing queued falls straight
+    # through to the next queue, without touching _handle_event
+    inbox = queues()
+    empty = queues()
+
+    class QuietWorker(EventedWorker):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.handled = []
+            super().__init__(*args, **kwargs)
+            self._event_queues = [empty, inbox]
+
+        @override
+        def _handle_event(self, event: EventMessage) -> None:
+            self.handled.append(event.msg)
+            self.local_shutdown_event.set()
+
+        @override
+        def loop(self) -> None:
+            pass
+
+    inbox.safe_put(_event("delivered"))
+
+    worker = runtime.build(QuietWorker)
+    worker.start()
+
+    assert worker.handled == ["delivered"]
+
+
+def test_evented_worker_interrupt_during_cleanup(
+    runtime: Runtime, queues: Callable[[], Queue]
+) -> None:
+    """Test EventedWorker handling an interrupt during cleanup."""
+
+    # the `204-207` lines: a second interrupt raised from cleanup() must
+    # be logged, not escape run()
+    class CleanupInterruptedWorker(EventedWorker):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self._event_queues = []
+
+        @override
+        def loop(self) -> None:
+            raise KeyboardInterrupt
+
+        @override
+        def cleanup(self) -> None:
+            raise KeyboardInterrupt
+
+    worker = runtime.build(CleanupInterruptedWorker)
+
+    worker.start()
+
+    assert worker._event_queues == []
+
+
+def test_evented_worker_release_event_queue_ignores_closed_queue(
+    runtime: Runtime, queues: Callable[[], Queue]
+) -> None:
+    """Test EventedWorker._release_event_queue ignoring a closed queue."""
+    # the `224-226` lines: a second close on an already-closed queue
+    # raises ValueError, which the release swallows
+    worker = runtime.build(EventedWorker)
+    real_close = worker.event_queue.close
+    worker.event_queue.close = Mock(side_effect=ValueError)
+
+    worker._release_event_queue()
+
+    # the runtime fixture teardown closes the queue for real
+    worker.event_queue.close = real_close
+
+
+def test_hls_looped_worker_stream_anchor_event(
+    runtime: Runtime,
+    clock: FakeClock,
+    queues: Callable[[], Queue],
+) -> None:
+    """Test HLSLoopedWorker applying an UPDATE_STREAM_ANCHOR event."""
+    stream_queue = queues()
+
+    class StreamWorker(HLSLoopedWorker):
+        @override
+        def _handle_event(self, event: EventMessage) -> None:
+            super()._handle_event(event)
+            # the anchor event is seeded last, so shutting down on it
+            # proves it was dispatched first
+            if event.msg_type == EventTypes.UPDATE_STREAM_ANCHOR:
+                self.local_shutdown_event.set()
+
+        @override
+        def loop(self) -> None:
+            pass
+
+    stream_queue.safe_put(
+        EventMessage(
+            "test-src",
+            EventTypes.UPDATE_STREAM_ANCHOR,
+            ("octane", 123.5, 456.0),
+        )
+    )
+
+    worker = runtime.build(StreamWorker, hls_stream_queue=stream_queue)
+    worker.start()
+
+    assert worker._state.get_stream_anchor("octane") == (123.5, 456.0)
+
+
+def test_hls_worker_unknown_protocol_defaults_to_udp(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test HLSWorker defaulting an unknown stream protocol to UDP."""
+    # an unrecognized protocol warns and falls back to udp on the explicit
+    # playback port, rather than deriving the historic port + 1
+    with caplog.at_level(logging.WARNING):
+        worker = _build_hls_worker(
+            runtime,
+            queues,
+            name="hls_bogus",
+            stream_protocol="bogus",
+            playback_port=10001,
+        )
+
+    assert worker.playback_url == "udp://127.0.0.1:10001"
+    assert "Unknown stream protocol: bogus, defaulting to udp" in caplog.text
+
+
+def test_hls_worker_unix_socket_clears_stale_socket_file(
+    runtime: Runtime, queues: Callable[[], Queue], tmp_path: pathlib.Path
+) -> None:
+    """Test HLSWorker clearing a stale unix socket file on startup."""
+    # a leftover socket from a previous run must go so the new recorder
+    # can bind the keyed socket file
+    socket_folder = tmp_path / "sockets"
+    socket_folder.mkdir()
+    stale = socket_folder / "octane.9999.sock"
+    stale.write_bytes(b"stale")
+
+    worker = _build_hls_worker(
+        runtime,
+        queues,
+        name="hls_unix_stale",
+        stream_protocol="unix",
+        socket_folder=str(socket_folder),
+    )
+
+    assert worker.playback_url == f"unix:/{socket_folder}/octane.9999.sock"
+    assert not stale.exists()
+
+
+def test_hls_worker_stops_when_sxm_dies_after_start(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test HLSWorker stopping when SXM dies after the stream started."""
+    worker = _build_hls_worker(runtime, queues)
+    monkeypatch.setattr("sxm.player.workers.hls.AvRecorder", _FakeRecorder)
+    worker._state.sxm_running = True
+    worker.loop()
+
+    worker._state.sxm_running = False
+    with caplog.at_level(logging.INFO):
+        worker.loop()
+
+    assert runtime.local_shutdown_event.is_set()
+    assert "SXM Client is dead, stopping hls" in caplog.text
+
+
+def test_hls_worker_recorder_dies_with_no_errors(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test HLSWorker stopping on a dead recorder with no error lines."""
+    worker = _build_hls_worker(runtime, queues)
+    monkeypatch.setattr("sxm.player.workers.hls.AvRecorder", _FakeRecorder)
+    worker._state.sxm_running = True
+    worker.loop()
+    recorder = worker._recorder
+    assert recorder is not None
+    recorder.is_alive = lambda: False  # type: ignore[method-assign]
+    recorder.read_errors = list  # type: ignore[method-assign]
+
+    worker.loop()
+
+    assert runtime.local_shutdown_event.is_set()
+
+
+def test_hls_worker_recorder_none_stops_the_worker(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test HLSWorker stopping when the recorder reference is gone."""
+    worker = _build_hls_worker(runtime, queues)
+    monkeypatch.setattr("sxm.player.workers.hls.AvRecorder", _FakeRecorder)
+    worker._state.sxm_running = True
+    worker.loop()
+    worker._recorder = None
+
+    worker.loop()
+
+    assert runtime.local_shutdown_event.is_set()
+
+
+def test_hls_worker_missing_stream_file_after_grace_stops(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test HLSWorker stopping when the stream file is missing after grace."""
+    stream_folder = tmp_path / "streams"
+    stream_folder.mkdir()
+    worker = _build_hls_worker(
+        runtime, queues, name="hls_missing", stream_folder=stream_folder
+    )
+    monkeypatch.setattr("sxm.player.workers.hls.AvRecorder", _FakeRecorder)
+    worker._state.sxm_running = True
+    worker.loop()
+    assert worker.stream_file is not None
+    # past the grace window the recorder must have created its buffer
+    worker._start = time.monotonic() - STREAM_FILE_GRACE - 1
+
+    with caplog.at_level(logging.INFO):
+        worker.loop()
+
+    assert runtime.local_shutdown_event.is_set()
+    assert "stream file missing, stopping hls_missing" in caplog.text
+
+
+def test_hls_worker_present_stream_file_after_grace_keeps_running(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test HLSWorker keeping a present stream file running after grace."""
+    stream_folder = tmp_path / "streams"
+    stream_folder.mkdir()
+    worker = _build_hls_worker(
+        runtime, queues, name="hls_present", stream_folder=stream_folder
+    )
+    monkeypatch.setattr("sxm.player.workers.hls.AvRecorder", _FakeRecorder)
+    worker._state.sxm_running = True
+    worker.loop()
+    runtime.event_queue.safe_get()
+    assert worker.stream_file is not None
+    pathlib.Path(worker.stream_file).write_bytes(b"junk")
+    worker._start = time.monotonic() - STREAM_FILE_GRACE - 1
+
+    worker.loop()
+
+    assert not runtime.local_shutdown_event.is_set()
+    assert runtime.event_queue.safe_get() is None
+
+
+def test_hls_worker_forwards_stderr_lines_from_live_recorder(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test HLSWorker forwarding stderr lines from a live recorder."""
+    worker = _build_hls_worker(runtime, queues)
+    monkeypatch.setattr("sxm.player.workers.hls.AvRecorder", _FakeRecorder)
+    worker._state.sxm_running = True
+    worker.loop()
+    recorder = worker._recorder
+    assert recorder is not None
+    recorder.read_errors = lambda: ["warn one\n", "warn two\n"]  # type: ignore[method-assign]
+    runtime.event_queue.safe_get()
+
+    with caplog.at_level(logging.DEBUG):
+        worker.loop()
+
+    assert not runtime.local_shutdown_event.is_set()
+    assert "adding 2 of stderr to shared memory" in caplog.text
+    event = runtime.event_queue.safe_get()
+    assert event is not None
+    assert event.msg_type == EventTypes.HLS_STDERROR_LINES
+    assert event.msg == ["warn one\n", "warn two\n"]
+
+
+def test_hls_worker_cleanup_stops_live_recorder(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test HLSWorker.cleanup stopping a live recorder."""
+    worker = _build_hls_worker(runtime, queues)
+    monkeypatch.setattr("sxm.player.workers.hls.AvRecorder", _FakeRecorder)
+    worker._state.sxm_running = True
+    worker.loop()
+    recorder = worker._recorder
+    assert recorder is not None
+    stopped: list[bool] = []
+    recorder.stop = lambda: stopped.append(True)  # type: ignore[method-assign]
+
+    worker.cleanup()
+
+    assert stopped == [True]
+    assert worker._recorder is None
+
+
+def test_hls_worker_scheduled_reset_tolerates_file_vanishing_before_unlink(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test HLSWorker scheduled reset tolerating a file vanishing pre-unlink."""
+
+    # the buffer passes the existence check, then vanishes before the
+    # reset's unlink: the reset must still restart and re-announce
+    def fake_probe(path: str) -> float:
+        pathlib.Path(path).unlink()
+        return 13 * 60 * 60.0
+
+    monkeypatch.setattr("sxm.player.workers.hls.probe_duration", fake_probe)
+    worker, stream_file, lifecycle = _drive_reset_worker(
+        runtime, queues, monkeypatch, tmp_path
+    )
+
+    worker.loop()
+
+    assert lifecycle == ["stop", "start"]
+    assert not stream_file.exists()
+    event = runtime.event_queue.safe_get(timeout=5)
+    assert event is not None
+    assert event.msg_type == EventTypes.HLS_STREAM_STARTED
+    assert event.msg == ("octane", worker.playback_url)
+
+
+def test_hls_worker_scheduled_reset_skips_recorder_without_stream_file(
+    runtime: Runtime, queues: Callable[[], Queue], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test HLSWorker scheduled reset skipping a recorder without a file."""
+
+    # no stream folder means no rolling buffer to reset, so the probe
+    # must never run even with a scheduled reset configured
+    def boom(_path: str) -> None:
+        msg = "a fileless recorder must not be probed"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr("sxm.player.workers.hls.probe_duration", boom)
+    monkeypatch.setattr("sxm.player.workers.hls.AvRecorder", _FakeRecorder)
+    worker = _build_hls_worker(
+        runtime, queues, name="hls_fileless", stream_reset_at=(3, 0)
+    )
+    worker._state.sxm_running = True
+    worker.loop()
+    runtime.event_queue.safe_get()
+
+    worker.loop()
+
+    assert not runtime.local_shutdown_event.is_set()
+    assert runtime.event_queue.safe_get() is None
+
+
+def test_hls_worker_scheduled_reset_skips_missing_buffer(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test HLSWorker scheduled reset skipping a missing buffer file."""
+    probes: list[str] = []
+
+    def fake_probe(path: str) -> float:
+        probes.append(path)
+        return 13 * 60 * 60.0
+
+    monkeypatch.setattr("sxm.player.workers.hls.probe_duration", fake_probe)
+    worker, stream_file, lifecycle = _drive_reset_worker(
+        runtime, queues, monkeypatch, tmp_path
+    )
+    stream_file.unlink()
+
+    worker.loop()
+
+    assert probes == []
+    assert lifecycle == []
+    assert runtime.event_queue.safe_get() is None
+
+
+def test_hls_worker_scheduled_reset_keeps_unreadable_duration(
+    runtime: Runtime,
+    queues: Callable[[], Queue],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test HLSWorker scheduled reset keeping an unreadable duration."""
+    monkeypatch.setattr("sxm.player.workers.hls.probe_duration", lambda _path: None)
+    worker, stream_file, lifecycle = _drive_reset_worker(
+        runtime, queues, monkeypatch, tmp_path
+    )
+
+    worker.loop()
+
+    assert lifecycle == []
+    assert stream_file.exists()
+    assert runtime.event_queue.safe_get() is None

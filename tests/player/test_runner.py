@@ -5,16 +5,26 @@ from __future__ import annotations
 import logging
 import signal
 import time
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, cast, override
 
+import psutil
 import pytest
 
-from sxm.player.event_queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes
-from sxm.player.runner import RESTART_COOLDOWN, Runner
+from sxm.player.event_queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes, Queue
+from sxm.player.runner import RESTART_COOLDOWN, Runner, Worker, worker_wrapper
+from sxm.player.signals import SharedFlag
+from sxm.player.utils import (
+    LogFileHandlerChoice,
+    LogHandlerChoice,
+)
 from sxm.player.workers import (
+    BaseWorker,
+    ComboLoopedWorker,
     HLSLoopedWorker,
+    HLSStatusSubscriber,
     InterruptableWorker,
     SXMLoopedWorker,
+    SXMStatusSubscriber,
 )
 
 if TYPE_CHECKING:
@@ -127,6 +137,56 @@ class QuietStreamWorker(HLSLoopedWorker):
     @override
     def loop(self) -> None:
         self.local_shutdown_event.set()
+
+
+class RecordingWorker(BaseWorker):
+    # records the kwargs worker_wrapper injected, so tests can assert the
+    # subscriber queues landed on the right worker
+    """Worker that records the kwargs `worker_wrapper` injected."""
+
+    NAME = "recording_worker"
+    seen: dict[str, object]
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.seen = dict(kwargs)
+        super().__init__(**cast("dict[str, Any]", kwargs))
+
+    @override
+    def start(self) -> None:
+        self.startup_event.set()
+
+
+class RecordingStatusWorker(SXMStatusSubscriber, BaseWorker):
+    # both subscriber mixins, so worker_wrapper must fill both queues
+    """Worker that subscribes to both status queues."""
+
+    NAME = "recording_status_worker"
+    seen: dict[str, object]
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.seen = dict(kwargs)
+        SXMStatusSubscriber.__init__(self, cast("Queue", kwargs["sxm_status_queue"]))
+        BaseWorker.__init__(self, **cast("dict[str, Any]", kwargs))
+
+    @override
+    def start(self) -> None:
+        self.startup_event.set()
+
+
+class RecordingHLSWorker(HLSStatusSubscriber, BaseWorker):
+    """Worker that subscribes to the HLS stream queue."""
+
+    NAME = "recording_hls_worker"
+    seen: dict[str, object]
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.seen = dict(kwargs)
+        HLSStatusSubscriber.__init__(self, cast("Queue", kwargs["hls_stream_queue"]))
+        BaseWorker.__init__(self, **cast("dict[str, Any]", kwargs))
+
+    @override
+    def start(self) -> None:
+        self.startup_event.set()
 
 
 def _wait_until_dead(process: Process, timeout: float = 5.0) -> bool:
@@ -578,3 +638,361 @@ def test_rotate_log_file_does_nothing_without_a_log_file() -> None:
     runner._next_log_rotation = time.monotonic()
 
     assert runner.rotate_log_file() is False
+
+
+def _wrapper_args() -> tuple[
+    SharedFlag, SharedFlag, SharedFlag, object, object, object
+]:
+    # fresh shared flags/queues per test: worker_wrapper injects the same
+    # objects into the worker, so each test needs its own set
+    return (
+        SharedFlag(),
+        SharedFlag(),
+        SharedFlag(),
+        Queue(),
+        Queue(),
+        Queue(),
+    )
+
+
+def test_worker_wrapper_injects_core_kwargs() -> None:
+    """Test worker_wrapper injecting the shared flags and event queue."""
+    startup, shutdown, local, event_queue, _, _ = _wrapper_args()
+    created: list[RecordingWorker] = []
+    real_init = RecordingWorker.__init__
+
+    def capture(self: RecordingWorker, *args: object, **kwargs: object) -> None:
+        real_init(self, *args, **kwargs)
+        created.append(self)
+
+    RecordingWorker.__init__ = capture  # type: ignore[method-assign]
+    try:
+        worker_wrapper(
+            RecordingWorker,
+            "INFO",
+            "INFO",
+            None,
+            LogHandlerChoice.AUTO,
+            LogFileHandlerChoice.JSON,
+            startup,
+            shutdown,
+            local,
+            event_queue,  # type: ignore[ty:invalid-argument-type]
+            None,
+            None,
+            RecordingWorker.NAME,
+        )
+    finally:
+        RecordingWorker.__init__ = real_init
+
+    assert len(created) == 1
+    seen = created[0].seen
+    assert seen["name"] == RecordingWorker.NAME
+    assert seen["startup_event"] is startup
+    assert seen["shutdown_event"] is shutdown
+    assert seen["local_shutdown_event"] is local
+    assert seen["event_queue"] is event_queue
+    assert "sxm_status_queue" not in seen
+    assert "hls_stream_queue" not in seen
+    assert startup.is_set()
+
+
+def test_worker_wrapper_injects_sxm_status_queue() -> None:
+    """Test worker_wrapper injecting the SXM status queue for subscribers."""
+    startup, shutdown, local, event_queue, sxm_queue, _ = _wrapper_args()
+    created: list[RecordingStatusWorker] = []
+    real_init = RecordingStatusWorker.__init__
+
+    def capture(self: RecordingStatusWorker, *args: object, **kwargs: object) -> None:
+        real_init(self, *args, **kwargs)
+        created.append(self)
+
+    RecordingStatusWorker.__init__ = capture  # type: ignore[method-assign]
+    try:
+        worker_wrapper(
+            RecordingStatusWorker,
+            "INFO",
+            "INFO",
+            None,
+            LogHandlerChoice.AUTO,
+            LogFileHandlerChoice.JSON,
+            startup,
+            shutdown,
+            local,
+            event_queue,  # type: ignore[ty:invalid-argument-type]
+            sxm_queue,  # type: ignore[ty:invalid-argument-type]
+            None,
+            RecordingStatusWorker.NAME,
+        )
+    finally:
+        RecordingStatusWorker.__init__ = real_init
+
+    assert len(created) == 1
+    assert created[0].seen["sxm_status_queue"] is sxm_queue
+    assert "hls_stream_queue" not in created[0].seen
+    assert created[0].sxm_status_queue is sxm_queue
+    assert startup.is_set()
+
+
+def test_worker_wrapper_injects_hls_stream_queue() -> None:
+    """Test worker_wrapper injecting the HLS stream queue for subscribers."""
+    startup, shutdown, local, event_queue, _, hls_queue = _wrapper_args()
+    created: list[RecordingHLSWorker] = []
+    real_init = RecordingHLSWorker.__init__
+
+    def capture(self: RecordingHLSWorker, *args: object, **kwargs: object) -> None:
+        real_init(self, *args, **kwargs)
+        created.append(self)
+
+    RecordingHLSWorker.__init__ = capture  # type: ignore[method-assign]
+    try:
+        worker_wrapper(
+            RecordingHLSWorker,
+            "INFO",
+            "INFO",
+            None,
+            LogHandlerChoice.AUTO,
+            LogFileHandlerChoice.JSON,
+            startup,
+            shutdown,
+            local,
+            event_queue,  # type: ignore[ty:invalid-argument-type]
+            None,
+            hls_queue,  # type: ignore[ty:invalid-argument-type]
+            RecordingHLSWorker.NAME,
+        )
+    finally:
+        RecordingHLSWorker.__init__ = real_init
+
+    assert len(created) == 1
+    assert created[0].seen["hls_stream_queue"] is hls_queue
+    assert "sxm_status_queue" not in created[0].seen
+    assert created[0].hls_stream_queue is hls_queue
+    assert startup.is_set()
+
+
+def test_worker_wrapper_injects_both_queues_for_combo_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test worker_wrapper injecting both queues for a combo subscriber."""
+    startup, shutdown, local, event_queue, sxm_queue, hls_queue = _wrapper_args()
+    captured: dict[str, object] = {}
+    real_init = ComboLoopedWorker.__init__
+
+    def capture(self: ComboLoopedWorker, *args: object, **kwargs: object) -> None:
+        captured.update(kwargs)
+        real_init(self, *args, **kwargs)  # type: ignore[ty:invalid-argument-type]
+
+    monkeypatch.setattr(ComboLoopedWorker, "__init__", capture)
+    monkeypatch.setattr(ComboLoopedWorker, "run", lambda self: self.startup_event.set())
+    worker_wrapper(
+        ComboLoopedWorker,
+        "INFO",
+        "INFO",
+        None,
+        LogHandlerChoice.AUTO,
+        LogFileHandlerChoice.JSON,
+        startup,
+        shutdown,
+        local,
+        event_queue,  # type: ignore[ty:invalid-argument-type]
+        sxm_queue,  # type: ignore[ty:invalid-argument-type]
+        hls_queue,  # type: ignore[ty:invalid-argument-type]
+        "combo_worker",
+        True,
+        (None, None),
+        (None, None, None, None),
+    )
+    assert captured["sxm_status_queue"] is sxm_queue
+    assert captured["hls_stream_queue"] is hls_queue
+    assert startup.is_set()
+
+
+def test_worker_terminate_returns_false_when_process_survives_sigkill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test Worker.terminate returning False when SIGKILL does not kill."""
+    monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
+    runner = Runner(None, debug=False)
+    worker = runner.create_worker(UnkillableWorker, UnkillableWorker.NAME)
+
+    # a process that stays alive after SIGKILL is a lie, but terminate
+    # must report it instead of claiming success
+    monkeypatch.setattr(worker.process, "is_alive", lambda: True)
+    monkeypatch.setattr(worker.process, "kill", lambda: None)
+    monkeypatch.setattr(worker.process, "join", lambda *a, **k: None)
+    monkeypatch.setattr("sxm.player.runner.psutil.Process", lambda pid: _FakeParent())
+
+    assert worker.terminate() is False
+
+    # restore the real process state (keeping the short join) so
+    # stop_workers can reap it within the pytest timeout
+    monkeypatch.undo()
+    monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
+    assert runner.stop_workers() == (0, 1)
+    assert runner.stop_queues() >= 0
+
+
+class _FakeParent:
+    def children(self, *, recursive: bool) -> list[object]:
+        return []
+
+
+def test_kill_tree_kills_children_and_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test Worker._kill_tree killing children and the worker process."""
+    runner = Runner(None, debug=False)
+    worker = runner.create_worker(UnkillableWorker, UnkillableWorker.NAME)
+    killed: list[str] = []
+
+    class FakeChild:
+        def kill(self) -> None:
+            killed.append("child")
+
+    class FakeParent:
+        def children(self, *, recursive: bool) -> list[FakeChild]:
+            return [FakeChild()]
+
+    monkeypatch.setattr("sxm.player.runner.psutil.Process", lambda pid: FakeParent())
+    monkeypatch.setattr(worker.process, "kill", lambda: killed.append("process"))
+
+    worker._kill_tree()
+
+    assert killed == ["child", "process"]
+
+    monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
+    monkeypatch.undo()
+    monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
+    assert runner.stop_workers() == (0, 1)
+    assert runner.stop_queues() >= 0
+
+
+def test_kill_tree_tolerates_missing_parent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test Worker._kill_tree tolerating a parent that already exited."""
+    runner = Runner(None, debug=False)
+    worker = runner.create_worker(UnkillableWorker, UnkillableWorker.NAME)
+    killed: list[str] = []
+
+    def raise_no_such(pid: int) -> object:
+        raise psutil.NoSuchProcess(pid)
+
+    monkeypatch.setattr("sxm.player.runner.psutil.Process", raise_no_such)
+    monkeypatch.setattr(worker.process, "kill", lambda: killed.append("process"))
+
+    worker._kill_tree()
+
+    assert killed == ["process"]
+
+    monkeypatch.undo()
+    monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
+    assert runner.stop_workers() == (0, 1)
+    assert runner.stop_queues() >= 0
+
+
+def test_runner_log_file_debug_raises_file_log_level() -> None:
+    """Test Runner raising the file log level to DEBUG with log_file_debug."""
+    runner = Runner(None, debug=False, log_file_debug=True)
+    assert runner.log_level == "INFO"
+    assert runner.file_log_level == "DEBUG"
+    runner.stop_queues()
+
+
+def test_stop_workers_keeps_still_running_workers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test Runner.stop_workers keeping workers that survive termination."""
+    monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
+    runner = Runner(None, debug=False)
+    worker = runner.create_worker(UnkillableWorker, UnkillableWorker.NAME)
+
+    # make terminate report failure so the worker lands in still_running
+    worker.terminate = lambda: False  # type: ignore[method-assign]
+    # the first graceful pass must not actually kill it
+    real_join = worker.process.join
+    worker.process.join = lambda *a, **k: None  # type: ignore[method-assign]
+
+    num_failed, num_terminated = runner.stop_workers()
+
+    assert (num_failed, num_terminated) == (1, 0)
+    assert runner.workers == {worker.name: worker}
+    assert runner.stop_queues() >= 0
+    # clean up for real: restore the real join and terminate
+    worker.process.join = real_join  # type: ignore[method-assign]
+    worker.terminate = Worker.terminate.__get__(worker, Worker)  # type: ignore[method-assign]
+    assert runner.stop_workers() == (0, 1)
+    assert runner.stop_queues() >= 0
+
+
+def test_stop_worker_marks_failed_and_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test Runner.stop_worker marking a surviving worker failed and running."""
+    monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
+    runner = Runner(None, debug=False)
+    worker = runner.create_worker(UnkillableWorker, UnkillableWorker.NAME)
+    worker.terminate = lambda: False  # type: ignore[method-assign]
+
+    terminated, failed, running = runner.stop_worker(worker)
+
+    assert (terminated, failed, running) == (0, 1, True)
+
+    # restore terminate so the worker can actually die
+    worker.terminate = Worker.terminate.__get__(worker, Worker)  # type: ignore[method-assign]
+    assert runner.stop_workers() == (0, 1)
+    assert runner.stop_queues() >= 0
+
+
+def test_rotate_log_file_returns_false_on_os_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test Runner.rotate_log_file returning False when rotation fails."""
+    log_file = tmp_path / "player.log"
+    runner = Runner(log_file, debug=False)
+    runner.stop_queues()
+    log_file.write_text("day 1")
+    runner._next_log_rotation = time.monotonic()
+
+    def boom(path: Path) -> None:
+        msg = "read-only filesystem"
+        raise OSError(msg)
+
+    monkeypatch.setattr("sxm.player.runner.rotate_log", boom)
+
+    assert runner.rotate_log_file() is False
+    assert log_file.read_text() == "day 1"
+
+
+def test_check_dead_workers_skips_live_worker() -> None:
+    """Test Runner.check_dead_workers leaving a live worker alone."""
+    runner = Runner(None, debug=False)
+    worker = runner.create_worker(SleepyWorker, SleepyWorker.NAME)
+
+    assert runner.check_dead_workers() == {}
+    assert runner.workers == {SleepyWorker.NAME: worker}
+
+    assert runner.stop_workers() == (0, 0)
+    assert runner.stop_queues() >= 0
+
+
+def test_check_dead_workers_keeps_queue_outside_runner_queues(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test Runner.check_dead_workers leaving a foreign queue tracked."""
+    runner = Runner(None, debug=False)
+    worker = runner.create_worker(
+        QuietStatusWorker, QuietStatusWorker.NAME, sxm_status=True
+    )
+    queue = worker.sxm_status_queue
+    assert queue is not None
+    # simulate the queue having been untracked by some other path: the
+    # dead sweep must still close it without erroring on removal
+    runner.queues.remove(queue)
+
+    assert _wait_until_dead(worker.process)
+    assert runner.check_dead_workers().keys() == {QuietStatusWorker.NAME}
+    assert queue not in runner.queues
+
+    assert runner.stop_queues() >= 0

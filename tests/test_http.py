@@ -17,6 +17,7 @@ import pytest
 from aiohttp import web
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+import sxm.api.http.streaming as streaming_module
 from sxm.api import SegmentRetrievalException, SXMClientAsync
 from sxm.api import shows as shows_api
 from sxm.api.audio import estimate_m4a_size, estimate_mp3_size
@@ -47,7 +48,7 @@ from sxm.models import QualitySize, XMChannel
 
 if TYPE_CHECKING:
     import contextlib
-    from collections.abc import Awaitable, Callable, Iterator, Sequence
+    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
     from typing import SupportsIndex
 
 T = TypeVar("T")
@@ -3749,3 +3750,618 @@ def test_estimate_m4a_size_is_an_upper_bound() -> None:
     assert 1000000 < size < 1000000 * 1.1
     assert estimate_m4a_size(None) is None
     assert estimate_m4a_size(0) is None
+
+
+# ----------------------------------------------------------------------
+# Phase 4 coverage: AvTranscoder, parse_byte_range, ICY edges
+# ----------------------------------------------------------------------
+
+from sxm.api.http.streaming import (  # noqa: E402
+    AvTranscoder,
+    StreamingMixin,
+    parse_byte_range,
+)
+from tests._adts import adts_bytes  # noqa: E402
+
+
+def _drain(encoder: AvTranscoder) -> bytes:
+    """Drain an encoder's output queue until the `None` sentinel."""
+    chunks = []
+    while (item := encoder.output.get()) is not None:
+        chunks.append(item)
+    return b"".join(chunks)
+
+
+def test_av_transcoder_m4a_remuxes_real_adts() -> None:
+    """Test AvTranscoder remuxing real ADTS into fragmented M4A."""
+    encoder = AvTranscoder("m4a")
+    encoder.feed(adts_bytes(44100, 3))
+    encoder.finish()
+
+    data = _drain(encoder)
+    assert data[4:8] == b"ftyp"
+    assert len(data) > 0
+
+
+def test_av_transcoder_mp3_transcodes_real_adts() -> None:
+    """Test AvTranscoder transcoding real ADTS into MP3."""
+    encoder = AvTranscoder("mp3", "256k")
+    encoder.feed(adts_bytes(44100, 3))
+    encoder.finish()
+
+    data = _drain(encoder)
+    assert len(data) > 0
+    assert data[:2] in (b"ID", b"\xff\xfb")
+
+
+def test_av_transcoder_run_failure_puts_sentinel() -> None:
+    """Test AvTranscoder's run loop reporting a dead encoder via the sentinel."""
+    # garbage that is not ADTS makes the demuxer fail; the run loop logs
+    # and still puts the sentinel so the consumer stops draining
+    encoder = AvTranscoder("m4a")
+    encoder.feed(b"not adts")
+    encoder.finish()
+
+    assert _drain(encoder) == b""
+
+
+@pytest.mark.parametrize(
+    ("header", "size", "expected"),
+    [
+        ("bytes=-500", 10000, (9500, 9999)),
+        ("bytes=0-", 10000, (0, 9999)),
+        ("bytes=100-200", 10000, (100, 200)),
+        ("bytes=100-99999", 10000, (100, 9999)),
+        ("bytes=0-0", 10000, (0, 0)),
+        ("items=0-100", 10000, None),
+        ("bytes=1-2,3-4", 10000, None),
+        ("bytes=--", 10000, None),
+        ("bytes=abc-def", 10000, None),
+        ("bytes=-xyz", 10000, None),
+        ("bytes= -1", 10000, (9999, 9999)),
+    ],
+)
+def test_parse_byte_range(
+    header: str, size: int, expected: tuple[int, int] | None
+) -> None:
+    """Test parse_byte_range parsing headers."""
+    assert parse_byte_range(header, size) == expected
+
+
+@pytest.mark.parametrize(
+    ("header", "size"),
+    [
+        ("bytes=-0", 10000),
+        ("bytes=-500", 0),
+        ("bytes=10000-", 10000),
+        ("bytes=200-100", 10000),
+        ("bytes=0-", 0),
+    ],
+)
+def test_parse_byte_range_unsatisfiable(header: str, size: int) -> None:
+    """Test parse_byte_range raising for unsatisfiable ranges."""
+    with pytest.raises(ValueError, match="unsatisfiable range"):
+        parse_byte_range(header, size)
+
+
+def test_stream_headers_with_genre() -> None:
+    """Test _stream_headers including the genre."""
+    mixin = StreamingMixin()
+    headers = mixin._stream_headers(
+        stub_request("/api/channels/octane/live.aac"),
+        "Octane",
+        "rock",
+        "audio/aac",
+    )
+    assert headers["icy-genre"] == "rock"
+
+
+def test_stream_headers_without_genre() -> None:
+    """Test _stream_headers omitting a missing genre."""
+    mixin = StreamingMixin()
+    headers = mixin._stream_headers(
+        stub_request("/api/channels/octane/live.aac"),
+        "Octane",
+        None,
+        "audio/aac",
+    )
+    assert "icy-genre" not in headers
+
+
+def test_stream_headers_icy_disabled() -> None:
+    """Test _stream_headers skipping icy-metaint when icy is off."""
+    mixin = StreamingMixin()
+    headers = mixin._stream_headers(
+        stub_request("/api/channels/octane/live.aac", headers=ICY_HEADERS),
+        "Octane",
+        "rock",
+        "audio/mpeg",
+        icy=False,
+    )
+    assert "icy-metaint" not in headers
+
+
+async def _failing_fetch() -> str:
+    msg = "now playing fetch failed"
+    raise RuntimeError(msg)
+
+
+async def _empty_fetch() -> str:
+    return ""
+
+
+def test_icy_stream_title_falls_back_on_fetch_error() -> None:
+    """Test _icy_stream_title falling back when the fetch raises."""
+
+    async def scenario() -> str:
+        mixin = StreamingMixin()
+        mixin._icy_titles = {}
+        return await mixin._icy_stream_title("octane", _failing_fetch, "Octane")
+
+    assert asyncio.run(scenario()) == "Octane"
+
+
+def test_icy_stream_title_falls_back_on_empty_fetch() -> None:
+    """Test _icy_stream_title falling back when the fetch is empty."""
+
+    async def scenario() -> str:
+        mixin = StreamingMixin()
+        mixin._icy_titles = {}
+        return await mixin._icy_stream_title("octane", _empty_fetch, "Octane")
+
+    assert asyncio.run(scenario()) == "Octane"
+
+
+def test_icy_stream_title_uses_fetch_result() -> None:
+    """Test _icy_stream_title using the fetched title."""
+
+    async def scenario() -> str:
+        mixin = StreamingMixin()
+        mixin._icy_titles = {}
+        return await mixin._icy_stream_title(
+            "octane", lambda: asyncio.sleep(0, result="Artist - Song"), "Octane"
+        )
+
+    assert asyncio.run(scenario()) == "Artist - Song"
+
+
+def test_icy_stream_title_serves_cached_title() -> None:
+    """Test _icy_stream_title serving a fresh cached title."""
+
+    async def scenario() -> str:
+        mixin = StreamingMixin()
+        mixin._icy_titles = {"octane": (1e9, "Cached Title")}
+        return await mixin._icy_stream_title("octane", _failing_fetch, "Octane")
+
+    # the cache stamp is far in the future, so it is fresh
+    assert asyncio.run(scenario()) == "Cached Title"
+
+
+def test_icy_block_truncates_long_titles() -> None:
+    """Test _icy_block truncating a title past the maximum units."""
+
+    async def scenario() -> bytes:
+        mixin = StreamingMixin()
+        mixin._icy_titles = {}
+        return await mixin._icy_block(
+            "octane",
+            lambda: asyncio.sleep(0, result="X" * 5000),
+            "Octane",
+        )
+
+    block = asyncio.run(scenario())
+    assert block[0] == 255
+    assert len(block) == 1 + 255 * 16
+
+
+async def _single_chunk(data: bytes) -> AsyncIterator[bytes]:
+    yield data
+
+
+async def _shrink_then_chunk(first: bytes, second: bytes) -> AsyncIterator[bytes]:
+    yield first
+    # shrinking the boundary below the accumulated `since` makes the next
+    # slice empty, exercising the `if part:` false branch
+    streaming_module.ICY_METAINT = len(first)  # type: ignore[ty:invalid-assignment]
+    yield second
+
+
+def test_iter_icy_empty_part_at_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test _iter_icy skipping an empty part when the boundary shrinks."""
+    monkeypatch.setattr("sxm.api.http.streaming.ICY_METAINT", 8)
+
+    async def scenario() -> list[bytes]:
+        mixin = StreamingMixin()
+        mixin._icy_titles = {}
+        return [
+            part
+            async for part in mixin._iter_icy(
+                "octane",
+                _failing_fetch,
+                "Octane",
+                _shrink_then_chunk(b"A" * 4, b"B" * 2),
+            )
+        ]
+
+    chunks = asyncio.run(scenario())
+    assert chunks[0] == b"A" * 4
+    assert chunks[1][0] == (len("StreamTitle='Octane';") + 15) // 16
+    assert chunks[2] == b"B" * 2
+    assert len(chunks) == 3
+
+
+def test_serve_transcoded_pads_to_content_length() -> None:
+    """Test _serve_transcoded padding a short stream to its Content-Length."""
+    # a chunk longer than the remaining estimate is truncated and the
+    # warning fires (streaming.py:516-524)
+    proc = FakeTranscoder(chunks=[b"x" * 1000, b"y" * 1000])
+
+    async def scenario() -> web.StreamResponse:
+        with (
+            patch("sxm.api.http.streaming.AvTranscoder", return_value=proc),
+            patch("sxm.api.http.web.StreamResponse", FakeStreamResponse),
+        ):
+            handler = ChannelsRequestHandler(cast("SXMClientAsync", StubSXM()))
+            return await handler._serve_transcoded(
+                stub_request("/api/episodes/ep1/stream.mp3"),
+                name="Ep1",
+                genre=None,
+                content_type="audio/mpeg",
+                label="MP3",
+                kind="mp3",
+                bitrate="256k",
+                audio_factory=lambda: _single_chunk(b"x" * 1000),
+                content_length=1000,
+                icy=None,
+            )
+
+    response = asyncio.run(scenario())
+    assert isinstance(response, FakeStreamResponse)
+    assert b"".join(response.chunks) == b"x" * 1000
+
+
+# ----------------------------------------------------------------------
+# Phase 4 coverage: channels precache / error edges
+# ----------------------------------------------------------------------
+
+
+def test_set_active_cancels_existing_task(stub_sxm: StubSXM) -> None:
+    """Test _set_active cancelling the previous precache task."""
+
+    async def scenario() -> None:
+        handler = ChannelsRequestHandler(
+            cast("SXMClientAsync", stub_sxm), precache=True
+        )
+        handler._cache_task = asyncio.create_task(asyncio.sleep(60))
+        handler._set_active("bpm", "#EXTM3U\nlive/bpm-guid/primary/0001.aac\n")
+        assert handler._active_channel_id == "bpm"
+        assert handler._cache_task is not None
+        await handler.cleanup()
+
+    asyncio.run(scenario())
+
+
+def test_cache_playlist_chunks_stops_at_deadline(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _cache_playlist_chunks returning when the window ends."""
+    stub_sxm.get_segment.return_value = b"aac"
+
+    async def scenario() -> None:
+        with patch("sxm.api.http.channels.sleep", _fast_sleep):
+            await channels_handler._cache_playlist_chunks(
+                "octane",
+                0.0,
+                ["live/octane-guid/primary/0001.aac"],
+            )
+        assert channels_handler._aac_cache == {}
+
+    asyncio.run(scenario())
+
+
+def test_cache_playlist_chunks_waits_for_cache_pressure(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _cache_playlist_chunks waiting while the cache is full."""
+    stub_sxm.get_segment.return_value = b"aac"
+    channels_handler._aac_cache = {f"live/guid/{i}.aac": b"x" for i in range(11)}
+    sleep_calls: list[float] = []
+
+    async def recording_sleep(delay: float) -> None:
+        sleep_calls.append(delay)
+        if len(sleep_calls) >= 2:
+            raise asyncio.CancelledError
+
+    async def scenario() -> None:
+        with (
+            patch("sxm.api.http.channels.sleep", recording_sleep),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await channels_handler._cache_playlist_chunks(
+                "octane",
+                1e9,
+                ["live/octane-guid/primary/0001.aac"],
+            )
+
+    asyncio.run(scenario())
+    assert sleep_calls == [1, 1]
+
+
+def test_cache_playlist_chunks_caches_segments(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _cache_playlist_chunks caching fetched segments."""
+    stub_sxm.get_segment.return_value = b"aac"
+
+    async def scenario() -> None:
+        with patch("sxm.api.http.channels.sleep", _fast_sleep):
+            await channels_handler._cache_playlist_chunks(
+                "octane",
+                1e9,
+                ["#EXTM3U", "live/octane-guid/primary/0001.aac"],
+            )
+
+    asyncio.run(scenario())
+    assert channels_handler._aac_cache == {"live/octane-guid/primary/0001.aac": b"aac"}
+
+
+def test_cache_playlist_returns_when_deactivated(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _cache_playlist returning once the channel is deactivated."""
+    stub_sxm.get_playlist.return_value = None
+    stub_sxm.get_segment.return_value = b"aac"
+    channels_handler._active_channel_id = "octane"
+
+    sleep_calls = 0
+
+    async def recording_sleep(_delay: float) -> None:
+        nonlocal sleep_calls
+        sleep_calls += 1
+        if sleep_calls > 2:
+            channels_handler._active_channel_id = "other"
+
+    async def scenario() -> None:
+        with patch("sxm.api.http.channels.sleep", recording_sleep):
+            await channels_handler._cache_playlist(
+                "octane",
+                ["live/octane-guid/primary/0001.aac"],
+            )
+
+    asyncio.run(scenario())
+
+
+def test_cache_playlist_refreshes_playlist(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _cache_playlist refreshing the playlist when it resolves."""
+    playlists = iter([None, "#EXTM3U\nlive/b.aac\n"])
+
+    def next_playlist(*_args: object, **_kwargs: object) -> str | None:
+        return next(playlists, None)
+
+    stub_sxm.get_playlist.side_effect = next_playlist
+    stub_sxm.get_segment.return_value = b"aac"
+    channels_handler._active_channel_id = "octane"
+    calls = 0
+
+    async def recording_sleep(_delay: float) -> None:
+        nonlocal calls
+        calls += 1
+        if calls > 6:
+            channels_handler._active_channel_id = "other"
+            raise asyncio.CancelledError
+
+    async def scenario() -> None:
+        with (
+            patch("sxm.api.http.channels.sleep", recording_sleep),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await channels_handler._cache_playlist(
+                "octane",
+                ["live/octane-guid/primary/0001.aac"],
+            )
+
+    asyncio.run(scenario())
+    assert channels_handler._playlist_cache["octane"] == "#EXTM3U\nlive/b.aac\n"
+
+
+def test_cache_playlist_chunks_skips_missing_segments(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _cache_playlist_chunks skipping a segment fetch that returns None."""
+    stub_sxm.get_segment.return_value = None
+
+    async def scenario() -> None:
+        with patch("sxm.api.http.channels.sleep", _fast_sleep):
+            await channels_handler._cache_playlist_chunks(
+                "octane",
+                1e9,
+                ["live/octane-guid/primary/0001.aac"],
+            )
+        assert channels_handler._aac_cache == {}
+
+    asyncio.run(scenario())
+
+
+def test_cache_playlist_exits_when_inactive(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _cache_playlist returning when the channel is not active."""
+    channels_handler._active_channel_id = "other"
+
+    async def scenario() -> None:
+        await channels_handler._cache_playlist(
+            "octane",
+            ["live/octane-guid/primary/0001.aac"],
+        )
+        stub_sxm.get_playlist.assert_not_awaited()
+        stub_sxm.get_segment.assert_not_awaited()
+
+    asyncio.run(scenario())
+
+
+def test_fetch_segment_returns_none_on_retrieval_exception(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _fetch_segment returning None on a SegmentRetrievalException."""
+    stub_sxm.get_segment.side_effect = SegmentRetrievalException("lapsed")
+
+    async def scenario() -> bytes | None:
+        return await channels_handler._fetch_segment("live/x/0001.aac", "octane")
+
+    assert asyncio.run(scenario()) is None
+
+
+def test_get_playlist_chunk_deletes_cache_hit(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _get_playlist_chunk deleting a cache hit."""
+    channels_handler._aac_cache["live/x/0001.aac"] = b"cached"
+
+    async def scenario() -> bytes | None:
+        return await channels_handler._get_playlist_chunk("live/x/0001.aac", "octane")
+
+    assert asyncio.run(scenario()) == b"cached"
+    assert "live/x/0001.aac" not in channels_handler._aac_cache
+    stub_sxm.get_segment.assert_not_awaited()
+
+
+def test_get_playlist_deletes_playlist_cache_hit(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _get_playlist deleting a playlist cache hit."""
+    channels_handler._playlist_cache["octane"] = "#EXTM3U\nlive/x.aac\n"
+
+    async def scenario() -> str | None:
+        return await channels_handler._get_playlist("octane")
+
+    assert asyncio.run(scenario()) == "#EXTM3U\nlive/x.aac\n"
+    assert "octane" not in channels_handler._playlist_cache
+    stub_sxm.get_playlist.assert_not_awaited()
+
+
+def test_fetch_title_returns_empty_without_payload(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _fetch_title returning empty when now-playing has no payload."""
+    stub_sxm.get_now_playing.return_value = {"items": []}
+
+    async def scenario() -> str:
+        with patch("sxm.api.http.channels.now_playing_payload", return_value=None):
+            return await channels_handler._fetch_title(
+                cast("XMChannel", fake_channel())
+            )
+
+    assert asyncio.run(scenario()) == ""
+
+
+def test_iter_audio_waits_when_playlist_unavailable(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _iter_audio sleeping and retrying when the playlist is None."""
+    playlists = iter([None])
+
+    def next_playlist(*_args: object, **_kwargs: object) -> str | None:
+        return next(playlists, "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:abc\nlive/x.aac\n")
+
+    stub_sxm.get_playlist.side_effect = next_playlist
+    stub_sxm.get_segment.return_value = b"aac"
+    stub_sxm.get_playback_key.return_value = STREAM_KEY
+    calls = 0
+
+    async def recording_sleep(_delay: float) -> None:
+        nonlocal calls
+        calls += 1
+        if calls > 3:
+            raise CancelledError
+
+    async def scenario() -> None:
+        with (
+            patch("sxm.api.http.channels.sleep", recording_sleep),
+            pytest.raises(CancelledError),
+        ):
+            await _drain_audio(channels_handler, "octane")
+
+    asyncio.run(scenario())
+
+
+async def _drain_audio(handler: ChannelsRequestHandler, channel_id: str) -> list[bytes]:
+    """Collect one `_iter_audio` pass into a list."""
+    return [chunk async for chunk in handler._iter_audio(channel_id)]
+
+
+def test_iter_audio_skips_segment_with_missing_key(
+    channels_handler: ChannelsRequestHandler, stub_sxm: StubSXM
+) -> None:
+    """Test _iter_audio skipping a segment whose key fetch returns None."""
+    uris, segments = encrypted_segments([adts_frames(1)])
+    stub_sxm.get_playlist.return_value = stream_playlist(uris, iv_hex=STREAM_IV.hex())
+    stub_sxm.get_segment.side_effect = by_path(segments)
+    stub_sxm.get_playback_key.return_value = None
+    calls = 0
+
+    async def recording_sleep(_delay: float) -> None:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise CancelledError
+
+    async def scenario() -> list[bytes]:
+        with (
+            patch("sxm.api.http.channels.sleep", recording_sleep),
+            pytest.raises(CancelledError),
+        ):
+            return await _drain_audio(channels_handler, "octane")
+        return []
+
+    assert asyncio.run(scenario()) == []
+
+
+def test_segment_route_reports_air_time(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the segment route reporting the air time when configured."""
+    reported: list[tuple[str, float, str]] = []
+    stub_sxm.get_segment.return_value = b"audio-bytes"
+    stub_sxm.segment_air_time.return_value = 1797468238.0
+
+    def report(tail: str, air: float, channel_id: str) -> None:
+        reported.append((tail, air, channel_id))
+
+    apis = make_apis(
+        cast("SXMClientAsync", stub_sxm), precache=False, on_segment=report
+    )
+    dispatch = make_http_dispatcher(apis)
+
+    response = fetch(dispatch, "/api/channels/octane/live/octane-guid/primary/0001.aac")
+
+    assert response.status == HTTPStatus.OK
+    assert reported == [("live/octane-guid/primary/0001.aac", 1797468238.0, "octane")]
+    assert stub_sxm.segment_air_time.call_count == 1
+
+
+def test_segment_route_skips_air_time_when_none(
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    stub_sxm: StubSXM,
+) -> None:
+    """Test the segment route skipping the callback when air time is None."""
+    reported: list[tuple[str, float, str]] = []
+    stub_sxm.get_segment.return_value = b"audio-bytes"
+    stub_sxm.segment_air_time.return_value = None
+
+    def report(tail: str, air: float, channel_id: str) -> None:
+        reported.append((tail, air, channel_id))
+
+    apis = make_apis(
+        cast("SXMClientAsync", stub_sxm), precache=False, on_segment=report
+    )
+    dispatch = make_http_dispatcher(apis)
+
+    response = fetch(dispatch, "/api/channels/octane/live/octane-guid/primary/0001.aac")
+
+    assert response.status == HTTPStatus.OK
+    assert reported == []

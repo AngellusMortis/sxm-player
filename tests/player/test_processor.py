@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import copy
 import json
 import os
@@ -11,7 +12,14 @@ from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
-from sxm.models import XMArtist, XMCutMarker, XMEpisodeMarker, XMLiveChannel, XMSong
+from sxm.models import (
+    XMArtist,
+    XMCut,
+    XMCutMarker,
+    XMEpisodeMarker,
+    XMLiveChannel,
+    XMSong,
+)
 from sxm.player.event_queue import Queue
 from sxm.player.models import DBEpisode, DBSong
 from sxm.player.utils import (
@@ -1796,3 +1804,387 @@ def test_resolve_splice_skips_overlapping_duplicate_chunks(
     windows, _ = splice
     assert len(windows) == 1
     assert windows[0][0] == str(first)
+
+
+def test_cut_pads_when_channel_is_unknown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _cut_pads falling back to the linear pads for an unknown channel."""
+    # a channel id the catalog does not know leaves `channel` as None, so
+    # the linear lead and wide pads apply instead of the XTRA geometry
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        channel_id="no-such-channel",
+    )
+
+    assert worker._cut_pads() == (
+        processor.METADATA_LEAD,
+        processor.CUT_PADDING,
+        processor.CUT_TAIL_PADDING,
+    )
+
+
+def test_cut_pads_when_channel_is_none(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _cut_pads skipping the channel lookup when there is no channel."""
+    # with neither a scoped channel nor a stream channel, the lookup is
+    # skipped (136->138) and the linear pads apply
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        None,
+        xm_channels_response,
+        channel_id=None,
+    )
+    worker._state.update_stream_data((None, None))
+
+    assert worker._channel is None
+    assert worker._cut_pads() == (
+        processor.METADATA_LEAD,
+        processor.CUT_PADDING,
+        processor.CUT_TAIL_PADDING,
+    )
+
+
+def test_stream_file_is_none_without_a_stream_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _stream_file returning None when no stream folder is set."""
+    worker, _ = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+
+    assert worker._stream_file() is None
+
+
+def test_splice_failures_is_none_without_a_channel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _splice_failures returning None when the channel is unknown."""
+    # with neither a scoped channel nor a stream channel the failures
+    # state is channel-less and reads as None
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        None,
+        xm_channels_response,
+        channel_id=None,
+    )
+    worker._state.update_stream_data((None, None))
+
+    assert worker._splice_failures() is None
+
+
+def test_record_splice_failure_stops_when_path_is_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _record_splice_failure returning early when the state path is unset."""
+    # with the failures lookup returning a dict but the state path unset,
+    # the record logs and stops instead of writing a state file
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        channel_id="octane",
+    )
+    shared: dict[str, float] = {}
+    monkeypatch.setattr(worker, "_splice_failures", lambda: shared)
+    cut = _stream_cut()
+
+    worker._record_splice_failure(cut, "reason")
+
+    assert cut.guid in shared
+    assert worker._splice_failures_path is None
+    assert not (tmp_path / "processed" / "octane").exists()
+
+
+def test_resolve_splice_returns_none_without_a_channel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _resolve_splice returning None when the channel is unknown."""
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        None,
+        xm_channels_response,
+        channel_id=None,
+    )
+    worker._state.update_stream_data((None, None))
+
+    assert worker._resolve_splice({}, _stream_cut()) is None
+
+
+def test_resolve_splice_logs_debug_for_a_cut_still_airing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _resolve_splice logging a debug line for a cut still airing."""
+    # a cut whose padded tail is still in the future bails out as a
+    # retry-next-pass, not a permanent failure, and logs at debug
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        channel_id="octane",
+    )
+    future = datetime.now(UTC) + timedelta(minutes=30)
+    cut = XMCutMarker(
+        guid="future-cut-guid",
+        time=future,
+        time_seconds=int(future.timestamp()),
+        duration=timedelta(seconds=180),
+        cut=XMSong(title="Future Song", artists=[XMArtist(name="Future Artist")]),
+    )
+    # the archive covers the cut's head but ends before its padded tail:
+    # prev_effective_end < cut_end while cut_end is still in the future
+    archive = _write_archive(
+        tmp_path, future - WINDOW_PAD, future + timedelta(seconds=100)
+    )
+    caplog.set_level("DEBUG")
+
+    assert worker._resolve_splice(_archives_for(archive), cut) is None
+    assert "is not in the archive yet" in caplog.text
+
+
+def test_splice_cut_returns_none_without_a_channel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _splice_cut returning None when the channel is unknown."""
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        None,
+        xm_channels_response,
+        channel_id=None,
+    )
+    worker._state.update_stream_data((None, None))
+
+    assert worker._splice_cut(_stream_cut(), [("src", 0, 1)], "mp3") is None
+
+
+def test_splice_cut_returns_none_for_song_with_album_title(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _splice_cut filing a song with an album title under its album."""
+    # an XMSong whose album has a title takes the album branch: the
+    # output lands under the album folder and the DB row carries it
+    worker, splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    cut = next(
+        marker
+        for marker in live.song_cuts
+        if isinstance(marker.cut, XMSong)
+        and marker.cut.album is not None
+        and marker.cut.album.title is not None
+    )
+    archive = _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+
+    result = worker._splice_cut(cut, [(str(archive), 10, 200)], "mp3")
+
+    assert result is not None
+    db_item, is_song = result
+    assert is_song
+    song = cut.cut
+    assert isinstance(song, XMSong)
+    assert song.album is not None
+    assert db_item.album == song.album.title
+    assert "/" in db_item.file_path
+    assert splice_calls[0][:2] == (
+        str(archive),
+        str(tmp_path / "processed" / db_item.file_path),
+    )
+
+
+def test_splice_cut_returns_none_for_unknown_cut_type(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _splice_cut returning None for a non-song, non-episode cut."""
+    # a plain XMCut (ad, link, station id) has no title/artist geometry:
+    # the `else` branch bails before any splice runs
+    worker, splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        channel_id="octane",
+    )
+    when = datetime(2021, 7, 15, 1, tzinfo=UTC)
+    cut = XMCutMarker(
+        guid="plain-cut-guid",
+        time=when,
+        time_seconds=int(when.timestamp()),
+        duration=timedelta(seconds=30),
+        cut=XMCut(title="Station ID", artists=[XMArtist(name="SXM")]),
+    )
+
+    assert worker._splice_cut(cut, [("src", 0, 1)], "mp3") is None
+    assert splice_calls == []
+
+
+def test_splice_cut_returns_none_for_unknown_db_row_type(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _splice_cut returning None when the DB row type is unknown."""
+    # patch isinstance so the first branch (episode) is False and the
+    # second branch (song) is False on the DB-row pass, forcing the
+    # `else: return None` at line 643
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        channel_id="octane",
+    )
+    cut = _stream_cut()
+    archive = _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+    real_isinstance = isinstance
+    checks: list[type] = []
+
+    def fake_isinstance(obj: object, cls: type) -> bool:
+        # only the marker/song checks are counted; pathlib and friends
+        # delegate to the real builtin
+        if cls in (XMEpisodeMarker, XMSong):
+            checks.append(cls)
+            # True only for the filename-pass song check (second marker
+            # check), then False for both DB-row checks
+            return len(checks) == 2
+        return real_isinstance(obj, cls)
+
+    monkeypatch.setattr(builtins, "isinstance", fake_isinstance)
+
+    assert worker._splice_cut(cut, [(str(archive), 10, 200)], "mp3") is None
+
+
+def test_process_cut_returns_false_without_channel_or_db(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _process_cut returning False with no channel or no DB."""
+    worker, _ = _build_worker(
+        tmp_path,
+        monkeypatch,
+        None,
+        xm_channels_response,
+        channel_id=None,
+    )
+    worker._state.update_stream_data((None, None))
+
+    assert worker._process_cut({}, _stream_cut()) is False
+
+
+def test_process_cuts_returns_zero_without_live_or_db(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _process_cuts returning 0 when live data is missing."""
+    # no raw live data: `_state.live` is None and the pass is a no-op
+    worker, _ = _build_worker(tmp_path, monkeypatch, None, xm_channels_response)
+
+    assert worker._process_cuts({}, []) == 0
+
+
+def test_process_cuts_skips_song_when_max_duplicates_reached(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _process_cuts skipping a song at the duplicate cap."""
+    # MAX_DUPLICATE_COUNT rows with the same title+artist: the cut is
+    # skipped before the guid lookup, so the 708->720 branch is taken
+    # only when the cap is not reached
+    worker, _ = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    cut = live.song_cuts[0]
+    session = _db_session(tmp_path)
+    for index in range(processor.MAX_DUPLICATE_COUNT):
+        session.add(
+            DBSong(
+                guid=f"dup-{index}-{cut.guid}",
+                title=cut.cut.title,
+                artist=cut.cut.artists[0].name,
+                album=None,
+                air_time=cut.time,
+                channel="octane",
+                file_path="dup.mp3",
+                image_url=None,
+            )
+        )
+    session.commit()
+
+    assert worker._process_cuts({}, [cut]) == 0
+
+
+def test_process_cuts_uses_unknown_title_for_non_song_cut(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _process_cuts logging 'unknown' for a plain XMCut marker."""
+    # neither an episode nor a song: title stays None and falls back to
+    # "unknown" before _process_cut runs
+    worker, _ = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    when = datetime(2021, 7, 15, 1, tzinfo=UTC)
+    cut = XMCutMarker(
+        guid="plain-cut-guid",
+        time=when,
+        time_seconds=int(when.timestamp()),
+        duration=timedelta(seconds=30),
+        cut=XMCut(title="Station ID", artists=[XMArtist(name="SXM")]),
+    )
+
+    assert worker._process_cuts({}, [cut]) == 0

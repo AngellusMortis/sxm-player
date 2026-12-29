@@ -27,7 +27,7 @@ from typing import (
     TypeVar,
     override,
 )
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -50,14 +50,16 @@ from sxm.api.catalog import (
     BROWSE_ALL_CHANNELS_PAGE_ID,
     BROWSE_ALL_CHANNELS_SET_ID,
 )
+from sxm.api.client import _SyncLoop
+from sxm.api.episode import EpisodePlaybackState
 from sxm.api.hls import parse_stream_playlist
 from sxm.api.linear import LinearPlaybackState
-from sxm.api.session import FALLBACK_UA
+from sxm.api.session import FALLBACK_UA, SXMSession
 from sxm.api.xtra import XtraPlaybackState
 from sxm.models import EDGE_IMAGE_BASE, XMChannel
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine, Iterable
+    from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable
 
 TEST_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -4085,3 +4087,712 @@ def test_metronome_disabled_for_sync_client(fake_sxm: FakeSXM) -> None:
     assert offset is not None
     assert timedelta(0) <= offset < timedelta(seconds=1)
     assert client.async_client._session._metronome_task is None
+
+
+def test_sync_loop_reports_run_failure() -> None:
+    """Test _SyncLoop surfacing a failure to start the portal."""
+    # if anyio.run dies before the portal reports ready, the exception
+    # lands on the future _ensure waits on instead of hanging forever
+    loop = _SyncLoop()
+    with (
+        patch("sxm.api.client.anyio.run", side_effect=RuntimeError("no loop")),
+        pytest.raises(RuntimeError, match="no loop"),
+    ):
+        loop._ensure()
+
+
+def test_sync_loop_reports_run_failure_once_ready() -> None:
+    """Test _SyncLoop ignoring a failure after the portal is ready."""
+
+    # a failure after ready.done() is not reported on the future, so the
+    # portal still returns
+    class FakePortal:
+        """Stand-in for BlockingPortal that stops immediately."""
+
+        async def __aenter__(self) -> MagicMock:
+            return MagicMock()
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def sleep_until_stopped(self) -> None:
+            return None
+
+    def run_and_raise(run_portal: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        asyncio.run(run_portal())
+        msg = "late"
+        raise RuntimeError(msg)
+
+    loop = _SyncLoop()
+    with (
+        patch("sxm.api.client.BlockingPortal", FakePortal),
+        patch("sxm.api.client.anyio.run", run_and_raise),
+    ):
+        portal = loop._ensure()
+
+    assert isinstance(portal, MagicMock)
+
+
+def test_set_primary_keeps_playlists_without_reset(
+    fake_sxm: FakeSXM,
+) -> None:
+    """Test set_primary keeping buffered playlists when not resetting."""
+
+    # reset_playlists=False moves the channel but leaves its buffered
+    # playlist in place for a later outage to serve
+    async def scenario() -> tuple[bool, str | None, bool]:
+        client = make_async_client(fake_sxm)
+        await client.get_playlist("octane")
+        state = client._linear_states[OCTANE_GUID]
+        playlist = state.playlist
+        client.set_primary(value=False, reset_playlists=False)
+        return client.primary, state.playlist, state.playlist is playlist
+
+    primary, playlist, kept = run(scenario())
+    assert primary is False
+    assert playlist is not None
+    assert kept is True
+
+
+def test_get_segment_refused_without_state_raises(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_segment raising on a refused segment with no state."""
+
+    # a 401 on a path no state lists still raises SegmentRetrievalException
+    async def scenario() -> bool:
+        client = make_async_client(fake_sxm)
+        await client.get_playlist("octane")
+        fake_sxm.segment_status = 401
+        # force the state-less resolution: no state, but a url
+        monkeypatch.setattr(
+            "sxm.api.client.linear.segment_url",
+            lambda states, path: (None, "https://live.test/seg.aac"),
+        )
+        try:
+            await client.get_segment(f"live/{OCTANE_GUID}/tertiary/0001.aac")
+            raised = False
+        except SegmentRetrievalException:
+            raised = True
+        await client.close_session()
+        return raised
+
+    assert run(scenario()) is True
+
+
+def test_get_segment_refused_invalidates_xtra_state(
+    fake_sxm: FakeSXM,
+) -> None:
+    """Test get_segment invalidating the XTRA state on a refused segment."""
+
+    # a 403 on an XTRA segment drops the clip bases so the next playlist
+    # tunes fresh urls
+    async def scenario() -> tuple[bool, bool]:
+        client = make_async_client(fake_sxm)
+        playlist = await client.get_playlist("nitro")
+        path = segment_paths(playlist)[0]
+        state = client._xtra_states[NITRO_GUID]
+        had_bases = bool(state.bases)
+        fake_sxm.segment_status = 403
+        try:
+            await client.get_segment(path)
+            raised = False
+        except SegmentRetrievalException:
+            raised = True
+        await client.close_session()
+        return raised, had_bases and not state.bases
+
+    assert run(scenario()) == (True, True)
+
+
+def test_segment_air_time_xtra_preferred_without_epoch(
+    fake_sxm: FakeSXM,
+) -> None:
+    """Test segment_air_time returning None for a preferred XTRA state."""
+
+    # the requesting channel's state lists the path but has no epoch yet,
+    # so the air time is unknown even though the path is known
+    async def scenario() -> float | None:
+        client = make_async_client(fake_sxm)
+        await client.channels
+        state = XtraPlaybackState()
+        state.segment_starts["xtra/clip-0000/seg.aac"] = 5.0
+        client._xtra_states[NITRO_GUID] = state
+        result = client.segment_air_time("xtra/clip-0000/seg.aac", channel="nitro")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) is None
+
+
+def test_segment_air_time_xtra_fallback_without_epoch(
+    fake_sxm: FakeSXM,
+) -> None:
+    """Test segment_air_time returning None for a fallback XTRA state."""
+
+    # no preferred state lists the path, and the first state that does
+    # has no epoch yet
+    async def scenario() -> float | None:
+        client = make_async_client(fake_sxm)
+        state = XtraPlaybackState()
+        state.segment_starts["xtra/clip-0000/seg.aac"] = 5.0
+        client._xtra_states["some-guid"] = state
+        result = client.segment_air_time("xtra/clip-0000/seg.aac")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) is None
+
+
+def test_search_shows_returns_none_on_failure(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test search_shows returning None when SXM cannot be searched."""
+
+    async def _none(
+        session: SXMSession, query: str, *, episodes_only: bool = False
+    ) -> None:
+        return None
+
+    monkeypatch.setattr("sxm.api.client.shows.search", _none)
+
+    async def scenario() -> list[dict[str, Any]] | None:
+        client = make_async_client(fake_sxm)
+        result = await client.search_shows("octane")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) is None
+
+
+def test_search_episodes_returns_none_on_failure(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test search_episodes returning None when SXM cannot be searched."""
+
+    async def _none(
+        session: SXMSession, query: str, *, episodes_only: bool = False
+    ) -> None:
+        return None
+
+    monkeypatch.setattr("sxm.api.client.shows.search", _none)
+
+    async def scenario() -> list[dict[str, Any]] | None:
+        client = make_async_client(fake_sxm)
+        result = await client.search_episodes("octane")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) is None
+
+
+def test_get_show_episodes_returns_none_when_page_missing(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_show_episodes returning None when the page is missing."""
+
+    async def _none(session: SXMSession, show_id: str) -> None:
+        return None
+
+    monkeypatch.setattr("sxm.api.client.shows.get_show_page", _none)
+
+    async def scenario() -> list[dict[str, Any]] | None:
+        client = make_async_client(fake_sxm)
+        result = await client.get_show_episodes("show-1")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) is None
+
+
+def test_get_episode_returns_none_when_entity_missing(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_episode returning None when the page has no entity."""
+
+    async def _page(session: SXMSession, episode_id: str) -> dict[str, Any]:
+        return {"page": {}}
+
+    monkeypatch.setattr("sxm.api.client.shows.get_episode_page", _page)
+
+    async def scenario() -> dict[str, Any] | None:
+        client = make_async_client(fake_sxm)
+        result = await client.get_episode("episode-1")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) is None
+
+
+def test_get_episode_segment_resolves_playlist_first(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_episode_segment resolving the playlist when needed."""
+    # a segment request beating the playlist request resolves the playlist
+    # first, giving the segment a directory to fetch from
+    calls: list[str] = []
+
+    async def _playlist(
+        session: SXMSession,
+        state: EpisodePlaybackState,
+        episode_id: str,
+        *,
+        quality: QualitySize,
+    ) -> str:
+        calls.append(episode_id)
+        state.directory = "https://episodes.test/episode-1"
+        return "#EXTM3U"
+
+    async def _segment(
+        session: SXMSession, state: EpisodePlaybackState, name: str
+    ) -> bytes:
+        return b"segment"
+
+    monkeypatch.setattr("sxm.api.client.episode.get_playlist", _playlist)
+    monkeypatch.setattr("sxm.api.client.episode.get_segment", _segment)
+
+    async def scenario() -> tuple[bytes | None, list[str]]:
+        client = make_async_client(fake_sxm)
+        result = await client.get_episode_segment("episode-1", "seg.aac")
+        await client.close_session()
+        return result, calls
+
+    assert run(scenario()) == (b"segment", ["episode-1"])
+
+
+def test_get_episode_segment_range_resolves_playlist_first(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_episode_segment_range resolving the playlist when needed."""
+    calls: list[str] = []
+
+    async def _playlist(
+        session: SXMSession,
+        state: EpisodePlaybackState,
+        episode_id: str,
+        *,
+        quality: QualitySize,
+    ) -> str:
+        calls.append(episode_id)
+        state.directory = "https://episodes.test/episode-1"
+        return "#EXTM3U"
+
+    async def _range(
+        session: SXMSession, state: EpisodePlaybackState, name: str, range_header: str
+    ) -> tuple[bytes, int]:
+        return b"part", 16
+
+    monkeypatch.setattr("sxm.api.client.episode.get_playlist", _playlist)
+    monkeypatch.setattr("sxm.api.client.episode.get_segment_range", _range)
+
+    async def scenario() -> tuple[tuple[bytes, int] | None, list[str]]:
+        client = make_async_client(fake_sxm)
+        result = await client.get_episode_segment_range(
+            "episode-1", "seg.aac", "bytes=0-3"
+        )
+        await client.close_session()
+        return result, calls
+
+    assert run(scenario()) == ((b"part", 16), ["episode-1"])
+
+
+def test_update_live_returns_without_handler(fake_sxm: FakeSXM) -> None:
+    """Test _update_live returning early when no handler is set."""
+
+    # with no update_handler the refresh stamps last_update and stops,
+    # never fetching live metadata
+    async def scenario() -> float | None:
+        client = make_async_client(fake_sxm)
+        await client.authenticate()
+        state = LinearPlaybackState()
+        channel = await client.get_channel("octane")
+        assert channel is not None
+        await client._update_live(state, channel, None)
+        await client.close_session()
+        return state.last_update
+
+    assert run(scenario()) is not None
+
+
+def test_sync_client_delegates_async_calls(fake_sxm: FakeSXM) -> None:
+    """Test SXMClient delegating the one-line async wrappers."""
+    client = make_sync_client(fake_sxm)
+    async_client = client.async_client
+
+    def _coro(result: T) -> Coroutine[Any, Any, T]:
+        async def _run() -> T:
+            return result
+
+        return _run()
+
+    async_client.get_playback_key = lambda key_id: _coro(b"key")  # type: ignore[ty:invalid-assignment]
+    async_client.search_shows = lambda query: _coro([{"show": query}])  # type: ignore[ty:invalid-assignment]
+    async_client.search_episodes = lambda query: _coro([{"episode": query}])  # type: ignore[ty:invalid-assignment]
+    channel = MagicMock()
+    async_client.get_channel_shows = lambda c: _coro([{"channel": c}])  # type: ignore[ty:invalid-assignment]
+    async_client.get_channel_episodes = lambda c: _coro([{"channel": c}])  # type: ignore[ty:invalid-assignment]
+    async_client.get_show = lambda show_id: _coro({"show": show_id})  # type: ignore[ty:invalid-assignment]
+    async_client.get_show_episodes = lambda show_id: _coro([{"show": show_id}])  # type: ignore[ty:invalid-assignment]
+    async_client.get_episode = lambda episode_id: _coro({"episode": episode_id})  # type: ignore[ty:invalid-assignment]
+    async_client.get_episode_playlist = lambda episode_id: _coro(f"# {episode_id}")  # type: ignore[ty:invalid-assignment]
+    async_client.get_episode_segment = lambda episode_id, name: _coro(b"seg")  # type: ignore[ty:invalid-assignment]
+    async_client.get_episode_segment_range = (  # type: ignore[ty:invalid-assignment]
+        lambda episode_id, name, range_header: _coro((b"part", 16))
+    )
+    async_client.get_channel = lambda name: _coro(f"channel:{name}")  # type: ignore[ty:invalid-assignment]
+
+    assert client.get_playback_key("key-1") == b"key"
+    assert client.search_shows("octane") == [{"show": "octane"}]
+    assert client.search_episodes("octane") == [{"episode": "octane"}]
+    assert client.get_channel_shows(channel) == [{"channel": channel}]
+    assert client.get_channel_episodes(channel) == [{"channel": channel}]
+    assert client.get_show("show-1") == {"show": "show-1"}
+    assert client.get_show_episodes("show-1") == [{"show": "show-1"}]
+    assert client.get_episode("episode-1") == {"episode": "episode-1"}
+    assert client.get_episode_playlist("episode-1") == "# episode-1"
+    assert client.get_episode_segment("episode-1", "seg.aac") == b"seg"
+    assert client.get_episode_segment_range("episode-1", "seg.aac", "bytes=0-3") == (
+        b"part",
+        16,
+    )
+    assert client.get_channel("octane") == "channel:octane"
+
+
+def test_sync_iter_xtra_channels_drains_async_generator(
+    fake_sxm: FakeSXM,
+) -> None:
+    """Test SXMClient.iter_xtra_channels draining the async generator."""
+    client = make_sync_client(fake_sxm)
+
+    async def _iter(
+        max_attempts: int = 5,
+        channel_type: str | None = None,
+        sort: str | None = None,
+    ) -> AsyncGenerator[dict[str, Any]]:
+        yield {"channel": "a"}
+        yield {"channel": "b"}
+
+    client.async_client.iter_xtra_channels = _iter
+    assert list(client.iter_xtra_channels()) == [{"channel": "a"}, {"channel": "b"}]
+
+
+def test_search_shows_returns_entities_on_success(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test search_shows returning entities on success."""
+
+    async def _search(
+        session: SXMSession, query: str, *, episodes_only: bool = False
+    ) -> dict[str, Any]:
+        return {"items": []}
+
+    monkeypatch.setattr("sxm.api.client.shows.search", _search)
+
+    async def scenario() -> list[dict[str, Any]] | None:
+        client = make_async_client(fake_sxm)
+        result = await client.search_shows("octane")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) == []
+
+
+def test_search_episodes_returns_entities_on_success(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test search_episodes returning entities on success."""
+
+    async def _search(
+        session: SXMSession, query: str, *, episodes_only: bool = False
+    ) -> dict[str, Any]:
+        return {"items": []}
+
+    monkeypatch.setattr("sxm.api.client.shows.search", _search)
+
+    async def scenario() -> list[dict[str, Any]] | None:
+        client = make_async_client(fake_sxm)
+        result = await client.search_episodes("octane")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) == []
+
+
+def test_get_channel_shows_and_episodes_delegate(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_channel_shows and get_channel_episodes delegating."""
+    seen: list[tuple[str, str, str]] = []
+
+    async def _catalog(
+        session: SXMSession, channel_type: str, guid: str, kind: str
+    ) -> list[dict[str, Any]]:
+        seen.append((channel_type, guid, kind))
+        return [{"kind": kind}]
+
+    monkeypatch.setattr("sxm.api.client.shows.get_channel_catalog", _catalog)
+
+    async def scenario() -> tuple[
+        list[dict[str, Any]] | None, list[dict[str, Any]] | None
+    ]:
+        client = make_async_client(fake_sxm)
+        channel = await client.get_channel("octane")
+        assert channel is not None
+        shows = await client.get_channel_shows(channel)
+        episodes = await client.get_channel_episodes(channel)
+        await client.close_session()
+        return shows, episodes
+
+    shows, episodes = run(scenario())
+    assert shows == [{"kind": "show"}]
+    assert episodes == [{"kind": "episode-audio"}]
+    assert seen[0][0] == "channel-linear"
+    assert seen[0][2] == "show"
+    assert seen[1][2] == "episode-audio"
+
+
+def test_get_show_returns_page_entity(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_show returning the page entity."""
+
+    async def _page(session: SXMSession, show_id: str) -> dict[str, Any]:
+        return {"page": {"entity": {"id": show_id}}}
+
+    monkeypatch.setattr("sxm.api.client.shows.get_show_page", _page)
+
+    async def scenario() -> dict[str, Any] | None:
+        client = make_async_client(fake_sxm)
+        result = await client.get_show("show-1")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) == {"id": "show-1"}
+
+
+def test_get_show_episodes_returns_entities_on_success(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_show_episodes returning entities on success."""
+
+    async def _page(session: SXMSession, show_id: str) -> dict[str, Any]:
+        return {
+            "page": {
+                "containers": [
+                    {
+                        "sets": [
+                            {
+                                "items": [
+                                    {
+                                        "entity": {
+                                            "id": "e1",
+                                            "type": "episode-audio",
+                                        }
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+
+    monkeypatch.setattr("sxm.api.client.shows.get_show_page", _page)
+
+    async def scenario() -> list[dict[str, Any]] | None:
+        client = make_async_client(fake_sxm)
+        result = await client.get_show_episodes("show-1")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) == [{"entity": {"id": "e1", "type": "episode-audio"}}]
+
+
+def test_get_episode_returns_entity_and_metadata(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_episode returning the entity and tuned metadata."""
+
+    async def _page(session: SXMSession, episode_id: str) -> dict[str, Any]:
+        return {"page": {"entity": {"id": episode_id}}}
+
+    async def _ensure(
+        session: SXMSession, state: EpisodePlaybackState, episode_id: str
+    ) -> dict[str, Any]:
+        return {"tuned": episode_id}
+
+    monkeypatch.setattr("sxm.api.client.shows.get_episode_page", _page)
+    monkeypatch.setattr("sxm.api.client.episode.ensure_tuned", _ensure)
+
+    async def scenario() -> dict[str, Any] | None:
+        client = make_async_client(fake_sxm)
+        result = await client.get_episode("episode-1")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) == {
+        "entity": {"id": "episode-1"},
+        "metadata": {"tuned": "episode-1"},
+    }
+
+
+def test_get_episode_playlist_delegates(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_episode_playlist delegating to episode.get_playlist."""
+
+    async def _playlist(
+        session: SXMSession,
+        state: EpisodePlaybackState,
+        episode_id: str,
+        *,
+        quality: QualitySize,
+    ) -> str:
+        return f"# {episode_id}"
+
+    monkeypatch.setattr("sxm.api.client.episode.get_playlist", _playlist)
+
+    async def scenario() -> str | None:
+        client = make_async_client(fake_sxm)
+        result = await client.get_episode_playlist("episode-1")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) == "# episode-1"
+
+
+def test_get_episode_segment_uses_existing_directory(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_episode_segment skipping playlist resolution."""
+    calls: list[str] = []
+
+    async def _playlist(
+        session: SXMSession,
+        state: EpisodePlaybackState,
+        episode_id: str,
+        *,
+        quality: QualitySize,
+    ) -> str:
+        calls.append(episode_id)
+        return "#EXTM3U"
+
+    async def _segment(
+        session: SXMSession, state: EpisodePlaybackState, name: str
+    ) -> bytes:
+        return b"segment"
+
+    monkeypatch.setattr("sxm.api.client.episode.get_playlist", _playlist)
+    monkeypatch.setattr("sxm.api.client.episode.get_segment", _segment)
+
+    async def scenario() -> tuple[bytes | None, list[str]]:
+        client = make_async_client(fake_sxm)
+        state = client._episode_states.setdefault("episode-1", EpisodePlaybackState())
+        state.directory = "https://episodes.test/episode-1"
+        result = await client.get_episode_segment("episode-1", "seg.aac")
+        await client.close_session()
+        return result, calls
+
+    assert run(scenario()) == (b"segment", [])
+
+
+def test_get_episode_segment_range_uses_existing_directory(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_episode_segment_range skipping playlist resolution."""
+    calls: list[str] = []
+
+    async def _playlist(
+        session: SXMSession,
+        state: EpisodePlaybackState,
+        episode_id: str,
+        *,
+        quality: QualitySize,
+    ) -> str:
+        calls.append(episode_id)
+        return "#EXTM3U"
+
+    async def _range(
+        session: SXMSession, state: EpisodePlaybackState, name: str, range_header: str
+    ) -> tuple[bytes, int]:
+        return b"part", 16
+
+    monkeypatch.setattr("sxm.api.client.episode.get_playlist", _playlist)
+    monkeypatch.setattr("sxm.api.client.episode.get_segment_range", _range)
+
+    async def scenario() -> tuple[tuple[bytes, int] | None, list[str]]:
+        client = make_async_client(fake_sxm)
+        state = client._episode_states.setdefault("episode-1", EpisodePlaybackState())
+        state.directory = "https://episodes.test/episode-1"
+        result = await client.get_episode_segment_range(
+            "episode-1", "seg.aac", "bytes=0-3"
+        )
+        await client.close_session()
+        return result, calls
+
+    assert run(scenario()) == ((b"part", 16), [])
+
+
+def test_segment_air_time_live_unknown_returns_none(
+    fake_sxm: FakeSXM,
+) -> None:
+    """Test segment_air_time returning None for an unknown live path."""
+
+    # a live path whose state is missing falls through to the final return
+    async def scenario() -> float | None:
+        client = make_async_client(fake_sxm)
+        result = client.segment_air_time("other/seg.aac")
+        await client.close_session()
+        return result
+
+    assert run(scenario()) is None
+
+
+def test_update_live_with_handler_and_live_data(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test _update_live handing live data to the update handler."""
+
+    # the handler is called with the completed timeline when live data
+    # is supplied, covering the 1011->exit branch's other side
+    async def scenario() -> bool:
+        handler = MagicMock()
+        client = make_async_client(fake_sxm, update_handler=handler)
+        await client.authenticate()
+        state = LinearPlaybackState()
+        channel = await client.get_channel("octane")
+        assert channel is not None
+        live = {"items": [{"id": "cut-1"}]}
+        await client._update_live(state, channel, live)
+        await client.close_session()
+        return handler.called
+
+    assert run(scenario()) is True
+
+
+def test_update_live_skips_handler_when_data_missing(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test _update_live skipping the handler when data is None."""
+
+    # when the completed timeline is empty, data is None and the handler
+    # is not called
+    async def _none(
+        session: SXMSession, channel: XMChannel, live: dict[str, Any]
+    ) -> None:
+        return None
+
+    monkeypatch.setattr("sxm.api.client.now_playing.complete_timeline", _none)
+
+    async def scenario() -> bool:
+        handler = MagicMock()
+        client = make_async_client(fake_sxm, update_handler=handler)
+        await client.authenticate()
+        state = LinearPlaybackState()
+        channel = await client.get_channel("octane")
+        assert channel is not None
+        await client._update_live(state, channel, {"items": [{"id": "cut-1"}]})
+        await client.close_session()
+        return handler.called
+
+    assert run(scenario()) is False

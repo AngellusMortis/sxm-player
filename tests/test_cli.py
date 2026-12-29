@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import pathlib
+import subprocess
 import sys
 import threading
 from contextlib import redirect_stderr, redirect_stdout
@@ -2664,3 +2665,30 @@ def test_main_module_entry() -> None:
     exec(compile(marker + tail, sxm_cli.__file__, "exec"), namespace)
 
     assert namespace["main"].called
+
+
+def test_python_m_sxm_help(tmp_path: pathlib.Path) -> None:
+    """Test python -m sxm --help exiting successfully."""
+    # the __main__ alias must run the CLI in a fresh interpreter process;
+    # COVERAGE_PROCESS_START makes the child record its own branch
+    # coverage into a parallel data file (pytest-cov combines it into the
+    # session report) so line 19 of __main__.py is measured, not just the
+    # exit code. A non-parallel child would clobber the parent's .coverage.
+    config = tmp_path / "coverage.toml"
+    config.write_text('[run]\nbranch = true\nsource = ["sxm"]\n')
+    env = {
+        **os.environ,
+        "COVERAGE_PROCESS_START": str(config),
+        "COVERAGE_FILE": ".coverage.sxm-main",
+    }
+    result = subprocess.run(
+        [sys.executable, "-m", "sxm", "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+    )
+
+    assert result.returncode == 0
+    assert "Usage:" in result.stdout

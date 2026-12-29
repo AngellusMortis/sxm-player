@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import re
 import signal
+import subprocess
 import sys
 import time
 from contextlib import redirect_stderr, redirect_stdout
@@ -1518,3 +1520,30 @@ def test_check_player_runs_until_all_players_stop(
 
     check_player(fake_runner, state)
     assert fake_runner.shutdown_event.is_set()
+
+
+def test_python_m_sxm_player_help(tmp_path: Path) -> None:
+    """Test python -m sxm.player --help exiting successfully."""
+    # the __main__ alias must dispatch into the `sxm player` command in a
+    # fresh interpreter process; COVERAGE_PROCESS_START makes the child
+    # record its own branch coverage into a parallel data file (pytest-cov
+    # combines it into the session report) so line 16 of __main__.py is
+    # measured. A non-parallel child would clobber the parent's .coverage.
+    config = tmp_path / "coverage.toml"
+    config.write_text('[run]\nbranch = true\nsource = ["sxm"]\n')
+    env = {
+        **os.environ,
+        "COVERAGE_PROCESS_START": str(config),
+        "COVERAGE_FILE": ".coverage.player-main",
+    }
+    result = subprocess.run(
+        [sys.executable, "-m", "sxm.player", "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+    )
+
+    assert result.returncode == 0
+    assert "Usage:" in result.stdout
