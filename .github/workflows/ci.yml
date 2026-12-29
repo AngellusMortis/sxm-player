@@ -84,6 +84,11 @@ jobs:
                   python-version: ${{ matrix.python-version }}
                   save-cache: false
 
+            - name: 📦 Install ffmpeg
+              # test fixtures generate ADTS audio with the ffmpeg binary;
+              # the runtime itself uses PyAV and needs no ffmpeg
+              run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
             - name: 🧺 Run tests
               # --python re-syncs .venv on the matrix version (the script
               # keeps it --no-sync after that); .python-version tracks
