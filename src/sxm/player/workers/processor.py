@@ -30,6 +30,7 @@ from sxm.player.utils import (
 )
 from sxm.player.workers.archiver import ARCHIVE_CHUNK
 from sxm.player.workers.base import HLSLoopedWorker
+from sxm.player.xm_cut import embed_xm_cut
 
 __all__ = ["ProcessorWorker"]
 
@@ -612,37 +613,54 @@ class ProcessorWorker(HLSLoopedWorker):
                 self._record_splice_failure(cut, f"{reason} {attempts} times")
             return None
 
-        is_song = False
+        embed_xm_cut(Path(path), cut)
+
+        return self._db_item_for_cut(
+            cut, title, artist, album_or_show, album_url, path, channel
+        )
+
+    def _db_item_for_cut(
+        self,
+        cut: XMCutMarker | XMEpisodeMarker,
+        title: str | None,
+        artist: str | None,
+        album_or_show: str | None,
+        album_url: str | None,
+        path: str,
+        channel: str,
+    ) -> tuple[Any, ...] | None:
+        """Build the DB row for a spliced cut, or `None` for an unknown cut type."""
         # rows store paths relative to the processed folder so the
         # catalog keeps resolving wherever the output tree lives
         db_path = os.path.relpath(path, self.processed_folder)
-        db_item: DBSong | DBEpisode
         if isinstance(cut, XMEpisodeMarker):
-            db_item = DBEpisode(
-                guid=cut.guid,
-                title=title,
-                show=album_or_show,
-                air_time=cut.time,
-                channel=channel,
-                file_path=db_path,
-                image_url=album_url,
+            return (
+                DBEpisode(
+                    guid=cut.guid,
+                    title=title,
+                    show=album_or_show,
+                    air_time=cut.time,
+                    channel=channel,
+                    file_path=db_path,
+                    image_url=album_url,
+                ),
+                False,
             )
-        elif isinstance(cut.cut, XMSong):
-            is_song = True
-            db_item = DBSong(
-                guid=cut.guid,
-                title=title,
-                artist=artist,
-                album=album_or_show,
-                air_time=cut.time,
-                channel=channel,
-                file_path=db_path,
-                image_url=album_url,
+        if isinstance(cut.cut, XMSong):
+            return (
+                DBSong(
+                    guid=cut.guid,
+                    title=title,
+                    artist=artist,
+                    album=album_or_show,
+                    air_time=cut.time,
+                    channel=channel,
+                    file_path=db_path,
+                    image_url=album_url,
+                ),
+                True,
             )
-        else:
-            return None
-
-        return (db_item, is_song)
+        return None
 
     def _process_cut(
         self, archives: dict[str, str], cut: XMCutMarker | XMEpisodeMarker

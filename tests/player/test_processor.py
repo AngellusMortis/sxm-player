@@ -225,6 +225,33 @@ def test_loop_splices_song_into_processed_tree(
     assert _db_session(tmp_path).query(DBSong).filter_by(guid=cut.guid).count() == 1
 
 
+def test_loop_embeds_xm_cut_into_spliced_song(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test ProcessorWorker.loop embedding the XM Cut into a spliced song."""
+    embedded: list[tuple[Path, XMCutMarker | XMEpisodeMarker]] = []
+    monkeypatch.setattr(
+        "sxm.player.workers.processor.embed_xm_cut",
+        lambda path, cut: embedded.append((path, cut)),
+    )
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response
+    )
+    cut = XMLiveChannel.from_dict(xm_live_channel).song_cuts[0]
+
+    _write_archive(
+        tmp_path, cut.time - WINDOW_PAD, cut.time + cut.duration + WINDOW_PAD
+    )
+    worker.loop()
+
+    assert len(embedded) == 1
+    assert embedded[0][1].guid == cut.guid
+    assert embedded[0][0].is_file()
+
+
 def test_loop_filters_unfriendly_characters_out_of_song_paths(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

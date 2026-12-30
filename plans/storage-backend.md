@@ -10,7 +10,7 @@ A reusable key/value storage layer with two interfaces — **cache** and **secre
 4. **One default storage root:** `${XDG_CACHE_HOME}/sxm-player`, falling back to `~/.cache/sxm-player`, globally overridable with `--cache-dir` / `SXM_CACHE_DIR`.
 5. **Fold in the existing channel cache, scoped to the CLI:** the channel-lineup cache (`sxm/api/cache.py`) is migrated onto `FileSystemCacheBackend` in the same change — no second, parallel cache implementation remains. The cache is **scoped per consumer** (logical key namespace + its own TTL): the CLI's lineup cache becomes scope `cli` with the existing 24h TTL. Its other behavior (format version check, never-store-empty, best-effort errors, opt-in via `channel_cache=True`) is preserved, and every caller, docstring, test, and doc that names the old path is updated. The HTTP server will get its own `http` scope and TTL later (see Future Work); scoping is built in now so that needs no redesign.
 6. **Built for more backends:** interface modules import nothing from the filesystem module; factories pick the implementation; a backend-agnostic contract test suite lets every future backend be verified the same way. Planned follow-ups: **cache** — Redis/Valkey; **secrets** — system keyring, TPM, Kubernetes secrets (see Future Backends).
-7. Frozen dependency set: stdlib plus `platformdirs` for OS-correct base directories (already in the lockfile transitively via the CLI stack; added as a direct dependency), py3.7-compatible syntax.
+7. Frozen dependency set: stdlib plus `platformdirs` for OS-correct base directories (already in the lockfile transitively via the CLI stack; added as a direct dependency), Python ≥3.12 syntax (`str | None`, `tuple[...]`, `timedelta` throughout; `typing` generics stay in tests only).
 
 ## Non-Goals
 
@@ -58,11 +58,11 @@ Exactly two ABCs. Keys are logical relative strings (see Key Model); values are 
 ```python
 class CacheBackend(ABC):
     @abstractmethod
-    def get(self, key: str) -> Optional[bytes]:
+    def get(self, key: str) -> bytes | None:
         """Value, or None when missing, unreadable, or expired (TTL passed)."""
 
     @abstractmethod
-    def set(self, key: str, value: bytes, ttl: Optional[float] = None) -> None:
+    def set(self, key: str, value: bytes, ttl: float | None = None) -> None:
         """Store a value; expires ttl seconds after write, or uses the
         backend's default TTL. None (and no default) means no expiry."""
 
@@ -76,7 +76,7 @@ class CacheBackend(ABC):
 ```python
 class SecretsBackend(ABC):
     @abstractmethod
-    def get(self, key: str) -> Optional[bytes]:
+    def get(self, key: str) -> bytes | None:
         """Stored value, or None when absent. I/O errors are not masked."""
 
     @abstractmethod
@@ -99,8 +99,8 @@ Encoding (JSON, utf-8) stays with callers (`cache.py`, credentials code); the ba
 The reusable key-to-file layer. Takes a root directory and optional directory/ file creation modes; no knowledge of cache or secrets.
 
 - `path_for(key) -> Path`: validates and maps the key to `root / key` (nested `a/b` keys allowed).
-- `get_file(key) -> Optional[Path]`: the existing file for a key, or `None`.
-- `read(key) -> Optional[bytes]`, `write(key, data) -> None`, `delete(key) -> None`, `exists(key) -> bool`, `modified_at(key) -> Optional[float]`.
+- `get_file(key) -> Path | None`: the existing file for a key, or `None`.
+- `read(key) -> bytes | None`, `write(key, data) -> None`, `delete(key) -> None`, `exists(key) -> bool`, `modified_at(key) -> float | None`.
 - `write` creates parent directories as needed and is **atomic**: a temp file in the same directory (created with `tempfile.mkstemp`, so never wider than 0600), chmod to the configured file mode, then `os.replace`. A crash or a concurrent reader never sees a partial file.
 - `delete` removes the file; missing files are a no-op.
 - Creation modes are applied explicitly to directories/files the backend creates (chmod, not just umask-dependent `mkdir(mode=...)`). An existing user-specified root directory is never chmodded.
@@ -108,7 +108,7 @@ The reusable key-to-file layer. Takes a root directory and optional directory/ f
 ### `FileSystemCacheBackend(FileSystemStorageBackend, CacheBackend)`
 
 - Directory: `<storage-root>/cache`; dirs 0755, files 0644 (minus umask).
-- Constructor takes `default_ttl: Optional[float] = None` (seconds).
+- Constructor takes `default_ttl: float | None = None` (seconds).
 - TTL: `set(key, value, ttl)` uses the per-entry `ttl` if given, else the backend's `default_ttl`; if both are `None` the entry never expires.
 - Expiry is enforced on `get`: an entry whose TTL has passed is treated exactly like a missing file and returns `None` (and is not served stale). The expiry timestamp is persisted beside the value (a `<key>.meta` sidecar JSON written atomically alongside the value; absent when there is no TTL). Expired entries are cleaned up lazily on access.
 - Best-effort contract (matches today's `cache.py`): write/delete/read `OSError`s are logged at DEBUG and swallowed — an unwritable cache degrades to a miss, never a failed command.
@@ -150,13 +150,13 @@ Default root layout:
 
 ## Integration
 
-- **`src/sxm/api/cache.py` (fold-in, not optional)** — delete the direct path/file handling (`channels_cache_path`, `mkdir`, temp-file, `os.replace`) and delegate everything to `get_cache_backend()`. The cache becomes scoped:
+- **`src/sxm/api/cache.py` (fold-in, not optional)** — delete the direct path/file handling (`_cache_root`, `channels_cache_path`, `mkdir`, temp-file, `os.replace`) and delegate everything to `get_cache_backend()`. The cache becomes scoped:
     - Keys are namespaced per consumer: `channels/cli.json` now, `channels/http.json` for the future HTTP cache (`<root>/cache/channels/cli.json` on disk).
-    - Each scope has its own TTL. The CLI scope keeps the existing `CHANNEL_CACHE_TTL_CLI = 24 * 60 * 60` (the old `CHANNEL_CACHE_TTL`); TTL is passed per entry to the backend (`set(key, data, ttl=CHANNEL_CACHE_TTL_CLI)`) so different scopes can carry different TTLs on the same backend.
+    - Each scope has its own TTL. The CLI scope keeps the existing `CHANNEL_CACHE_TTL_CLI = 24 * 60 * 60` (the old `CHANNEL_CACHE_TTL` constant in `cache.py`); TTL is passed per entry to the backend (`set(key, data, ttl=CHANNEL_CACHE_TTL_CLI)`) so different scopes can carry different TTLs on the same backend.
     - `load_channels_cache(scope)` / `store_channels_cache(scope, channels)` take the scope (or a small `ChannelCache` helper bound to a scope does); `load_channels_cache` gets `None` from the backend once the scope's TTL has passed, forcing the client to refetch and rewrite. Keep the version check and "never store empty" rules in `cache.py` (payload format, not backend concern).
-    - `SXMClient` / `SXMClientAsync` gain an optional `channel_cache_scope: str = "cli"` (keyword-only, backward compatible: existing `channel_cache=True` callers keep the CLI scope and 24h TTL; the CLI passes `"cli"` explicitly).
-    - Update: the `cache.py` module docstring; the `channel_cache` docstrings on `SXMClient`/`SXMClientAsync` in `src/sxm/api/client.py` (two copies naming the old path); the comment in `tests/test_cli.py`'s `isolated_channel_cache` fixture; the cache-path assertions in `tests/test_client.py`; and the cache paragraph in `docs/usage.md`. The TTL-expiry test for the channel cache (age the entry past the CLI TTL) must keep passing through the new backend.
-- **CLI (`src/sxm/cli.py`)** — add a shared `OPTION_CACHE_DIR`: `--cache-dir`, `envvar="SXM_CACHE_DIR"`, existing-directory-or-creatable path. Add it to the `channels` group and its `now-playing` subcommand (mind `ChannelsGroup` option hoisting) and call `storage.configure(...)` before building the client.
+    - `SXMClient` / `SXMClientAsync` gain an optional `channel_cache_scope: str = "cli"` (keyword-only, backward compatible: existing `channel_cache=True` callers keep the CLI scope and 24h TTL; the CLI passes `"cli"` explicitly). Both constructors already take `channel_cache: bool = False` as a keyword-only argument, so this slots alongside it.
+    - Update: the `cache.py` module docstring; the `channel_cache` docstrings on `SXMClient`/`SXMClientAsync` in `src/sxm/api/client.py` (two copies naming the old path); the comment in `tests/test_cli.py`'s `isolated_channel_cache` fixture; the cache-path assertions in `tests/test_client.py`; and the cache paragraph in `docs/usage.md` (line 126: "The lineup is cached for a day in `$XDG_CACHE_HOME/sxm/channels.json`"). The TTL-expiry test for the channel cache (age the entry past the CLI TTL) must keep passing through the new backend.
+- **CLI (`src/sxm/cli.py`)** — add a shared `OPTION_CACHE_DIR` cyclopts option: `--cache-dir`, `envvar="SXM_CACHE_DIR"`, existing-directory-or-creatable path (like the existing `OPTION_USERNAME` / `OPTION_PASSWORD` `Annotated[...]` options). Add it to the `channels` group and its `now-playing` subcommand (mind `GroupApp` option hoisting — leading options bind to the default command) and call `storage.configure(...)` before building the client.
 - **Player CLI (`src/sxm/player/cli.py`)** — same option on `main` and `server`; `_supervise` applies it and exports `SXM_CACHE_DIR` in the environment before workers are spawned (spawned workers inherit env, not module globals), so every worker resolves the same root.
 - **Passwordless-auth follow-up** — `plans/passwordless-auth.md` currently places credentials at `$XDG_CONFIG_HOME/sxm/credentials.json`. Once this lands, that plan's `credentials.py` should sit on `SecretsBackend` (`secrets/credentials.json` under the storage root); update that plan's storage section when implementing.
 

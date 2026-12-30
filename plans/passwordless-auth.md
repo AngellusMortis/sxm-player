@@ -8,7 +8,7 @@ One-time interactive device link so `sxm` / `sxm player` never asks for or store
 2. **Stay logged in "forever".** Automatic refresh with rotating tokens; no re-prompting in normal use.
 3. **Dead-simple UX:** run `sxm login`, open the printed URL, sign in, done.
 4. **Backwards compatible.** Existing `--username` / `--password` / env vars and the public `SXMSession(username, password)` API keep working.
-5. Frozen dependency set (py3.7-compatible syntax, stdlib only for new code).
+5. Frozen dependency set (Python ≥3.12; `str | None`, `tuple[...]`, and `timedelta` throughout; new code stdlib-only except `httpx`, already a dependency).
 
 ## Non-Goals
 
@@ -42,7 +42,7 @@ The resulting Sonos token works with the existing API surface unchanged — veri
 
 ## Storage and Token Lifecycle
 
-- Credential file: `$XDG_CONFIG_HOME/sxm/credentials.json` (fallback `~/.config/sxm/credentials.json`), same XDG-resolution pattern as `src/sxm/api/cache.py`. Mode `0600`, atomic write (`tempfile` in the same dir + `chmod` + `os.replace`).
+- Credential file: `$XDG_CONFIG_HOME/sxm/credentials.json` (fallback `~/.config/sxm/credentials.json`), same XDG-resolution pattern as `src/sxm/api/cache.py` (`_cache_root` checks `XDG_CACHE_HOME` absolute, else `~/.cache`). Mode `0600`, atomic write (`tempfile` in the same dir + `chmod` + `os.replace`). Once `plans/storage-backend.md` lands, this moves to `SecretsBackend` (`secrets/credentials.json` under the storage root); the `0600` file / `0700` dir contract is unchanged.
 - Contents: device grant + expiry, `refreshGrant` + expiry, `householdId`, `linkDeviceId`, current Sonos refresh token + expiry, cached access token + expiry. **No username, email, or password.**
 - Access token: on startup or when within a renewal margin (~2 min, existing `TOKEN_RENEW_MARGIN`) → `/session/v1/sonos/sessions/refresh`, store both new tokens atomically. On mid-flight 401, existing retry in `SXMSession.request` already clears the token and re-enters `_get_token`, which becomes a refresh.
 - Refresh failure (rejected/expired refresh token) → clear cached access token, log an actionable "run `sxm login`" message, return None.
@@ -51,16 +51,16 @@ The resulting Sonos token works with the existing API surface unchanged — veri
 
 ## Integration
 
-- **`src/sxm/api/credentials.py`** — `Credentials` model, XDG path helper, load/save/delete, atomic write, redacted `__repr__`/logging.
+- **`src/sxm/api/credentials.py`** — `Credentials` pydantic model (like the models in `src/sxm/models.py`), XDG path helper, load/save/delete, atomic write, redacted `__repr__`/logging.
 - **`src/sxm/api/linking.py`** — link-flow helper: register device, anon session, generate code, build the care-page `/login` URL, poll `sessions/create` (e.g. every 3s, overall timeout ~10 min), regenerate the code on expiry, return the session tokens. Generic over an injected HTTP client so tests use the existing fake-transport pattern.
-- **`src/sxm/api/session.py`** — `SXMSession` gains an optional passwordless mode (constructor keyword or classmethod) that sources tokens from `Credentials` instead of the password chain. The existing `_authenticate()` password path stays as-is for legacy callers.
-- **`src/sxm/cli.py`** — new `sxm login` command:
-    - prints "Open this URL and sign in" + the care-page URL;
+- **`src/sxm/api/session.py`** — `SXMSession` gains an optional passwordless mode (a keyword-only constructor argument, e.g. `credentials: Credentials | None = None`) that sources tokens from `Credentials` instead of the password chain. `SXMSession.__init__(username, password, user_agent=None, *, metronome=True)` and the async `request(method, path, json_body, max_attempts=3)` / `_get_token(max_attempts=3)` / `_authenticate()` signatures are unchanged. The existing `_authenticate()` password path stays as-is for legacy callers.
+- **`src/sxm/cli.py`** — new top-level `login` / `logout` commands registered on the cyclopts `App` alongside `channels`, `shows`, and `episodes` (the CLI is cyclopts, not typer/click):
+    - `login` prints "Open this URL and sign in" + the care-page URL;
     - polls until linked, then saves credentials and prints the path;
     - Ctrl+C exits cleanly (optionally refresh the code on a keypress? no — just regenerate automatically on TTL expiry and reprint the new URL);
-    - `sxm logout` deletes the credential file;
-    - credential resolution order for existing commands: explicit `--username`/`--password` or env vars → stored credentials if present → current prompt.
-- **`src/sxm/player/cli.py`** — same credential resolution (make the username/password options optional when stored credentials exist), so `sxm player` / `sxm server` run with no auth flags after one `sxm login`.
+    - `logout` deletes the credential file;
+    - credential resolution order for existing commands: explicit `--username`/`--password` (the `OPTION_USERNAME` / `OPTION_PASSWORD` cyclopts options) or env vars → stored credentials if present → current prompt (`_resolve_credentials` / `_prompt_credentials` in `cli.py` / `player/cli.py`).
+- **`src/sxm/player/cli.py`** — same credential resolution (the `username` / `password` `OPTION_*` cyclopts options on `main` / `server` stay optional when stored credentials exist, since `main` already prompts via `_prompt_credentials` when they are unset), so `sxm player` / `sxm server` run with no auth flags after one `sxm login`. `spawn_sxm_worker` forwards `username` / `password` positionally, so a passwordless `main` must resolve credentials once and pass them through unchanged.
 - **Docs** — `docs/usage.md` (new `login`/`logout`, credential precedence), `docs/player/usage.md` (no password needed), `docs/api.md` (new public pieces), `README.md` auth paragraph. Note the `/login` route quirk and that this is an undocumented internal API that could change.
 - Cleanup session support is **not** in scope; the API exposes `GET /dmp/v1/connected-devices` and `POST /dmp/v1/sessions/revoke` (body shape unconfirmed) if a future `sxm logout --revoke` is wanted. Never call `/session/v1/sessions/revoke/all` — it kills the user's browser session too.
 
@@ -68,7 +68,7 @@ The resulting Sonos token works with the existing API surface unchanged — veri
 
 All runs go through `./.bin/test.sh`, plus `ruff check .`, `ruff format --check .`, `ty check --error-on-warning`.
 
-- `tests/test_credentials.py` — path resolution (XDG set/unset/relative), atomic write, file mode, corrupt/missing file, round-trip.
+- `tests/test_credentials.py` — path resolution (XDG set/unset/relative), atomic write, file mode, corrupt/missing file, round-trip. Tests follow the suite style: module-level `test_<what>[_<case>]` functions, annotated `-> None`, one-line docstrings, `typing` generics (`Optional`, `List`, `Dict`).
 - `tests/test_linking.py` — fake transport: happy path (401 then 200), code expiry → regenerate, timeout, non-401 error surfaces.
 - `tests/test_session_credentials.py` — refresh on expiry and on 401, rotated token persisted, refresh failure disables auth gracefully, device-grant refresh threshold logic, password path untouched.
 - `tests/test_cli.py` — `sxm login` against a faked transport, `sxm logout`, credential precedence (flags/env beat stored file), existing password prompt tests still green.

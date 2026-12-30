@@ -54,6 +54,7 @@ sxm = "sxm.__main__:main"
 player = [
     "av==19.1.0",
     "ipython",
+    "mutagen",
     "psutil",
     "sqlalchemy",
     "structlog",
@@ -64,6 +65,7 @@ player = [
 player = [
     # deps that only the `sxm player` half of the package needs
     "ipython",
+    "mutagen",
     "psutil",
     "sqlalchemy",
     "structlog",
