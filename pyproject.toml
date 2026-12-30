@@ -184,6 +184,11 @@ max-returns = 7
 "tests/player/test_metronome_baseline.py" = ["T201"]
 
 
+[tool.ty.environment]
+# pin the interpreter so the Zed language server resolves the project's
+# venv instead of a bare system Python (which lacks aiofiles etc.)
+python = ".venv/bin/python"
+
 [tool.ty.src]
 # the suite's own imports (mock patch targets, fixture shapes) drift from
 # the package stubs; check it against the same environment as the package

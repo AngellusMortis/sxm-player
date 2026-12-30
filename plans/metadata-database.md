@@ -113,13 +113,13 @@ A new `src/sxm/api/metadata/` package (the `sxm.api` layer already owns client/c
 
 - `base.py` — the interface. A `MetadataClient` protocol (or ABC) with one method:
 
-  ```python
-  def search(
-      self, *, title: str, artist: str, album: Optional[str] = None
-  ) -> List[TrackMetadata]: ...
-  ```
+    ```python
+    def search(
+        self, *, title: str, artist: str, album: Optional[str] = None
+    ) -> List[TrackMetadata]: ...
+    ```
 
-  Implementations return a `List[TrackMetadata]`; the caller picks the best match (or `None` on a miss). No backend-specific types leak past this boundary.
+    Implementations return a `List[TrackMetadata]`; the caller picks the best match (or `None` on a miss). No backend-specific types leak past this boundary.
 
 - `models.py` — normalized pydantic models: `TrackMetadata` with `title`, `artist`, `album: Optional[str]`, `isrc: Optional[str]`, `track_number: Optional[int]`, `disc_number: Optional[int]`, `duration: Optional[timedelta]`, `release_date: Optional[date]`, `source: str` (backend name, e.g. `"deezer"`). This mirrors the repo's `models.py` pydantic style.
 
@@ -133,17 +133,17 @@ A second backend (MusicBrainz) would be a new module implementing the same proto
 
 - `write_tags(path: Path, metadata: TrackMetadata) -> None` — dispatch on the file's extension (`.m4a`, `.aac`, `.mp3`) and write the tags that apply:
 
-  | Field        | m4a (MP4/ISO 14496-12) | aac (ADTS) | mp3 (ID3v2)            |
-  | ------------ | ---------------------- | ---------- | ---------------------- |
-  | title        | `©nam`                 | —          | `TIT2`                 |
-  | artist       | `©ART`                 | —          | `TPE1`                 |
-  | album        | `©alb`                 | —          | `TALB`                 |
-  | track number | `trkn`                 | —          | `TRCK`                 |
-  | disc number  | `disk`                 | —          | `TPOS`                 |
-  | ISRC         | `©isrc`                | —          | `TSRC`                 |
-  | duration     | —                      | —          | — (derived from audio) |
+    | Field        | m4a (MP4/ISO 14496-12) | aac (ADTS) | mp3 (ID3v2)            |
+    | ------------ | ---------------------- | ---------- | ---------------------- |
+    | title        | `©nam`                 | —          | `TIT2`                 |
+    | artist       | `©ART`                 | —          | `TPE1`                 |
+    | album        | `©alb`                 | —          | `TALB`                 |
+    | track number | `trkn`                 | —          | `TRCK`                 |
+    | disc number  | `disk`                 | —          | `TPOS`                 |
+    | ISRC         | `©isrc`                | —          | `TSRC`                 |
+    | duration     | —                      | —          | — (derived from audio) |
 
-  ADTS `.aac` has no in-band tag container, so `write_tags` on an `.aac` file is a no-op for tags (the file is only ever an intermediate stream buffer — see `AudioFormat.stream_ext` in `src/sxm/player/utils.py`); the tag writer is exercised on the final `.m4a`/`.mp3` outputs.
+    ADTS `.aac` has no in-band tag container, so `write_tags` on an `.aac` file is a no-op for tags (the file is only ever an intermediate stream buffer — see `AudioFormat.stream_ext` in `src/sxm/player/utils.py`); the tag writer is exercised on the final `.m4a`/`.mp3` outputs.
 
 - Use `mutagen` (add to `pyproject.toml` dependencies) — `mutagen.File` handles MP4 and ID3v2; it does not handle ADTS, which is why `.aac` is a no-op.
 
