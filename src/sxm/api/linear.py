@@ -208,7 +208,7 @@ async def _tune(
     try:
         stream = data["streams"][0]
         entries = stream["urls"]
-    except KeyError, IndexError, TypeError:
+    except (KeyError, IndexError, TypeError):
         stream = {}
         entries = []
 

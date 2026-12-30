@@ -151,9 +151,13 @@ class SXMClientAsync:
         Callback to be called whenever a playlist updates and new
         Live Channel data is retrieved. Defaults to `None`.
     channel_cache : bool
-        Persist the channel lineup to an on-disk cache at
-        `$XDG_CACHE_HOME/sxm/channels.json` and serve it back, day-old at
-        most, instead of walking the paged catalog. Defaults to `False`.
+        Persist the channel lineup to an on-disk cache under the storage
+        root (see `sxm.api.storage`) and serve it back until the scope's
+        TTL has passed, instead of walking the paged catalog. Defaults
+        to `False`.
+    channel_cache_scope : str
+        Which cache scope (and its TTL) the channel cache uses. Defaults
+        to `"cli"` (24h TTL); the HTTP server will use its own scope.
 
     Attributes
     ----------
@@ -200,6 +204,7 @@ class SXMClientAsync:
         update_handler: Callable[[dict[str, Any]], None] | None = None,
         *,
         channel_cache: bool = False,
+        channel_cache_scope: str = "cli",
         _metronome: bool = True,
     ) -> None:
         ensure_event_loop()
@@ -220,9 +225,10 @@ class SXMClientAsync:
         self.stream_quality = quality
 
         # when set, `get_channels` serves the lineup from the on-disk
-        # cache and keeps the file fresh, so quick lookups (the CLI's
+        # cache and keeps the entry fresh, so quick lookups (the CLI's
         # `sxm channels` commands) do not walk the paged catalog
         self._channel_cache = channel_cache
+        self._channel_cache_scope = channel_cache_scope
 
         # lineup map of channel guid -> XMChannel, insertion-ordered
         # by channel number, built once after the catalog first loads
@@ -583,7 +589,7 @@ class SXMClientAsync:
         cacheable = self._channel_cache and channel_type is None and sort is None
 
         if cacheable:
-            cached = cache.load_channels_cache()
+            cached = await cache.load_channels_cache(self._channel_cache_scope)
             if cached is not None:
                 if xtra_channels:
                     return cached
@@ -603,7 +609,7 @@ class SXMClientAsync:
         # XTRA-inclusive fetch writes it; an empty catalog is never stored
         # so a failed or degenerate fetch cannot poison the file
         if cacheable and xtra_channels and len(channels) > 0:
-            cache.store_channels_cache(channels)
+            await cache.store_channels_cache(self._channel_cache_scope, channels)
 
         return channels
 
@@ -1032,9 +1038,13 @@ class SXMClient:
         Callback to be called whenever a playlist updates and new
         Live Channel data is retrieved. Defaults to `None`.
     channel_cache : bool
-        Persist the channel lineup to an on-disk cache at
-        `$XDG_CACHE_HOME/sxm/channels.json` and serve it back, day-old at
-        most, instead of walking the paged catalog. Defaults to `False`.
+        Persist the channel lineup to an on-disk cache under the storage
+        root (see `sxm.api.storage`) and serve it back until the scope's
+        TTL has passed, instead of walking the paged catalog. Defaults
+        to `False`.
+    channel_cache_scope : str
+        Which cache scope (and its TTL) the channel cache uses. Defaults
+        to `"cli"` (24h TTL); the HTTP server will use its own scope.
 
     Attributes
     ----------
@@ -1065,6 +1075,7 @@ class SXMClient:
         update_handler: Callable[[dict[str, Any]], None] | None = None,
         *,
         channel_cache: bool = False,
+        channel_cache_scope: str = "cli",
     ) -> None:
         ensure_event_loop()
 
@@ -1075,6 +1086,7 @@ class SXMClient:
             user_agent=user_agent,
             update_handler=update_handler,
             channel_cache=channel_cache,
+            channel_cache_scope=channel_cache_scope,
             _metronome=False,
         )
 

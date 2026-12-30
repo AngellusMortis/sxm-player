@@ -5,15 +5,28 @@ from __future__ import annotations
 import asyncio
 import json
 import pathlib
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
 
 from sxm import SXMClient
+from sxm.api.storage import configure
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 BASE_DIR = pathlib.Path(__file__).parent.absolute()
 SAMPLE_DIR = BASE_DIR / "sample_data"
+
+
+# storage.configure() sets a module-global override; reset it after each
+# test so a --cache-dir run never leaks into the next test's resolution
+@pytest.fixture(name="_reset_storage_override", autouse=True)
+def _reset_storage_override_fixture() -> Iterator[None]:
+    """Reset the storage process override after each test."""
+    yield
+    configure(None)
 
 
 # asyncio.run() (used by the async client tests) clears the thread's current

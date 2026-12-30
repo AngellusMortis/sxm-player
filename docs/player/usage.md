@@ -74,6 +74,10 @@ streams
 - **Buffer reset.** The files in `streams` grow for as long as their recorder runs. At `--stream-reset-time` (`SXM_STREAM_RESET_TIME`, `03:00` local time by default) every buffer longer than 12 hours is deleted and started fresh. That disconnects the channel briefly, and the archive chunk being written loses its tail.
 - **Hands off.** Do not touch these files while `sxm player` runs, least of all the growing files in `streams`. `sockets` only appears when a player uses unix-socket playback, and its files are safe to delete between runs.
 
+### Storage Root
+
+`--cache-dir` (or `SXM_CACHE_DIR`) moves the whole storage root, which holds the channel lineup cache and, eventually, secrets, from the platform cache directory under `sxm-player` (e.g. `~/.cache/sxm-player`). The player and server export it to spawned workers so they all resolve the same root.
+
 ### Archiving Options
 
 The archiving pipeline splices both songs and shows by default. The options below turn each off, or narrow shows to a set of show titles; the archiver still records every channel's continuous stream regardless, and filtering only affects future splices, not files already written.

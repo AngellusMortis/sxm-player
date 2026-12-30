@@ -515,7 +515,7 @@ class EpisodesRequestHandler(BaseRequestHandler, StreamingMixin):
                 await response.write(first_chunk)
             async for chunk in chunks:
                 await response.write(chunk)
-        except ConnectionError, CancelledError:
+        except (ConnectionError, CancelledError):
             # the listener hung up or the server is shutting down
             pass
         except _EpisodeMediaUnavailableError:

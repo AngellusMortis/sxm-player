@@ -24,10 +24,12 @@ classifiers = [
 ]
 dependencies = [
     "aiohttp",
+    "aiofiles",
     "anyio",
     "cryptography",
     "fake-useragent",
     "httpx",
+    "platformdirs",
     "pydantic>=2,<3",
     "python-dotenv",
     "rich",
@@ -78,6 +80,7 @@ test = [
     "coverage",
     "coverage-rich",
     "pytest",
+    "pytest-asyncio",
     "pytest-clarity",
     "pytest-cov",
     "pytest-rich",
@@ -231,6 +234,7 @@ testpaths = ["tests"]
 # --no-rich flag can drop it for plain, wrap-proof output); IDE-launched
 # pytest runs therefore render without rich
 addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm --cov-append"
+asyncio_mode = "auto"
 markers = ["live: hits the real SXM API (skipped without credentials)"]
 # a hung event loop or a stalled SXM mock must fail the build, not stall it;
 # tests that legitimately need longer opt out with @pytest.mark.timeout(0)

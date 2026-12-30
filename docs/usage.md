@@ -123,7 +123,7 @@ sxm channels --output csv
 - A channel's name, number, ID or GUID prints that channel alone: the JSON the proxy serves at `/api/channels/{channel}/`.
 - `--output csv` prints the lineup as CSV: a header, then one `channel_number,name,channel_id,type` row per channel, where `type` is `satellite`, `streaming` (no satellite feed) or `xtra`. Only the lineup has a CSV form.
 
-The lineup is cached for a day in `$XDG_CACHE_HOME/sxm/channels.json` (`~/.cache/sxm/channels.json` by default). Delete the file to refresh it. Favorites always come live from your account.
+The lineup is cached for a day in the storage root's cache subtree (`$XDG_CACHE_HOME/sxm-player/cache/channels/cli.json`, `~/.cache/sxm-player/cache/channels/cli.json` by default). `--cache-dir` (or `SXM_CACHE_DIR`) moves the whole storage root. Delete the file to refresh it. Favorites always come live from your account.
 
 The lineup rotates through the year, and `sxm channels` always prints the current one. The [Channels](channels.md) page keeps a snapshot of it.
 

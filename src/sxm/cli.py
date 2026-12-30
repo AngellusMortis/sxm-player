@@ -47,6 +47,7 @@ from sxm.api import (
     show_payload,
 )
 from sxm.api.av import remux_m4a, split_adts, transcode_mp3
+from sxm.api.storage import configure as configure_storage
 from sxm.player.command import PlayerApp
 
 if TYPE_CHECKING:
@@ -190,6 +191,25 @@ OPTION_CHANNELS_OUTPUT = Annotated[
             "Command output format: rich, json, or auto (rich when attached to a "
             "terminal, json otherwise); csv prints the lineup as CSV"
         ),
+    ),
+]
+
+
+# like the other path options, resolve --cache-dir to an absolute path
+# at parse time so the storage root never depends on the working directory
+def _resolve_path(type_: type, tokens: list) -> object:  # type: ignore[ty:missing-type-argument]
+    return type_(tokens[0].value).resolve() if tokens else None
+
+
+OPTION_CACHE_DIR = Annotated[
+    pathlib.Path | None,
+    Parameter(
+        env_var="SXM_CACHE_DIR",
+        help=(
+            "Storage root for the channel lineup cache (and secrets); "
+            "defaults to the platform cache directory under sxm-player"
+        ),
+        converter=_resolve_path,
     ),
 ]
 OPTION_DOWNLOAD_FORMAT = Annotated[
@@ -357,6 +377,7 @@ def channels(
     quiet: OPTION_QUIET = False,
     quality: OPTION_QUALITY = QualitySize.LARGE_256k,
     output: OPTION_CHANNELS_OUTPUT = ChannelsOutputChoice.AUTO,
+    cache_dir: OPTION_CACHE_DIR = None,
 ) -> None:
     """List the SXM channel lineup, or shows one channel."""
     _setup_logging(verbose=verbose, quiet=quiet)
@@ -367,6 +388,7 @@ def channels(
         _fail(ERROR_CSV_LINEUP_ONLY, plain_output)
 
     username, password = _resolve_credentials(username, password)
+    configure_storage(cache_dir)
     sxm = SXMClient(username, password, quality=quality, channel_cache=True)
 
     if channel_id is not None:
@@ -414,10 +436,12 @@ def now_playing(
     quiet: OPTION_QUIET = False,
     quality: OPTION_QUALITY = QualitySize.LARGE_256k,
     output: OPTION_OUTPUT = OutputChoice.AUTO,
+    cache_dir: OPTION_CACHE_DIR = None,
 ) -> None:
     """Get the currently playing song on a SXM channel."""
     _setup_logging(verbose=verbose, quiet=quiet)
     username, password = _resolve_credentials(username, password)
+    configure_storage(cache_dir)
     sxm = SXMClient(username, password, quality=quality, channel_cache=True)
 
     channel = sxm.get_channel(channel_id)
@@ -435,7 +459,7 @@ def now_playing(
         _fail(f"Could not get live channel data for '{channel_id}'", output)
     try:
         payload = now_playing_payload(channel, data)
-    except KeyError, ValueError:
+    except (KeyError, ValueError):
         _fail("Error parsing SXM live channel response", output)
     if payload is None:
         _fail(f"Could not get latest cut for '{channel_id}'", output)

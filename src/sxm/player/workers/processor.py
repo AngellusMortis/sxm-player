@@ -241,7 +241,7 @@ class ProcessorWorker(HLSLoopedWorker):
             try:
                 with pathlib.Path(path).open() as state_file:
                     raw = json.load(state_file)
-            except OSError, ValueError:
+            except (OSError, ValueError):
                 # no state yet, or a hand-edited/corrupt file: start fresh
                 raw = {}
             cutoff = datetime.now(UTC).timestamp() - SPLICE_FAILURE_TTL.total_seconds()

@@ -15,7 +15,6 @@ import base64
 import contextlib
 import email.utils
 import json
-import os
 import threading
 import time as _time
 from asyncio.exceptions import CancelledError
@@ -1415,7 +1414,7 @@ def test_channel_cache_round_trips(
 
     assert len(run(fetch())) == ALL_CHANNELS
     assert fake.count(BROWSE_PATH) == CATALOG_PAGES
-    assert (tmp_path / "sxm" / "channels.json").is_file()
+    assert (tmp_path / "sxm-player" / "cache" / "channels" / "cli.json").is_file()
 
     # no fake server attached: a cache hit must not touch the network
     reader = SXMClientAsync("user", "password", user_agent=TEST_UA, channel_cache=True)
@@ -1443,7 +1442,7 @@ def test_channel_cache_is_opt_in(
     assert len(run(fetch())) == ALL_CHANNELS
     # without the flag nothing is cached: both fetches walked the catalog
     assert fake.count(BROWSE_PATH) == CATALOG_PAGES * 2
-    assert not (tmp_path / "sxm" / "channels.json").exists()
+    assert not (tmp_path / "sxm-player" / "cache" / "channels" / "cli.json").exists()
 
 
 def test_channel_cache_refreshes_when_a_day_old(
@@ -1463,16 +1462,18 @@ def test_channel_cache_refreshes_when_a_day_old(
         return channels
 
     assert len(run(fetch())) == ALL_CHANNELS
-    cache_file = tmp_path / "sxm" / "channels.json"
+    cache_file = tmp_path / "sxm-player" / "cache" / "channels" / "cli.json"
 
-    # age the file past the TTL: the next call rewalks the catalog and
-    # rewrites the file
-    expired = _time.time() - 24 * 60 * 60 - 1
-    os.utime(cache_file, (expired, expired))
+    # age the entry past the CLI TTL: the next call rewalks the catalog
+    # and rewrites the entry
+    meta_file = Path(str(cache_file) + ".meta")
+    payload = json.loads(meta_file.read_text())
+    payload["expires"] = _time.time() - 1
+    meta_file.write_text(json.dumps(payload))
 
     assert len(run(fetch())) == ALL_CHANNELS
     assert fake.count(BROWSE_PATH) == CATALOG_PAGES * 2
-    assert Path(cache_file).stat().st_mtime > expired
+    assert json.loads(meta_file.read_text())["expires"] > payload["expires"]
 
 
 @pytest.mark.parametrize(
@@ -1494,9 +1495,9 @@ def test_channel_cache_treats_bad_files_as_misses(
     # a corrupt, empty, or foreign-format cache reads as a miss: the
     # catalog is fetched again and the unusable file is replaced
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    cache_dir = tmp_path / "sxm"
-    cache_dir.mkdir()
-    (cache_dir / "channels.json").write_text(body)
+    cache_dir = tmp_path / "sxm-player" / "cache" / "channels"
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "cli.json").write_text(body)
 
     fake = FakeSXM(channels_response, {})
 
@@ -1509,7 +1510,7 @@ def test_channel_cache_treats_bad_files_as_misses(
 
     assert len(run(fetch())) == ALL_CHANNELS
     assert fake.count(BROWSE_PATH) == CATALOG_PAGES
-    stored = json.loads((cache_dir / "channels.json").read_text())
+    stored = json.loads((cache_dir / "cli.json").read_text())
     assert len(stored["channels"]) == ALL_CHANNELS
 
 
@@ -1528,7 +1529,7 @@ def test_channel_cache_never_stores_an_empty_catalog(
         return channels
 
     assert run(fetch()) == []
-    assert not (tmp_path / "sxm" / "channels.json").exists()
+    assert not (tmp_path / "sxm-player" / "cache" / "channels" / "cli.json").exists()
 
 
 def test_channel_cache_marks_favorites_live(
@@ -1621,7 +1622,7 @@ def test_sync_client_uses_the_channel_cache(
         attach_fake(writer.async_client, fake)
         assert len(writer.get_channels(xtra_channels=True)) == ALL_CHANNELS
 
-    assert (tmp_path / "sxm" / "channels.json").is_file()
+    assert (tmp_path / "sxm-player" / "cache" / "channels" / "cli.json").is_file()
 
     with SXMClient(
         "user", "password", user_agent=TEST_UA, channel_cache=True

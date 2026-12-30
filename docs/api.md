@@ -42,6 +42,12 @@ The proxy re-serves SXM's HLS streams without authentication under the unified `
 
 ::: sxm.run_http_server
 
+## Storage
+
+Key/value storage for the channel lineup cache and future secrets: two interfaces (`CacheBackend`, `SecretsBackend`), a filesystem implementation rooted at the storage root, and factories that pick it.
+
+::: sxm.api.storage
+
 ## Models
 
 Raw SXM API payloads parse into pydantic models. `XMChannel` describes a lineup entry; `XMLiveChannel` wraps the live now-playing data, with cut and episode markers sorted by air time. Both read the payloads as SXM sends them: pass a dictionary from `get_channels()` to `XMChannel.from_dict` and the one from `get_now_playing()` to `XMLiveChannel.from_dict`.

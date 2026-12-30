@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
@@ -25,6 +26,7 @@ from sxm import cli as sxm_cli
 from sxm.api import StreamSegment
 from sxm.api import shows as shows_api
 from sxm.api.payloads import episode_payload, show_detail_payload, show_payload
+from sxm.api.storage import storage_root
 from sxm.cli import (
     OutputChoice,
     _download_segment,
@@ -94,8 +96,9 @@ def isolated_channel_cache_fixture(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
     # the CLI builds its client with channel_cache=True, so its commands
-    # read and write the on-disk lineup cache; point the cache at the
-    # test's tmp dir so tests start cold and never touch the developer's
+    # read and write the on-disk lineup cache; point the storage root
+    # at the test's tmp dir so tests start cold and never touch the
+    # developer's
     """Isolate the channel cache in a temporary directory."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
 
@@ -178,6 +181,72 @@ def test_verbose_flag(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert code == 0
     assert basic_config.call_args.kwargs["level"] == logging.DEBUG
+
+
+def test_cache_dir_flag_configures_storage_root(
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test --cache-dir configuring the storage root."""
+    # --cache-dir points the channel lineup cache at the given root
+    _mock_cli_client(monkeypatch)
+    monkeypatch.setattr("sxm.api.storage.paths._PROCESS_OVERRIDE", None, raising=False)
+    code, _output = _run(
+        app,
+        ["channels", "-U", "u", "-P", "p", "--cache-dir", str(tmp_path / "custom")],
+    )
+    assert code == 0
+    assert storage_root() == (tmp_path / "custom").resolve()
+
+
+def test_cache_dir_env_var_configures_storage_root(
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test SXM_CACHE_DIR configuring the storage root."""
+    _mock_cli_client(monkeypatch)
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "from-env"))
+    code, _output = _run(app, ["channels", "-U", "u", "-P", "p"])
+    assert code == 0
+    assert storage_root() == (tmp_path / "from-env").resolve()
+
+
+def test_cache_dir_flag_beats_env_var(
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test --cache-dir beating SXM_CACHE_DIR."""
+    _mock_cli_client(monkeypatch)
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "from-env"))
+    code, _output = _run(
+        app,
+        ["channels", "-U", "u", "-P", "p", "--cache-dir", str(tmp_path / "from-flag")],
+    )
+    assert code == 0
+    assert storage_root() == (tmp_path / "from-flag").resolve()
+
+
+def test_now_playing_accepts_cache_dir(
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test channels now-playing accepting --cache-dir."""
+    client = MagicMock()
+    client.get_channel.return_value = MagicMock(is_xtra=False)
+    client.get_now_playing.return_value = None
+    monkeypatch.setattr("sxm.cli.SXMClient", MagicMock(return_value=client))
+    code, _output = _run(
+        app,
+        [
+            "channels",
+            "now-playing",
+            "octane",
+            "-U",
+            "u",
+            "-P",
+            "p",
+            "--cache-dir",
+            str(tmp_path / "custom"),
+        ],
+    )
+    assert code == 1
+    assert storage_root() == (tmp_path / "custom").resolve()
 
 
 def test_quiet_flag(app: App, monkeypatch: pytest.MonkeyPatch) -> None:

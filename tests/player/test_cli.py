@@ -424,6 +424,32 @@ def test_output_folder_resolves_relative_paths(
 
 
 @patch("sxm.player.cli._supervise", return_value=0)
+def test_cache_dir_resolves_relative_paths(
+    supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test main resolving a relative --cache-dir to an absolute path."""
+    _set_credentials(monkeypatch)
+
+    code, _output = _run(app[0], ["--cache-dir", "cache"])
+
+    assert code == 0
+    assert supervise.call_args.kwargs["cache_dir"] == Path("cache").resolve()
+
+
+@patch("sxm.player.cli._supervise", return_value=0)
+def test_server_accepts_cache_dir(
+    supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test server accepting --cache-dir."""
+    _set_credentials(monkeypatch)
+
+    code, _output = _run(app[1], ["--cache-dir", "/tmp/cache"])
+
+    assert code == 0
+    assert supervise.call_args.kwargs["cache_dir"] == Path("/tmp/cache").resolve()
+
+
+@patch("sxm.player.cli._supervise", return_value=0)
 def test_log_file_resolves_relative_paths(
     supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -932,6 +958,37 @@ def test_supervise_auto_port_and_player_spawns(monkeypatch: pytest.MonkeyPatch) 
         "my_player",
     ]
     assert fake["created"][0]["kwargs"]["port"] == 54321
+
+
+def test_supervise_exports_cache_dir_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test _supervise exporting SXM_CACHE_DIR for spawned workers."""
+    _fake_supervise_runner(monkeypatch)
+    monkeypatch.setattr("sxm.player.cli.is_port_in_use", lambda _host, _port: False)
+    monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
+    monkeypatch.delenv("SXM_CACHE_DIR", raising=False)
+
+    _supervise(
+        None,
+        console_verbose=False,
+        console_handler=None,
+        file_handler_choice=LogFileHandlerChoice.JSON,
+        file_verbose=False,
+        verbose=False,
+        host="127.0.0.1",
+        port=9999,
+        username="u",
+        password="p",
+        quality=QualitySize.LARGE_256k,
+        precache=False,
+        cache_dir=tmp_path / "storage",
+    )
+
+    assert os.environ["SXM_CACHE_DIR"] == str(tmp_path / "storage")
+    # _supervise writes os.environ directly; pop it so it does not leak
+    # into later tests in other modules (monkeypatch only undoes delenv)
+    os.environ.pop("SXM_CACHE_DIR", None)
 
 
 def _fake_supervise_runner(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:

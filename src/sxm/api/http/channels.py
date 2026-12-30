@@ -247,7 +247,7 @@ class ChannelsRequestHandler(BaseRequestHandler, StreamingMixin):
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE)
         try:
             payload = now_playing_payload(channel, data)
-        except KeyError, ValueError:
+        except (KeyError, ValueError):
             # a malformed payload is an SXM-side problem, not a bad request
             return web.Response(status=HTTPStatus.INTERNAL_SERVER_ERROR)
 

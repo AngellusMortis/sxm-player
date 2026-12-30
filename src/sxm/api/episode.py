@@ -93,7 +93,7 @@ async def _tune(
     try:
         stream = data["streams"][0]
         entries = stream["urls"]
-    except KeyError, IndexError, TypeError:
+    except (KeyError, IndexError, TypeError):
         stream = {}
         entries = []
 
@@ -237,7 +237,7 @@ def _total_size(response: httpx.Response) -> int | None:
             total = content_range.rsplit("/", 1)[1]
             if total != "*":
                 return int(total)
-        except IndexError, ValueError:
+        except (IndexError, ValueError):
             pass
     if response.status_code == _HTTP_OK:
         return len(response.content)

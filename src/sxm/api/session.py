@@ -293,7 +293,7 @@ class SXMSession:
             )
             header_time = parsedate_to_datetime(response.headers["Date"])
             return metronome_time - header_time
-        except KeyError, TypeError, ValueError:
+        except (KeyError, TypeError, ValueError):
             _LOGGER.warning("Could not parse the metronome response")
             return None
 

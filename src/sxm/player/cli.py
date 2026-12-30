@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import getpass
+import os
 import sys
 from datetime import datetime
 from multiprocessing import set_start_method
@@ -14,6 +15,7 @@ import psutil
 from cyclopts import App, CycloptsPanel, Parameter
 
 from sxm import QualitySize
+from sxm.api.storage import configure as configure_storage
 from sxm.player import handlers
 from sxm.player.command import PlayerApp, validate_player
 from sxm.player.event_queue import EventMessage, EventTypes
@@ -166,6 +168,17 @@ def _resolve_path(type_: type[Path], tokens: list[Any]) -> Path | None:
     return type_(tokens[0].value).resolve() if tokens else None
 
 
+OPTION_CACHE_DIR = Annotated[
+    Path | None,
+    Parameter(
+        env_var="SXM_CACHE_DIR",
+        help=(
+            "Storage root for the channel lineup cache (and secrets); "
+            "defaults to the platform cache directory under sxm-player"
+        ),
+        converter=_resolve_path,
+    ),
+]
 OPTION_CONFIG_FILE = Annotated[
     Path | None,
     Parameter(
@@ -363,6 +376,7 @@ def main(  # noqa: PLR0913
     archive_shows: OPTION_ARCHIVE_SHOWS = None,
     archive_show_allowlist: OPTION_ARCHIVE_SHOW_ALLOWLIST = None,
     archive_show_denylist: OPTION_ARCHIVE_SHOW_DENYLIST = None,
+    cache_dir: OPTION_CACHE_DIR = None,
     **player_options: Annotated[Any, Parameter(show=False)],
 ) -> int:
     """Run the SXM player: HLS proxy, archive pipeline, and player."""
@@ -427,6 +441,7 @@ def main(  # noqa: PLR0913
             archive_shows=archive_shows,
             show_allowlist=frozenset(archive_show_allowlist),
             show_denylist=frozenset(archive_show_denylist),
+            cache_dir=cache_dir,
             **player_options,
         )
     except cyclopts.CycloptsError as err:
@@ -453,6 +468,7 @@ def server(
     port: OPTION_PORT = 9999,
     host: OPTION_HOST = "127.0.0.1",
     precache: OPTION_PRECACHE = True,
+    cache_dir: OPTION_CACHE_DIR = None,
 ) -> int:
     """Run the local SXM HLS proxy server (no player or archiver)."""
     set_start_method("spawn", force=True)
@@ -482,6 +498,7 @@ def server(
         password=password,
         quality=quality,
         precache=precache,
+        cache_dir=cache_dir,
     )
 
 
@@ -507,6 +524,7 @@ def _supervise(  # noqa: PLR0913
     archive_shows: bool | None = None,
     show_allowlist: frozenset[str] | None = None,
     show_denylist: frozenset[str] | None = None,
+    cache_dir: Path | None = None,
     **player_options: Any,
 ) -> int:
     """
@@ -522,6 +540,11 @@ def _supervise(  # noqa: PLR0913
         show_allowlist = frozenset()
     if show_denylist is None:
         show_denylist = frozenset()
+    if cache_dir is not None:
+        # spawned workers inherit the environment, not module globals:
+        # export the resolved root so every worker resolves the same one
+        configure_storage(cache_dir)
+        os.environ["SXM_CACHE_DIR"] = str(cache_dir)
     auto_ports = port == 0
 
     with Runner(

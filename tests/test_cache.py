@@ -2,101 +2,145 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
-import os
-import time
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
 
-from sxm.api import cache
+import pytest
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
 from sxm.api.cache import (
+    CHANNEL_CACHE_TTL_CLI,
     CHANNEL_CACHE_VERSION,
     load_channels_cache,
     store_channels_cache,
 )
-
-if TYPE_CHECKING:
-    import pytest
+from sxm.api.storage import FileSystemCacheBackend
 
 
-def test_cache_root_falls_back_for_relative_xdg_home(
+@pytest.fixture(name="cache_backend")
+def cache_backend_fixture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Test _cache_root falling back for a relative XDG_CACHE_HOME."""
-    # a relative XDG_CACHE_HOME is not absolute, so the cache lives under
-    # ~/.cache instead
-    monkeypatch.setenv("XDG_CACHE_HOME", "relative/cache")
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    assert cache._cache_root() == tmp_path / ".cache" / "sxm"
+) -> FileSystemCacheBackend:
+    """Provide a cache backend at tmp_path and point storage at it."""
+    backend = FileSystemCacheBackend(tmp_path / "sxm-player" / "cache")
+    monkeypatch.setattr("sxm.api.cache.get_cache_backend", lambda: backend)
+    return backend
 
 
-def test_cache_root_uses_absolute_xdg_home(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Test _cache_root using an absolute XDG_CACHE_HOME."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    assert cache._cache_root() == tmp_path / "sxm"
-
-
-def test_load_channels_cache_returns_none_for_non_list(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_load_channels_cache_returns_none_for_non_list(
+    cache_backend: FileSystemCacheBackend,
 ) -> None:
     """Test load_channels_cache returning None for a non-list payload."""
-    path = tmp_path / "channels.json"
-    path.write_text(
-        json.dumps({"version": CHANNEL_CACHE_VERSION, "channels": {"a": 1}})
+    await cache_backend.set(
+        "channels/cli.json",
+        json.dumps({"version": CHANNEL_CACHE_VERSION, "channels": {"a": 1}}).encode(),
     )
-    monkeypatch.setattr(cache, "channels_cache_path", lambda: path)
-    assert load_channels_cache() is None
+    assert await load_channels_cache("cli") is None
 
 
-def test_load_channels_cache_returns_none_for_empty_list(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_load_channels_cache_returns_none_for_empty_list(
+    cache_backend: FileSystemCacheBackend,
 ) -> None:
     """Test load_channels_cache returning None for an empty payload."""
-    path = tmp_path / "channels.json"
-    path.write_text(json.dumps({"version": CHANNEL_CACHE_VERSION, "channels": []}))
-    monkeypatch.setattr(cache, "channels_cache_path", lambda: path)
-    assert load_channels_cache() is None
+    await cache_backend.set(
+        "channels/cli.json",
+        json.dumps({"version": CHANNEL_CACHE_VERSION, "channels": []}).encode(),
+    )
+    assert await load_channels_cache("cli") is None
 
 
-def test_store_channels_cache_logs_on_oserror(
+async def test_store_channels_cache_logs_on_oserror(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test store_channels_cache logging instead of raising on OSError."""
     # the cache is best-effort: an unwritable directory degrades to a
     # debug log, never to a failed command
-    path = tmp_path / "channels.json"
-    monkeypatch.setattr(cache, "channels_cache_path", lambda: path)
-    with (
-        patch.object(Path, "mkdir", side_effect=OSError("readonly")),
-        patch.object(cache._LOGGER, "debug") as debug,
-    ):
-        store_channels_cache([{"a": 1}])
-        assert debug.call_count == 1
+    backend = FileSystemCacheBackend(tmp_path / "sxm-player" / "cache")
+    monkeypatch.setattr("sxm.api.cache.get_cache_backend", lambda: backend)
+    (tmp_path / "sxm-player").mkdir()
+    (tmp_path / "sxm-player" / "cache").write_bytes(b"")
+    await store_channels_cache("cli", [{"a": 1}])
+    assert await backend.get("channels/cli.json") is None
 
 
-def test_store_and_load_channels_cache_round_trip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_store_and_load_channels_cache_round_trip(
+    cache_backend: FileSystemCacheBackend,
 ) -> None:
     """Test store_channels_cache and load_channels_cache round-tripping."""
-    path = tmp_path / "channels.json"
-    monkeypatch.setattr(cache, "channels_cache_path", lambda: path)
     channels: list[dict[str, Any]] = [{"entity": {"id": "a"}}]
-    store_channels_cache(channels)
-    assert load_channels_cache() == channels
+    await store_channels_cache("cli", channels)
+    assert await load_channels_cache("cli") == channels
 
 
-def test_load_channels_cache_returns_none_when_stale(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_load_channels_cache_returns_none_when_stale(
+    cache_backend: FileSystemCacheBackend,
 ) -> None:
     """Test load_channels_cache returning None for a stale payload."""
-    path = tmp_path / "channels.json"
-    path.write_text(
-        json.dumps({"version": CHANNEL_CACHE_VERSION, "channels": [{"a": 1}]})
+    # the CLI scope's 24h TTL is enforced by the backend's expiry sidecar
+    await cache_backend.set(
+        "channels/cli.json",
+        json.dumps({"version": CHANNEL_CACHE_VERSION, "channels": [{"a": 1}]}).encode(),
+        ttl=0.05,
     )
-    stale = time.time() - cache.CHANNEL_CACHE_TTL - 1
-    os.utime(path, (stale, stale))
-    monkeypatch.setattr(cache, "channels_cache_path", lambda: path)
-    assert load_channels_cache() is None
+    await asyncio.sleep(0.1)
+    assert await load_channels_cache("cli") is None
+
+
+async def test_store_channels_cache_writes_cli_ttl_sidecar(
+    cache_backend: FileSystemCacheBackend,
+) -> None:
+    """Test store_channels_cache writing the CLI scope's TTL sidecar."""
+    await store_channels_cache("cli", [{"a": 1}])
+    meta = json.loads((cache_backend.root / "channels" / "cli.json.meta").read_text())
+    assert meta["expires"] > 0
+    assert CHANNEL_CACHE_TTL_CLI == 24 * 60 * 60
+
+
+async def test_store_channels_cache_never_stores_an_empty_catalog(
+    cache_backend: FileSystemCacheBackend,
+) -> None:
+    """Test store_channels_cache never writing an empty catalog."""
+    await store_channels_cache("cli", [])
+    assert await cache_backend.get("channels/cli.json") is None
+
+
+async def test_scopes_do_not_collide(
+    cache_backend: FileSystemCacheBackend,
+) -> None:
+    """Test two scopes writing distinct files."""
+    await store_channels_cache("cli", [{"a": 1}])
+    await store_channels_cache("http", [{"b": 2}])
+    assert await load_channels_cache("cli") == [{"a": 1}]
+    assert await load_channels_cache("http") == [{"b": 2}]
+    assert (cache_backend.root / "channels" / "cli.json").is_file()
+    assert (cache_backend.root / "channels" / "http.json").is_file()
+
+
+async def test_scopes_have_independent_ttls(
+    cache_backend: FileSystemCacheBackend,
+) -> None:
+    """Test a short-TTL scope expiring while a long-TTL scope persists."""
+    await cache_backend.set(
+        "channels/cli.json",
+        json.dumps({"version": CHANNEL_CACHE_VERSION, "channels": [{"a": 1}]}).encode(),
+        ttl=0.05,
+    )
+    await cache_backend.set(
+        "channels/http.json",
+        json.dumps({"version": CHANNEL_CACHE_VERSION, "channels": [{"b": 2}]}).encode(),
+        ttl=60,
+    )
+    await asyncio.sleep(0.1)
+    assert await load_channels_cache("cli") is None
+    assert await load_channels_cache("http") == [{"b": 2}]
+
+
+async def test_default_scope_is_cli(
+    cache_backend: FileSystemCacheBackend,
+) -> None:
+    """Test load_channels_cache defaulting to the CLI scope."""
+    await store_channels_cache("cli", [{"a": 1}])
+    assert await load_channels_cache() == [{"a": 1}]

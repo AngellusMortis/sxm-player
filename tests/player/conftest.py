@@ -42,6 +42,7 @@ def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
         "SXM_ARCHIVE_SHOWS",
         "SXM_ARCHIVE_SHOW_ALLOWLIST",
         "SXM_ARCHIVE_SHOW_DENYLIST",
+        "SXM_CACHE_DIR",
     ]:
         monkeypatch.delenv(var, raising=False)
 
