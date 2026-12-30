@@ -7,8 +7,8 @@ serves it back until the scope's TTL has passed, so `get_channels` (and
 everything built on it, like `.channels` and `get_channel`) does not
 have to walk the whole paged catalog each run. The cache is scoped per
 consumer: the CLI's lineup lives under `channels/cli.json` with a 24h
-TTL, and future consumers (the HTTP server) get their own scope and
-TTL. The backend stores bytes; this module owns the JSON payload.
+TTL, and the HTTP server gets its own scope (`channels/http.json`,
+1h TTL). The backend stores bytes; this module owns the JSON payload.
 """
 
 from __future__ import annotations
@@ -23,8 +23,13 @@ CHANNEL_CACHE_VERSION = 1
 # seconds a cached lineup stays fresh before the next call refetches it;
 # the CLI scope keeps the historical one-day freshness
 CHANNEL_CACHE_TTL_CLI = 24 * 60 * 60
+# the HTTP server scope trades freshness for a long-lived, low-latency proxy
+CHANNEL_CACHE_TTL_HTTP = 1 * 60 * 60
 # per-scope TTLs (seconds) keyed by scope name
-CHANNEL_CACHE_TTLS: dict[str, float] = {"cli": CHANNEL_CACHE_TTL_CLI}
+CHANNEL_CACHE_TTLS: dict[str, float] = {
+    "cli": CHANNEL_CACHE_TTL_CLI,
+    "http": CHANNEL_CACHE_TTL_HTTP,
+}
 
 
 async def load_channels_cache(scope: str = "cli") -> list[dict[str, Any]] | None:

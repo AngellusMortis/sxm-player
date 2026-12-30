@@ -1502,3 +1502,12 @@ def test_server_worker_cleanup_context_cancels_stream_timers(
     assert sxm.async_client.closed is True
     assert "started streaming channel octane" in caplog.text
     assert "stopped streaming" not in caplog.text
+
+
+def test_server_worker_builds_client_with_http_cache_scope(
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test ServerWorker building its client with the http cache scope."""
+    _, client = _build_server_worker(runtime, monkeypatch)
+    assert client.constructor_kwargs["channel_cache"] is True
+    assert client.constructor_kwargs["channel_cache_scope"] == "http"

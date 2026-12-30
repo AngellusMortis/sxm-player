@@ -218,6 +218,8 @@ class ServerWorker(InterruptableWorker):
             password=password,
             quality=quality,
             update_handler=self._make_update_handler(),
+            channel_cache=True,
+            channel_cache_scope="http",
         )
 
     def _make_update_handler(self) -> Callable[[dict[str, Any]], None]:

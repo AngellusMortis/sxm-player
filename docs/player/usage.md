@@ -80,7 +80,7 @@ On first run with `--output-folder`, its whole tree is copied to `SXM_DATA_DIR/f
 
 ### Storage Root
 
-`--cache-dir` (or `SXM_CACHE_DIR`) moves the cache root, which holds the channel lineup cache, from the platform cache directory under `sxm-player` (e.g. `~/.cache/sxm-player`). Secrets and files live under the data root (`SXM_DATA_DIR`, platform data directory by default). The player and server export both to spawned workers so they all resolve the same roots.
+`--cache-dir` (or `SXM_CACHE_DIR`) moves the cache root, which holds the channel lineup cache, from the platform cache directory under `sxm-player` (e.g. `~/.cache/sxm-player`). The HTTP server caches the lineup under its own `http` scope (`channels/http.json`, 1-hour TTL) so `GET /api/channels/` and startup refreshes do not re-walk the paged catalog on every request; the CLI keeps its `cli` scope (24-hour TTL). Secrets and files live under the data root (`SXM_DATA_DIR`, platform data directory by default). The player and server export both to spawned workers so they all resolve the same roots.
 
 ### Archiving Options
 

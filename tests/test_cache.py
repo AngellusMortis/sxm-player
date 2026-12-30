@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 from sxm.api.cache import (
     CHANNEL_CACHE_TTL_CLI,
+    CHANNEL_CACHE_TTL_HTTP,
     CHANNEL_CACHE_VERSION,
     load_channels_cache,
     store_channels_cache,
@@ -150,3 +151,30 @@ async def test_default_scope_is_cli(
     """Test load_channels_cache defaulting to the CLI scope."""
     await store_channels_cache("cli", [{"a": 1}])
     assert await load_channels_cache() == [{"a": 1}]
+
+
+async def test_store_channels_cache_writes_http_ttl_sidecar(
+    cache_backend: FileSystemCacheBackend,
+) -> None:
+    """Test store_channels_cache writing the HTTP scope's TTL sidecar."""
+    await store_channels_cache("http", [{"a": 1}])
+    meta = json.loads(
+        (cache_backend.client.root / "channels" / "http.json.meta").read_text()
+    )
+    assert meta["expires"] > 0
+    assert CHANNEL_CACHE_TTL_HTTP == 1 * 60 * 60
+
+
+async def test_http_scope_expires_before_cli_scope(
+    cache_backend: FileSystemCacheBackend,
+) -> None:
+    """Test an http entry expiring while the same-aged cli entry persists."""
+    for scope in ("http", "cli"):
+        await store_channels_cache(scope, [{"a": 1}])
+    # age the http entry past its TTL by shrinking its sidecar expiry
+    meta_path = cache_backend.client.root / "channels" / "http.json.meta"
+    meta = json.loads(meta_path.read_text())
+    meta["expires"] = 0
+    meta_path.write_text(json.dumps(meta))
+    assert await load_channels_cache("http") is None
+    assert await load_channels_cache("cli") == [{"a": 1}]

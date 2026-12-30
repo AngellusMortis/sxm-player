@@ -157,7 +157,7 @@ class SXMClientAsync:
         to `False`.
     channel_cache_scope : str
         Which cache scope (and its TTL) the channel cache uses. Defaults
-        to `"cli"` (24h TTL); the HTTP server will use its own scope.
+        to `"cli"` (24h TTL); the HTTP server uses `"http"` (1h TTL).
 
     Attributes
     ----------
@@ -557,7 +557,7 @@ class SXMClientAsync:
         of surfacing as an empty lineup
 
         With `channel_cache` set, an unfiltered, unsorted call is served
-        from the on-disk lineup cache while it is under a day old, and an
+        from the on-disk lineup cache while it is under the scope's TTL, and an
         XTRA-inclusive fetch refreshes that file (see
         `sxm.api.cache`). Favorites are not part of the cache: they come
         from the account's library either way
@@ -1044,7 +1044,7 @@ class SXMClient:
         to `False`.
     channel_cache_scope : str
         Which cache scope (and its TTL) the channel cache uses. Defaults
-        to `"cli"` (24h TTL); the HTTP server will use its own scope.
+        to `"cli"` (24h TTL); the HTTP server uses `"http"` (1h TTL).
 
     Attributes
     ----------
