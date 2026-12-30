@@ -21,6 +21,23 @@ MIKE="uv run --no-sync mike"
 if [ "${1:-}" = "dev" ]; then
     git checkout master --quiet
     $MIKE deploy dev -u -m "Deployed dev to docs"
+    # stable stays the default: also deploy the newest tag as X.Y with the
+    # stable alias (each CI run starts from a fresh gh-pages branch)
+    newest=$(git tag --list 'v*' --sort=-v:refname | head -1)
+    if [ -n "$newest" ]; then
+        version="${newest#v}"
+        version="${version%.*}"
+        git checkout "$newest" --quiet
+        if ! grep -q 'plugins.mike' zensical.toml; then
+            cat >> zensical.toml <<'EOF'
+
+[project.plugins.mike]
+version_selector = true
+EOF
+        fi
+        $MIKE deploy "$version" stable -u -m "Deployed $version to docs"
+        $MIKE set-default stable
+    fi
     # mike leaves its build in site/; harvest the branch into a clean one
     rm -rf site
     mkdir site
