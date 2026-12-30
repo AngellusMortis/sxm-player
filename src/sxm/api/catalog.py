@@ -142,7 +142,7 @@ async def _fetch_page(
         )
         items = set_data["items"]
         total = set_data["pagination"]["offset"]["size"]
-    except (KeyError, IndexError, ValueError):
+    except KeyError, IndexError, ValueError:
         _LOGGER.exception("Error parsing channel catalog response")
         return None
 

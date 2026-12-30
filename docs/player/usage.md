@@ -74,6 +74,24 @@ streams
 - **Buffer reset.** The files in `streams` grow for as long as their recorder runs. At `--stream-reset-time` (`SXM_STREAM_RESET_TIME`, `03:00` local time by default) every buffer longer than 12 hours is deleted and started fresh. That disconnects the channel briefly, and the archive chunk being written loses its tail.
 - **Hands off.** Do not touch these files while `sxm player` runs, least of all the growing files in `streams`. `sockets` only appears when a player uses unix-socket playback, and its files are safe to delete between runs.
 
+### Archiving Options
+
+The archiving pipeline splices both songs and shows by default. The options below turn each off, or narrow shows to a set of show titles; the archiver still records every channel's continuous stream regardless, and filtering only affects future splices, not files already written.
+
+| Option                     | Environment variable         | Default | Sets                                                                                                    |
+| -------------------------- | ---------------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| `--archive-songs`          | `SXM_ARCHIVE_SONGS`          | `true`  | Splice songs out of the archive; `--no-archive-songs` splices shows only                                |
+| `--archive-shows`          | `SXM_ARCHIVE_SHOWS`          | `true`  | Splice shows out of the archive; `--no-archive-shows` splices songs only                                |
+| `--archive-show-allowlist` | `SXM_ARCHIVE_SHOW_ALLOWLIST` | none    | Only splice shows whose title matches an entry (repeatable; env values are comma-separated)             |
+| `--archive-show-denylist`  | `SXM_ARCHIVE_SHOW_DENYLIST`  | none    | Splice all shows except those whose title matches an entry (repeatable; env values are comma-separated) |
+
+Matching is an exact, case-insensitive match on the show's title (not the episode name). The two lists are mutually exclusive. A show excluded by a list is skipped silently on every pass, and no database row is ever written for it, so its archive chunks stay alive only until the 24-hour retention window passes.
+
+```bash
+sxm player --no-archive-shows --output-folder /path/to/output
+sxm player --archive-show-allowlist "Big Uns Countdown with Caity Babs" --output-folder /path/to/output
+```
+
 ### Song Database
 
 `processed/songs.db` has a row for every spliced song and show, read with the [metadata models](api.md#metadata-models). Its file paths are relative to `processed`, so the output folder can move.

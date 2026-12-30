@@ -10,7 +10,8 @@ import os
 import pathlib
 import sys
 import tomllib
-from typing import Any, override
+import types
+from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints, override
 
 import cyclopts
 from cyclopts import App
@@ -103,12 +104,12 @@ class PlayerApp(App):
         config_file = self._config_file(tokens)
         if raw is None and config_file is not None:
             raw = self._load_config(config_file).get("player_class")
-        if raw is None:
+        if raw is None and self._defaults_to_cli_player(tokens):
             # no positional, env var, or config value: the default command's
             # own default ("CLIPlayer") applies, and its options must show
             # in help too, so register them even for a bare --help
             raw = "CLIPlayer"
-        if raw in ("-c", "--config-file"):
+        if raw is None or raw in ("-c", "--config-file"):
             return None
         try:
             result = validate_player(raw)
@@ -116,8 +117,59 @@ class PlayerApp(App):
             return None
         return result if isinstance(result, type) else None
 
-    @staticmethod
-    def _positional(tokens: list[str]) -> str | None:
+    def _defaults_to_cli_player(self, tokens: list[str]) -> bool:
+        """
+        Return whether a flag-only invocation should register CLIPlayer.
+
+        Help and config-file invocations need the player options in the
+        signature. So does any invocation naming a flag this command does
+        not know: registering the player options is what makes cyclopts
+        reject it (rather than swallowing it into `**player_options`).
+        An invocation of only known flags parses fine on its own, so it
+        must not drag `--channel-id` in.
+        """
+        if (
+            "--help" in tokens
+            or "-h" in tokens
+            or self._config_file(tokens) is not None
+        ):
+            return True
+        known = self._known_flags()
+        return any(
+            token.startswith("-")  # "token" is a CLI token, not a password
+            and token != "-"  # noqa: S105
+            and token.split("=", 1)[0] not in known
+            for token in tokens
+        )
+
+    def _known_flags(self) -> set[str]:
+        """Return every flag spelling the default command accepts."""
+        fn = self.default_command
+        if fn is None:
+            return set()
+        hints = get_type_hints(fn, include_extras=True)
+        known: set[str] = set()
+        for param in inspect.signature(fn).parameters.values():
+            if param.kind is inspect.Parameter.VAR_KEYWORD:
+                continue
+            annotation = hints.get(param.name, param.annotation)
+            args = get_args(annotation)
+            if get_origin(annotation) is Annotated and args:
+                annotation = args[0]
+            spellings = [f"--{param.name.replace('_', '-')}"]
+            for extra in get_args(annotation):
+                if isinstance(extra, cyclopts.Parameter):
+                    for field in ("alias", "negative_alias", "negative_bool"):
+                        spellings.extend(
+                            alias if alias.startswith("-") else f"--{alias}"
+                            for alias in _as_tuple(getattr(extra, field))
+                        )
+            if _is_bool_annotation(annotation):
+                spellings.append(f"--no-{param.name.replace('_', '-')}")
+            known.update(spellings)
+        return known
+
+    def _positional(self, tokens: list[str]) -> str | None:
         """Return the first bare token (the PLAYER_CLASS positional)."""
         index = 0
         while index < len(tokens):
@@ -183,6 +235,25 @@ class PlayerApp(App):
 
         wrapper.__signature__ = sig.replace(parameters=params)  # type: ignore[ty:missing-attribute]
         self.default_command = wrapper
+
+
+def _as_tuple(value: Any) -> tuple[Any, ...]:  # noqa: ANN401
+    """Normalize a `str | Iterable[str] | None` Parameter field to a tuple."""
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    return tuple(value)
+
+
+def _is_bool_annotation(annotation: Any) -> bool:  # noqa: ANN401
+    """Return whether an option annotation is a (possibly Optional) bool."""
+    if annotation is bool:
+        return True
+    return bool(
+        get_origin(annotation) in (Union, types.UnionType)
+        and set(get_args(annotation)) <= {bool, type(None)}
+    )
 
 
 def _get_module(class_name: str) -> tuple[str, str]:

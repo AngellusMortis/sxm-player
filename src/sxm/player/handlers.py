@@ -306,12 +306,25 @@ def _spawn_scoped_pipeline(
     output_folder: str,
     stream_data: tuple[Any, ...],
     audio_format: AudioFormat,
+    *,
+    archive_songs: bool | None = None,
+    archive_shows: bool | None = None,
+    show_allowlist: frozenset[str] | None = None,
+    show_denylist: frozenset[str] | None = None,
 ) -> None:
     """
     Spawns the per-channel archiver and processor behind a scoped.
 
     recorder, skipping any that are already running.
     """
+    if archive_songs is None:
+        archive_songs = True
+    if archive_shows is None:
+        archive_shows = True
+    if show_allowlist is None:
+        show_allowlist = frozenset()
+    if show_denylist is None:
+        show_denylist = frozenset()
     stream_folder = str(Path(output_folder) / "streams")
 
     archive_folder = str(Path(output_folder) / "archive")
@@ -345,6 +358,10 @@ def _spawn_scoped_pipeline(
             channel_id=channel_id,
             stream_folder=stream_folder,
             audio_format=audio_format,
+            archive_songs=archive_songs,
+            archive_shows=archive_shows,
+            show_allowlist=show_allowlist,
+            show_denylist=show_denylist,
         )
 
 
@@ -369,6 +386,10 @@ def handle_hls_stream_started_event(
                 output_folder,
                 event.msg,
                 kwargs.get("audio_format", AudioFormat.M4A),
+                archive_songs=kwargs.get("archive_songs", True),
+                archive_shows=kwargs.get("archive_shows", True),
+                show_allowlist=kwargs.get("show_allowlist", frozenset()),
+                show_denylist=kwargs.get("show_denylist", frozenset()),
             )
         return
 
@@ -406,6 +427,10 @@ def handle_hls_stream_started_event(
             raw_live_data=state.get_raw_live(),
             stream_folder=stream_folder,
             audio_format=kwargs.get("audio_format", AudioFormat.M4A),
+            archive_songs=kwargs.get("archive_songs", True),
+            archive_shows=kwargs.get("archive_shows", True),
+            show_allowlist=kwargs.get("show_allowlist", frozenset()),
+            show_denylist=kwargs.get("show_denylist", frozenset()),
         )
 
 

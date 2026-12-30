@@ -114,7 +114,9 @@ A new `src/sxm/api/metadata/` package (the `sxm.api` layer already owns client/c
 - `base.py` — the interface. A `MetadataClient` protocol (or ABC) with one method:
 
   ```python
-  def search(self, *, title: str, artist: str, album: Optional[str] = None) -> List[TrackMetadata]: ...
+  def search(
+      self, *, title: str, artist: str, album: Optional[str] = None
+  ) -> List[TrackMetadata]: ...
   ```
 
   Implementations return a `List[TrackMetadata]`; the caller picks the best match (or `None` on a miss). No backend-specific types leak past this boundary.
@@ -147,8 +149,15 @@ A second backend (MusicBrainz) would be a new module implementing the same proto
 A single helper that composes the pieces:
 
 ```python
-def resolve_and_tag(path: Path, *, title: str, artist: str, album: Optional[str] = None,
-                    client: MetadataClient, manual: Optional[TrackMetadata] = None) -> Optional[TrackMetadata]: ...
+def resolve_and_tag(
+    path: Path,
+    *,
+    title: str,
+    artist: str,
+    album: Optional[str] = None,
+    client: MetadataClient,
+    manual: Optional[TrackMetadata] = None,
+) -> Optional[TrackMetadata]: ...
 ```
 
 1. Try `client.search(title=, artist=, album=)`; take the best-scoring match (simple score: exact title + artist match, then album, then duration closeness — keep it simple in this plan).

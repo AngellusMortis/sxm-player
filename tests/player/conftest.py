@@ -38,6 +38,10 @@ def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
         "SXM_PLAYER_CLASS",
         "SXM_CLI_CHANNEL_ID",
         "SXM_CLI_FILENAME",
+        "SXM_ARCHIVE_SONGS",
+        "SXM_ARCHIVE_SHOWS",
+        "SXM_ARCHIVE_SHOW_ALLOWLIST",
+        "SXM_ARCHIVE_SHOW_DENYLIST",
     ]:
         monkeypatch.delenv(var, raising=False)
 

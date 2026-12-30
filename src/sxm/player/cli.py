@@ -115,6 +115,46 @@ OPTION_STREAM_RESET_TIME = Annotated[
         ),
     ),
 ]
+OPTION_ARCHIVE_SONGS = Annotated[
+    bool | None,
+    Parameter(
+        negative_alias="--no-archive-songs",
+        env_var="SXM_ARCHIVE_SONGS",
+        help="Splice songs out of the archive (off with --no-archive-songs)",
+    ),
+]
+OPTION_ARCHIVE_SHOWS = Annotated[
+    bool | None,
+    Parameter(
+        negative_alias="--no-archive-shows",
+        env_var="SXM_ARCHIVE_SHOWS",
+        help="Splice shows out of the archive (off with --no-archive-shows)",
+    ),
+]
+# env values are comma-separated; repeat the flag for several show titles
+OPTION_ARCHIVE_SHOW_ALLOWLIST = Annotated[
+    list[str] | None,
+    Parameter(
+        env_var="SXM_ARCHIVE_SHOW_ALLOWLIST",
+        env_var_split=lambda _hint, value: value.split(","),
+        help=(
+            "Only splice shows with a matching title (case-insensitive exact "
+            "match). Repeatable; mutually exclusive with --archive-show-denylist"
+        ),
+    ),
+]
+OPTION_ARCHIVE_SHOW_DENYLIST = Annotated[
+    list[str] | None,
+    Parameter(
+        env_var="SXM_ARCHIVE_SHOW_DENYLIST",
+        env_var_split=lambda _hint, value: value.split(","),
+        help=(
+            "Splice all shows except those with a matching title "
+            "(case-insensitive exact match). Repeatable; mutually exclusive "
+            "with --archive-show-allowlist"
+        ),
+    ),
+]
 
 
 # Typer's `resolve_path=True` made these absolute at parse time; Cyclopts
@@ -275,6 +315,16 @@ def _resolve_log_levels(
     return verbose, file_verbose
 
 
+def _check_archive_lists(allowlist: list[str], denylist: list[str]) -> None:
+    """Reject setting both archive show lists at once."""
+    if allowlist and denylist:
+        msg = (
+            "--archive-show-allowlist and --archive-show-denylist are "
+            "mutually exclusive"
+        )
+        raise cyclopts.CycloptsError(msg)
+
+
 def _parse_stream_reset_time(value: str) -> tuple[int, int]:
     """Parse an --stream-reset-time HH:MM value into (hour, minute)."""
     try:
@@ -309,9 +359,21 @@ def main(  # noqa: PLR0913
     precache: OPTION_PRECACHE = True,
     audio_format: OPTION_FORMAT = AudioFormat.M4A,
     stream_reset_time: OPTION_STREAM_RESET_TIME = "03:00",
+    archive_songs: OPTION_ARCHIVE_SONGS = None,
+    archive_shows: OPTION_ARCHIVE_SHOWS = None,
+    archive_show_allowlist: OPTION_ARCHIVE_SHOW_ALLOWLIST = None,
+    archive_show_denylist: OPTION_ARCHIVE_SHOW_DENYLIST = None,
     **player_options: Annotated[Any, Parameter(show=False)],
 ) -> int:
     """Run the SXM player: HLS proxy, archive pipeline, and player."""
+    if archive_songs is None:
+        archive_songs = True
+    if archive_shows is None:
+        archive_shows = True
+    if archive_show_allowlist is None:
+        archive_show_allowlist = []
+    if archive_show_denylist is None:
+        archive_show_denylist = []
     # the mp workers and queues assume a spawn start method; forked
     # children inherit signal handlers and locks in states that break them.
     # force keeps a second in-process invocation (tests, embedding) working
@@ -341,6 +403,7 @@ def main(  # noqa: PLR0913
     )
 
     try:
+        _check_archive_lists(archive_show_allowlist, archive_show_denylist)
         return _supervise(
             log_file=log_file,
             console_verbose=console_verbose,
@@ -360,6 +423,10 @@ def main(  # noqa: PLR0913
             output_folder=output_folder,
             audio_format=audio_format,
             stream_reset_at=_parse_stream_reset_time(stream_reset_time),
+            archive_songs=archive_songs,
+            archive_shows=archive_shows,
+            show_allowlist=frozenset(archive_show_allowlist),
+            show_denylist=frozenset(archive_show_denylist),
             **player_options,
         )
     except cyclopts.CycloptsError as err:
@@ -436,6 +503,10 @@ def _supervise(  # noqa: PLR0913
     output_folder: Path | None = None,
     audio_format: AudioFormat = AudioFormat.M4A,
     stream_reset_at: tuple[int, int] | None = None,
+    archive_songs: bool | None = None,
+    archive_shows: bool | None = None,
+    show_allowlist: frozenset[str] | None = None,
+    show_denylist: frozenset[str] | None = None,
     **player_options: Any,
 ) -> int:
     """
@@ -443,6 +514,14 @@ def _supervise(  # noqa: PLR0913
 
     until shutdown, then returns the process exit code.
     """
+    if archive_songs is None:
+        archive_songs = True
+    if archive_shows is None:
+        archive_shows = True
+    if show_allowlist is None:
+        show_allowlist = frozenset()
+    if show_denylist is None:
+        show_denylist = frozenset()
     auto_ports = port == 0
 
     with Runner(

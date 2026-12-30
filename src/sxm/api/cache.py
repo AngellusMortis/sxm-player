@@ -56,7 +56,7 @@ def load_channels_cache() -> list[dict[str, Any]] | None:
         if data["version"] != CHANNEL_CACHE_VERSION:
             return None
         channels = data["channels"]
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         return None
 
     if not isinstance(channels, list) or len(channels) == 0:

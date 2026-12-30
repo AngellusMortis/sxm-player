@@ -327,7 +327,7 @@ class StreamingMixin:
             await response.prepare(request)
             async for raw_chunk in audio:
                 await response.write(raw_chunk)
-        except (ConnectionError, CancelledError):
+        except ConnectionError, CancelledError:
             # the listener hung up or the server is shutting down
             pass
 
@@ -527,7 +527,7 @@ class StreamingMixin:
             if content_length is not None and written < content_length:
                 for pad in _padding_bytes(content_length - written, box=pad_box):
                     await response.write(pad)
-        except (ConnectionError, CancelledError):
+        except ConnectionError, CancelledError:
             # the listener hung up or the server is shutting down
             pass
         finally:
@@ -563,7 +563,7 @@ class StreamingMixin:
         try:
             async for chunk in audio:
                 transcoder.feed(chunk)
-        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+        except ConnectionResetError, ConnectionAbortedError, BrokenPipeError:
             # the transcoder died; the read side notices and reports it
             pass
         finally:

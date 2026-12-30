@@ -75,7 +75,7 @@ def read_xm_cut(path: Path) -> dict[str, Any] | None:
             return _read_mp4(path)
         if path.suffix.lower() == ".mp3":
             return _read_id3(path)
-    except (MutagenError, OSError, ValueError):
+    except MutagenError, OSError, ValueError:
         return None
     return None
 

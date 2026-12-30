@@ -191,7 +191,7 @@ class EventedWorker(LoopedWorker):
                     if self._next_loop is None or time.monotonic() >= self._next_loop:
                         self.loop()
                         self._next_loop = time.monotonic() + self._delay
-            except (KeyboardInterrupt, TerminateInterrupt):
+            except KeyboardInterrupt, TerminateInterrupt:
                 # a deliberate stop signalled mid-loop: not an error
                 self._log.debug(f"{self.name} interrupted, stopping")
             except Exception:  # noqa: BLE001
@@ -201,7 +201,7 @@ class EventedWorker(LoopedWorker):
             finally:
                 # an interrupt must not skip cleanup (it stops the recorder)
                 self.cleanup()
-        except (KeyboardInterrupt, TerminateInterrupt):
+        except KeyboardInterrupt, TerminateInterrupt:
             # the stop signal repeated while cleaning up: nothing left to
             # do but release the queue below
             self._log.debug(f"{self.name} interrupted during cleanup")
@@ -221,7 +221,7 @@ class EventedWorker(LoopedWorker):
         try:
             self.event_queue.close()
             self.event_queue.safe_join_thread()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             # already closed
             pass
 

@@ -6,6 +6,8 @@ The shared worker is named `processor`; one per archived channel, the workers ar
 
 ## Loop
 
+The worker takes four archive controls from the CLI (see [Archiving Options](../usage.md#archiving-options)): `archive_songs` and `archive_shows` gate each pass, and `show_allowlist` / `show_denylist` are frozensets of case-folded show titles. A filtered-out show is skipped silently at debug level before any database lookup, so it is never re-spliced, never warned about, and never written to the database.
+
 Waking every 10 minutes (its first pass after 90 seconds, and each later one about 30 seconds behind an archiver pass), the worker walks the current channel's live markers — song cuts and episode markers from `UPDATE_METADATA` — and for each one not already in the database:
 
 1. **Resolves the media source.** When the buffer's position 0 is [anchored](server-worker.md#stream-tracking) and the cut's audio already lies within it, the splice comes from the continuous stream file — one unbroken timeline, no chunk seams. The file's measured length must also reach the cut's end (a stalled recorder writes less than the clock implies); until it does the cut waits for the next pass. Otherwise the cut is resolved against the [archive chunks](archiver-worker.md): a cut longer than one chunk (a show) or straddling a chunk boundary becomes several windows, each on its own chunk's timeline. Chunks must cover the padded span continuously; a real gap means the cut is skipped whole rather than spliced with a hole. Overlapping duplicate chunks (leftovers from a superseded chunk grid) are skipped so a span is never spliced twice.

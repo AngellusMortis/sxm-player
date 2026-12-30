@@ -1522,6 +1522,94 @@ def test_check_player_runs_until_all_players_stop(
     assert fake_runner.shutdown_event.is_set()
 
 
+def test_archive_flags_forwarded_to_supervise(
+    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test main forwarding the archive options to _supervise."""
+    # both toggles and both lists reach _supervise, which threads them to
+    # the event loop and the ProcessorWorker spawns
+    _set_credentials(monkeypatch)
+    supervise = MagicMock(return_value=0)
+    monkeypatch.setattr("sxm.player.cli._supervise", supervise)
+
+    code, _output = _run(
+        app[0],
+        [
+            "--no-archive-songs",
+            "--archive-show-allowlist",
+            "Big Uns Countdown with Caity Babs",
+            "--archive-show-allowlist",
+            "Octane with Jose Mangin",
+        ],
+    )
+
+    assert code == 0
+    kwargs = supervise.call_args.kwargs
+    assert kwargs["archive_songs"] is False
+    assert kwargs["archive_shows"] is True
+    assert kwargs["show_allowlist"] == frozenset(
+        {"Big Uns Countdown with Caity Babs", "Octane with Jose Mangin"}
+    )
+    assert kwargs["show_denylist"] == frozenset()
+
+
+def test_archive_flag_env_vars(
+    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test the archive options reading SXM_ARCHIVE_* env vars."""
+    _set_credentials(monkeypatch)
+    monkeypatch.setenv("SXM_ARCHIVE_SHOWS", "false")
+    monkeypatch.setenv("SXM_ARCHIVE_SHOW_DENYLIST", "Show A,Show B")
+    supervise = MagicMock(return_value=0)
+    monkeypatch.setattr("sxm.player.cli._supervise", supervise)
+
+    code, _output = _run(app[0], [])
+
+    assert code == 0
+    kwargs = supervise.call_args.kwargs
+    assert kwargs["archive_songs"] is True
+    assert kwargs["archive_shows"] is False
+    assert kwargs["show_allowlist"] == frozenset()
+    assert kwargs["show_denylist"] == frozenset({"Show A", "Show B"})
+
+
+def test_archive_flag_beats_env_var(
+    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test an archive flag beating its SXM_ARCHIVE_* env var."""
+    _set_credentials(monkeypatch)
+    monkeypatch.setenv("SXM_ARCHIVE_SONGS", "false")
+    supervise = MagicMock(return_value=0)
+    monkeypatch.setattr("sxm.player.cli._supervise", supervise)
+
+    code, _output = _run(app[0], ["--archive-songs"])
+
+    assert code == 0
+    assert supervise.call_args.kwargs["archive_songs"] is True
+
+
+def test_archive_both_lists_is_a_usage_error(
+    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test main rejecting both archive show lists together."""
+    # the mutual-exclusion check fires before any worker spawns
+    _set_credentials(monkeypatch)
+    monkeypatch.setattr("sxm.player.cli._supervise", MagicMock(return_value=0))
+
+    code, output = _run(
+        app[0],
+        [
+            "--archive-show-allowlist",
+            "Show A",
+            "--archive-show-denylist",
+            "Show B",
+        ],
+    )
+
+    assert code == 2
+    assert "mutually exclusive" in _flat(output)
+
+
 def test_python_m_sxm_player_help(tmp_path: Path) -> None:
     """Test python -m sxm.player --help exiting successfully."""
     # the __main__ alias must dispatch into the `sxm player` command in a

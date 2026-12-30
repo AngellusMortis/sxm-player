@@ -99,7 +99,7 @@ async def _get_lookaround_items(
 
     try:
         cuts = response.json()["channels"][channel.guid]["cuts"]
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return []
 
     items = []

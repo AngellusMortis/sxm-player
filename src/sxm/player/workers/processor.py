@@ -84,6 +84,10 @@ class ProcessorWorker(HLSLoopedWorker):
         channel_id: str | None = None,
         stream_folder: str | None = None,
         audio_format: AudioFormat = AudioFormat.M4A,
+        archive_songs: bool | None = None,
+        archive_shows: bool | None = None,
+        show_allowlist: frozenset[str] | None = None,
+        show_denylist: frozenset[str] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -95,6 +99,16 @@ class ProcessorWorker(HLSLoopedWorker):
         self.channel_id = channel_id
         self.stream_folder = stream_folder
         self.audio_format = audio_format
+        self.archive_songs = True if archive_songs is None else archive_songs
+        self.archive_shows = True if archive_shows is None else archive_shows
+        # case-fold once here so the per-pass check only folds the marker's
+        # title; a non-empty list means only matching shows splice
+        self.show_allowlist = frozenset(
+            title.casefold() for title in (show_allowlist or ())
+        )
+        self.show_denylist = frozenset(
+            title.casefold() for title in (show_denylist or ())
+        )
 
         # known-unrecoverable cut guids for the current channel, loaded from
         # and persisted to `.splice_failures.json` beside the spliced files
@@ -153,6 +167,9 @@ class ProcessorWorker(HLSLoopedWorker):
 
         if self._channel is None or self._state.live is None:
             return
+        # with both passes off the worker idles: no archive scan, no splice
+        if not self.archive_songs and not self.archive_shows:
+            return
 
         channel_archive = str(Path(self.archive_folder) / self._channel)
         pathlib.Path(channel_archive).mkdir(exist_ok=True, parents=True)
@@ -165,8 +182,14 @@ class ProcessorWorker(HLSLoopedWorker):
             archives[archive_key] = str(Path(channel_archive) / archive_file)
         self._log.debug(f"found {len(archives.keys())}")
 
-        processed_songs = self._process_cuts(archives, self._state.live.song_cuts)
-        processed_shows = self._process_cuts(archives, self._state.live.episode_markers)
+        processed_songs = 0
+        processed_shows = 0
+        if self.archive_songs:
+            processed_songs = self._process_cuts(archives, self._state.live.song_cuts)
+        if self.archive_shows:
+            processed_shows = self._process_cuts(
+                archives, self._state.live.episode_markers
+            )
 
         self._log.info(f"processed: {processed_songs} songs, {processed_shows} shows")
 
@@ -218,7 +241,7 @@ class ProcessorWorker(HLSLoopedWorker):
             try:
                 with pathlib.Path(path).open() as state_file:
                     raw = json.load(state_file)
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 # no state yet, or a hand-edited/corrupt file: start fresh
                 raw = {}
             cutoff = datetime.now(UTC).timestamp() - SPLICE_FAILURE_TTL.total_seconds()
@@ -692,6 +715,15 @@ class ProcessorWorker(HLSLoopedWorker):
         self._log.debug(f"inserted cut {is_song}: {db_item.guid}")
         return True
 
+    def _show_allowed(self, cut: XMEpisodeMarker) -> bool:
+        """Return whether an episode marker passes the show allow/deny lists."""
+        title = cut.episode.show.title.casefold()
+        if self.show_allowlist:
+            return title in self.show_allowlist
+        if self.show_denylist:
+            return title not in self.show_denylist
+        return True
+
     def _process_cuts(
         self,
         archives: dict[str, str],
@@ -711,6 +743,16 @@ class ProcessorWorker(HLSLoopedWorker):
             # `duration` is a timedelta, which never compares equal to
             # the float 0.0; only a zero timedelta matches here
             if cut.duration == timedelta(seconds=0):
+                continue
+
+            if isinstance(cut, XMEpisodeMarker) and not self._show_allowed(cut):
+                # a show filtered out by the allow/deny list is skipped
+                # silently: not a splice failure, and no DBEpisode row is
+                # ever written for it
+                self._log.debug(
+                    f"skipping show {cut.episode.show.title!r} "
+                    f"(guid {cut.guid}): filtered by archive show list"
+                )
                 continue
 
             if failures is not None and cut.guid in failures:

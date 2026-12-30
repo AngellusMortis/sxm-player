@@ -516,6 +516,56 @@ def test_legacy_stream_started_spawns_shared_pipeline(
     assert [w.name for w in created] == [ArchiveWorker.NAME, ProcessorWorker.NAME]
 
 
+def test_stream_started_forwards_archive_options_to_processor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test stream-started forwarding archive options to ProcessorWorker."""
+    # the four archive values ride into both the scoped and the shared
+    # ProcessorWorker spawns, like audio_format already does
+    state = PlayerState()
+    runner, _created = _make_runner(monkeypatch)
+
+    handle_hls_stream_started_event(
+        _stream_started("hls_octane"),
+        runner,
+        state,
+        output_folder="/tmp/sxm-player-test",
+        archive_songs=False,
+        archive_shows=True,
+        show_allowlist=frozenset({"Big Uns Countdown with Caity Babs"}),
+        show_denylist=frozenset(),
+    )
+
+    processor = runner.workers.get("processor_octane")
+    assert isinstance(processor, FakeWorker)
+    assert processor.spawn_kwargs["archive_songs"] is False
+    assert processor.spawn_kwargs["archive_shows"] is True
+    assert processor.spawn_kwargs["show_allowlist"] == frozenset(
+        {"Big Uns Countdown with Caity Babs"}
+    )
+    assert processor.spawn_kwargs["show_denylist"] == frozenset()
+
+    handle_hls_stream_started_event(
+        _stream_started(HLSWorker.NAME),
+        runner,
+        state,
+        output_folder="/tmp/sxm-player-test",
+        archive_songs=True,
+        archive_shows=False,
+        show_allowlist=frozenset(),
+        show_denylist=frozenset({"Octane with Jose Mangin"}),
+    )
+
+    shared = runner.workers.get(ProcessorWorker.NAME)
+    assert isinstance(shared, FakeWorker)
+    assert shared.spawn_kwargs["archive_songs"] is True
+    assert shared.spawn_kwargs["archive_shows"] is False
+    assert shared.spawn_kwargs["show_allowlist"] == frozenset()
+    assert shared.spawn_kwargs["show_denylist"] == frozenset(
+        {"Octane with Jose Mangin"}
+    )
+
+
 def test_legacy_kill_broadcast_skips_scoped_workers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

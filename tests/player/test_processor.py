@@ -2193,6 +2193,204 @@ def test_process_cuts_skips_song_when_max_duplicates_reached(
     assert worker._process_cuts({}, [cut]) == 0
 
 
+def _archive_toggles_worker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+    **kwargs: Any,
+) -> tuple[ProcessorWorker, XMLiveChannel]:
+    worker, _splice_calls = _build_worker(
+        tmp_path, monkeypatch, xm_live_channel, xm_channels_response, **kwargs
+    )
+    return worker, XMLiveChannel.from_dict(xm_live_channel)
+
+
+def test_loop_skips_songs_when_archive_songs_is_off(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test ProcessorWorker.loop skipping songs when archive_songs is off."""
+    # songs are never spliced; shows still are, and no DBSong row appears
+    worker, live = _archive_toggles_worker(
+        tmp_path,
+        monkeypatch,
+        xm_channels_response,
+        xm_live_channel,
+        archive_songs=False,
+    )
+    song = live.song_cuts[0]
+    episode = _episode_by_show(live, "Big Uns Countdown with Caity Babs")
+    _write_archive(
+        tmp_path, song.time - WINDOW_PAD, song.time + song.duration + WINDOW_PAD
+    )
+    _write_archive(
+        tmp_path,
+        episode.time - WINDOW_PAD,
+        episode.time + episode.duration + WINDOW_PAD,
+    )
+    worker.loop()
+
+    assert _db_session(tmp_path).query(DBSong).filter_by(guid=song.guid).count() == 0
+    assert (
+        _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).count() == 1
+    )
+
+
+def test_loop_skips_shows_when_archive_shows_is_off(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test ProcessorWorker.loop skipping shows when archive_shows is off."""
+    # shows are never spliced; songs still are, and no DBEpisode row appears
+    worker, live = _archive_toggles_worker(
+        tmp_path,
+        monkeypatch,
+        xm_channels_response,
+        xm_live_channel,
+        archive_shows=False,
+    )
+    song = live.song_cuts[0]
+    episode = _episode_by_show(live, "Big Uns Countdown with Caity Babs")
+    _write_archive(
+        tmp_path, song.time - WINDOW_PAD, song.time + song.duration + WINDOW_PAD
+    )
+    _write_archive(
+        tmp_path,
+        episode.time - WINDOW_PAD,
+        episode.time + episode.duration + WINDOW_PAD,
+    )
+    worker.loop()
+
+    assert _db_session(tmp_path).query(DBSong).filter_by(guid=song.guid).count() == 1
+    assert (
+        _db_session(tmp_path).query(DBEpisode).filter_by(guid=episode.guid).count() == 0
+    )
+
+
+def test_loop_does_nothing_when_both_archive_toggles_are_off(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test ProcessorWorker.loop idling when both archive toggles are off."""
+    # neither _process_cuts runs: no splice attempt, no rows, no archive scan
+    worker, splice_calls = _build_worker(
+        tmp_path,
+        monkeypatch,
+        xm_live_channel,
+        xm_channels_response,
+        archive_songs=False,
+        archive_shows=False,
+    )
+    live = XMLiveChannel.from_dict(xm_live_channel)
+    song = live.song_cuts[0]
+    _write_archive(
+        tmp_path, song.time - WINDOW_PAD, song.time + song.duration + WINDOW_PAD
+    )
+    worker.loop()
+
+    assert splice_calls == []
+    assert _db_session(tmp_path).query(DBSong).count() == 0
+    assert _db_session(tmp_path).query(DBEpisode).count() == 0
+
+
+def test_process_cuts_allowlist_splices_only_matching_shows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _process_cuts splicing only allowlisted shows."""
+    # only the matching show splices; the other show writes no DBEpisode row
+    worker, live = _archive_toggles_worker(
+        tmp_path,
+        monkeypatch,
+        xm_channels_response,
+        xm_live_channel,
+        show_allowlist=frozenset({"Big Uns Countdown with Caity Babs"}),
+    )
+    kept = _episode_by_show(live, "Big Uns Countdown with Caity Babs")
+    dropped = _episode_by_show(live, "Octane with Jose Mangin")
+
+    monkeypatch.setattr(worker, "_process_cut", lambda _archives, cut: True)
+
+    assert worker._process_cuts({}, [kept, dropped]) == 1
+
+
+def test_process_cuts_denylist_skips_matching_shows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _process_cuts skipping denylisted shows and splicing the rest."""
+    worker, live = _archive_toggles_worker(
+        tmp_path,
+        monkeypatch,
+        xm_channels_response,
+        xm_live_channel,
+        show_denylist=frozenset({"Big Uns Countdown with Caity Babs"}),
+    )
+    kept = _episode_by_show(live, "Octane with Jose Mangin")
+    dropped = _episode_by_show(live, "Big Uns Countdown with Caity Babs")
+
+    monkeypatch.setattr(worker, "_process_cut", lambda _archives, cut: True)
+
+    assert worker._process_cuts({}, [kept, dropped]) == 1
+
+
+def test_process_cuts_show_lists_match_case_insensitively(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _process_cuts matching show titles case-insensitively."""
+    # a lower-case allowlist entry matches the fixture's title case
+    worker, live = _archive_toggles_worker(
+        tmp_path,
+        monkeypatch,
+        xm_channels_response,
+        xm_live_channel,
+        show_allowlist=frozenset({"big uns countdown with caity babs"}),
+    )
+    kept = _episode_by_show(live, "Big Uns Countdown with Caity Babs")
+    dropped = _episode_by_show(live, "Octane with Jose Mangin")
+
+    monkeypatch.setattr(worker, "_process_cut", lambda _archives, cut: True)
+
+    assert worker._process_cuts({}, [kept, dropped]) == 1
+
+
+def test_process_cuts_show_lists_do_not_filter_songs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    xm_channels_response: list[dict[str, Any]],
+    xm_live_channel: dict[str, Any],
+) -> None:
+    """Test _process_cuts splicing songs regardless of the show lists."""
+    # show lists only gate XMEpisodeMarker cuts; a song splices even when
+    # the allowlist names no show at all
+    worker, live = _archive_toggles_worker(
+        tmp_path,
+        monkeypatch,
+        xm_channels_response,
+        xm_live_channel,
+        show_allowlist=frozenset({"No Such Show"}),
+    )
+    song = live.song_cuts[0]
+
+    monkeypatch.setattr(worker, "_process_cut", lambda _archives, cut: True)
+
+    assert worker._process_cuts({}, [song]) == 1
+
+
 def test_process_cuts_uses_unknown_title_for_non_song_cut(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
