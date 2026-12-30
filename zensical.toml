@@ -132,6 +132,12 @@ pymdownx.tilde = {}
 [project.plugins.mike]
 version_selector = true
 
+# version selector: the theme reads versions.json at runtime; `default`
+# is the alias shown when no version is picked (stable, not `latest`)
+[project.extra.version]
+provider = "mike"
+default = "stable"
+
 # Jinja macros defined in docs/macros.py serve both the root and the
 # player pages (the plugin takes a single module name)
 [project.plugins.macros]
