@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import builtins
 import copy
 import json
@@ -10,8 +11,9 @@ from datetime import UTC, datetime, timedelta
 from multiprocessing import Event
 from pathlib import Path
 from time import monotonic
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
+from sxm.api.storage import get_processed_storage_backend
 from sxm.models import (
     XMArtist,
     XMCut,
@@ -210,6 +212,11 @@ def test_loop_splices_song_into_processed_tree(
     # rows store paths relative to the processed folder so the catalog
     # travels with the database
     assert song.file_path == os.path.relpath(expected, tmp_path / "processed")
+    assert asyncio.run(
+        get_processed_storage_backend(str(tmp_path / "processed")).exists(
+            cast("str", song.file_path)
+        )
+    )
 
     # splice offsets: cut start shifted by the metadata lead minus the
     # head pad, measured from the archive's start; the archive filename

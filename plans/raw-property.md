@@ -13,7 +13,7 @@ Add a `raw` flag to songs and shows, move every existing processed file under a 
 
 - Non-raw processing itself (trimming, tagging, transcoding) — this plan only creates the flag and the layout; nothing writes a non-raw file yet.
 - A `raw` filter in `sxm db search` or the pydantic `Song`/`Episode` models beyond the field existing (see Files to Touch — the field is added; filtering is a follow-up).
-- Changing `file_path` storage: rows still store paths relative to `processed/` (now starting with `raw/…`).
+- Changing `file_path` storage: rows store `StorageBackend` keys relative to `processed/` (now starting with `raw/…`), resolved through `get_processed_storage_backend()` (which respects `SXM_STORAGE_BACKEND`).
 - Migrating `archive/` chunks, `streams/`, or `.splice_failures.json` — only `processed/` audio files move.
 
 ## Design

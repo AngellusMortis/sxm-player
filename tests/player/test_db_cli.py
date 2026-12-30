@@ -51,8 +51,9 @@ def test_db_help_lists_subcommands() -> None:
     """Test `sxm db --help` listing the subcommands."""
     code, output = _run(["--help"])
     assert code == 0
-    for name in ("search", "reset", "rebase", "merge"):
+    for name in ("search", "reset", "merge"):
         assert name in output
+    assert "rebase" not in output
 
 
 def test_db_search_json(tmp_path: Path) -> None:
@@ -120,38 +121,6 @@ def test_db_reset_drops_database_and_recreates_schema(tmp_path: Path) -> None:
     reopened.close()
     # audio files are left alone
     assert (processed / "octane" / "song-1.mp3").exists()
-
-
-def test_db_rebase_rewrites_rows_and_exits(tmp_path: Path) -> None:
-    """Test `sxm db rebase` rewriting rows under the old root."""
-    output = tmp_path / "output"
-    processed = output / "processed"
-    old_root = tmp_path / "old" / "processed"
-    (processed / "octane").mkdir(parents=True)
-    (processed / "octane" / "song-1.mp3").write_bytes(b"x")
-    _seed(
-        processed,
-        [
-            DBSong(
-                guid="song-1",
-                title="song-1",
-                artist="song-1",
-                channel="octane",
-                air_time=datetime(2019, 5, 13, 13, 0, 0),
-                file_path=str(old_root / "octane" / "song-1.mp3"),
-            )
-        ],
-    )
-
-    code, output_text = _run(["rebase", str(old_root), "-o", str(output)])
-
-    assert code == 0
-    assert "rebased 1" in output_text
-    reopened = init_db(str(processed), cleanup=False)
-    song = reopened.query(DBSong).first()
-    assert song is not None
-    assert song.file_path == str(Path("octane") / "song-1.mp3")
-    reopened.close()
 
 
 def test_db_merge_end_to_end(tmp_path: Path) -> None:
@@ -269,28 +238,6 @@ def test_db_reset_without_output_folder_exits_2() -> None:
     assert code == 2
 
 
-def test_db_rebase_without_output_folder_exits_2() -> None:
-    """Test `sxm db rebase` without -o exiting 2 from the except branch."""
-    code, _output = _run(["rebase", str(Path("/old"))])
-    assert code == 2
-
-
-def test_db_rebase_error_exits_2(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Test `sxm db rebase` exiting 2 when rebase_db_paths raises."""
-
-    def boom(processed_folder: str, old_root: str) -> int:
-        msg = "no such folder"
-        raise cyclopts.CycloptsError(msg)
-
-    monkeypatch.setattr("sxm.player.db_cli.rebase_db_paths", boom)
-    code, _output = _run(
-        ["rebase", str(tmp_path / "old"), "-o", str(tmp_path / "output")]
-    )
-    assert code == 2
-
-
 def test_db_merge_missing_source_exits_2(tmp_path: Path) -> None:
     """Test `sxm db merge` with a missing source songs.db exiting 2."""
     code, _output = _run(
@@ -326,21 +273,6 @@ def test_db_reset_error_returns_zero_when_error_reported(
     """Test `sxm db reset` returning 0 when the error reporter does not raise."""
     monkeypatch.setattr("sxm.player.db_cli._report_usage_error", lambda err: None)
     code, _output = _run(["reset"])
-    assert code == 0
-
-
-def test_db_rebase_error_returns_zero_when_error_reported(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Test `sxm db rebase` returning 0 when the error reporter does not raise."""
-
-    def boom(processed_folder: str, old_root: str) -> int:
-        msg = "no such folder"
-        raise cyclopts.CycloptsError(msg)
-
-    monkeypatch.setattr("sxm.player.db_cli.rebase_db_paths", boom)
-    monkeypatch.setattr("sxm.player.db_cli._report_usage_error", lambda err: None)
-    code, _output = _run(["rebase", str(tmp_path / "old"), "-o", str(tmp_path / "out")])
     assert code == 0
 
 

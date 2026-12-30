@@ -74,6 +74,10 @@ streams
 - **Buffer reset.** The files in `streams` grow for as long as their recorder runs. At `--stream-reset-time` (`SXM_STREAM_RESET_TIME`, `03:00` local time by default) every buffer longer than 12 hours is deleted and started fresh. That disconnects the channel briefly, and the archive chunk being written loses its tail.
 - **Hands off.** Do not touch these files while `sxm player` runs, least of all the growing files in `streams`. `sockets` only appears when a player uses unix-socket playback, and its files are safe to delete between runs.
 
+### `--output-folder` Migration
+
+On first run with `--output-folder`, its whole tree is copied to `SXM_DATA_DIR/files` (the `files` subtree of the storage root) and a `.migrated` marker is left in the original folder. Every later run that still passes `--output-folder` and finds the marker warns that the flag is deprecated, that the old folder can be removed, and that it should be inspected and cleaned up once the migration has been verified.
+
 ### Storage Root
 
 `--cache-dir` (or `SXM_CACHE_DIR`) moves the cache root, which holds the channel lineup cache, from the platform cache directory under `sxm-player` (e.g. `~/.cache/sxm-player`). Secrets and files live under the data root (`SXM_DATA_DIR`, platform data directory by default). The player and server export both to spawned workers so they all resolve the same roots.
@@ -98,14 +102,13 @@ sxm player --archive-show-allowlist "Big Uns Countdown with Caity Babs" --output
 
 ### Song Database
 
-`processed/songs.db` has a row for every spliced song and show, read with the [metadata models](api.md#metadata-models). Its file paths are relative to `processed`, so the output folder can move.
+`processed/songs.db` has a row for every spliced song and show, read with the [metadata models](api.md#metadata-models). `archive` and `streams` always use `FileSystemStorageBackend`, ignoring `SXM_STORAGE_BACKEND`; `processed` uses whatever `SXM_STORAGE_BACKEND` selects. Its `file_path` is a `FileSystemStorageBackend` key — the path relative to `processed` — so the output folder can move. Opening the database migrates any pre-storage-backend absolute `file_path` values to keys automatically.
 
-- Startup removes the rows whose files are gone.
-- `sxm db` manages the database before any player starts, without a player class or credentials: `sxm db search QUERY` looks a song or show up, `sxm db reset` deletes the database and recreates an empty schema, `sxm db rebase OLD_ROOT` rewrites paths under an old `processed` folder to relative ones, and `sxm db merge SOURCE` moves another `songs.db`'s rows and files into the current tree.
+- Startup removes the rows whose keys no longer exist in the backend.
+- `sxm db` manages the database before any player starts, without a player class or credentials: `sxm db search QUERY` looks a song or show up, `sxm db reset` deletes the database and recreates an empty schema, and `sxm db merge SOURCE` moves another `songs.db`'s rows and files into the current tree.
 
 ```bash
 sxm db search "Song One" --output-folder /path/to/output
-sxm db rebase /old/path/to/processed --output-folder /path/to/output
 sxm db merge /path/to/other/songs.db --output-folder /path/to/output
 sxm db reset --output-folder /path/to/output
 ```

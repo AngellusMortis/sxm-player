@@ -25,7 +25,7 @@ Cache the HTTP server's channel lineup in the storage layer's cache backend, und
 - `GET /api/channels/` (`ChannelsRequestHandler._channels`, `src/sxm/api/http/channels.py:194`) calls `self._sxm.get_channels(xtra_channels=True, channel_type=…, sort=…)` on every request. With `_channel_cache` off, `get_channels` always runs `iter_channels` — the full paged catalog walk, plus the XTRA fetch — and never writes the cache. The client's in-memory `_channels` map is bypassed by this route.
 - `ServerWorker.send_channel_list()` calls `get_channels(xtra_channels=True)` at startup and on every status-worker refresh, so the paged walk runs there too.
 - `SXMClient`/`SXMClientAsync` already accept `channel_cache` / `channel_cache_scope` (keyword-only, defaults `False` / `"cli"`); the only missing piece is registering the `http` TTL and passing those two kwargs from `ServerWorker`.
-- The storage root is already resolved per process (`SXM_CACHE_DIR` exported by `_supervise` before workers spawn), so the server worker writes `channels/http.json` under the same root as the CLI's `channels/cli.json`.
+- The cache root is already resolved per process (`SXM_CACHE_DIR` exported by `_supervise` before workers spawn; `cache_root()` defaults to `platformdirs.user_cache_dir("sxm-player")`), so the server worker writes `channels/http.json` under the same root as the CLI's `channels/cli.json`.
 
 ## Design
 

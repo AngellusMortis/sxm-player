@@ -9,6 +9,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, override
 
+from sxm.api.storage import get_filesystem_storage_backend
 from sxm.player.av import AvRecorder
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.utils import (
@@ -100,11 +101,23 @@ class HLSWorker(SXMLoopedWorker):
             ext = audio_format.stream_ext
             self.stream_file = str(Path(stream_folder) / f"{channel_id}.{ext}")
 
+            # av.open only creates the file's parent lazily on the first
+            # packet; if the recorder dies (or is killed) before that,
+            # the loop's missing-file check would wait the full grace
+            # period and report a spurious missing-file warning
+            Path(stream_folder).mkdir(exist_ok=True, parents=True)
             if pathlib.Path(self.stream_file).exists():
                 pathlib.Path(self.stream_file).unlink()
 
             log_message += f" ({path_uri(self.stream_file)})"
 
+        # streams always use the filesystem backend, ignoring
+        # SXM_STORAGE_BACKEND
+        self.stream_backend = (
+            get_filesystem_storage_backend(stream_folder)
+            if stream_folder is not None
+            else None
+        )
         self._stream_reset_at = stream_reset_at
 
         self._log.info(log_message)

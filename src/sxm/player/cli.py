@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import getpass
 import os
+import shutil
 import sys
 from datetime import datetime
 from multiprocessing import set_start_method
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import cyclopts
 import psutil
@@ -16,6 +17,7 @@ from cyclopts import App, CycloptsPanel, Parameter
 
 from sxm import QualitySize
 from sxm.api.storage import configure as configure_storage
+from sxm.api.storage.paths import files_root
 from sxm.player import handlers
 from sxm.player.command import PlayerApp, validate_player
 from sxm.player.event_queue import EventMessage, EventTypes
@@ -33,6 +35,9 @@ from sxm.player.utils import (
     prepare_db,
 )
 from sxm.player.workers import HLSWorker, ServerWorker, StatusWorker
+
+if TYPE_CHECKING:
+    import logging
 
 # same flags, prompts, and env vars as the `sxm` CLI, but defined locally:
 # the root `sxm.cli` option constants are not part of its documented API
@@ -502,7 +507,45 @@ def server(
     )
 
 
-def _supervise(  # noqa: PLR0913
+# marker written into a legacy --output-folder once its files have been
+# copied to the storage backend's files root
+_MIGRATED_MARKER = ".migrated"
+
+
+def migrate_output_folder(output_folder: Path, log: logging.Logger) -> None:
+    """
+    Copy a legacy `--output-folder` tree into `SXM_DATA_DIR/files`.
+
+    The copy is one-time: the first run with `--output-folder` copies the
+    whole tree (the original stays in place) and drops a `.migrated`
+    marker in it. Every later run that still passes the flag and finds
+    the marker warns that the flag is deprecated, that the old folder can
+    be removed, and that it should be inspected and cleaned up once the
+    migration has been verified.
+    """
+    marker = output_folder / _MIGRATED_MARKER
+    if marker.exists():
+        log.warning(
+            "--output-folder %s is deprecated: its files were migrated to "
+            "%s. Remove --output-folder and inspect and clean up the old "
+            "folder once the migration has been verified.",
+            output_folder,
+            files_root(),
+        )
+        return
+
+    dest = files_root()
+    if dest.resolve() == output_folder.resolve() or dest.is_relative_to(
+        output_folder.resolve()
+    ):
+        return
+    if output_folder.is_dir():
+        shutil.copytree(output_folder, dest, dirs_exist_ok=True)
+        log.info("migrated --output-folder %s to %s", output_folder, dest)
+    marker.write_text("")
+
+
+def _supervise(  # noqa: PLR0913, PLR0912
     log_file: Path | None,
     *,
     console_verbose: bool,
@@ -583,12 +626,35 @@ def _supervise(  # noqa: PLR0913
                 reset_hour,
                 reset_minute,
             )
-        if output_folder is not None:
-            runner.log.info("output folder: %s", path_uri(output_folder))
-            # missing-file cleanup runs exactly once, in the parent:
-            # every processor opens the same songs.db, so a per-worker
-            # cleanup would unlink it mid-connection
-            prepare_db(str(Path(output_folder) / "processed"))
+        if output_folder is None:
+            legacy = Path.cwd() / "output"
+            if legacy.is_dir() and not (legacy / _MIGRATED_MARKER).exists():
+                migrate_output_folder(legacy, runner.log)
+            # no --output-folder: the default is the storage files root
+            # (SXM_DATA_DIR or platformdirs), so archive/streams/processed
+            # live under files/ regardless of SXM_STORAGE_BACKEND
+            output_folder = files_root()
+        else:
+            migrate_output_folder(output_folder, runner.log)
+            # --output-folder is deprecated: halt and force a rerun
+            # without it, now that its files live under files_root()
+            runner.log.error(
+                "--output-folder %s is deprecated: its files were migrated "
+                "to %s. Remove --output-folder and rerun.",
+                output_folder,
+                files_root(),
+            )
+            return 1
+        runner.log.info("output folder: %s", path_uri(output_folder))
+        # create all three folders up front: workers assume they exist
+        # (av.open on a missing parent, get_files on a missing stream
+        # folder, splice into a missing archive/processed folder)
+        for sub in ("archive", "processed", "streams"):
+            (output_folder / sub).mkdir(exist_ok=True, parents=True)
+        # missing-file cleanup runs exactly once, in the parent:
+        # every processor opens the same songs.db, so a per-worker
+        # cleanup would unlink it mid-connection
+        prepare_db(str(Path(output_folder) / "processed"))
 
         runner.create_worker(
             StatusWorker,

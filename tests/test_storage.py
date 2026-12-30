@@ -24,6 +24,8 @@ from sxm.api.storage import (
     StorageBackend,
     configure,
     get_cache_backend,
+    get_filesystem_storage_backend,
+    get_processed_storage_backend,
     get_secrets_backend,
     get_storage_backend,
 )
@@ -484,3 +486,27 @@ async def test_cache_root_rejects_relative_env_var(
     monkeypatch.setenv("SXM_CACHE_DIR", "relative/path")
     with pytest.raises(ValueError, match="absolute"):
         cache_root()
+
+
+async def test_storage_filesystem_backend_ignores_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_filesystem_storage_backend ignoring SXM_STORAGE_BACKEND."""
+    monkeypatch.setenv("SXM_STORAGE_BACKEND", "nope")
+    backend = get_filesystem_storage_backend(str(tmp_path / "archive"))
+    assert isinstance(backend, FileSystemStorageBackend)
+    assert backend.client.root == (tmp_path / "archive").resolve()
+
+
+async def test_storage_processed_backend_respects_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_processed_storage_backend selecting by SXM_STORAGE_BACKEND."""
+    monkeypatch.setenv("SXM_STORAGE_BACKEND", "filesystem")
+    assert isinstance(
+        get_processed_storage_backend(str(tmp_path / "processed")),
+        FileSystemStorageBackend,
+    )
+    monkeypatch.setenv("SXM_STORAGE_BACKEND", "nope")
+    with pytest.raises(ValueError, match="unknown storage backend"):
+        get_processed_storage_backend(str(tmp_path / "processed"))

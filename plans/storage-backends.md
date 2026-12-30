@@ -30,6 +30,7 @@ Every backend method is `async def` (`get`/`set`/`delete`/`exists`); no blocking
 Factories read one env var each, defaulting to filesystem:
 
 - `SXM_CACHE_BACKEND` — `filesystem` (default) | `redis` | `valkey` (Valkey is just Redis protocol; both names select `RedisCacheBackend`).
+- `SXM_STORAGE_BACKEND` — `filesystem` (default) only today, selected by `get_processed_storage_backend(processed_folder)` / `get_storage_backend()`; a future `StorageBackend` implementation (not cache/secrets) would be added here. `archive`/`streams` never consult it — they always use `get_filesystem_storage_backend()` (filesystem), rooted at `SXM_DATA_DIR/files` (default `platformdirs.user_data_dir("sxm-player")/files`).
 - `SXM_SECRETS_BACKEND` — `filesystem` (default) | `keyring` | `kubernetes`.
 
 Unknown values raise `ValueError` naming the valid set (fail loudly, not silently filesystem). A selected backend's package is imported lazily inside the factory (or the backend's `__init__`), so the base install's `import sxm.api.storage` and the filesystem path never pay for it.

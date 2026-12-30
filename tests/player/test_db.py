@@ -299,6 +299,81 @@ def test_merge_db_disambiguates_destination_collisions(tmp_path: Path) -> None:
     reopened.close()
 
 
+def test_init_db_migrates_absolute_file_paths_to_keys(tmp_path: Path) -> None:
+    """Test init_db rewriting absolute file paths to storage keys."""
+    processed = tmp_path / "processed"
+    old_root = tmp_path / "old" / "processed"
+    _seed(
+        processed,
+        [
+            _song(
+                "song-1",
+                file_path=str(old_root / "octane" / "song-1.mp3"),
+            ),
+            _episode(
+                "episode-1",
+                file_path=str(old_root / "octane" / "show-1.mp3"),
+            ),
+            _song("song-2", file_path=str(Path("octane") / "song-2.mp3")),
+        ],
+    )
+
+    session = init_db(str(processed), cleanup=False)
+    song = session.query(DBSong).filter_by(guid="song-1").first()
+    assert song is not None
+    assert song.file_path == "octane/song-1.mp3"
+    episode = session.query(DBEpisode).filter_by(guid="episode-1").first()
+    assert episode is not None
+    assert episode.file_path == "octane/show-1.mp3"
+    session.close()
+
+    reopened = init_db(str(processed), cleanup=False)
+    song = reopened.query(DBSong).filter_by(guid="song-1").first()
+    assert song is not None
+    assert song.file_path == "octane/song-1.mp3"
+    reopened.close()
+
+
+def test_init_db_cleanup_deletes_rows_with_missing_keys(tmp_path: Path) -> None:
+    """Test init_db cleanup deleting rows whose key is absent from the backend."""
+    processed = tmp_path / "processed"
+    (processed / "octane").mkdir(parents=True)
+    (processed / "octane" / "present.mp3").write_bytes(b"audio")
+    _seed(
+        processed,
+        [
+            _song("present", file_path="octane/present.mp3"),
+            _song("absent", file_path="octane/absent.mp3"),
+        ],
+    )
+
+    session = init_db(str(processed), cleanup=True)
+    assert {cast("str", song.guid) for song in session.query(DBSong).all()} == {
+        "present"
+    }
+    session.close()
+
+
+def test_search_db_reports_exists_from_backend(tmp_path: Path) -> None:
+    """Test search_db reporting exists from the storage backend."""
+    processed = tmp_path / "processed"
+    (processed / "octane").mkdir(parents=True)
+    (processed / "octane" / "present.mp3").write_bytes(b"audio")
+    _seed(
+        processed,
+        [
+            _song("present", file_path="octane/present.mp3"),
+            _song("absent", file_path="octane/absent.mp3"),
+        ],
+    )
+
+    results = search_db(str(processed), "present")
+    assert results[0]["exists"] is True
+    assert results[0]["path"] == str(processed / "octane" / "present.mp3")
+    absent = search_db(str(processed), "absent")
+    assert absent[0]["exists"] is False
+
+
 def test_merge_db_is_idempotent(tmp_path: Path) -> None:
     """Test merge_db being a no-op on a second run."""
     source = tmp_path / "source" / "processed"

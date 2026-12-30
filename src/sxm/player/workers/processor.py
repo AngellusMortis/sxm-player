@@ -11,6 +11,10 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, ClassVar, override
 
+from sxm.api.storage import (
+    get_filesystem_storage_backend,
+    get_processed_storage_backend,
+)
 from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
 from sxm.player.models import DBEpisode, DBSong
 from sxm.player.utils import (
@@ -94,6 +98,15 @@ class ProcessorWorker(HLSLoopedWorker):
 
         self.processed_folder = processed_folder
         self.archive_folder = archive_folder
+        # archive/streams always filesystem; processed respects
+        # SXM_STORAGE_BACKEND
+        self.archive_backend = get_filesystem_storage_backend(archive_folder)
+        self.processed_backend = get_processed_storage_backend(processed_folder)
+        self.stream_backend = (
+            get_filesystem_storage_backend(stream_folder)
+            if stream_folder is not None
+            else None
+        )
         # a channel-scoped processor splices one channel's archive; None
         # keeps the shared behavior of following whatever the state says
         self.channel_id = channel_id
@@ -125,6 +138,8 @@ class ProcessorWorker(HLSLoopedWorker):
 
         pathlib.Path(self.processed_folder).mkdir(exist_ok=True, parents=True)
         pathlib.Path(self.archive_folder).mkdir(exist_ok=True, parents=True)
+        if self.stream_folder is not None:
+            pathlib.Path(self.stream_folder).mkdir(exist_ok=True, parents=True)
 
         self._log.info(
             f"processing {path_uri(self.archive_folder)} "
@@ -653,9 +668,9 @@ class ProcessorWorker(HLSLoopedWorker):
         channel: str,
     ) -> tuple[Any, ...] | None:
         """Build the DB row for a spliced cut, or `None` for an unknown cut type."""
-        # rows store paths relative to the processed folder so the
-        # catalog keeps resolving wherever the output tree lives
-        db_path = os.path.relpath(path, self.processed_folder)
+        # rows store the storage-backend key: the path relative to the
+        # processed folder, as FileSystemStorageBackend consumers resolve it
+        db_path = os.path.relpath(path, self.processed_folder).replace(os.sep, "/")
         if isinstance(cut, XMEpisodeMarker):
             return (
                 DBEpisode(

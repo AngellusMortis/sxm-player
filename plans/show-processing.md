@@ -49,7 +49,7 @@ Per-row processing:
 2. **Search the Shows API.** Use `sxm.api.shows.search(session, query, episodes_only=True)` with the row's title (fall back to the show name), then match by episode guid. The `DBEpisode.guid` is the cut guid from the live timeline, not necessarily the episode id — so match on show + title + air date, and if the guid does not match any search result, use the `XMEpisodeMarker`'s `episode.guid` (the `XMEpisode.guid` from `XMEpisode.from_dict`, which is the API `id`) when available.
 3. **Download the pristine copy.** Reuse the CLI episode download: `sxm.api.episode.get_playlist` → fetch segments via `get_segment` → write to the Plex date-based path (below). No UUID in the path. The extension follows the stream format: `.m4a` for `AudioFormat.M4A`, `.mp3` for `AudioFormat.MP3` — the download's container, not the splice's.
 4. **Tag it.** Best attempt: fetch metadata from the Shows API (`sxm.api.shows.get_episode_page`) and write it into the file with `mutagen` — `TIT2`/`©nam` (episode title), `TPE1`/`©ART` (show name), `TALB`/`©alb` (show name), `TCOM`/`©wrt` (show description if any). If the Shows API metadata is missing, fall back to the `XMCut` metadata embedded in the raw file (`read_xm_cut`) — title, show, air time — so the pristine file always has tags. Keep `embed_xm_cut`'s custom `sxm:xm-cut` tag untouched — the pristine file carries both the standard tags and the embedded cut.
-5. **Promote.** Update the row: `file_path` to the new relative path, `status = "processed"`, `raw = False` if the column is kept. Then delete the old raw file (`shutil.unlink`, ignore missing).
+5. **Promote.** Update the row: `file_path` to the new storage key (relative to `processed/`, resolved via `get_processed_storage_backend()`), `status = "processed"`, `raw = False` if the column is kept. Then delete the old raw file through the backend (`delete(key)`, ignore missing).
 
 ### Plex Date-Based Naming
 
@@ -77,7 +77,7 @@ In `ProcessorWorker._process_cuts`, in the `XMEpisodeMarker` branch, before spli
 
 ## Integration
 
-- `ShowWorker` spawned from `runner.create_worker` alongside `ProcessorWorker`, gated on `--output-folder` (the same gate that spawns the processor).
+- `ShowWorker` spawned from `runner.create_worker` alongside `ProcessorWorker`, gated on the resolved output folder (`SXM_DATA_DIR/files` by default; `--output-folder` only migrates then halts).
 - `sxm.api.shows.search` and `sxm.api.episode.get_playlist`/`get_segment` are async; the worker runs them via `asyncio.run` (the worker is a sync `LoopedWorker` — check how `ProcessorWorker` drives its async client, and mirror it).
 - Logging: one INFO line per processed/expired row (guid, status, path), DEBUG for search details; failures WARN with reason.
 

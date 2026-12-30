@@ -21,7 +21,7 @@ from sxm.api.av import probe_duration as _probe_duration
 from sxm.api.av import splice as _splice
 from sxm.api.av import splice_concat as _splice_concat
 from sxm.models import XMImage
-from sxm.player.db import init_db, prepare_db, rebase_db_paths
+from sxm.player.db import init_db, prepare_db
 
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
@@ -126,7 +126,7 @@ logger = logging.getLogger("sxm.player.utils")
 
 # re-exported here so existing callers keep importing the database
 # helpers from utils; they live in sxm.player.db
-__all__ = ["init_db", "prepare_db", "rebase_db_paths"]
+__all__ = ["init_db", "prepare_db"]
 
 
 def get_art_thumb_url(arts: list[XMImage]) -> str | None:

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-import os
 import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -15,9 +15,14 @@ from sqlalchemy import or_ as sql_or
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
+from sxm.api.clients.filesystem import _validate_key
+from sxm.api.storage import get_processed_storage_backend
+from sxm.api.storage.file import FileSystemStorageBackend
 from sxm.player.models import DBEpisode, DBSong
 
 if TYPE_CHECKING:
+    from collections.abc import Coroutine
+
     from sqlalchemy.engine import Engine
     from sqlalchemy.engine.interfaces import DBAPIConnection
     from sqlalchemy.orm.session import Session
@@ -31,6 +36,11 @@ SQLITE_DB_SUFFIXES = ("", "-wal", "-shm")
 SQLITE_CONNECT_TIMEOUT = 10.0
 
 logger = logging.getLogger("sxm.player.db")
+
+
+def _run[T](coro: Coroutine[Any, Any, T]) -> T:
+    """Drive an async backend call from sync code."""
+    return asyncio.run(coro)
 
 
 def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
@@ -77,6 +87,43 @@ def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
             )
 
 
+def _migrate_to_storage_keys(db_session: Session, base_folder: str) -> None:
+    """Rewrite pre-storage-backend `file_path` values to storage keys."""
+    migrated = 0
+    for model in (DBSong, DBEpisode):
+        for row in db_session.query(model).all():
+            path = cast("str", row.file_path)
+            if not Path(path).is_absolute():
+                try:
+                    _validate_key(path)
+                except ValueError:
+                    continue
+                continue
+            parts = Path(path).parts
+            new_key: str | None = None
+            for index in range(len(parts) - 1, -1, -1):
+                if parts[index] == "processed" and index + 1 < len(parts):
+                    new_key = "/".join(parts[index + 1 :])
+                    break
+            if new_key is None:
+                try:
+                    new_key = (
+                        Path(path).relative_to(Path(base_folder).resolve()).as_posix()
+                    )
+                except ValueError:
+                    new_key = "/".join(parts[1:])
+            try:
+                _validate_key(new_key)
+            except ValueError:
+                continue
+            if new_key != path:
+                row.file_path = new_key  # type: ignore[ty:invalid-assignment]
+                migrated += 1
+    if migrated > 0:
+        db_session.commit()
+        logger.warning("migrated file paths to storage keys: %s", migrated)
+
+
 def init_db(
     base_folder: str,
     *,
@@ -121,22 +168,20 @@ def init_db(
     Base.metadata.create_all(db_engine)
     _add_missing_columns(db_engine, Base.metadata)
     db_session = sessionmaker(bind=db_engine)()
+    _migrate_to_storage_keys(db_session, base_folder)
 
     if cleanup is True:
         removed = 0
-        # stored paths are relative to the database's folder; joining keeps
-        # absolute paths absolute, so rows predating that convention still
-        # resolve
-        db_folder = Path(base_folder)
+        backend = get_processed_storage_backend(base_folder)
         for song in db_session.query(DBSong).all():
             # cast: ty sees the declarative Column descriptor type, not the
             # attribute's runtime value type
-            if not (db_folder / cast("str", song.file_path)).exists():
+            if not _run(backend.exists(cast("str", song.file_path))):
                 removed += 1
                 db_session.delete(song)
 
         for show in db_session.query(DBEpisode).all():
-            if not (db_folder / cast("str", show.file_path)).exists():
+            if not _run(backend.exists(cast("str", show.file_path))):
                 removed += 1
                 db_session.delete(show)
 
@@ -173,50 +218,6 @@ def reset_db(processed_folder: str) -> None:
     """Drop the song database and recreate its schema, leaving audio files."""
     db_session = init_db(processed_folder, cleanup=False, reset=True)
     _close_session(db_session)
-
-
-def rebase_db_paths(processed_folder: str, old_root: str) -> int:
-    """
-    Rebases stored file paths onto the database's folder.
-
-    Rows rooted at ``old_root`` — the folder a previous run stored its
-    files in — are rewritten relative to ``processed_folder``, where
-    ``songs.db`` lives, so the catalog keeps resolving after the output
-    tree moves. Already-relative rows and rows under any other root are
-    left untouched. Returns the number of rows rebased.
-    """
-    old_root = str(Path(old_root).resolve())
-
-    db_session = init_db(processed_folder, cleanup=False)
-    rebased = 0
-
-    for song in db_session.query(DBSong).all():
-        path = cast("str", song.file_path)
-        if not path.startswith(f"{old_root}{os.sep}"):
-            continue
-        # ty sees the declarative Column descriptor type, not the
-        # attribute's runtime value type
-        song.file_path = os.path.relpath(  # type: ignore[ty:invalid-assignment]
-            path, old_root
-        )
-        rebased += 1
-
-    for show in db_session.query(DBEpisode).all():
-        path = cast("str", show.file_path)
-        if not path.startswith(f"{old_root}{os.sep}"):
-            continue
-        # ty sees the declarative Column descriptor type, not the
-        # attribute's runtime value type
-        show.file_path = os.path.relpath(  # type: ignore[ty:invalid-assignment]
-            path, old_root
-        )
-        rebased += 1
-
-    if rebased > 0:
-        db_session.commit()
-        logger.warning("rebased file paths onto the song database: %s", rebased)
-    _close_session(db_session)
-    return rebased
 
 
 def search_db(
@@ -302,11 +303,15 @@ def search_db(
 
     results.sort(key=_sort_key, reverse=True)
 
-    db_folder = Path(processed_folder)
+    backend = get_processed_storage_backend(processed_folder)
     for result in results:
-        resolved = db_folder / result["file_path"]
-        result["path"] = str(resolved)
-        result["exists"] = resolved.exists()
+        # only filesystem backends resolve keys to absolute paths; other
+        # backends report the key itself
+        if isinstance(backend, FileSystemStorageBackend):
+            result["path"] = str(backend.client.path_for(result["file_path"]))
+        else:
+            result["path"] = result["file_path"]
+        result["exists"] = _run(backend.exists(result["file_path"]))
 
     return results[:limit]
 

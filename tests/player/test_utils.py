@@ -9,7 +9,7 @@ import sqlite3
 from datetime import datetime
 from multiprocessing import current_process
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import av
 import pytest
@@ -33,7 +33,6 @@ from sxm.player.utils import (
     path_uri,
     prepare_db,
     probe_duration,
-    rebase_db_paths,
     rotate_log,
     splice_file,
     splice_files,
@@ -624,7 +623,8 @@ def test_init_db_cleanup_prunes_rows_with_missing_files(
     # the startup cleanup prunes processed rows whose files no longer exist
     # so the database keeps tracking reality on disk
     caplog.set_level(logging.WARNING)
-    media = _media(tmp_path)
+    media = tmp_path / "db" / "media"
+    media.mkdir(parents=True)
 
     session = init_db(str(tmp_path / "db"), cleanup=False)
     session.add(_song("kept-song", media))
@@ -712,103 +712,6 @@ def test_init_db_adds_columns_missing_from_an_older_database(
 
     assert "added missing database column: songs.image_url" in caplog.text
     assert "added missing database column: episodes.image_url" in caplog.text
-
-
-def test_rebase_db_paths_rewrites_rows_under_the_old_root(tmp_path: Path) -> None:
-    """Test rebase_db_paths rewriting rows under the old root."""
-    # a restored database points at the folder the previous run stored its
-    # files in; rebase rewrites those rows relative to the song database so
-    # the catalog resolves wherever the output tree now lives
-    processed = tmp_path / "processed"
-    old_root = tmp_path / "old" / "processed"
-
-    moved_song = processed / "octane" / "song-1.mp3"
-    moved_song.parent.mkdir(parents=True)
-    moved_song.write_bytes(b"x")
-    moved_episode = processed / "octane" / "shows" / "episode-1.mp3"
-    moved_episode.parent.mkdir(parents=True)
-    moved_episode.write_bytes(b"x")
-    relative_song = processed / "octane" / "relative.mp3"
-    relative_song.write_bytes(b"x")
-    elsewhere = tmp_path / "elsewhere" / "away.mp3"
-    elsewhere.parent.mkdir(parents=True)
-    elsewhere.write_bytes(b"x")
-
-    def _air_time() -> datetime:
-        return datetime(2019, 5, 13, 13, 0, 0)
-
-    session = init_db(str(processed), cleanup=False)
-    session.add(
-        DBSong(
-            guid="song-1",
-            title="song-1",
-            artist="song-1",
-            channel="octane",
-            air_time=_air_time(),
-            file_path=str(old_root / "octane" / "song-1.mp3"),
-        )
-    )
-    session.add(
-        DBSong(
-            guid="relative-song",
-            title="relative-song",
-            artist="relative-song",
-            channel="octane",
-            air_time=_air_time(),
-            file_path=str(Path("octane") / "relative.mp3"),
-        )
-    )
-    session.add(
-        DBSong(
-            guid="elsewhere-song",
-            title="elsewhere-song",
-            artist="elsewhere-song",
-            channel="octane",
-            air_time=_air_time(),
-            file_path=str(elsewhere),
-        )
-    )
-    session.add(
-        DBEpisode(
-            guid="episode-1",
-            title="episode-1",
-            show="episode-1",
-            channel="octane",
-            air_time=_air_time(),
-            file_path=str(old_root / "octane" / "shows" / "episode-1.mp3"),
-        )
-    )
-    session.commit()
-    session.close()
-
-    rebased = rebase_db_paths(str(processed), str(old_root))
-
-    assert rebased == 2
-    reopened = init_db(str(processed), cleanup=False)
-    # cast: ty sees the declarative Column descriptor types, not the
-    # attribute's runtime value types
-    song_paths = {
-        cast("str", song.guid): cast("str", song.file_path)
-        for song in reopened.query(DBSong).all()
-    }
-    assert song_paths["song-1"] == str(Path("octane") / "song-1.mp3")
-    assert song_paths["relative-song"] == str(Path("octane") / "relative.mp3")
-    assert song_paths["elsewhere-song"] == str(elsewhere)
-    episode = reopened.query(DBEpisode).first()
-    assert episode is not None
-    assert episode.file_path == str(Path("octane") / "shows" / "episode-1.mp3")
-    reopened.close()
-
-    # rebased rows no longer sit under the old root, so a second run is a
-    # no-op
-    assert rebase_db_paths(str(processed), str(old_root)) == 0
-
-    # cleanup resolves rebased paths against the database's folder, keeping
-    # the rows instead of pruning them as missing files
-    cleaned = init_db(str(processed), cleanup=True)
-    assert cleaned.query(DBSong).count() == 3
-    assert cleaned.query(DBEpisode).count() == 1
-    cleaned.close()
 
 
 # a 3s 44100 Hz mono AAC tone, generated once per session with PyAV

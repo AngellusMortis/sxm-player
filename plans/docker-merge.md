@@ -14,7 +14,7 @@ The world moved on: one distribution (`sxm-player`, PyPI), PyAV instead of ffmpe
 
 1. One image: `angellusmortis/sxm` (GHCR mirror `ghcr.io/angellusmortis/sxm`), no `sxm-player`/`sxm-discord` images.
 2. Modern build: pinned `python:3.15.x-slim-trixie`, `uv sync --frozen --no-dev --no-editable`, non-root user, `HEALTHCHECK`, multi-arch `linux/amd64,linux/arm64`, `uv` from `ghcr.io/astral-sh/uv:0.14.0`.
-3. One entrypoint: `sxm player` (supervised) with env-driven mode selection (Discord token → `DiscordPlayer`; `SXM_ARCHIVE` → `CLIPlayer`; else `sxm server`), no ffmpeg binary, `VOLUME /output`.
+3. One entrypoint: `sxm player` (supervised) with env-driven mode selection (Discord token → `DiscordPlayer`; `SXM_ARCHIVE` → `CLIPlayer`; else `sxm server`), no ffmpeg binary, `VOLUME ["/var/lib/sxm-player", "/var/cache/sxm-player"]` — the storage roots (`SXM_DATA_DIR` / `SXM_CACHE_DIR`), see below.
 4. CI: build on every push/PR (load only), publish on `v*.*.*` tags only, with `docker/metadata-action` + Buildx cache + provenance attestation.
 5. `sxm-docker` repo archived after the merge.
 
@@ -31,9 +31,9 @@ The world moved on: one distribution (`sxm-player`, PyPI), PyAV instead of ffmpe
 1. `Dockerfile` at repo root, `# syntax=docker/dockerfile:1`:
     - `base`: `python:3.15.3-slim-trixie`, `PYTHONDONTWRITEBYTECODE=1`, `UV_PROJECT_ENVIRONMENT=/opt/venv`, `UV_PYTHON_DOWNLOADS=never`, `UV_NO_CACHE=1`, uv from `ghcr.io/astral-sh/uv:0.14.0`, `git` via apt cache mount (hatch-vcs needs it), non-root user `sxm` (uid 1000).
     - `dev` stage: `uv sync --frozen --all-groups --no-editable` from `pyproject.toml`/`uv.lock`/`README.md` only (no source), source bind-mounted at runtime, `USER sxm`.
-    - `prod` stage: `uv sync --frozen --no-dev --no-editable` + copy `src/sxm`, `USER sxm`, `VOLUME ["/output"]`, `EXPOSE 9999/tcp`, `ENTRYPOINT ["/entrypoint"]`, `HEALTHCHECK` on `http://localhost:9999/` (curl, `--start-period`).
+    - `prod` stage: `uv sync --frozen --no-dev --no-editable` + copy `src/sxm`, `USER sxm`, `VOLUME ["/var/lib/sxm-player", "/var/cache/sxm-player"]`, `EXPOSE 9999/tcp`, `ENTRYPOINT ["/entrypoint"]`, `HEALTHCHECK` on `http://localhost:9999/` (curl, `--start-period`).
     - `.dockerignore`: everything except `.git`, `.dockerignore`, `.python-version`, `Dockerfile`, `pyproject.toml`, `uv.lock`, `pylock.toml`, `README.md`, `src`, `docs`, `tests`.
-2. `.docker/entrypoint.sh` (replaces `start.sh`): `set -euo pipefail`, `SXM_HOST=0.0.0.0` default; `SXM_DISCORD_TOKEN` → `exec sxm player DiscordPlayer --token "$SXM_DISCORD_TOKEN"`; `SXM_ARCHIVE` → `exec sxm player CLIPlayer --channel-id "$SXM_ARCHIVE" --output-folder /output`; else `exec sxm server`. `exec` so signals reach Python.
+2. `.docker/entrypoint.sh` (replaces `start.sh`): `set -euo pipefail`, `SXM_HOST=0.0.0.0` default; first, set the storage roots only when unset (never override a user-provided value): `SXM_DATA_DIR=${SXM_DATA_DIR:-/var/lib/sxm-player}` and `SXM_CACHE_DIR=${SXM_CACHE_DIR:-/var/cache/sxm-player}` (exported). Then `SXM_DISCORD_TOKEN` → `exec sxm player DiscordPlayer --token "$SXM_DISCORD_TOKEN"`; `SXM_ARCHIVE` → `exec sxm player CLIPlayer --channel-id "$SXM_ARCHIVE"` (no `--output-folder`: the player defaults to `SXM_DATA_DIR/files`, and the flag halts the run after migrating); else `exec sxm server`. `exec` so signals reach Python.
 
 ### Phase 2 — CI
 
@@ -45,7 +45,7 @@ The world moved on: one distribution (`sxm-player`, PyPI), PyAV instead of ffmpe
 
 ### Phase 3 — Docs & Retirement
 
-1. `docs/docker.md`: install/pull, the three modes (proxy, archiver, Discord bot) with `docker run` examples, env var table (`SXM_USERNAME`, `SXM_PASSWORD`, `SXM_HOST`, `SXM_PORT`, `SXM_ARCHIVE`, `SXM_DISCORD_TOKEN`, `SXM_OUTPUT_FOLDER`), volume `/output`, and the `-it` note. Link from `README.md` and `docs/index.md`.
+1. `docs/docker.md`: install/pull, the three modes (proxy, archiver, Discord bot) with `docker run` examples, env var table (`SXM_USERNAME`, `SXM_PASSWORD`, `SXM_HOST`, `SXM_PORT`, `SXM_ARCHIVE`, `SXM_DISCORD_TOKEN`, `SXM_DATA_DIR`, `SXM_CACHE_DIR`, `SXM_STORAGE_BACKEND`), and both volumes documented: `/var/lib/sxm-player` (data: `files/archive|streams|processed` plus `secrets/`; mount as `-v sxm-data:/var/lib/sxm-player`) and `/var/cache/sxm-player` (cache: `channels/*.json`; mount as `-v sxm-cache:/var/cache/sxm-player`), noting the entrypoint defaults the env vars to these paths only when unset. Note `archive`/`streams` always use the filesystem backend (ignoring `SXM_STORAGE_BACKEND`); only `processed` respects it. Link from `README.md` and `docs/index.md`.
 2. `HISTORY.md`: entry for the merge.
 3. Archive the `sxm-docker` GitHub repo.
 

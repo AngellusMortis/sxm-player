@@ -34,6 +34,7 @@ from sxm.player.cli import (
     check_workers,
     event_loop,
     main,
+    migrate_output_folder,
     spawn_sxm_worker,
     start_archive_streams,
 )
@@ -893,11 +894,16 @@ def test_main_cyclopts_error_from_supervise(
     assert "late usage" in output
 
 
-def test_supervise_proxy_only_with_fixed_port(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_supervise_proxy_only_with_fixed_port(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Test _supervise serving the proxy only on a fixed port."""
     fake = _fake_supervise_runner(monkeypatch)
     monkeypatch.setattr("sxm.player.cli.is_port_in_use", lambda _host, _port: False)
     monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
+    monkeypatch.setattr("sxm.player.cli.prepare_db", lambda _path: None)
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.chdir(tmp_path)
 
     result = _supervise(
         None,
@@ -919,6 +925,41 @@ def test_supervise_proxy_only_with_fixed_port(monkeypatch: pytest.MonkeyPatch) -
     assert fake["is_set_calls"] > 1
 
 
+def test_supervise_halts_with_output_folder_after_migration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test _supervise exiting before spawning when --output-folder is set."""
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "output").mkdir()
+    fake = _fake_supervise_runner(monkeypatch)
+    monkeypatch.setattr("sxm.player.cli.is_port_in_use", lambda _host, _port: False)
+    monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
+    prepared: list[str] = []
+    monkeypatch.setattr("sxm.player.cli.prepare_db", prepared.append)
+
+    result = _supervise(
+        None,
+        console_verbose=False,
+        console_handler=None,
+        file_handler_choice=LogFileHandlerChoice.JSON,
+        file_verbose=False,
+        verbose=False,
+        host="127.0.0.1",
+        port=9999,
+        username="u",
+        password="p",
+        quality=QualitySize.LARGE_256k,
+        precache=False,
+        output_folder=tmp_path / "output",
+    )
+
+    assert result == 1
+    assert prepared == []
+    assert fake["created"] == []
+    assert (tmp_path / "output" / ".migrated").exists()
+
+
 def test_supervise_auto_port_and_player_spawns(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test _supervise resolving an auto port and spawning a player."""
     fake = _fake_supervise_runner(monkeypatch)
@@ -926,6 +967,7 @@ def test_supervise_auto_port_and_player_spawns(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
     monkeypatch.setattr("sxm.player.cli.prepare_db", lambda _path: None)
     monkeypatch.setattr("sxm.player.cli.path_uri", lambda _path: "file:///tmp/out")
+    monkeypatch.setattr("sxm.player.cli.migrate_output_folder", lambda *_a: None)
 
     class FakePlayer:
         @staticmethod
@@ -948,7 +990,6 @@ def test_supervise_auto_port_and_player_spawns(monkeypatch: pytest.MonkeyPatch) 
         quality=QualitySize.LARGE_256k,
         precache=False,
         klass=FakePlayer,  # ty: ignore[invalid-argument-type]
-        output_folder=Path("/tmp/out"),
         stream_reset_at=(3, 0),
     )
 
@@ -967,6 +1008,9 @@ def test_supervise_exports_cache_dir_env(
     _fake_supervise_runner(monkeypatch)
     monkeypatch.setattr("sxm.player.cli.is_port_in_use", lambda _host, _port: False)
     monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
+    monkeypatch.setattr("sxm.player.cli.prepare_db", lambda _path: None)
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("SXM_CACHE_DIR", raising=False)
 
     _supervise(
@@ -991,6 +1035,80 @@ def test_supervise_exports_cache_dir_env(
     # into later tests in other modules (monkeypatch only undoes delenv)
     os.environ.pop("SXM_CACHE_DIR", None)
     os.environ.pop("SXM_DATA_DIR", None)
+
+
+def test_migrate_output_folder_copies_tree_and_marks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test migrate_output_folder copying the tree and writing the marker."""
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "data"))
+    source = tmp_path / "output"
+    (source / "processed" / "octane").mkdir(parents=True)
+    (source / "processed" / "octane" / "song.mp3").write_bytes(b"audio")
+    (source / "processed" / "songs.db").write_bytes(b"db")
+
+    migrate_output_folder(source, logging.getLogger("sxm.player"))
+
+    assert (
+        tmp_path / "data" / "files" / "processed" / "octane" / "song.mp3"
+    ).read_bytes() == b"audio"
+    assert (tmp_path / "data" / "files" / "processed" / "songs.db").exists()
+    assert (source / ".migrated").exists()
+    assert (source / "processed" / "octane" / "song.mp3").exists()
+
+
+def test_supervise_defaults_to_files_root_and_migrates_cwd_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test _supervise defaulting to files_root and migrating ./output."""
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "output" / "processed").mkdir(parents=True)
+    (tmp_path / "output" / "processed" / "song.mp3").write_bytes(b"audio")
+    fake = _fake_supervise_runner(monkeypatch)
+    monkeypatch.setattr("sxm.player.cli.is_port_in_use", lambda _host, _port: False)
+    monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
+    prepared: list[str] = []
+    monkeypatch.setattr("sxm.player.cli.prepare_db", prepared.append)
+
+    _supervise(
+        None,
+        console_verbose=False,
+        console_handler=None,
+        file_handler_choice=LogFileHandlerChoice.JSON,
+        file_verbose=False,
+        verbose=False,
+        host="127.0.0.1",
+        port=9999,
+        username="u",
+        password="p",
+        quality=QualitySize.LARGE_256k,
+        precache=False,
+    )
+
+    assert prepared == [str(tmp_path / "data" / "files" / "processed")]
+    assert (tmp_path / "data" / "files" / "processed" / "song.mp3").exists()
+    assert (tmp_path / "output" / ".migrated").exists()
+    assert fake["created"][0]["name"] == StatusWorker.NAME
+
+
+def test_migrate_output_folder_warns_when_marker_exists(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test migrate_output_folder warning once the marker exists."""
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "data"))
+    source = tmp_path / "output"
+    source.mkdir()
+    (source / ".migrated").touch()
+    caplog.set_level(logging.WARNING)
+
+    migrate_output_folder(source, logging.getLogger("sxm.player"))
+
+    assert "--output-folder" in caplog.text
+    assert "deprecated" in caplog.text
+    assert "clean up" in caplog.text
 
 
 def _fake_supervise_runner(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:

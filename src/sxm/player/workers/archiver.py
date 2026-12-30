@@ -8,6 +8,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, ClassVar, cast, override
 
+from sxm.api.storage import get_filesystem_storage_backend
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import DBEpisode
 from sxm.player.utils import (
@@ -83,6 +84,10 @@ class ArchiveWorker(HLSLoopedWorker):
 
         self.stream_folder = stream_folder
         self.archive_folder = archive_folder
+        # archive and streams always use filesystem, ignoring
+        # SXM_STORAGE_BACKEND
+        self.stream_backend = get_filesystem_storage_backend(stream_folder)
+        self.archive_backend = get_filesystem_storage_backend(archive_folder)
         # the processed folder lets retention consult the song database:
         # chunks an unspliced show still needs are spared from cleanup
         self.processed_folder = processed_folder

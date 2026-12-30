@@ -14,7 +14,7 @@ from cyclopts import App, CycloptsPanel, Parameter
 from rich.console import Console
 from rich.table import Table
 
-from sxm.player.db import merge_db, rebase_db_paths, reset_db, search_db
+from sxm.player.db import merge_db, reset_db, search_db
 
 
 # same path resolution as the `sxm player` CLI: a bare relative path
@@ -151,24 +151,6 @@ def reset(
     except cyclopts.CycloptsError as err:
         _report_usage_error(err)
         return 0  # unreachable: _report_usage_error raises SystemExit
-    return 0
-
-
-@db_app.command()
-def rebase(
-    old_root: Annotated[
-        str, Parameter(help="Folder a previous run stored its files in")
-    ],
-    *,
-    output_folder: OPTION_OUTPUT_FOLDER = None,
-) -> int:
-    """Rebase stored file paths onto the current song database."""
-    try:
-        rebased = rebase_db_paths(_processed_folder(output_folder), old_root)
-    except cyclopts.CycloptsError as err:
-        _report_usage_error(err)
-        return 0  # unreachable: _report_usage_error raises SystemExit
-    print(f"rebased {rebased} song database file paths")  # noqa: T201
     return 0
 
 
