@@ -4,7 +4,7 @@
 # Actions, not the gh-pages branch).
 #
 # Usage:
-#   .bin/publish-docs <tag>    deploy a vX.Y.Z tag as version X.Y (with the
+#   .bin/publish-docs <tag>    deploy a vX.Y.Z tag as version vX.Y.x (with the
 #                              `stable` alias when it is the newest minor)
 #   .bin/publish-docs dev      deploy master as the `dev` version
 #
@@ -21,12 +21,11 @@ MIKE="uv run --no-sync mike"
 if [ "${1:-}" = "dev" ]; then
     git checkout master --quiet
     $MIKE deploy dev -u -m "Deployed dev to docs"
-    # stable stays the default: also deploy the newest tag as X.Y with the
+    # stable stays the default: also deploy the newest tag as vX.Y.x with the
     # stable alias (each CI run starts from a fresh gh-pages branch)
     newest=$(git tag --list 'v*' --sort=-v:refname | head -1)
     if [ -n "$newest" ]; then
-        version="${newest#v}"
-        version="${version%.*}"
+        version="${newest%.*}.x"   # v0.3.1 -> v0.3.x (per-minor: newest patch replaces)
         git checkout "$newest" --quiet
         if ! grep -q 'plugins.mike' zensical.toml; then
             cat >> zensical.toml <<'EOF'
@@ -50,8 +49,7 @@ EOF
 fi
 
 tag="${1:?usage: .bin/publish-docs <vX.Y.Z|dev>}"
-version="${tag#v}"
-version="${version%.*}"   # v0.3.1 -> 0.3 (per-minor: newest patch replaces)
+version="${tag%.*}.x"   # v0.3.1 -> v0.3.x (per-minor: newest patch replaces)
 git checkout "$tag" --quiet
 # tags predating the mike config (v0.3.1) need the plugin block re-applied
 if ! grep -q 'plugins.mike' zensical.toml; then

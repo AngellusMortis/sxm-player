@@ -88,7 +88,7 @@ jobs:
               run: uv sync --all-groups
 
             - name: 🚀 Build Versioned Site
-              # tags deploy as their minor (v0.3.1 -> 0.3, stable alias on
+              # tags deploy as their minor (v0.3.1 -> v0.3.x, stable alias on
               # the newest minor); master deploys as `dev`. mike accumulates
               # every version on a local gh-pages branch; publish-docs
               # extracts it into site/ for the Pages artifact below.

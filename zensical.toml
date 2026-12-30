@@ -124,7 +124,7 @@ pymdownx.tilde = {}
 # zoomable images
 [project.plugins.glightbox]
 
-# versioned docs: `mike` deploys each release as X.Y (harvested into
+# versioned docs: `mike` deploys each release as vX.Y.x (harvested into
 # site/ for the Actions Pages workflow)
 # (the `stable` alias tracks the latest minor; `dev` tracks master) and
 # the version selector is rendered from versions.json by the theme.
