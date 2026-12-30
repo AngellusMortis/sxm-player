@@ -1414,7 +1414,7 @@ def test_channel_cache_round_trips(
 
     assert len(run(fetch())) == ALL_CHANNELS
     assert fake.count(BROWSE_PATH) == CATALOG_PAGES
-    assert (tmp_path / "sxm-player" / "cache" / "channels" / "cli.json").is_file()
+    assert (tmp_path / "sxm-player" / "channels" / "cli.json").is_file()
 
     # no fake server attached: a cache hit must not touch the network
     reader = SXMClientAsync("user", "password", user_agent=TEST_UA, channel_cache=True)
@@ -1442,7 +1442,7 @@ def test_channel_cache_is_opt_in(
     assert len(run(fetch())) == ALL_CHANNELS
     # without the flag nothing is cached: both fetches walked the catalog
     assert fake.count(BROWSE_PATH) == CATALOG_PAGES * 2
-    assert not (tmp_path / "sxm-player" / "cache" / "channels" / "cli.json").exists()
+    assert not (tmp_path / "sxm-player" / "channels" / "cli.json").exists()
 
 
 def test_channel_cache_refreshes_when_a_day_old(
@@ -1462,7 +1462,7 @@ def test_channel_cache_refreshes_when_a_day_old(
         return channels
 
     assert len(run(fetch())) == ALL_CHANNELS
-    cache_file = tmp_path / "sxm-player" / "cache" / "channels" / "cli.json"
+    cache_file = tmp_path / "sxm-player" / "channels" / "cli.json"
 
     # age the entry past the CLI TTL: the next call rewalks the catalog
     # and rewrites the entry
@@ -1495,7 +1495,7 @@ def test_channel_cache_treats_bad_files_as_misses(
     # a corrupt, empty, or foreign-format cache reads as a miss: the
     # catalog is fetched again and the unusable file is replaced
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    cache_dir = tmp_path / "sxm-player" / "cache" / "channels"
+    cache_dir = tmp_path / "sxm-player" / "channels"
     cache_dir.mkdir(parents=True)
     (cache_dir / "cli.json").write_text(body)
 
@@ -1529,7 +1529,7 @@ def test_channel_cache_never_stores_an_empty_catalog(
         return channels
 
     assert run(fetch()) == []
-    assert not (tmp_path / "sxm-player" / "cache" / "channels" / "cli.json").exists()
+    assert not (tmp_path / "sxm-player" / "channels" / "cli.json").exists()
 
 
 def test_channel_cache_marks_favorites_live(
@@ -1622,7 +1622,7 @@ def test_sync_client_uses_the_channel_cache(
         attach_fake(writer.async_client, fake)
         assert len(writer.get_channels(xtra_channels=True)) == ALL_CHANNELS
 
-    assert (tmp_path / "sxm-player" / "cache" / "channels" / "cli.json").is_file()
+    assert (tmp_path / "sxm-player" / "channels" / "cli.json").is_file()
 
     with SXMClient(
         "user", "password", user_agent=TEST_UA, channel_cache=True

@@ -545,6 +545,7 @@ def _supervise(  # noqa: PLR0913
         # export the resolved root so every worker resolves the same one
         configure_storage(cache_dir)
         os.environ["SXM_CACHE_DIR"] = str(cache_dir)
+        os.environ["SXM_DATA_DIR"] = str(cache_dir)
     auto_ports = port == 0
 
     with Runner(

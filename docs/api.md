@@ -44,7 +44,7 @@ The proxy re-serves SXM's HLS streams without authentication under the unified `
 
 ## Storage
 
-Key/value storage for the channel lineup cache and future secrets: two interfaces (`CacheBackend`, `SecretsBackend`), a filesystem implementation rooted at the storage root, and factories that pick it.
+Key/value storage for the channel lineup cache and future secrets, plus file storage: three interfaces (`CacheBackend`, `SecretsBackend`, `StorageBackend`), a filesystem implementation rooted at the storage root, and factories that pick it.
 
 ::: sxm.api.storage
 

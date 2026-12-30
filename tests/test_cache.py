@@ -17,7 +17,7 @@ from sxm.api.cache import (
     load_channels_cache,
     store_channels_cache,
 )
-from sxm.api.storage import FileSystemCacheBackend
+from sxm.api.storage import FileSystemCacheBackend, FileSystemClient
 
 
 @pytest.fixture(name="cache_backend")
@@ -25,7 +25,9 @@ def cache_backend_fixture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> FileSystemCacheBackend:
     """Provide a cache backend at tmp_path and point storage at it."""
-    backend = FileSystemCacheBackend(tmp_path / "sxm-player" / "cache")
+    backend = FileSystemCacheBackend(
+        FileSystemClient(tmp_path / "sxm-player" / "cache")
+    )
     monkeypatch.setattr("sxm.api.cache.get_cache_backend", lambda: backend)
     return backend
 
@@ -58,7 +60,9 @@ async def test_store_channels_cache_logs_on_oserror(
     """Test store_channels_cache logging instead of raising on OSError."""
     # the cache is best-effort: an unwritable directory degrades to a
     # debug log, never to a failed command
-    backend = FileSystemCacheBackend(tmp_path / "sxm-player" / "cache")
+    backend = FileSystemCacheBackend(
+        FileSystemClient(tmp_path / "sxm-player" / "cache")
+    )
     monkeypatch.setattr("sxm.api.cache.get_cache_backend", lambda: backend)
     (tmp_path / "sxm-player").mkdir()
     (tmp_path / "sxm-player" / "cache").write_bytes(b"")
@@ -94,7 +98,9 @@ async def test_store_channels_cache_writes_cli_ttl_sidecar(
 ) -> None:
     """Test store_channels_cache writing the CLI scope's TTL sidecar."""
     await store_channels_cache("cli", [{"a": 1}])
-    meta = json.loads((cache_backend.root / "channels" / "cli.json.meta").read_text())
+    meta = json.loads(
+        (cache_backend.client.root / "channels" / "cli.json.meta").read_text()
+    )
     assert meta["expires"] > 0
     assert CHANNEL_CACHE_TTL_CLI == 24 * 60 * 60
 
@@ -115,8 +121,8 @@ async def test_scopes_do_not_collide(
     await store_channels_cache("http", [{"b": 2}])
     assert await load_channels_cache("cli") == [{"a": 1}]
     assert await load_channels_cache("http") == [{"b": 2}]
-    assert (cache_backend.root / "channels" / "cli.json").is_file()
-    assert (cache_backend.root / "channels" / "http.json").is_file()
+    assert (cache_backend.client.root / "channels" / "cli.json").is_file()
+    assert (cache_backend.client.root / "channels" / "http.json").is_file()
 
 
 async def test_scopes_have_independent_ttls(

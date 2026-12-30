@@ -986,9 +986,11 @@ def test_supervise_exports_cache_dir_env(
     )
 
     assert os.environ["SXM_CACHE_DIR"] == str(tmp_path / "storage")
+    assert os.environ["SXM_DATA_DIR"] == str(tmp_path / "storage")
     # _supervise writes os.environ directly; pop it so it does not leak
     # into later tests in other modules (monkeypatch only undoes delenv)
     os.environ.pop("SXM_CACHE_DIR", None)
+    os.environ.pop("SXM_DATA_DIR", None)
 
 
 def _fake_supervise_runner(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:

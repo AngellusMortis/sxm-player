@@ -26,7 +26,7 @@ from sxm import cli as sxm_cli
 from sxm.api import StreamSegment
 from sxm.api import shows as shows_api
 from sxm.api.payloads import episode_payload, show_detail_payload, show_payload
-from sxm.api.storage import storage_root
+from sxm.api.storage.paths import cache_root, storage_root
 from sxm.cli import (
     OutputChoice,
     _download_segment,
@@ -201,12 +201,12 @@ def test_cache_dir_flag_configures_storage_root(
 def test_cache_dir_env_var_configures_storage_root(
     app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Test SXM_CACHE_DIR configuring the storage root."""
+    """Test SXM_CACHE_DIR configuring the cache root."""
     _mock_cli_client(monkeypatch)
     monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "from-env"))
     code, _output = _run(app, ["channels", "-U", "u", "-P", "p"])
     assert code == 0
-    assert storage_root() == (tmp_path / "from-env").resolve()
+    assert cache_root() == (tmp_path / "from-env").resolve()
 
 
 def test_cache_dir_flag_beats_env_var(

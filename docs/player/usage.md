@@ -76,7 +76,7 @@ streams
 
 ### Storage Root
 
-`--cache-dir` (or `SXM_CACHE_DIR`) moves the whole storage root, which holds the channel lineup cache and, eventually, secrets, from the platform cache directory under `sxm-player` (e.g. `~/.cache/sxm-player`). The player and server export it to spawned workers so they all resolve the same root.
+`--cache-dir` (or `SXM_CACHE_DIR`) moves the cache root, which holds the channel lineup cache, from the platform cache directory under `sxm-player` (e.g. `~/.cache/sxm-player`). Secrets and files live under the data root (`SXM_DATA_DIR`, platform data directory by default). The player and server export both to spawned workers so they all resolve the same roots.
 
 ### Archiving Options
 

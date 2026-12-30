@@ -17,21 +17,27 @@ import pytest
 from sxm.api.storage import (
     CacheBackend,
     FileSystemCacheBackend,
+    FileSystemClient,
     FileSystemSecretsBackend,
+    FileSystemStorageBackend,
     SecretsBackend,
+    StorageBackend,
     configure,
     get_cache_backend,
     get_secrets_backend,
-    storage_root,
+    get_storage_backend,
 )
+from sxm.api.storage.paths import cache_root, files_root, storage_root
 
 
 def _make_cache_backend(tmp_path: Path) -> CacheBackend:
-    return FileSystemCacheBackend(tmp_path / "cache")
+    return FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
 
 
 def _make_secrets_backend(tmp_path: Path) -> SecretsBackend:
-    return FileSystemSecretsBackend(tmp_path / "secrets")
+    return FileSystemSecretsBackend(
+        FileSystemClient(tmp_path / "secrets", dir_mode=0o700, file_mode=0o600)
+    )
 
 
 @pytest.fixture(
@@ -102,7 +108,7 @@ async def test_backend_exists_reflects_presence(
 
 async def test_backend_nested_keys_are_allowed(tmp_path: Path) -> None:
     """Test a backend storing a nested key under the root."""
-    backend = FileSystemCacheBackend(tmp_path / "cache")
+    backend = FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
     await backend.set("hls/key-123", b"key-bytes")
     assert await backend.get("hls/key-123") == b"key-bytes"
     assert (tmp_path / "cache" / "hls" / "key-123").is_file()
@@ -116,14 +122,14 @@ async def test_filesystem_key_validation_rejects_unsafe_keys(
     tmp_path: Path, key: str
 ) -> None:
     """Test a filesystem backend rejecting unsafe keys."""
-    backend = FileSystemCacheBackend(tmp_path / "cache")
+    backend = FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
     with pytest.raises(ValueError, match="storage key"):
         await backend.set(key, b"value")
 
 
 async def test_filesystem_key_validation_rejects_meta_suffix(tmp_path: Path) -> None:
     """Test a filesystem backend rejecting a .meta key."""
-    backend = FileSystemCacheBackend(tmp_path / "cache")
+    backend = FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
     with pytest.raises(ValueError, match=r"\.meta"):
         await backend.set("channels.json.meta", b"value")
 
@@ -135,21 +141,21 @@ async def test_filesystem_symlink_escape_is_rejected(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     (root / "link").symlink_to(outside, target_is_directory=True)
-    backend = FileSystemCacheBackend(root)
+    backend = FileSystemCacheBackend(FileSystemClient(root))
     with pytest.raises(ValueError, match="resolves outside"):
         await backend.set("link/value", b"data")
 
 
 async def test_filesystem_atomic_replace_leaves_no_temp_files(tmp_path: Path) -> None:
     """Test a filesystem write leaving no temp file behind."""
-    backend = FileSystemCacheBackend(tmp_path / "cache")
+    backend = FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
     await backend.set("k", b"value")
     assert sorted(p.name for p in (tmp_path / "cache").iterdir()) == ["k"]
 
 
 async def test_filesystem_cache_applies_modes(tmp_path: Path) -> None:
     """Test the cache backend applying 0755/0644 modes."""
-    backend = FileSystemCacheBackend(tmp_path / "cache")
+    backend = FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
     await backend.set("nested/k", b"value")
     assert stat.S_IMODE((tmp_path / "cache").stat().st_mode) == 0o755
     assert stat.S_IMODE((tmp_path / "cache" / "nested").stat().st_mode) == 0o755
@@ -160,13 +166,13 @@ async def test_filesystem_cache_existing_root_is_never_chmodded(tmp_path: Path) 
     """Test the cache backend leaving an existing root's mode alone."""
     root = tmp_path / "cache"
     root.mkdir(mode=0o700)
-    await FileSystemCacheBackend(root).set("k", b"value")
+    await FileSystemCacheBackend(FileSystemClient(root)).set("k", b"value")
     assert stat.S_IMODE(root.stat().st_mode) == 0o700
 
 
 async def test_cache_ttl_expires_per_entry(tmp_path: Path) -> None:
     """Test a cache entry reading as None once its TTL passes."""
-    backend = FileSystemCacheBackend(tmp_path / "cache")
+    backend = FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
     await backend.set("k", b"value", ttl=0.05)
     assert await backend.get("k") == b"value"
     await asyncio.sleep(0.1)
@@ -176,7 +182,9 @@ async def test_cache_ttl_expires_per_entry(tmp_path: Path) -> None:
 
 async def test_cache_default_ttl_applies_when_no_entry_ttl(tmp_path: Path) -> None:
     """Test a cache backend's default TTL expiring an entry."""
-    backend = FileSystemCacheBackend(tmp_path / "cache", default_ttl=0.05)
+    backend = FileSystemCacheBackend(
+        FileSystemClient(tmp_path / "cache"), default_ttl=0.05
+    )
     await backend.set("k", b"value")
     await asyncio.sleep(0.1)
     assert await backend.get("k") is None
@@ -184,7 +192,9 @@ async def test_cache_default_ttl_applies_when_no_entry_ttl(tmp_path: Path) -> No
 
 async def test_cache_entry_ttl_overrides_default_ttl(tmp_path: Path) -> None:
     """Test an entry TTL winning over the backend's default TTL."""
-    backend = FileSystemCacheBackend(tmp_path / "cache", default_ttl=0.05)
+    backend = FileSystemCacheBackend(
+        FileSystemClient(tmp_path / "cache"), default_ttl=0.05
+    )
     await backend.set("k", b"value", ttl=10)
     await asyncio.sleep(0.1)
     assert await backend.get("k") == b"value"
@@ -192,7 +202,7 @@ async def test_cache_entry_ttl_overrides_default_ttl(tmp_path: Path) -> None:
 
 async def test_cache_no_ttl_entries_persist(tmp_path: Path) -> None:
     """Test a cache entry without a TTL persisting."""
-    backend = FileSystemCacheBackend(tmp_path / "cache")
+    backend = FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
     await backend.set("k", b"value")
     assert (tmp_path / "cache" / "k.meta").exists() is False
     assert await backend.get("k") == b"value"
@@ -200,7 +210,7 @@ async def test_cache_no_ttl_entries_persist(tmp_path: Path) -> None:
 
 async def test_cache_expired_entry_is_evicted(tmp_path: Path) -> None:
     """Test an expired cache entry being evicted on access."""
-    backend = FileSystemCacheBackend(tmp_path / "cache")
+    backend = FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
     await backend.set("k", b"value", ttl=0.05)
     await asyncio.sleep(0.1)
     assert await backend.get("k") is None
@@ -210,7 +220,7 @@ async def test_cache_expired_entry_is_evicted(tmp_path: Path) -> None:
 
 async def test_cache_lenient_on_unwritable_directory(tmp_path: Path) -> None:
     """Test the cache backend swallowing an unwritable directory."""
-    backend = FileSystemCacheBackend(tmp_path / "cache")
+    backend = FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
     # a parent that is a file makes every write raise OSError
     (tmp_path / "cache").mkdir()
     (tmp_path / "cache" / "blocker").write_bytes(b"")
@@ -220,7 +230,9 @@ async def test_cache_lenient_on_unwritable_directory(tmp_path: Path) -> None:
 
 async def test_secrets_applies_0600_0700_modes(tmp_path: Path) -> None:
     """Test the secrets backend applying 0600/0700 modes."""
-    backend = FileSystemSecretsBackend(tmp_path / "secrets")
+    backend = FileSystemSecretsBackend(
+        FileSystemClient(tmp_path / "secrets", dir_mode=0o700, file_mode=0o600)
+    )
     await backend.set("credentials.json", b"{}")
     assert stat.S_IMODE((tmp_path / "secrets").stat().st_mode) == 0o700
     assert (
@@ -231,7 +243,9 @@ async def test_secrets_applies_0600_0700_modes(tmp_path: Path) -> None:
 
 async def test_secrets_strict_on_unwritable_directory(tmp_path: Path) -> None:
     """Test the secrets backend raising on an unwritable directory."""
-    backend = FileSystemSecretsBackend(tmp_path / "secrets")
+    backend = FileSystemSecretsBackend(
+        FileSystemClient(tmp_path / "secrets", dir_mode=0o700, file_mode=0o600)
+    )
     (tmp_path / "secrets").mkdir()
     (tmp_path / "secrets" / "blocker").write_bytes(b"")
     with pytest.raises(OSError, match="File exists"):
@@ -240,7 +254,9 @@ async def test_secrets_strict_on_unwritable_directory(tmp_path: Path) -> None:
 
 async def test_secrets_get_raises_on_unreadable_file(tmp_path: Path) -> None:
     """Test the secrets backend raising on a permission error."""
-    backend = FileSystemSecretsBackend(tmp_path / "secrets")
+    backend = FileSystemSecretsBackend(
+        FileSystemClient(tmp_path / "secrets", dir_mode=0o700, file_mode=0o600)
+    )
     await backend.set("k", b"value")
     (tmp_path / "secrets" / "k").chmod(0o000)
     try:
@@ -254,7 +270,7 @@ async def test_storage_root_prefers_process_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test storage_root preferring the process override."""
-    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "env"))
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "env"))
     configure(tmp_path / "override")
     try:
         assert storage_root() == (tmp_path / "override").resolve()
@@ -265,25 +281,25 @@ async def test_storage_root_prefers_process_override(
 async def test_storage_root_uses_env_var(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test storage_root using SXM_CACHE_DIR."""
-    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "env"))
+    """Test storage_root using SXM_DATA_DIR."""
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "env"))
     assert storage_root() == (tmp_path / "env").resolve()
 
 
 async def test_storage_root_expands_tilde(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Test storage_root expanding a ~-prefixed SXM_CACHE_DIR."""
+    """Test storage_root expanding a ~-prefixed SXM_DATA_DIR."""
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("SXM_CACHE_DIR", "~/storage")
+    monkeypatch.setenv("SXM_DATA_DIR", "~/storage")
     assert storage_root() == (tmp_path / "storage").resolve()
 
 
 async def test_storage_root_rejects_relative_env_var(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test storage_root rejecting a relative SXM_CACHE_DIR."""
-    monkeypatch.setenv("SXM_CACHE_DIR", "relative/path")
+    """Test storage_root rejecting a relative SXM_DATA_DIR."""
+    monkeypatch.setenv("SXM_DATA_DIR", "relative/path")
     with pytest.raises(ValueError, match="absolute"):
         storage_root()
 
@@ -292,9 +308,9 @@ async def test_storage_root_defaults_to_platformdirs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test storage_root falling back to platformdirs."""
-    monkeypatch.delenv("SXM_CACHE_DIR", raising=False)
+    monkeypatch.delenv("SXM_DATA_DIR", raising=False)
     monkeypatch.setattr(
-        "sxm.api.storage.paths.platformdirs.user_cache_dir",
+        "sxm.api.storage.paths.platformdirs.user_data_dir",
         lambda app_name: str(tmp_path / "platform" / app_name),
     )
     assert storage_root() == (tmp_path / "platform" / "sxm-player").resolve()
@@ -305,17 +321,166 @@ async def test_factories_return_filesystem_backends(
 ) -> None:
     """Test the factories returning filesystem backends at the resolved root."""
     monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "root"))
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "root"))
     cache = get_cache_backend()
     secrets = get_secrets_backend()
     assert isinstance(cache, FileSystemCacheBackend)
     assert isinstance(secrets, FileSystemSecretsBackend)
-    assert cache.root == (tmp_path / "root" / "cache").resolve()
-    assert secrets.root == (tmp_path / "root" / "secrets").resolve()
+    assert cache.client.root == (tmp_path / "root").resolve()
+    assert secrets.client.root == (tmp_path / "root" / "secrets").resolve()
 
 
 async def test_cache_meta_sidecar_persists_expiry(tmp_path: Path) -> None:
     """Test the cache backend writing a .meta sidecar with the expiry."""
-    backend = FileSystemCacheBackend(tmp_path / "cache")
+    backend = FileSystemCacheBackend(FileSystemClient(tmp_path / "cache"))
     await backend.set("k", b"value", ttl=60)
     payload = json.loads((tmp_path / "cache" / "k.meta").read_text())
     assert payload["expires"] > time.time()
+
+
+def _make_storage_backend(tmp_path: Path) -> StorageBackend:
+    return FileSystemStorageBackend(FileSystemClient(tmp_path / "files"))
+
+
+async def test_storage_read_write_bytes_round_trips(tmp_path: Path) -> None:
+    """Test a storage backend's write_bytes/read_bytes round-trip."""
+    backend = _make_storage_backend(tmp_path)
+    await backend.write_bytes("k", b"\x00\xff binary")
+    assert await backend.read_bytes("k") == b"\x00\xff binary"
+
+
+async def test_storage_read_bytes_missing_returns_none(tmp_path: Path) -> None:
+    """Test a storage backend returning None for a missing key."""
+    assert await _make_storage_backend(tmp_path).read_bytes("absent") is None
+
+
+async def test_storage_read_write_text_round_trips(tmp_path: Path) -> None:
+    """Test a storage backend's write_text/read_text round-trip."""
+    backend = _make_storage_backend(tmp_path)
+    await backend.write_text("doc", "héllo")
+    assert await backend.read_text("doc") == "héllo"
+    assert await backend.read_text("absent") is None
+
+
+async def test_storage_write_bytes_overwrites(tmp_path: Path) -> None:
+    """Test a storage backend overwriting an existing file."""
+    backend = _make_storage_backend(tmp_path)
+    await backend.write_bytes("k", b"first")
+    await backend.write_bytes("k", b"second")
+    assert await backend.read_bytes("k") == b"second"
+
+
+async def test_storage_ls_returns_sorted_names(tmp_path: Path) -> None:
+    """Test a storage backend listing a directory's entries sorted."""
+    backend = _make_storage_backend(tmp_path)
+    await backend.write_bytes("dir/b", b"")
+    await backend.write_bytes("dir/a", b"")
+    assert await backend.ls("dir") == ["a", "b"]
+
+
+async def test_storage_ls_rejects_file_key(tmp_path: Path) -> None:
+    """Test a storage backend's ls raising for a file key."""
+    backend = _make_storage_backend(tmp_path)
+    await backend.write_bytes("k", b"")
+    with pytest.raises(NotADirectoryError):
+        await backend.ls("k")
+
+
+async def test_storage_stat_reports_size_and_is_dir(tmp_path: Path) -> None:
+    """Test a storage backend's stat reporting size and is_dir."""
+    backend = _make_storage_backend(tmp_path)
+    await backend.write_bytes("dir/k", b"abc")
+    info = await backend.stat("dir/k")
+    assert info.size == 3
+    assert info.is_dir is False
+    assert (await backend.stat("dir")).is_dir is True
+
+
+async def test_storage_copy_keeps_source(tmp_path: Path) -> None:
+    """Test a storage backend copying without removing the source."""
+    backend = _make_storage_backend(tmp_path)
+    await backend.write_bytes("a", b"data")
+    await backend.copy("a", "b")
+    assert await backend.read_bytes("a") == b"data"
+    assert await backend.read_bytes("b") == b"data"
+
+
+async def test_storage_move_removes_source(tmp_path: Path) -> None:
+    """Test a storage backend moving and removing the source."""
+    backend = _make_storage_backend(tmp_path)
+    await backend.write_bytes("a", b"data")
+    await backend.move("a", "b")
+    assert await backend.read_bytes("a") is None
+    assert await backend.read_bytes("b") == b"data"
+
+
+async def test_storage_open_reads_and_writes(tmp_path: Path) -> None:
+    """Test a storage backend's open reading and writing a file."""
+    backend = _make_storage_backend(tmp_path)
+    async with backend.open("doc", "w") as file:
+        await file.write("line1\nline2\n")
+    async with backend.open("doc", "r") as file:
+        assert await file.readline() == "line1\n"
+    async with backend.open("bin", "wb") as file:
+        await file.write(b"\x00\x01")
+    async with backend.open("bin", "rb") as file:
+        assert await file.read() == b"\x00\x01"
+
+
+async def test_storage_exists_reflects_presence(tmp_path: Path) -> None:
+    """Test a storage backend's exists tracking presence."""
+    backend = _make_storage_backend(tmp_path)
+    assert await backend.exists("k") is False
+    await backend.write_bytes("k", b"v")
+    assert await backend.exists("k") is True
+    await backend.delete("k")
+    assert await backend.exists("k") is False
+
+
+async def test_storage_get_storage_backend_selects_filesystem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_storage_backend returning the filesystem backend."""
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "root"))
+    backend = get_storage_backend()
+    assert isinstance(backend, FileSystemStorageBackend)
+    assert backend.client.root == (tmp_path / "root" / "files").resolve()
+    assert files_root() == (tmp_path / "root" / "files").resolve()
+
+
+async def test_storage_get_storage_backend_rejects_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test get_storage_backend raising for an unknown backend."""
+    monkeypatch.setenv("SXM_STORAGE_BACKEND", "nope")
+    with pytest.raises(ValueError, match="unknown storage backend"):
+        get_storage_backend()
+
+
+async def test_cache_root_uses_env_var(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test cache_root using SXM_CACHE_DIR."""
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "cache"))
+    assert cache_root() == (tmp_path / "cache").resolve()
+
+
+async def test_cache_root_defaults_to_platformdirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test cache_root falling back to platformdirs."""
+    monkeypatch.delenv("SXM_CACHE_DIR", raising=False)
+    monkeypatch.setattr(
+        "sxm.api.storage.paths.platformdirs.user_cache_dir",
+        lambda app_name: str(tmp_path / "platform" / app_name),
+    )
+    assert cache_root() == (tmp_path / "platform" / "sxm-player").resolve()
+
+
+async def test_cache_root_rejects_relative_env_var(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test cache_root rejecting a relative SXM_CACHE_DIR."""
+    monkeypatch.setenv("SXM_CACHE_DIR", "relative/path")
+    with pytest.raises(ValueError, match="absolute"):
+        cache_root()
