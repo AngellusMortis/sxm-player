@@ -54,9 +54,15 @@ Each backend gets its own extra (e.g. `redis = ["redis>=…"]`) and its own `jus
 
 ```python
 class RedisCacheBackend(CacheBackend):
-    def __init__(self, client: redis.asyncio.Redis, *, prefix: str = "sxm-player") -> None: ...
-    async def get(self, key: str) -> bytes | None: ...      # client.get; None on expiry/miss
-    async def set(self, key: str, value: bytes, ttl: float | None = None) -> None: ...  # SET … EX ttl
+    def __init__(
+        self, client: redis.asyncio.Redis, *, prefix: str = "sxm-player"
+    ) -> None: ...
+    async def get(
+        self, key: str
+    ) -> bytes | None: ...  # client.get; None on expiry/miss
+    async def set(
+        self, key: str, value: bytes, ttl: float | None = None
+    ) -> None: ...  # SET … EX ttl
     async def delete(self, key: str) -> None: ...
 ```
 
@@ -79,9 +85,15 @@ class RedisCacheBackend(CacheBackend):
 ```python
 class KeyringSecretsBackend(SecretsBackend):
     def __init__(self, *, service: str = "sxm-player") -> None: ...
-    async def get(self, key: str) -> bytes | None: ...   # keyring.get_password via asyncio.to_thread; None on "not found"
-    async def set(self, key: str, value: bytes) -> None: ...  # keyring.set_password via asyncio.to_thread
-    async def delete(self, key: str) -> None: ...        # no-op when missing
+    async def get(
+        self, key: str
+    ) -> (
+        bytes | None
+    ): ...  # keyring.get_password via asyncio.to_thread; None on "not found"
+    async def set(
+        self, key: str, value: bytes
+    ) -> None: ...  # keyring.set_password via asyncio.to_thread
+    async def delete(self, key: str) -> None: ...  # no-op when missing
 ```
 
 - Keyring stores text: encode bytes as base64 inside the backend (decode on read), so the interface still sees opaque bytes.
