@@ -33,6 +33,10 @@ if [ "${1:-}" = "dev" ]; then
 
 [project.plugins.mike]
 version_selector = true
+
+[project.extra.version]
+provider = "mike"
+default = "stable"
 EOF
         fi
         $MIKE deploy "$version" stable -u -m "Deployed $version to docs"
@@ -55,6 +59,10 @@ if ! grep -q 'plugins.mike' zensical.toml; then
 
 [project.plugins.mike]
 version_selector = true
+
+[project.extra.version]
+provider = "mike"
+default = "stable"
 EOF
 fi
 
