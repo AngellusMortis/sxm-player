@@ -77,15 +77,15 @@ ffmpeg CHANNEL="octane" FORMAT="hls" *ARGS:
     ffmpeg -nostdin -y -i http://127.0.0.1:9999/api/channels/{{ CHANNEL }}/live.$src_ext $opts streams/{{ CHANNEL }}.$out_ext {{ ARGS }}
 
 # Serve the docs site with live reload (extra args pass through: `just docs --port 8000`)
-# zensical and the API-reference toolchain need py3.12+, so they run in an
-# isolated uvx environment instead of the dev toolchain;
-# mkdocstrings reads the sources from the repo root (paths option), not a wheel
+# Run `just install` first: the docs group (zensical + mkdocstrings) is
+# synced into .venv; mkdocstrings reads the sources from src/ (paths
+# option in zensical.toml), not a wheel
 docs *ARGS:
-    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python zensical serve {{ ARGS }}
+    uv run --no-sync zensical serve {{ ARGS }}
 
 # Build the docs site with zensical (extra args pass through: `just docs-build --strict`)
 docs-build *ARGS:
-    uvx --python 3.13 --from zensical --with mkdocstrings --with mkdocstrings-python zensical build --clean {{ ARGS }}
+    uv run --no-sync zensical build --clean {{ ARGS }}
 
 # Check the internal links of the built docs site (run `just docs-build` first)
 docs-links:
@@ -98,6 +98,13 @@ docs-links:
 # Update the snapshot date in docs/channels.md in the same change.
 docs-channels:
     uv run --no-sync sxm channels --output csv < /dev/null > docs/_data/channels.csv
+
+# Publish versioned docs (see .bin/publish-docs): a vX.Y.Z tag deploys as
+# X.Y (stable alias on the newest minor), `dev` deploys master. Leaves the
+# harvested site/ in place for the Actions Pages workflow.
+# Requires `just install` first.
+docs-publish *ARGS:
+    ./.bin/publish-docs {{ ARGS }}
 
 # Recreate the lockfiles (uv.lock + pylock.toml); pass --upgrade to bump versions
 lock *ARGS:

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Publish the versioned docs site with mike, harvesting the result into
+# site/ for the GitHub Actions Pages workflow (the site is served from
+# Actions, not the gh-pages branch).
+#
+# Usage:
+#   .bin/publish-docs <tag>    deploy a vX.Y.Z tag as version X.Y (with the
+#                              `stable` alias when it is the newest minor)
+#   .bin/publish-docs dev      deploy master as the `dev` version
+#
+# Run from the repo root after `just install` (mike is in the docs group).
+# Assumes a clean tree at the right commit. Leaves the accumulated
+# gh-pages branch in place locally (each run starts from it) and extracts
+# it into site/; CI uploads site/ as the Pages artifact.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+MIKE="uv run --no-sync mike"
+
+if [ "${1:-}" = "dev" ]; then
+    git checkout master --quiet
+    $MIKE deploy dev -u -m "Deployed dev to docs"
+    # mike leaves its build in site/; harvest the branch into a clean one
+    rm -rf site
+    mkdir site
+    git archive gh-pages | tar -x -C site
+    exit 0
+fi
+
+tag="${1:?usage: .bin/publish-docs <vX.Y.Z|dev>}"
+version="${tag#v}"
+version="${version%.*}"   # v0.3.1 -> 0.3 (per-minor: newest patch replaces)
+git checkout "$tag" --quiet
+# tags predating the mike config (v0.3.1) need the plugin block re-applied
+if ! grep -q 'plugins.mike' zensical.toml; then
+    cat >> zensical.toml <<'EOF'
+
+[project.plugins.mike]
+version_selector = true
+EOF
+fi
+
+# newest minor tag gets the stable alias; older minors keep their own slot
+newest=$(git tag --list 'v*' --sort=-v:refname | head -1)
+aliases=()
+if [ "$tag" = "$newest" ]; then
+    aliases=(stable)
+fi
+
+$MIKE deploy "$version" "${aliases[@]}" -u -m "Deployed $version to docs"
+if [ "${#aliases[@]}" -gt 0 ]; then
+    $MIKE set-default stable
+fi
+# mike leaves its build in site/; harvest the branch into a clean one
+rm -rf site
+mkdir site
+git archive gh-pages | tar -x -C site

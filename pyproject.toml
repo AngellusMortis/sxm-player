@@ -88,6 +88,17 @@ test = [
     "pytest-timeout>=2.4.0",
 ]
 dev = ["ruff>=0.8", "rumdl>=0.4", "ty>=1.0"]
+docs = [
+    # the docs site toolchain; zensical needs py3.12+ (the dev toolchain
+    # is py3.15), and mkdocstrings reads the sources from src/ (paths
+    # option in zensical.toml), not a wheel
+    "zensical",
+    "mkdocstrings",
+    "mkdocstrings-python",
+    # versioned docs deploys (gh-pages); the squidfunk fork is Zensical-aware
+    # (the mike on PyPI is MkDocs-only)
+    "mike @ git+https://github.com/squidfunk/mike.git@2.2.0+zensical-0.1.2",
+]
 # the dev tools run on the pinned dev toolchain (see .python-version)
 
 ## build backend metadata

@@ -3,6 +3,7 @@ name: 📚 Docs
 on:
     push:
         branches: [master]
+        tags: ["v*.*.*"]
         paths:
             - docs/**
             - src/sxm/**
@@ -11,6 +12,7 @@ on:
             - CONTRIBUTING.md
             - HISTORY.md
             - .bin/check-site-links
+            - .bin/publish-docs
             - .github/workflows/docs.yml
     pull_request:
         branches: [master]
@@ -22,12 +24,11 @@ on:
             - CONTRIBUTING.md
             - HISTORY.md
             - .bin/check-site-links
+            - .bin/publish-docs
             - .github/workflows/docs.yml
 
 permissions:
-    contents: read
-    pages: write
-    id-token: write
+    contents: write
 
 concurrency:
     group: docs-${{ github.ref }}
@@ -44,35 +45,67 @@ jobs:
             - name: 📦 Install uv
               uses: astral-sh/setup-uv@v7
               with:
-                  python-version: "3.13"
+                  python-version: "3.15"
+
+            - name: 📦 Install dependencies
+              # the docs group (zensical + mkdocstrings + mike) is synced
+              # into .venv; mkdocstrings reads the sources from src/
+              # (paths option)
+              run: uv sync --all-groups
 
             - name: 🔨 Build docs site
-              # zensical needs py3.12+, so it runs in an isolated uvx
-              # environment; mkdocstrings reads the sources from src/
-              # (paths option)
-              run: >-
-                  uvx --python 3.13 --from zensical --with mkdocstrings
-                  --with mkdocstrings-python zensical build --clean --strict
+              run: uv run --no-sync zensical build --clean --strict
 
             - name: 🔗 Check Site Links
               # the strict build and the Markdown lint both pass a broken
               # link in a page included from a root Markdown file
               run: uv run --script .bin/check-site-links
 
+    publish:
+        name: 🚀 Publish Versioned Docs
+        runs-on: ubuntu-latest
+        needs: build
+        if: github.event_name != 'pull_request'
+        permissions:
+            contents: write
+            pages: write
+            id-token: write
+        environment:
+            name: github-pages
+            url: ${{ steps.deployment.outputs.page_url }}
+        steps:
+            - name: ⬇️ Checkout Repo
+              uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+
+            - name: 📦 Install uv
+              uses: astral-sh/setup-uv@v7
+              with:
+                  python-version: "3.15"
+
+            - name: 📦 Install dependencies
+              run: uv sync --all-groups
+
+            - name: 🚀 Build Versioned Site
+              # tags deploy as their minor (v0.3.1 -> 0.3, stable alias on
+              # the newest minor); master deploys as `dev`. mike accumulates
+              # every version on a local gh-pages branch; publish-docs
+              # extracts it into site/ for the Pages artifact below.
+              run: |
+                  git config user.name "github-actions"
+                  git config user.email "github-actions@github.com"
+                  if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+                      ./.bin/publish-docs "$GITHUB_REF_NAME"
+                  else
+                      ./.bin/publish-docs dev
+                  fi
+
             - name: 📤 Upload Pages artifact
               uses: actions/upload-pages-artifact@v3
               with:
                   path: site
 
-    deploy:
-        name: 🚀 Publish to GitHub Pages
-        runs-on: ubuntu-latest
-        needs: build
-        if: github.event_name != 'pull_request'
-        environment:
-            name: github-pages
-            url: ${{ steps.deployment.outputs.page_url }}
-        steps:
             - name: 🚀 Deploy to GitHub Pages
               id: deployment
               uses: actions/deploy-pages@v4
