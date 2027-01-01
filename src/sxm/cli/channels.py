@@ -72,7 +72,7 @@ def channels(
 
     configure_storage(context.cache_dir)
     _require_login(plain_output)
-    sxm = SXMClient(quality=context.quality, channel_cache=True)
+    sxm = SXMClient(quality=context.quality, channel_cache=True, refresh_owner=False)
 
     if channel_id is not None:
         channel = sxm.get_channel(channel_id)
@@ -125,7 +125,7 @@ def now_playing(
         raise SystemExit(2)
     configure_storage(context.cache_dir)
     _require_login(context.output)
-    sxm = SXMClient(quality=context.quality, channel_cache=True)
+    sxm = SXMClient(quality=context.quality, channel_cache=True, refresh_owner=False)
 
     channel = sxm.get_channel(channel_id)
     if channel is None:

@@ -204,6 +204,7 @@ class SXMClientAsync:
         channel_cache_scope: str = "cli",
         _metronome: bool = True,
         credentials: Credentials | None = None,
+        refresh_owner: bool = True,
     ) -> None:
         ensure_event_loop()
 
@@ -213,7 +214,10 @@ class SXMClientAsync:
         # for directly-owned async clients; the sync wrapper turns it off
         # and callers poll `get_offset` themselves when they need it
         self._session = SXMSession(
-            user_agent, metronome=_metronome, credentials=credentials
+            user_agent,
+            metronome=_metronome,
+            credentials=credentials,
+            refresh_owner=refresh_owner,
         )
         # playback state; deliberately not cleared by reset_session so a
         # mid-stream session reset does not wipe what players are reading
@@ -1063,6 +1067,7 @@ class SXMClient:
         channel_cache: bool = False,
         channel_cache_scope: str = "cli",
         credentials: Credentials | None = None,
+        refresh_owner: bool = True,
     ) -> None:
         ensure_event_loop()
 
@@ -1074,6 +1079,7 @@ class SXMClient:
             channel_cache_scope=channel_cache_scope,
             _metronome=False,
             credentials=credentials,
+            refresh_owner=refresh_owner,
         )
 
     def _run(self, coro: Coroutine[Any, Any, T]) -> T:

@@ -317,7 +317,7 @@ def migrate_output_folder(output_folder: Path, log: logging.Logger) -> None:
     marker.write_text("")
 
 
-def _supervise(  # noqa: PLR0913, PLR0912, C901
+def _supervise(  # noqa: PLR0913, PLR0912, C901, PLR0915
     log_file: Path | None,
     *,
     console_verbose: bool,
@@ -356,6 +356,9 @@ def _supervise(  # noqa: PLR0913, PLR0912, C901
     from sxm.api.credentials import Credentials  # noqa: PLC0415
 
     creds = asyncio.run(Credentials.load())
+    logging.getLogger(__name__).debug(
+        "player credentials: %s", creds.describe() if creds else None
+    )
     if (
         creds is None
         or not creds.refresh_token

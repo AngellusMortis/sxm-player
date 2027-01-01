@@ -457,6 +457,15 @@ def _is_logged_in() -> bool:
     )
 
 
+def _verify_logged_in() -> bool:
+    """Return whether stored credentials still refresh against SXM."""
+    import asyncio  # noqa: PLC0415
+
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
+
+    return asyncio.run(Credentials.verify())
+
+
 def _require_login(output: OutputChoice | ChannelsOutputChoice) -> None:
     """Fail unless stored credentials exist and the refresh token is live."""
     if not _is_logged_in():

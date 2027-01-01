@@ -102,7 +102,7 @@ def episodes(
         )
 
     _require_login(context.output)
-    sxm = SXMClient(quality=context.quality, channel_cache=True)
+    sxm = SXMClient(quality=context.quality, channel_cache=True, refresh_owner=False)
 
     if episode_id is not None:
         data = sxm.get_episode(episode_id)
@@ -152,7 +152,7 @@ def episodes_search(
     """Search SXM's on-demand catalog for episodes."""
     _setup_logging(verbose=context.verbose, quiet=context.quiet)
     _require_login(context.output)
-    sxm = SXMClient(quality=context.quality, channel_cache=True)
+    sxm = SXMClient(quality=context.quality, channel_cache=True, refresh_owner=False)
     channel = _resolve_channel_filter(sxm, channel_id, context.output)
 
     items = sxm.search_episodes(query)
@@ -499,7 +499,7 @@ def episodes_download(
         audio_format = DownloadFormat.M4A
 
     _require_login(context.output)
-    sxm = SXMClient(quality=context.quality, channel_cache=True)
+    sxm = SXMClient(quality=context.quality, channel_cache=True, refresh_owner=False)
     data = sxm.get_episode(episode_id)
     if data is None:
         _fail(f"No episode found for '{episode_id}'", context.output)

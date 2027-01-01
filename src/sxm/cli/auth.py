@@ -11,7 +11,7 @@ from sxm.cli import (
     _error,
     _fail_already_logged_in,
     _fail_not_logged_in,
-    _is_logged_in,
+    _verify_logged_in,
 )
 
 auth_app = App(name="auth")
@@ -19,8 +19,8 @@ auth_app = App(name="auth")
 
 @auth_app.command
 def status() -> None:
-    """Report whether stored credentials exist with a live refresh token."""
-    if _is_logged_in():
+    """Verify stored credentials still refresh against SXM."""
+    if _verify_logged_in():
         print("Logged in.")  # noqa: T201
     else:
         _error(NOT_LOGGED_IN)
@@ -35,7 +35,7 @@ def login() -> None:
 
     from sxm.api.linking import link_device  # noqa: PLC0415
 
-    if _is_logged_in():
+    if _verify_logged_in():
         _fail_already_logged_in()
 
     async def run() -> None:
@@ -78,7 +78,7 @@ def export(
 
     from sxm.api.credentials import Credentials  # noqa: PLC0415
 
-    if not _is_logged_in():
+    if not _verify_logged_in():
         _fail_not_logged_in()
     if not yes:
         print(  # noqa: T201
@@ -112,7 +112,7 @@ def import_(
 
     from sxm.api.credentials import Credentials  # noqa: PLC0415
 
-    if _is_logged_in():
+    if _verify_logged_in():
         _fail_already_logged_in()
     try:
         asyncio.run(Credentials.import_from(pathlib.Path(path)))
@@ -129,7 +129,7 @@ def logout() -> None:
 
     from sxm.api.credentials import Credentials  # noqa: PLC0415
 
-    if not _is_logged_in():
+    if not _verify_logged_in():
         _fail_not_logged_in()
     asyncio.run(Credentials.delete())
     print("Logged out.")  # noqa: T201

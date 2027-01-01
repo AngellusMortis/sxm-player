@@ -84,6 +84,35 @@ class Credentials(BaseModel):
         await creds.save(backend)
         return creds
 
+    def describe(self) -> dict[str, Any]:
+        """Return log-safe facts about this model (never the token values)."""
+        return {
+            "household_id": self.household_id,
+            "link_device_id": self.link_device_id,
+            "has_device_grant": bool(self.device_grant),
+            "has_refresh_grant": bool(self.refresh_grant),
+            "has_refresh_token": bool(self.refresh_token),
+            "has_access_token": bool(self.access_token),
+            "device_grant_expires_at": self.device_grant_expires_at,
+            "refresh_grant_expires_at": self.refresh_grant_expires_at,
+            "refresh_token_expires_at": self.refresh_token_expires_at,
+            "access_token_expires_at": self.access_token_expires_at,
+        }
+
+    @classmethod
+    async def verify(cls) -> bool:
+        """Return whether stored credentials still refresh against SXM."""
+        from sxm.api.session import SXMSession  # noqa: PLC0415
+
+        creds = await cls.load()
+        if creds is None or not creds.refresh_token:
+            return False
+        session = SXMSession(credentials=creds, metronome=False)
+        try:
+            return await session.login()
+        finally:
+            await session.close()
+
     def is_expired(self, field: str) -> bool:
         """Return whether a `*_expires_at` field is past, or has no value."""
         return float(getattr(self, field, 0.0) or 0.0) <= time.time()

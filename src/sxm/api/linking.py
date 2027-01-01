@@ -100,6 +100,7 @@ async def link_device(
             )
             if response.status_code == HTTPStatus.OK:
                 data = json_object(response)
+                _LOGGER.debug("Link complete: %s", sorted(data))
                 return Credentials(
                     device_grant=device.get("grant", ""),
                     device_grant_expires_at=expiry_from(

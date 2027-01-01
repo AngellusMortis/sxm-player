@@ -1094,6 +1094,74 @@ def test_login_rejected(fake_sxm: FakeSXM) -> None:
     assert run(scenario()) == (False, False, False, 0)
 
 
+def test_read_only_session_uses_stored_access_token(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test a read-only session never POSTs refresh or saves."""
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
+
+    stored = Credentials(
+        refresh_token="refresh-token",
+        refresh_token_expires_at=9999999999.0,
+        access_token="auth-token",
+        access_token_expires_at=9999999999.0,
+    )
+    saved: list[Credentials] = []
+
+    async def _load(*_args: object, **_kwargs: object) -> Credentials:
+        return stored
+
+    async def _save(self: Credentials, *_args: object, **_kwargs: object) -> None:
+        saved.append(self)
+
+    monkeypatch.setattr("sxm.api.session.Credentials.load", staticmethod(_load))
+    monkeypatch.setattr(Credentials, "save", _save)
+
+    async def scenario() -> tuple[bool, bool]:
+        client = attach_fake(
+            SXMClientAsync(user_agent=TEST_UA, refresh_owner=False), fake_sxm
+        )
+        logged_in = await client.login()
+        is_logged_in = client.is_logged_in
+        await client.close_session()
+        return logged_in, is_logged_in
+
+    assert run(scenario()) == (True, True)
+    assert fake_sxm.count(EDGE_REFRESH_PATH) == 0
+    assert saved == []
+
+
+def test_refresh_owner_post_refresh_and_saves(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test the refresh owner POSTs refresh, saves, and broadcasts."""
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
+
+    stored = Credentials(
+        refresh_token="refresh-token", refresh_token_expires_at=9999999999.0
+    )
+    saved: list[Credentials] = []
+
+    async def _load(*_args: object, **_kwargs: object) -> Credentials:
+        return stored
+
+    async def _save(self: Credentials, *_args: object, **_kwargs: object) -> None:
+        saved.append(self)
+
+    monkeypatch.setattr("sxm.api.session.Credentials.load", staticmethod(_load))
+    monkeypatch.setattr(Credentials, "save", _save)
+
+    async def scenario() -> tuple[bool, bool]:
+        client = attach_fake(SXMClientAsync(user_agent=TEST_UA), fake_sxm)
+        logged_in = await client.login()
+        await client.close_session()
+        return logged_in, client._session.credentials_updated.is_set()
+
+    assert run(scenario()) == (True, True)
+    assert fake_sxm.count(EDGE_REFRESH_PATH) == 1
+    assert len(saved) == 1
+
+
 def test_login_server_error(fake_sxm: FakeSXM) -> None:
     """Test login with a server error."""
 

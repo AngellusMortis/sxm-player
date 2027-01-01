@@ -93,6 +93,11 @@ def stored_credentials_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("sxm.api.credentials.Credentials.load", staticmethod(_load))
 
+    async def _verify() -> bool:
+        return True
+
+    monkeypatch.setattr("sxm.api.credentials.Credentials.verify", staticmethod(_verify))
+
 
 @pytest.fixture(name="plain_cli_output", autouse=True)
 def plain_cli_output_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -431,7 +436,7 @@ def test_channels_lineup(
 
     assert code == 0
     client_cls.assert_called_once_with(
-        quality=QualitySize.LARGE_256k, channel_cache=True
+        quality=QualitySize.LARGE_256k, channel_cache=True, refresh_owner=False
     )
     client.get_channels.assert_called_once_with(
         xtra_channels=True, channel_type=None, sort=None
@@ -1039,7 +1044,7 @@ def test_quality_env_var(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert code == 0
     client_cls.assert_called_once_with(
-        quality=QualitySize.SMALL_64k, channel_cache=True
+        quality=QualitySize.SMALL_64k, channel_cache=True, refresh_owner=False
     )
 
 
@@ -2740,7 +2745,7 @@ def test_cli_export_yes_skips_prompt(
 
 
 def _set_logged_in(monkeypatch: pytest.MonkeyPatch, logged_in: bool) -> None:
-    """Patch Credentials.load to report a live or missing credential set."""
+    """Patch Credentials.load/verify to report a live or missing credential set."""
     from sxm.api.credentials import Credentials  # noqa: PLC0415
 
     creds = (
@@ -2754,7 +2759,11 @@ def _set_logged_in(monkeypatch: pytest.MonkeyPatch, logged_in: bool) -> None:
     async def _load(*args: object, **kwargs: object) -> Credentials | None:
         return creds
 
+    async def _verify() -> bool:
+        return logged_in
+
     monkeypatch.setattr("sxm.api.credentials.Credentials.load", staticmethod(_load))
+    monkeypatch.setattr("sxm.api.credentials.Credentials.verify", staticmethod(_verify))
 
 
 def test_cli_auth_status_logged_in(app: App, monkeypatch: pytest.MonkeyPatch) -> None:

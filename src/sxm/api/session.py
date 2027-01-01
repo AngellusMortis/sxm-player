@@ -77,6 +77,7 @@ class SXMSession:
         *,
         metronome: bool = True,
         credentials: Credentials | None = None,
+        refresh_owner: bool = True,
     ) -> None:
         if user_agent is None:
             try:
@@ -87,6 +88,9 @@ class SXMSession:
                 user_agent = FALLBACK_UA
 
         self.credentials = credentials
+        self.refresh_owner = refresh_owner
+        # broadcast set by the refresh owner after it saves rotated tokens
+        self.credentials_updated = asyncio.Event()
         self.user_agent = user_agent
 
         # session token and whether it is an authenticated one
@@ -357,36 +361,59 @@ class SXMSession:
 
             await asyncio.sleep(METRONOME_INTERVAL)
 
-    async def _authenticate_passwordless(self) -> tuple[str | None, float, bool]:
-        """Refresh the Sonos session from stored credentials."""
-        creds = self.credentials
-        if creds is None:
-            creds = await Credentials.load()
+    async def _pull_stored_access_token(self) -> tuple[str | None, float, bool]:
+        """Read-only pull: stored access token if unexpired, else not logged in."""
+        creds = await Credentials.load()
+        if (
+            creds is not None
+            and creds.access_token
+            and not creds.is_expired("access_token_expires_at")
+        ):
             self.credentials = creds
-        if creds is None or not creds.refresh_token:
-            _LOGGER.warning("No stored credentials; run `sxm auth login`")
-            return None, 0.0, False
-        if creds.is_expired("refresh_token_expires_at"):
-            _LOGGER.warning("Stored credentials expired; run `sxm auth login`")
-            creds.access_token = ""
-            await _save_quietly(creds)
-            return None, 0.0, False
-        if creds.is_expired("device_grant_expires_at"):
-            pass  # non-fatal while the session refresh token is valid
-        try:
-            response = await self.http().post(
-                f"{EDGE_GATEWAY_BASE}/session/v1/sonos/sessions/refresh",
-                json={},
-                headers={"Authorization": f"Bearer {creds.refresh_token}"},
-            )
-        except httpx.RequestError:
-            _LOGGER.exception("Error refreshing Sonos session")
-            return None, 0.0, False
-        if response.is_error:
-            _LOGGER.warning("Stored credentials rejected; run `sxm auth login`")
-            creds.access_token = ""
-            await _save_quietly(creds)
-            return None, 0.0, False
+            return str(creds.access_token), creds.access_token_expires_at, True
+        return None, 0.0, False
+
+    async def _authenticate_passwordless(  # noqa: PLR0911
+        self,
+    ) -> tuple[str | None, float, bool]:
+        """Refresh the Sonos session from stored credentials."""
+        # always re-read the store: the refresh token rotates on every
+        # refresh, so a cached copy goes stale the moment another process
+        # (server, player worker) refreshes first, and saving it back
+        # would clobber the good token with the dead one
+        if not self.refresh_owner:
+            return await self._pull_stored_access_token()
+        for attempt in range(2):
+            creds = await Credentials.load()
+            if creds is None or not creds.refresh_token:
+                _LOGGER.warning("No stored credentials; run `sxm auth login`")
+                return None, 0.0, False
+            _LOGGER.debug("Refreshing credentials: %s", creds.describe())
+            if creds.is_expired("refresh_token_expires_at"):
+                _LOGGER.warning("Stored credentials expired; run `sxm auth login`")
+                return None, 0.0, False
+            try:
+                response = await self.http().post(
+                    f"{EDGE_GATEWAY_BASE}/session/v1/sonos/sessions/refresh",
+                    json={},
+                    headers={"Authorization": f"Bearer {creds.refresh_token}"},
+                )
+            except httpx.RequestError:
+                _LOGGER.exception("Error refreshing Sonos session")
+                return None, 0.0, False
+            _LOGGER.debug("Refresh attempt %d: %s", attempt + 1, response.status_code)
+            if response.status_code == HTTPStatus.UNAUTHORIZED and attempt == 0:
+                # stale token: another process rotated first; retry once
+                # with the store's current token, but only if it changed
+                fresh = await Credentials.load()
+                if fresh is not None and fresh.refresh_token != creds.refresh_token:
+                    _LOGGER.debug("Refresh token rotated elsewhere; retrying")
+                    continue
+                return None, 0.0, False
+            if response.is_error:
+                _LOGGER.warning("Stored credentials rejected; run `sxm auth login`")
+                return None, 0.0, False
+            break
         data = json_object(response)
         if not data.get("accessToken"):
             return None, 0.0, False
@@ -394,5 +421,8 @@ class SXMSession:
         creds.refresh_token_expires_at = parse_expiry(data.get("refreshTokenExpiresAt"))
         creds.access_token = data.get("accessToken", "")
         creds.access_token_expires_at = parse_expiry(data.get("accessTokenExpiresAt"))
+        self.credentials = creds
         await _save_quietly(creds)
+        self.credentials_updated.set()
+        _LOGGER.debug("Credentials refreshed: %s", creds.describe())
         return str(creds.access_token), creds.access_token_expires_at, True

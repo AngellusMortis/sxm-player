@@ -41,6 +41,9 @@ def _run_proxy(
     from sxm.api.storage import configure as configure_storage  # noqa: PLC0415
 
     creds = asyncio.run(Credentials.load())
+    logging.getLogger(__name__).debug(
+        "server credentials: %s", creds.describe() if creds else None
+    )
     if (
         creds is None
         or not creds.refresh_token
