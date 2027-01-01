@@ -1,38 +1,191 @@
-# Builds and uploads the package to PyPI when a GitHub release is published.
+# Cuts a release: generates the HISTORY.md section for the new version from
+# the conventional commits, commits it to master, tags that exact commit and
+# creates the GitHub release with the generated section as its body.
 #
-# Authentication uses PyPI trusted publishing (OIDC); there is no API token
-# secret. The corresponding trusted publisher must be registered on PyPI:
-# https://docs.pypi.org/trusted-publishers/ (repository AngellusMortis/sxm-player,
-# workflow release.yml, environment pypi).
+# Two GitHub Actions facts the design rests on:
+#
+# 1. Pushes and tags made with GITHUB_TOKEN do not trigger other workflows.
+#    The changelog commit therefore does not re-run ci.yml, but a
+#    token-created tag does NOT fire tag-triggered workflows (docs.yml) —
+#    that is why the deploy-docs job below covers the docs.
+# 2. `release: published` fires workflows even when the release is created by
+#    GITHUB_TOKEN (a documented exception), so the release created here
+#    triggers pypi.yml -> PyPI (trusted publishing, OIDC).
+#
+# The changelog generator is git-cliff, pinned to v2.14.2 by the action's
+# default `version` input; bump it deliberately, not by floating tag.
 
-name: 🚀 Upload Python Package
+name: 🏷️ Cut Release
 
 on:
-    release:
-        types: [published]
+    workflow_dispatch:
+        inputs:
+            version:
+                description: "Release version (X.Y.Z, no v prefix). Empty = bump per conventional commits."
+                required: false
+                type: string
+
+permissions:
+    contents: write
+
+concurrency:
+    group: release
+    cancel-in-progress: false # never cancel a half-written release
 
 jobs:
-    deploy:
-        name: Publish to PyPI
+    cut:
+        name: ✂️ Cut Release
         runs-on: ubuntu-latest
-        environment: pypi
-        permissions:
-            contents: read
-            id-token: write
-
+        outputs:
+            version: ${{ steps.version.outputs.version }}
         steps:
             - name: ⬇️ Checkout Repo
               uses: actions/checkout@v7
               with:
-                  fetch-depth: 0 # full history so hatch-vcs can resolve the version from tags
+                  fetch-depth: 0 # full history + tags: git-cliff and hatch-vcs both need them
+
+            - name: 🏷️ Determine Version
+              id: version
+              env:
+                  VERSION_INPUT: ${{ github.event.inputs.version }}
+              run: |
+                  set -euo pipefail
+
+                  # Honor the input (an optional leading `v` is stripped), else
+                  # bump per the conventional commits since the latest tag.
+                  input_version="${VERSION_INPUT#v}"
+                  latest_tag="$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1 || true)"
+                  latest_version="${latest_tag#v}"
+
+                  if [[ -z "$input_version" ]]; then
+                      if [[ -z "$latest_tag" ]]; then
+                          echo "::error::no tags found; cannot compute the next version" >&2
+                          exit 1
+                      fi
+                      range="${latest_tag}..HEAD"
+                      commits_body="$(git log "$range" --no-merges --format='%B')"
+                      commits_subjects="$(git log "$range" --no-merges --format='%s')"
+                      if grep -qE 'BREAKING CHANGE|^[a-zA-Z]+(\([^)]*\))?!:' <<<"$commits_body"; then
+                          bump="major"
+                      elif grep -qE '^feat(\([^)]*\))?!?:' <<<"$commits_subjects"; then
+                          bump="minor"
+                      else
+                          bump="patch"
+                      fi
+                      IFS=. read -r major minor patch <<<"$latest_version"
+                      case "$bump" in
+                          major) version="$((major + 1)).0.0" ;;
+                          minor) version="$major.$((minor + 1)).0" ;;
+                          patch) version="$major.$minor.$((patch + 1))" ;;
+                      esac
+                  else
+                      version="$input_version"
+                  fi
+
+                  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                      echo "::error::invalid version '$version' (expected X.Y.Z)" >&2
+                      exit 1
+                  fi
+                  if [[ "$version" == "$latest_version" ]]; then
+                      echo "::error::nothing to release: $version is already the latest tag" >&2
+                      exit 1
+                  fi
+                  if [[ -n "$latest_version" ]]; then
+                      greatest="$(printf '%s\n%s\n' "$latest_version" "$version" | sort -V | tail -n 1)"
+                      if [[ "$greatest" != "$version" ]]; then
+                          echo "::error::version $version is not greater than the latest tag $latest_tag" >&2
+                          exit 1
+                      fi
+                  fi
+
+                  tag="v$version"
+                  if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+                      echo "::error::$tag already exists" >&2
+                      exit 1
+                  fi
+
+                  echo "Releasing $tag"
+                  echo "version=$version" >>"$GITHUB_OUTPUT"
+
+            - name: 📄 Generate Changelog
+              uses: orhun/git-cliff-action@v4
+              with:
+                  args: --unreleased --tag v${{ steps.version.outputs.version }} --no-exec --offline
+              env:
+                  OUTPUT: release-section.md
+
+            - name: 📝 Prepend changelog entry to HISTORY.md
+              run: |
+                  set -euo pipefail
+                  if ! grep -q '^## ' release-section.md; then
+                      echo "::error::git-cliff produced an empty changelog section" >&2
+                      exit 1
+                  fi
+                  # Insert the new section under the `# History` header so the
+                  # newest version sits on top of HISTORY.md.
+                  { head -n 1 HISTORY.md; printf '\n'; cat release-section.md; tail -n +2 HISTORY.md; } >HISTORY.tmp
+                  mv HISTORY.tmp HISTORY.md
+
+            - name: 📤 Commit and tag
+              id: commit
+              run: |
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git add HISTORY.md
+                  git commit -m "docs: add ${VERSION} changelog entry"
+                  git tag -a "v${VERSION}" -m "Release v${VERSION}"
+                  git push origin "HEAD:master"
+                  git push origin "v${VERSION}"
+                  echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+              env:
+                  VERSION: ${{ steps.version.outputs.version }}
+
+            - name: 🚀 Create GitHub Release
+              uses: softprops/action-gh-release@v2
+              with:
+                  tag_name: v${{ steps.version.outputs.version }}
+                  body_path: release-section.md
+                  target_commitish: ${{ steps.commit.outputs.sha }}
+
+    deploy-docs:
+        name: 📚 Deploy Versioned Docs
+        runs-on: ubuntu-latest
+        needs: cut
+        permissions:
+            contents: write
+            pages: write
+            id-token: write
+        environment:
+            name: github-pages
+            url: ${{ steps.deployment.outputs.page_url }}
+        steps:
+            - name: ⬇️ Checkout Repo
+              uses: actions/checkout@v7
+              with:
+                  ref: v${{ needs.cut.outputs.version }}
+                  fetch-depth: 0
 
             - name: 📦 Install uv
               uses: astral-sh/setup-uv@v7
               with:
                   python-version: "3.15"
 
-            - name: 🔨 Build package
-              run: uv build
+            - name: 📦 Install dependencies
+              run: uv sync --all-groups
 
-            - name: 🚀 Publish package
-              uses: pypa/gh-action-pypi-publish@release/v1
+            - name: 🚀 Build Versioned Site
+              # mirrors the publish job of docs.yml; a token-created tag does
+              # not trigger docs.yml, so the docs are deployed from here.
+              run: |
+                  git config user.name "github-actions"
+                  git config user.email "github-actions@github.com"
+                  ./.bin/publish-docs "v${{ needs.cut.outputs.version }}"
+
+            - name: 📤 Upload Pages artifact
+              uses: actions/upload-pages-artifact@v3
+              with:
+                  path: site
+
+            - name: 🚀 Deploy to GitHub Pages
+              id: deployment
+              uses: actions/deploy-pages@v4

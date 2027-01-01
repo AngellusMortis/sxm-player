@@ -1,0 +1,58 @@
+# git-cliff configuration for the Cut Release workflow
+# (.github/workflows/release.yml). The workflow passes the next version
+# with `--tag vX.Y.Z`, so the rendered heading uses the bare version and
+# today's date, matching the existing HISTORY.md entries:
+#
+#     ## 0.3.1 (2027-01-01)
+#
+#     - Adds ...
+
+[changelog]
+header = ""
+body = """
+{% if version %}\
+## {{ version | trim_start_matches(pat="v") }} ({{ timestamp | date(format="%Y-%m-%d") }})
+{% else %}\
+## Unreleased
+{% endif %}\
+{% for commit in commits %}\
+- {% if commit.breaking %}[**breaking**] {% endif %}{{ commit.message | upper_first }}
+{% endfor %}\
+"""
+footer = ""
+trim = true
+render_always = true
+postprocessors = []
+
+[git]
+conventional_commits = true
+# Commits without a conventional commit prefix are ignored.
+filter_unconventional = true
+require_conventional = false
+split_commits = false
+protect_breaking_commits = true
+commit_preprocessors = []
+commit_parsers = [
+    { message = "^feat", group = "Features" },
+    { message = "^fix", group = "Bug Fixes" },
+    { message = "^doc|^docs", group = "Documentation" },
+    { message = "^perf", group = "Performance" },
+    { message = "^refactor", group = "Refactor" },
+    { message = "^style", group = "Styling" },
+    { message = "^test", group = "Testing" },
+    { message = "^chore|^ci|^build", group = "Miscellaneous" },
+    { message = "^revert", group = "Revert" },
+]
+filter_commits = false
+fail_on_unmatched_commit = false
+link_parsers = []
+tag_pattern = "v[0-9]+.*"
+sort_commits = "oldest"
+
+# Advisory only: the workflow computes the next version itself in the
+# "Determine Version" step; this table keeps the config complete and makes the
+# same bump rules apply if git-cliff is ever run by hand.
+[bump]
+features_always_bump_minor = false
+breaking_always_bump_major = false
+initial_tag = "0.1.0"

@@ -76,15 +76,14 @@ A pull request needs:
 
 For maintainers. The version comes from git tags through hatch-vcs: there is no `__version__` to bump, and the new version is whatever `vX.Y.Z` you tag.
 
-1. Make sure all your changes are committed (including an entry in HISTORY.md).
+Releases are cut by the [Cut Release workflow](https://github.com/AngellusMortis/sxm-player/actions/workflows/release.yml) (GitHub → Actions → Cut Release → Run workflow):
 
-2. Push and tag:
+1. Leave the `version` input empty to bump per the conventional commits since the latest tag (`feat` → minor, `BREAKING CHANGE` → major, otherwise patch), or enter an explicit `X.Y.Z` to override the bump.
 
-    ```shell
-    git push
-    git tag vX.Y.Z && git push --tags
-    ```
+2. The workflow generates the changelog section for the new version with [git-cliff](https://git-cliff.org) (pinned to v2.14.2), commits it to `HISTORY.md` on `master`, tags that exact commit, and creates the GitHub release with the generated section as its body.
 
-3. Publish a GitHub release for the tag. The [release workflow](https://github.com/AngellusMortis/sxm-player/blob/master/.github/workflows/release.yml) builds the package and publishes it to PyPI.
+3. The release fires the [PyPI publish workflow](https://github.com/AngellusMortis/sxm-player/blob/master/.github/workflows/pypi.yml), which builds the package and publishes it to PyPI. The Cut Release workflow also deploys the versioned docs itself, since a token-created tag does not trigger `docs.yml`.
 
-The workflow uses [trusted publishing](https://docs.pypi.org/trusted-publishers/) (OIDC), so no PyPI API token is involved. It depends on a trusted publisher registered on PyPI (owner `AngellusMortis`, repository `sxm-player`, workflow `release.yml`, environment `pypi`) and a matching `pypi` environment in the repo settings. If the workflow fails with a trusted publishing error, check that both sides still agree on those four values.
+Manual tagging remains a fallback: push the changelog entry by hand, then `git tag vX.Y.Z && git push --tags` and publish a GitHub release for the tag (the release body does not matter to the automation).
+
+The workflow uses [trusted publishing](https://docs.pypi.org/trusted-publishers/) (OIDC), so no PyPI API token is involved. It depends on a trusted publisher registered on PyPI (owner `AngellusMortis`, repository `sxm-player`, workflow `pypi.yml`, environment `pypi`) and a matching `pypi` environment in the repo settings. If the workflow fails with a trusted publishing error, check that both sides still agree on those four values.
