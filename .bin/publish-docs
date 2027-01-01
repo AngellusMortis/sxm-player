@@ -142,6 +142,13 @@ if [[ "${1:-}" == "dev" ]]; then
     newest="$(printf '%s\n' "${kept[@]}" | sort -V | tail -n 1)"
     cp -a "site/$(minor_of "$newest")" site/stable
 
+    # The committed pages were built before the version-selector config
+    # existed (or without it), so their __config has "version": null and
+    # the theme renders no selector. Fill the field in on every copied
+    # page: the theme's JS matches the current version label against the
+    # entries' aliases, so this is all the selector needs.
+    find site -name '*.html' -print0 | xargs -0 sed -i 's/"version":null/"version":{"default":"stable","provider":"mike"}/'
+
     write_versions_json site/versions.json "$newest" "${kept[@]}"
     write_root_redirect
     exit 0
