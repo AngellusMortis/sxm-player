@@ -50,6 +50,7 @@ from sxm.api.catalog import (
     BROWSE_ALL_CHANNELS_SET_ID,
 )
 from sxm.api.client import _SyncLoop
+from sxm.api.credentials import Credentials
 from sxm.api.episode import EpisodePlaybackState
 from sxm.api.hls import parse_stream_playlist
 from sxm.api.linear import LinearPlaybackState
@@ -59,6 +60,19 @@ from sxm.models import EDGE_IMAGE_BASE, XMChannel
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable
+
+# Captured before any attach_fake() call: attach_fake replaces
+# Credentials.load with a per-client stub, so restoring from a later
+# __dict__ lookup would re-capture a leaked stub.
+_REAL_LOAD = Credentials.__dict__["load"]
+
+
+@pytest.fixture(name="restore_real_load", autouse=True)
+def restore_real_load_fixture() -> Iterable[None]:
+    """Restore the real Credentials.load after each test."""
+    yield
+    Credentials.load = _REAL_LOAD
+
 
 TEST_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -813,6 +827,22 @@ def attach_fake(client: SXMClientAsync, fake: FakeSXM) -> SXMClientAsync:
         transport=LoopBoundTransport(fake.handler)
     )
     client._session.open()
+    # _authenticate_passwordless re-reads the store via Credentials.load()
+    # (not the session's cached copy); seed it with the same credentials
+    # so the fake refresh handler accepts the bearer token. The override
+    # is scoped to this client's session, so it never leaks into other
+    # tests that call the real Credentials.load.
+    from sxm.api import session as session_module  # noqa: PLC0415
+
+    # tests that patch load themselves (staticmethod) keep theirs
+    if Credentials.__dict__.get("load") is _REAL_LOAD:
+
+        async def _load(
+            cls: type[Credentials], *_args: object, **_kwargs: object
+        ) -> Credentials | None:
+            return client._session.credentials
+
+        session_module.Credentials.load = classmethod(_load)  # type: ignore[ty:invalid-assignment]
     return client
 
 
@@ -844,7 +874,8 @@ def make_cached_client(fake: FakeSXM) -> SXMClientAsync:
 
 @pytest.fixture(name="fake_sxm")
 def fake_sxm_fixture(
-    channels_response: list[dict[str, Any]], live_update_response: dict[str, Any]
+    channels_response: list[dict[str, Any]],
+    live_update_response: dict[str, Any],
 ) -> FakeSXM:
     """Provide a fake SXM server for the client tests."""
     return FakeSXM(channels_response, live_update_response)

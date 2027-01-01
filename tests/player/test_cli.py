@@ -120,6 +120,11 @@ def stored_credentials_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("sxm.api.credentials.Credentials.load", staticmethod(_load))
 
+    async def _verify() -> bool:
+        return True
+
+    monkeypatch.setattr("sxm.api.credentials.Credentials.verify", staticmethod(_verify))
+
 
 def _set_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     # kept for call sites that used to seed env credentials; the
