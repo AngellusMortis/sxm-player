@@ -54,20 +54,22 @@ Homepage = "https://github.com/AngellusMortis/sxm-player"
 sxm = "sxm.__main__:main"
 
 [project.optional-dependencies]
-# mirrors of the uv dependency groups below (redis/kubernetes are dev-only
-# groups there, so pip users need these extras); `player` is the `sxm player`
-# half (the proxy-only `sxm server` needs none of these)
+# mirrors of the uv dependency groups below (redis/kubernetes/discord are
+# dev-only groups there, so pip users need these extras); `player` is the
+# `sxm player` half (the proxy-only `sxm server` needs none of these)
 redis = ["redis>=8"]
 kubernetes = ["kubernetes-asyncio>=37"]
 player = ["mutagen", "psutil", "sqlalchemy"]
+discord = ["discord.py>=2.6", "PyNaCl", "humanize"]
 
 [dependency-groups]
-# redis and kubernetes are opt-in: they are not in default-groups, so a
-# plain `uv sync` (and `just install`) skips them unless requested with
-# `uv sync --group redis` / `uv sync --group kubernetes`
+# redis, kubernetes and discord are opt-in: they are not in default-groups, so
+# a plain `uv sync` skips them unless requested with `uv sync --group redis` /
+# `uv sync --group kubernetes` / `uv sync --group discord`
 player = ["mutagen", "psutil", "sqlalchemy"]
 redis = ["redis>=8"]
 kubernetes = ["kubernetes-asyncio>=37"]
+discord = ["discord.py>=2.6", "PyNaCl", "humanize"]
 test = [
     # coverage-rich reads its config from pyproject.toml through anyconfig,
     # which needs its TOML extra to parse the file
@@ -94,9 +96,9 @@ docs = [
 # the dev tools run on the pinned dev toolchain (see .python-version)
 
 [tool.uv]
-# redis and kubernetes are opt-in: not in default-groups, so a plain
-# `uv sync` (and `just install`) skips them unless requested with
-# `uv sync --group redis` / `uv sync --group kubernetes`
+# redis, kubernetes and discord are opt-in: not in default-groups, so a plain
+# `uv sync` skips them unless requested with `uv sync --group redis` /
+# `uv sync --group kubernetes` / `uv sync --group discord`
 default-groups = ["player", "test", "dev", "docs"]
 
 ## build backend metadata

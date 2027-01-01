@@ -11,4 +11,11 @@ try:
 except ImportError:
     DebugPlayer = None
 
-__all__ = ["BasePlayer", "CLIPlayer", "DebugPlayer", "PlayerParam"]
+# discord.py is an optional dependency (`sxm-player[discord]`): the player
+# is only importable when the extra is installed
+try:
+    from sxm.player.discord.player import DiscordPlayer
+except ImportError:
+    DiscordPlayer = None
+
+__all__ = ["BasePlayer", "CLIPlayer", "DebugPlayer", "DiscordPlayer", "PlayerParam"]
