@@ -337,6 +337,22 @@ def test_default_logging_level(app: App, monkeypatch: pytest.MonkeyPatch) -> Non
     assert basic_config.call_args.kwargs["level"] == logging.INFO
 
 
+def test_log_file_defaults_to_storage_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test the default log file lives under the storage backend's files root."""
+    from sxm.api.storage import configure as configure_storage  # noqa: PLC0415
+    from sxm.api.storage.paths import default_log_file  # noqa: PLC0415
+    from sxm.cli.options import resolve_log_file  # noqa: PLC0415
+
+    configure_storage(tmp_path)
+    assert resolve_log_file(None) == default_log_file()
+    assert default_log_file() == tmp_path / "files" / "logs" / "player.log"
+    assert resolve_log_file("") is None
+    assert resolve_log_file(tmp_path / "custom.log") == tmp_path / "custom.log"
+    configure_storage(None)
+
+
 def test_default_logging_quiets_httpx(
     app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -89,15 +89,29 @@ OPTION_CACHE_DIR = Annotated[
         converter=_resolve_path,
     ),
 ]
+
+
+def _resolve_log_file(type_: type, tokens: list) -> object:  # type: ignore[ty:missing-type-argument]
+    """Map --log-file: unset -> None, `none` -> "", else the path."""
+    if not tokens:
+        return None
+    value = tokens[0].value
+    if value.lower() == "none":
+        return ""
+    return type_(value).resolve()
+
+
 OPTION_LOG_FILE = Annotated[
     Path | None,
     Parameter(
         alias="-l",
-        converter=_resolve_path,
+        converter=_resolve_log_file,
         help=(
-            "Additional log file written alongside the console log; format via "
-            "--log-file-handler (json by default). A file left by an earlier run "
-            "is renamed NAME.previous.EXT, and the file is rotated daily to "
+            "Log file written alongside the console log; format via "
+            "--log-file-handler (json by default). Defaults to "
+            "SXM_DATA_DIR/files/logs/player.log. Pass `none` to turn the log "
+            "file off. A file left by an earlier run is renamed "
+            "NAME.previous.EXT, and the file is rotated daily to "
             "NAME.1.EXT through NAME.5.EXT"
         ),
     ),
@@ -186,3 +200,14 @@ def _resolve_log_levels(
     file_verbose = verbose if log_file_verbose is None else log_file_verbose
 
     return verbose, file_verbose
+
+
+def resolve_log_file(log_file: Path | str | None) -> Path | None:
+    """Resolve the effective log file: unset -> storage default, `none` -> off."""
+    from sxm.api.storage.paths import default_log_file  # noqa: PLC0415
+
+    if log_file is None:
+        return default_log_file()
+    if isinstance(log_file, str):
+        return None
+    return log_file

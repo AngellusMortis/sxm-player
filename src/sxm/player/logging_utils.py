@@ -72,6 +72,7 @@ def configure_root_logger(
         )
 
         if log_file is not None:
+            log_file.parent.mkdir(parents=True, exist_ok=True)
             # every worker process writes the file itself, so each one
             # has to notice when the runner rotates it
             fh = logging.handlers.WatchedFileHandler(log_file)

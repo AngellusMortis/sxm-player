@@ -69,3 +69,8 @@ def secrets_root() -> Path:
 def files_root() -> Path:
     """Return the files subtree of the resolved storage root."""
     return storage_root() / "files"
+
+
+def default_log_file() -> Path:
+    """Return the default player log file under the files subtree."""
+    return files_root() / "logs" / "player.log"

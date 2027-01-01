@@ -354,6 +354,9 @@ def _root(root: RootApp) -> Callable[[], None]:  # type: ignore[valid-type]
         log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
     ) -> None:
         """Bind the universal options into CONTEXT, then dispatch."""
+        from sxm.cli.options import resolve_log_file  # noqa: PLC0415
+
+        log_file = resolve_log_file(log_file)  # type: ignore[arg-type]
         context = Context(
             output=output,
             cache_dir=cache_dir,
