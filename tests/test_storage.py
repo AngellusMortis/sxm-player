@@ -665,6 +665,18 @@ async def test_filesystem_secrets_warning_fires(
     assert "SXM_SECRETS_BACKEND" in caplog.text
 
 
+async def test_filesystem_secrets_warning_quiet_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test SXM_SECRETS_QUIET suppressing the filesystem secrets warning."""
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SXM_SECRETS_BACKEND", "filesystem")
+    monkeypatch.setenv("SXM_SECRETS_QUIET", "1")
+    with caplog.at_level("WARNING", logger="sxm.api.storage"):
+        get_secrets_backend()
+    assert "insecure" not in caplog.text
+
+
 async def test_unset_secrets_backend_probes_keyring(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

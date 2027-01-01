@@ -45,12 +45,12 @@ The world moved on: one distribution (`sxm-player`, PyPI), PyAV instead of ffmpe
 
 ### Phase 3 — Docs & Retirement
 
-1. `docs/docker.md`: install/pull, the three modes (proxy, archiver, Discord bot) with `docker run` examples, env var table (`SXM_USERNAME`, `SXM_PASSWORD`, `SXM_HOST`, `SXM_PORT`, `SXM_ARCHIVE`, `SXM_DISCORD_TOKEN`, `SXM_DATA_DIR`, `SXM_CACHE_DIR`, `SXM_STORAGE_BACKEND`), and both volumes documented: `/var/lib/sxm-player` (data: `files/archive|streams|processed` plus `secrets/`; mount as `-v sxm-data:/var/lib/sxm-player`) and `/var/cache/sxm-player` (cache: `channels/*.json`; mount as `-v sxm-cache:/var/cache/sxm-player`), noting the entrypoint defaults the env vars to these paths only when unset. Note `archive`/`streams` always use the filesystem backend (ignoring `SXM_STORAGE_BACKEND`); only `processed` respects it. Link from `README.md` and `docs/index.md`.
+1. `docs/docker.md`: install/pull, the three modes (proxy, archiver, Discord bot) with `docker run` examples, env var table (`SXM_HOST`, `SXM_PORT`, `SXM_ARCHIVE`, `SXM_DISCORD_TOKEN`, `SXM_DATA_DIR`, `SXM_CACHE_DIR`, `SXM_STORAGE_BACKEND`) plus stored credentials (from `sxm auth login`), and both volumes documented: `/var/lib/sxm-player` (data: `files/archive|streams|processed` plus `secrets/`; mount as `-v sxm-data:/var/lib/sxm-player`) and `/var/cache/sxm-player` (cache: `channels/*.json`; mount as `-v sxm-cache:/var/cache/sxm-player`), noting the entrypoint defaults the env vars to these paths only when unset. Note `archive`/`streams` always use the filesystem backend (ignoring `SXM_STORAGE_BACKEND`); only `processed` respects it. Link from `README.md` and `docs/index.md`.
 2. `HISTORY.md`: entry for the merge.
 3. Archive the `sxm-docker` GitHub repo.
 
 ## Tests
 
 - `docker build --target dev` and `docker build --target prod` in CI (load only on PRs).
-- Smoke test in `container.yml`: run the image with `SXM_USERNAME`/`SXM_PASSWORD` unset and assert it exits non-zero on the credential prompt, and with `SXM_HOST` set it binds 9999 — or, if smoke tests prove flaky in CI, a local-only `just docker` recipe.
+- Smoke test in `container.yml`: run the image with no stored credentials and assert it exits non-zero, and with `SXM_HOST` set it binds 9999 — or, if smoke tests prove flaky in CI, a local-only `just docker` recipe.
 - Existing suite unchanged: `./.bin/test.sh`, `ruff`, `rumdl`, `ty`.

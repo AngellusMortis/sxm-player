@@ -28,7 +28,7 @@ Because the proxy serves many concurrent clients, the worker wraps every request
 
 ## Failure and Recovery
 
-The worker exits when its process is terminated (a reset after upstream SXM trouble) or crashes, and both end the same way. A rejected password is neither: `authenticate()` returns `False` instead of raising and the worker does not check it, so it keeps serving on an anonymous session that can browse the lineup but cannot play anything. The main loop notices a dead worker and handles it specially: it does not respawn the worker itself but marks the connection down and retries on the exponential backoff ladder, announcing every reconnect through `SXM_STATUS`. A [`RESET_SXM`](status-worker.md) from the status worker tears it down preemptively when the proxy answers slowly or not at all.
+The worker exits when its process is terminated (a reset after upstream SXM trouble) or crashes, and both end the same way. A rejected refresh token is neither: `authenticate()` returns `False` instead of raising and the worker does not check it, so it keeps serving on an anonymous session that can browse the lineup but cannot play anything. The main loop notices a dead worker and handles it specially: it does not respawn the worker itself but marks the connection down and retries on the exponential backoff ladder, announcing every reconnect through `SXM_STATUS`. A [`RESET_SXM`](status-worker.md) from the status worker tears it down preemptively when the proxy answers slowly or not at all.
 
 ```mermaid
 flowchart TD

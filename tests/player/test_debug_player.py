@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, override
 
 import pytest
 
-from sxm.player.cli import handle_event
+from sxm.cli.player import handle_event
 from sxm.player.debug.worker import DebugWorker
 from sxm.player.event_queue import EventTypes, Queue
 from sxm.player.models import PlayerState
@@ -72,8 +72,6 @@ class Harness:
             "runner": runner,
             "state": state,
             "verbose": True,
-            "username": "u",
-            "password": "p",
             "host": "127.0.0.1",
             "port": 9999,
             "output_folder": None,

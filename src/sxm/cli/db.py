@@ -11,9 +11,9 @@ from typing import Annotated, Any
 
 import cyclopts
 from cyclopts import App, CycloptsPanel, Parameter
-from rich.console import Console
 from rich.table import Table
 
+from sxm.cli.common import stdout_console
 from sxm.player.db import merge_db, reset_db, search_db
 
 
@@ -123,7 +123,7 @@ def search(
         )
         return 0
 
-    console = Console(highlight=False)
+    console = stdout_console()
     table = Table("Kind", "Title", "Artist / Show", "Channel", "Aired", "File")
     for result in results:
         table.add_row(

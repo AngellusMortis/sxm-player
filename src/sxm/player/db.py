@@ -18,7 +18,7 @@ from sqlalchemy.pool import NullPool
 from sxm.api.clients.filesystem import _validate_key
 from sxm.api.storage import get_processed_storage_backend
 from sxm.api.storage.file import FileSystemStorageBackend
-from sxm.player.models import DBEpisode, DBSong
+from sxm.player.db_models import DBEpisode, DBSong
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
@@ -131,7 +131,7 @@ def init_db(
     reset: bool | None = False,
 ) -> Session:
     """Initialize song database connection."""
-    from sxm.player.models import Base  # noqa: PLC0415
+    from sxm.player.db_models import Base  # noqa: PLC0415
 
     Path(base_folder).mkdir(exist_ok=True, parents=True)
 

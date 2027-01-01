@@ -1,0 +1,461 @@
+"""Console script for sxm."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import logging
+import pathlib
+import sys
+from enum import StrEnum
+from typing import Annotated, Any, NoReturn, override
+
+from cyclopts import App, Parameter
+from pydantic import BaseModel, ConfigDict
+from rich.text import Text
+
+from sxm import QualitySize, SXMClient, XMChannel
+from sxm.cli import common
+
+try:
+    from sxm.player.command import PlayerApp
+except ImportError:  # player extra not installed (sxm server still works)
+    from typing import Any as _Any
+
+    PlayerApp = _Any  # type: ignore[assignment,misc]
+
+
+ERROR_CSV_LINEUP_ONLY = "csv output is only available for the channel lineup"
+
+
+class RootApp(App):
+    """
+    The root `sxm` app, stripping group options before subcommands.
+
+    Cyclopts resolves commands from the token stream before binding
+    parameters, so a `GroupApp` registered as a subcommand never sees
+    its own leading options. Strip them here, at the root, where the
+    full token list is still available.
+    """
+
+    @override
+    def __call__(self, tokens=None, **kwargs):  # noqa: ANN001, ANN003, ANN204
+        """Dispatch via the meta app, which binds the universal options."""
+        if tokens is None:
+            tokens = sys.argv[1:]
+        elif isinstance(tokens, str):
+            tokens = tokens.split()
+        else:
+            tokens = list(tokens)
+        if self._meta_parent is None and not getattr(self, "_meta_active", False):
+            # the meta default binds --output/--cache-dir from anywhere in
+            # the token stream into CONTEXT, then re-dispatches; the meta
+            # app itself (whose _meta_parent is this app) skips this
+            return self.meta(tokens, **kwargs)
+        # the meta app's command table lives on its parent
+        commands = (
+            self._meta_parent._commands  # noqa: SLF001
+            if self._meta_parent is not None
+            else self._commands
+        )
+        if tokens and isinstance(commands.get(tokens[0]), GroupApp):
+            group = commands[tokens[0]]
+            tokens = [*tokens[:1], *group._strip_group_options(tokens[1:])]  # noqa: SLF001  # type: ignore[ty:missing-attribute]
+        if (
+            tokens
+            and len(tokens) > 1
+            and isinstance(commands.get(tokens[0]), PlayerApp)
+        ):
+            # PlayerApp.__call__ never runs via parent dispatch either;
+            # prepare the player-class options here so help shows them
+            player = commands[tokens[0]]
+            prepare = getattr(player, "_prepare", None)
+            if prepare is not None:
+                prepare(tokens[1:])
+        return super().__call__(tokens, **kwargs)
+
+
+app = RootApp(name="sxm")
+
+
+class OutputChoice(StrEnum):
+    """Format command results are printed in."""
+
+    AUTO = "auto"
+    RICH = "rich"
+    JSON = "json"
+
+
+class ChannelsOutputChoice(StrEnum):
+    """Format `sxm channels` results are printed in."""
+
+    AUTO = "auto"
+    RICH = "rich"
+    JSON = "json"
+    CSV = "csv"
+
+
+class DownloadFormat(StrEnum):
+    """Container an episode download is saved in."""
+
+    M4A = "m4a"
+    MP3 = "mp3"
+    AAC = "aac"
+
+
+class Context(BaseModel):
+    """
+    Process-wide options for the `sxm` command.
+
+    Set once by the root default command and read by every subcommand,
+    so universally used options live on `sxm` itself rather than on
+    each command group.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    output: OutputChoice | ChannelsOutputChoice = ChannelsOutputChoice.AUTO
+    cache_dir: pathlib.Path | None = None
+
+
+# commands read the context set by the root default before dispatching
+CONTEXT = Context()
+
+
+OPTION_VERBOSE = Annotated[
+    bool, Parameter(alias="-v", env_var="SXM_DEBUG", help="Enable debug logging")
+]
+OPTION_QUIET = Annotated[
+    bool,
+    Parameter(
+        alias="-q",
+        env_var="SXM_QUIET",
+        help="Reduce logging verbosity (ERROR level)",
+    ),
+]
+
+
+def _by_value(type_: type, tokens: list) -> object:  # type: ignore[ty:missing-type-argument]
+    # Cyclopts matches Enum members by name (`large-256k`); the CLI takes
+    # the member value (`LARGE`), as click did
+    return type_(tokens[0].value)
+
+
+OPTION_QUALITY = Annotated[
+    QualitySize,
+    Parameter(
+        env_var="SXM_QUALITY",
+        help="Sets stream quality.",
+        converter=_by_value,
+        choices=[member.value for member in QualitySize],
+        show_default=lambda value: value.value,
+    ),
+]
+OPTION_OUTPUT = Annotated[
+    OutputChoice,
+    Parameter(
+        alias="-o",
+        env_var="SXM_OUTPUT",
+        help=(
+            "Command output format: rich, json, or auto "
+            "(rich when attached to a terminal, json otherwise)"
+        ),
+    ),
+]
+# only the lineup has a csv form, so the `channels` group takes its own
+# choices and Cyclopts rejects csv on every other command
+OPTION_CHANNELS_OUTPUT = Annotated[
+    ChannelsOutputChoice,
+    Parameter(
+        alias="-o",
+        env_var="SXM_OUTPUT",
+        help=(
+            "Command output format: rich, json, or auto (rich when attached to a "
+            "terminal, json otherwise); csv prints the lineup as CSV"
+        ),
+    ),
+]
+
+
+# like the other path options, resolve --cache-dir to an absolute path
+# at parse time so the storage root never depends on the working directory
+def _resolve_path(type_: type, tokens: list) -> object:  # type: ignore[ty:missing-type-argument]
+    return type_(tokens[0].value).resolve() if tokens else None
+
+
+OPTION_CACHE_DIR = Annotated[
+    pathlib.Path | None,
+    Parameter(
+        env_var="SXM_CACHE_DIR",
+        help=(
+            "Storage root for the channel lineup cache (and secrets); "
+            "defaults to the platform cache directory under sxm-player"
+        ),
+        converter=_resolve_path,
+    ),
+]
+OPTION_DOWNLOAD_FORMAT = Annotated[
+    DownloadFormat | None,
+    Parameter(
+        alias="--format",
+        converter=_by_value,
+        choices=[member.value for member in DownloadFormat],
+        help=(
+            "Audio format to save: m4a, mp3 or aac (defaults to m4a; "
+            "m4a and mp3 need the PyAV library)"
+        ),
+    ),
+]
+
+
+def _setup_logging(*, verbose: bool, quiet: bool) -> None:
+    if verbose:
+        logging.basicConfig(level=logging.DEBUG)
+    elif quiet:
+        logging.basicConfig(level=logging.ERROR)
+    else:
+        logging.basicConfig(level=logging.INFO)
+        # httpx logs every request at INFO, which drowns out useful output
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def _wants_json(output: OutputChoice | ChannelsOutputChoice) -> bool:
+    # auto follows the terminal: rich for humans, json for pipes and scripts
+    if output == OutputChoice.AUTO:
+        return not sys.stdout.isatty()
+    return output == OutputChoice.JSON
+
+
+@app.meta.default
+def _root(
+    *tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)],
+    output: OPTION_CHANNELS_OUTPUT = ChannelsOutputChoice.AUTO,
+    cache_dir: OPTION_CACHE_DIR = None,
+) -> None:
+    """Bind the universal options into CONTEXT, then dispatch."""
+    CONTEXT.output = output
+    CONTEXT.cache_dir = cache_dir
+    # the meta binding already consumed --output/--cache-dir from the
+    # token stream, so inject them into the command's parse=False slots
+    command, bound, ignored = app.parse_args(tokens)
+    if output == ChannelsOutputChoice.CSV and "output" not in ignored:
+        # only the lineup command declares ChannelsOutputChoice; every
+        # other command's output slot is OutputChoice, which has no csv
+        _error("csv output is only available for the channel lineup")
+        raise SystemExit(2)
+    extra = {
+        key: (output if key == "output" else cache_dir)
+        for key in ("output", "cache_dir")
+        if key in ignored
+    }
+    command(*bound.args, **bound.kwargs, **extra)
+
+
+def _emit_json(payload: dict[str, Any] | list[Any]) -> None:
+    print(json.dumps(payload, indent=2))  # noqa: T201
+
+
+def _emit_lineup_csv(raw_channels: list[dict[str, Any]]) -> None:
+    """Print the lineup as CSV, one channel per row in lineup order."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(("channel_number", "name", "channel_id", "type"))
+    for raw_channel in raw_channels:
+        channel = XMChannel.from_dict(raw_channel)
+        if channel.is_xtra:
+            channel_type = "xtra"
+        elif channel.ip_only:
+            channel_type = "streaming"
+        else:
+            channel_type = "satellite"
+        writer.writerow(
+            (channel.channel_number, channel.name, channel.id, channel_type)
+        )
+    print(buffer.getvalue(), end="")  # noqa: T201
+
+
+def _error(message: str) -> None:
+    """Print an error message in red to stderr."""
+    common.stderr_console().print(Text(message, style="red"))
+
+
+def _warning(message: str) -> None:
+    """Print a warning message in yellow to stderr."""
+    common.stderr_console().print(Text(message, style="yellow"))
+
+
+def _fail(message: str, output: OutputChoice | ChannelsOutputChoice) -> NoReturn:
+    if _wants_json(output):
+        _emit_json({"error": message})
+    else:
+        _error(message)
+    raise SystemExit(1)
+
+
+NOT_LOGGED_IN = (
+    "Not logged in. Run 'sxm auth login' first (see docs/usage.md#credentials)."
+)
+
+
+def _is_logged_in() -> bool:
+    """Return whether stored credentials exist with a live refresh token."""
+    import asyncio  # noqa: PLC0415
+
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
+
+    creds = asyncio.run(Credentials.load())
+    return bool(
+        creds is not None
+        and creds.refresh_token
+        and not creds.is_expired("refresh_token_expires_at")
+    )
+
+
+def _require_login(output: OutputChoice | ChannelsOutputChoice) -> None:
+    """Fail unless stored credentials exist and the refresh token is live."""
+    if not _is_logged_in():
+        _fail(NOT_LOGGED_IN, output)
+
+
+def _fail_already_logged_in() -> NoReturn:
+    _error("Already logged in. Run 'sxm auth logout' or 'sxm auth export' first.")
+    raise SystemExit(1)
+
+
+def _fail_not_logged_in() -> NoReturn:
+    _error(NOT_LOGGED_IN)
+    raise SystemExit(1)
+
+
+def _resolve_channel_filter(
+    sxm: SXMClient, channel_id: str | None, output: OutputChoice | ChannelsOutputChoice
+) -> XMChannel | None:
+    """Resolve the optional `--channel-id` filter to an XMChannel."""
+    if channel_id is None:
+        return None
+    channel = sxm.get_channel(channel_id)
+    if channel is None:
+        _fail(f"No channel found for '{channel_id}'", output)
+    return channel
+
+
+class GroupApp(App):
+    """
+    An App whose group options may precede a subcommand name.
+
+    Cyclopts binds leading options to the default command, so
+    `channels --verbose now-playing octane` would leave `octane` unused.
+    Strip the group's own value-taking options (and bare flags) from
+    in front of a subcommand token; the subcommand re-declares them.
+    """
+
+    @override
+    def __call__(self, tokens=None, **kwargs):  # noqa: ANN001, ANN003, ANN204
+        """Dispatch, stripping group options before subcommands."""
+        # called directly (not via the root app); the root strips first
+        if tokens is None:
+            tokens = sys.argv[1:]
+        elif isinstance(tokens, str):
+            tokens = tokens.split()
+        else:
+            tokens = list(tokens)
+        return super().__call__(self._strip_group_options(tokens), **kwargs)
+
+    def _strip_group_options(self, tokens: list[str]) -> list[str]:
+        for index, token in enumerate(tokens):
+            if token in self._commands and token not in ("--help", "-h", "--version"):
+                kept: list[str] = []
+                skip = False
+                for tok in tokens[:index]:
+                    if skip:
+                        skip = False
+                        continue
+                    if tok.startswith("-") and "=" not in tok:
+                        skip = True  # drop the option and its value
+                        continue
+                    if tok.startswith("-"):
+                        continue
+                return kept + tokens[index:]
+        return tokens
+
+
+__all__ = [
+    "_DownloadProgress",
+    "_EpisodeDownloadError",
+    "_download_segment",
+    "_episode_audio_seconds",
+    "_format_rate",
+    "_format_seconds",
+    "_iter_download_audio",
+    "_remove_partial_download",
+    "_write_audio_file",
+    "app",
+    "auth_app",
+    "channels_app",
+    "episodes_app",
+    "episodes_download",
+    "main",
+    "shows_app",
+]
+
+from sxm.cli.auth import auth_app  # noqa: E402
+from sxm.cli.channels import channels_app  # noqa: E402
+from sxm.cli.episodes import (  # noqa: E402
+    _download_segment,
+    _DownloadProgress,
+    _episode_audio_seconds,
+    _EpisodeDownloadError,
+    _format_rate,
+    _format_seconds,
+    _iter_download_audio,
+    _remove_partial_download,
+    _write_audio_file,
+    episodes_app,
+    episodes_download,
+)
+from sxm.cli.shows import shows_app  # noqa: E402
+
+app.command(auth_app, name="auth")
+app.command(channels_app, name="channels")
+app.command(shows_app, name="shows")
+app.command(episodes_app, name="episodes")
+
+
+def main(args: list[str] | None = None) -> None:
+    """
+    Entrypoint for the SXM CLI; `args` defaults to sys.argv[1:], so callers.
+
+    (the sxm.player module alias) can dispatch into a subcommand directly.
+    """
+    app(args)
+
+
+def _player_unavailable() -> None:
+    """Stands in for the player commands without the player extra installed."""
+    _error(
+        "the player commands need the 'player' extra: pip install 'sxm-player[player]'"
+    )
+    raise SystemExit(1)
+
+
+from sxm.cli.server import server_app  # noqa: E402
+
+app.command(server_app, name="server")
+
+# the player commands live in sxm.player, whose dependencies ship as the
+# 'player' extra; without them the `sxm` CLI still works and the commands
+# explain how to enable them
+try:
+    from sxm.cli.db import db_app
+    from sxm.cli.player import player_app
+except ImportError:
+    app.command(name="player")(_player_unavailable)
+    app.command(name="db")(_player_unavailable)
+else:
+    app.command(player_app, name="player")
+    app.command(db_app, name="db")
+
+
+if __name__ == "__main__":
+    main()

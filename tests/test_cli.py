@@ -28,28 +28,28 @@ from sxm.api import shows as shows_api
 from sxm.api.payloads import episode_payload, show_detail_payload, show_payload
 from sxm.api.storage.paths import cache_root, storage_root
 from sxm.cli import (
-    OutputChoice,
     _download_segment,
     _DownloadProgress,
     _episode_audio_seconds,
     _EpisodeDownloadError,
-    _format_aired,
-    _format_duration,
     _format_rate,
     _format_seconds,
     _iter_download_audio,
-    _player_unavailable,
-    _print_episode_table,
-    _print_record,
     _remove_partial_download,
-    _resolve_credentials,
     _write_audio_file,
     channels_app,
     episodes_download,
 )
 from sxm.cli import app as cli_app
+from sxm.cli.common import (
+    format_aired,
+    format_duration,
+    print_episode_table,
+    print_record,
+)
+from sxm.cli.player import main
+from sxm.cli.server import server
 from sxm.models import QualitySize, XMChannel
-from sxm.player.cli import main, server
 from tests._adts import adts_bytes
 
 if TYPE_CHECKING:
@@ -64,8 +64,6 @@ def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # leak credentials or config into the tests
     """Remove SXM credentials from the environment."""
     for var in [
-        "SXM_USERNAME",
-        "SXM_PASSWORD",
         "SXM_PORT",
         "SXM_HOST",
         "SXM_DEBUG",
@@ -81,6 +79,21 @@ def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(var, raising=False)
 
 
+@pytest.fixture(name="stored_credentials", autouse=True)
+def stored_credentials_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Seed live stored credentials for the login gate."""
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
+
+    creds = Credentials(
+        refresh_token="refresh-token", refresh_token_expires_at=9999999999.0
+    )
+
+    async def _load(*args: object, **kwargs: object) -> Credentials:
+        return creds
+
+    monkeypatch.setattr("sxm.api.credentials.Credentials.load", staticmethod(_load))
+
+
 @pytest.fixture(name="plain_cli_output", autouse=True)
 def plain_cli_output_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # cyclopts renders help at the detected console width; pin a wide
@@ -89,6 +102,13 @@ def plain_cli_output_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     for var in ["GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS"]:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("COLUMNS", "200")
+    # a Console created by an earlier test under a real tty caches
+    # is_terminal=True; drop the singletons so this test's Console is
+    # created under pytest capture (not a tty)
+    import sxm.cli.common as _common  # noqa: PLC0415
+
+    monkeypatch.setattr(_common, "_stdout_console", None)
+    monkeypatch.setattr(_common, "_stderr_console", None)
 
 
 @pytest.fixture(name="isolated_channel_cache", autouse=True)
@@ -131,7 +151,8 @@ def _mock_cli_client(monkeypatch: pytest.MonkeyPatch) -> None:
     # real scalars so the json output path can serialize the mock
     client = MagicMock()
     client.get_channels.return_value = []
-    monkeypatch.setattr("sxm.cli.SXMClient", MagicMock(return_value=client))
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", MagicMock(return_value=client))
 
 
 @pytest.fixture(name="xm_channels")
@@ -177,7 +198,13 @@ def test_verbose_flag(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
     _mock_cli_client(monkeypatch)
 
-    code, _output = _run(app, ["channels", "--verbose", "-U", "u", "-P", "p"])
+    code, _output = _run(
+        app,
+        [
+            "channels",
+            "--verbose",
+        ],
+    )
 
     assert code == 0
     assert basic_config.call_args.kwargs["level"] == logging.DEBUG
@@ -192,7 +219,7 @@ def test_cache_dir_flag_configures_storage_root(
     monkeypatch.setattr("sxm.api.storage.paths._PROCESS_OVERRIDE", None, raising=False)
     code, _output = _run(
         app,
-        ["channels", "-U", "u", "-P", "p", "--cache-dir", str(tmp_path / "custom")],
+        ["channels", "--cache-dir", str(tmp_path / "custom")],
     )
     assert code == 0
     assert storage_root() == (tmp_path / "custom").resolve()
@@ -204,7 +231,12 @@ def test_cache_dir_env_var_configures_storage_root(
     """Test SXM_CACHE_DIR configuring the cache root."""
     _mock_cli_client(monkeypatch)
     monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "from-env"))
-    code, _output = _run(app, ["channels", "-U", "u", "-P", "p"])
+    code, _output = _run(
+        app,
+        [
+            "channels",
+        ],
+    )
     assert code == 0
     assert cache_root() == (tmp_path / "from-env").resolve()
 
@@ -217,7 +249,7 @@ def test_cache_dir_flag_beats_env_var(
     monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "from-env"))
     code, _output = _run(
         app,
-        ["channels", "-U", "u", "-P", "p", "--cache-dir", str(tmp_path / "from-flag")],
+        ["channels", "--cache-dir", str(tmp_path / "from-flag")],
     )
     assert code == 0
     assert storage_root() == (tmp_path / "from-flag").resolve()
@@ -230,17 +262,14 @@ def test_now_playing_accepts_cache_dir(
     client = MagicMock()
     client.get_channel.return_value = MagicMock(is_xtra=False)
     client.get_now_playing.return_value = None
-    monkeypatch.setattr("sxm.cli.SXMClient", MagicMock(return_value=client))
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", MagicMock(return_value=client))
     code, _output = _run(
         app,
         [
             "channels",
             "now-playing",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--cache-dir",
             str(tmp_path / "custom"),
         ],
@@ -256,7 +285,13 @@ def test_quiet_flag(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
     _mock_cli_client(monkeypatch)
 
-    code, _output = _run(app, ["channels", "--quiet", "-U", "u", "-P", "p"])
+    code, _output = _run(
+        app,
+        [
+            "channels",
+            "--quiet",
+        ],
+    )
 
     assert code == 0
     assert basic_config.call_args.kwargs["level"] == logging.ERROR
@@ -269,7 +304,12 @@ def test_quiet_env_var(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     _mock_cli_client(monkeypatch)
     monkeypatch.setenv("SXM_QUIET", "true")
 
-    code, _output = _run(app, ["channels", "-U", "u", "-P", "p"])
+    code, _output = _run(
+        app,
+        [
+            "channels",
+        ],
+    )
 
     assert code == 0
     assert basic_config.call_args.kwargs["level"] == logging.ERROR
@@ -281,7 +321,12 @@ def test_default_logging_level(app: App, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr("sxm.cli.logging.basicConfig", basic_config)
     _mock_cli_client(monkeypatch)
 
-    code, _output = _run(app, ["channels", "-U", "u", "-P", "p"])
+    code, _output = _run(
+        app,
+        [
+            "channels",
+        ],
+    )
 
     assert code == 0
     assert basic_config.call_args.kwargs["level"] == logging.INFO
@@ -300,7 +345,12 @@ def test_default_logging_quiets_httpx(
     original_level = httpx_logger.level
 
     try:
-        code, _output = _run(app, ["channels", "-U", "u", "-P", "p"])
+        code, _output = _run(
+            app,
+            [
+                "channels",
+            ],
+        )
 
         assert code == 0
         assert httpx_logger.level == logging.WARNING
@@ -362,16 +412,17 @@ def test_channels_lineup(
     client = MagicMock()
     client.get_channels.return_value = channels_response
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
-        ["channels", "--username", "u", "--password", "p", "--output", "rich"],
+        ["channels", "--output", "rich"],
     )
 
     assert code == 0
     client_cls.assert_called_once_with(
-        "u", "p", quality=QualitySize.LARGE_256k, channel_cache=True
+        quality=QualitySize.LARGE_256k, channel_cache=True
     )
     client.get_channels.assert_called_once_with(
         xtra_channels=True, channel_type=None, sort=None
@@ -388,11 +439,10 @@ def test_channels_lineup_json(
     client = MagicMock()
     client.get_channels.return_value = channels_response
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
-    code, _output = _run(
-        app, ["channels", "--username", "u", "--password", "p", "--output", "json"]
-    )
+    code, _output = _run(app, ["channels", "--output", "json"])
 
     assert code == 0
     client.get_channels.assert_called_once_with(
@@ -407,7 +457,8 @@ def test_channels_lineup_filters(
     client = MagicMock()
     client.get_channels.return_value = channels_response
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
@@ -417,10 +468,6 @@ def test_channels_lineup_filters(
             "music--rock",
             "--sort",
             "ALPHABETICAL_ASC",
-            "--username",
-            "u",
-            "--password",
-            "p",
             "--output",
             "json",
         ],
@@ -444,9 +491,15 @@ def test_channels_lineup_defaults_to_json_when_piped(
     client = MagicMock()
     client.get_channels.return_value = channels_response
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
-    code, output = _run(app, ["channels", "--username", "u", "--password", "p"])
+    code, output = _run(
+        app,
+        [
+            "channels",
+        ],
+    )
 
     assert code == 0
     assert json.loads(output) == channels_response
@@ -458,11 +511,10 @@ def test_channels_lineup_csv(
     """Test channels lineup as csv."""
     client = MagicMock()
     client.get_channels.return_value = channels_response
-    monkeypatch.setattr("sxm.cli.SXMClient", MagicMock(return_value=client))
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", MagicMock(return_value=client))
 
-    code, output = _run(
-        app, ["channels", "--username", "u", "--password", "p", "--output", "csv"]
-    )
+    code, output = _run(app, ["channels", "--output", "csv"])
 
     assert code == 0
     client.get_channels.assert_called_once_with(
@@ -494,11 +546,10 @@ def test_channels_lineup_csv(
 def test_channels_single_csv(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test channels single channel as csv."""
     client_cls = MagicMock()
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
-    code, output = _run(
-        app, ["channels", "-U", "u", "-P", "p", "--output", "csv", "octane"]
-    )
+    code, output = _run(app, ["channels", "--output", "csv", "octane"])
 
     assert code == 1
     assert "csv output is only available for the channel lineup" in output
@@ -522,9 +573,10 @@ def test_csv_output_outside_lineup(
 ) -> None:
     """Test csv output on commands other than the channels lineup."""
     client_cls = MagicMock()
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
-    code, _output = _run(app, [*args, "-U", "u", "-P", "p", "--output", "csv"])
+    code, _output = _run(app, [*args, "--output", "csv"])
 
     # click turns the choice down as a usage error before the command runs
     assert code == 2
@@ -538,11 +590,12 @@ def test_channels_single(
     client = MagicMock()
     client.get_channel.return_value = octane_channel
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
-        ["channels", "-U", "u", "-P", "p", "--output", "rich", "octane"],
+        ["channels", "--output", "rich", "octane"],
     )
 
     assert code == 0
@@ -559,11 +612,10 @@ def test_channels_single_json(
     client = MagicMock()
     client.get_channel.return_value = octane_channel
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
-    code, output = _run(
-        app, ["channels", "-U", "u", "-P", "p", "--output", "json", "octane"]
-    )
+    code, output = _run(app, ["channels", "--output", "json", "octane"])
 
     assert code == 0
     # the same XMChannel payload the proxy serves at /api/channels/octane/
@@ -575,11 +627,12 @@ def test_channels_single_unknown(app: App, monkeypatch: pytest.MonkeyPatch) -> N
     client = MagicMock()
     client.get_channel.return_value = None
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
-        ["channels", "-U", "u", "-P", "p", "--output", "rich", "bogus"],
+        ["channels", "--output", "rich", "bogus"],
     )
 
     assert code == 1
@@ -593,11 +646,10 @@ def test_channels_single_unknown_errors_as_json(
     client = MagicMock()
     client.get_channel.return_value = None
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
-    code, output = _run(
-        app, ["channels", "-U", "u", "-P", "p", "--output", "json", "bogus"]
-    )
+    code, output = _run(app, ["channels", "--output", "json", "bogus"])
 
     assert code == 1
     assert json.loads(output) == {"error": "No channel found for 'bogus'"}
@@ -613,11 +665,10 @@ def test_channels_single_options_after_positional(
     client = MagicMock()
     client.get_channel.return_value = octane_channel
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
-    code, output = _run(
-        app, ["channels", "octane", "-U", "u", "-P", "p", "--output", "json"]
-    )
+    code, output = _run(app, ["channels", "octane", "--output", "json"])
 
     assert code == 0
     client.get_channel.assert_called_once_with("octane")
@@ -631,28 +682,31 @@ def test_channels_single_equals_spelling_after_positional(
     client = MagicMock()
     client.get_channel.return_value = octane_channel
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
-        app, ["channels", "octane", "--output=json", "-U", "u", "-P", "p"]
+        app,
+        [
+            "channels",
+            "octane",
+            "--output=json",
+        ],
     )
 
     assert code == 0
     assert json.loads(output) == octane_channel.model_dump()
 
 
-def test_channels_single_envvars_only(
+def test_channels_single_bare_invocation(
     app: App, octane_channel: XMChannel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test channels single channel with credentials from the environment."""
-    # credentials from the environment let the bare invocation resolve
-    # without prompting
-    monkeypatch.setenv("SXM_USERNAME", "u")
-    monkeypatch.setenv("SXM_PASSWORD", "p")
+    """Test channels single channel with a bare invocation."""
     client = MagicMock()
     client.get_channel.return_value = octane_channel
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(app, ["channels", "--output", "json", "octane"])
 
@@ -671,20 +725,15 @@ def test_player_help_registers_default_cli_player(app: App) -> None:
 
 
 def test_server_invokes_supervisor(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test server calling _supervise without a player or archiver."""
-    # `sxm server` delegates to the player app's supervision entrypoint
-    # with no player or archiver configured
+    """Test server calling _run_proxy without a player or archiver."""
+    # `sxm server` runs the HTTP proxy in-process, no runner or workers
     supervise = MagicMock(return_value=0)
-    monkeypatch.setattr("sxm.player.cli._supervise", supervise)
+    monkeypatch.setattr("sxm.cli.server._run_proxy", supervise)
 
     code, _output = _run(
         app,
         [
             "server",
-            "--username",
-            "u",
-            "--password",
-            "p",
             "--port",
             "1234",
             "--host",
@@ -696,28 +745,19 @@ def test_server_invokes_supervisor(app: App, monkeypatch: pytest.MonkeyPatch) ->
     kwargs = supervise.call_args.kwargs
     assert kwargs["port"] == 1234
     assert kwargs["host"] == "10.0.0.1"
-    assert kwargs["username"] == "u"
-    assert kwargs["password"] == "p"
     assert kwargs["quality"] == QualitySize.LARGE_256k
     assert kwargs["precache"] is True
-    # no player, no archiver: the supervision defaults stay unset
-    assert "klass" not in kwargs
-    assert "output_folder" not in kwargs
 
 
 def test_server_options(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test server passing its options on to _supervise."""
+    """Test server passing its options on to _run_proxy."""
     supervise = MagicMock(return_value=0)
-    monkeypatch.setattr("sxm.player.cli._supervise", supervise)
+    monkeypatch.setattr("sxm.cli.server._run_proxy", supervise)
 
     code, _output = _run(
         app,
         [
             "server",
-            "-U",
-            "user",
-            "-P",
-            "pass",
             "-p",
             "9998",
             "-h",
@@ -745,7 +785,8 @@ def test_now_playing(
     client.get_channel.return_value = channel
     client.get_now_playing.return_value = live_update_response
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
@@ -753,10 +794,6 @@ def test_now_playing(
             "channels",
             "now-playing",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "rich",
         ],
@@ -779,7 +816,8 @@ def test_now_playing_json(
     client.get_channel.return_value = channel
     client.get_now_playing.return_value = live_update_response
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
@@ -787,10 +825,6 @@ def test_now_playing_json(
             "channels",
             "now-playing",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -828,22 +862,15 @@ def test_now_playing_after_group_options(
     client.get_channel.return_value = channel
     client.get_now_playing.return_value = live_update_response
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
         [
             "channels",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "now-playing",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "rich",
         ],
@@ -859,7 +886,8 @@ def test_now_playing_unknown_channel(app: App, monkeypatch: pytest.MonkeyPatch) 
     client = MagicMock()
     client.get_channel.return_value = None
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
@@ -867,10 +895,6 @@ def test_now_playing_unknown_channel(app: App, monkeypatch: pytest.MonkeyPatch) 
             "channels",
             "now-playing",
             "bogus",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "rich",
         ],
@@ -885,7 +909,8 @@ def test_now_playing_errors_as_json(app: App, monkeypatch: pytest.MonkeyPatch) -
     client = MagicMock()
     client.get_channel.return_value = None
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
@@ -893,10 +918,6 @@ def test_now_playing_errors_as_json(app: App, monkeypatch: pytest.MonkeyPatch) -
             "channels",
             "now-playing",
             "bogus",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -913,10 +934,16 @@ def test_now_playing_no_data(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     client.get_channel.return_value = channel
     client.get_now_playing.return_value = None
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
-        app, ["channels", "now-playing", "octane", "-U", "u", "-P", "p"]
+        app,
+        [
+            "channels",
+            "now-playing",
+            "octane",
+        ],
     )
 
     assert code == 1
@@ -930,7 +957,8 @@ def test_now_playing_xtra_channel(app: App, monkeypatch: pytest.MonkeyPatch) -> 
     client = MagicMock()
     client.get_channel.return_value = channel
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
@@ -938,10 +966,6 @@ def test_now_playing_xtra_channel(app: App, monkeypatch: pytest.MonkeyPatch) -> 
             "channels",
             "now-playing",
             "octane-just-music",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "rich",
         ],
@@ -963,7 +987,8 @@ def test_now_playing_xtra_channel_as_json(
     client = MagicMock()
     client.get_channel.return_value = channel
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
 
     code, output = _run(
         app,
@@ -971,10 +996,6 @@ def test_now_playing_xtra_channel_as_json(
             "channels",
             "now-playing",
             "octane-just-music",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -996,14 +1017,20 @@ def test_quality_env_var(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     client = MagicMock()
     client.get_channels.return_value = []
     client_cls = MagicMock(return_value=client)
-    monkeypatch.setattr("sxm.cli.SXMClient", client_cls)
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", client_cls)
     monkeypatch.setenv("SXM_QUALITY", "SMALL")
 
-    code, _output = _run(app, ["channels", "-U", "u", "-P", "p"])
+    code, _output = _run(
+        app,
+        [
+            "channels",
+        ],
+    )
 
     assert code == 0
     client_cls.assert_called_once_with(
-        "u", "p", quality=QualitySize.SMALL_64k, channel_cache=True
+        quality=QualitySize.SMALL_64k, channel_cache=True
     )
 
 
@@ -1016,7 +1043,8 @@ def sample_json(name: str) -> dict[str, Any]:
 
 
 def _install_client(monkeypatch: pytest.MonkeyPatch, client: MagicMock) -> None:
-    monkeypatch.setattr("sxm.cli.SXMClient", MagicMock(return_value=client))
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", MagicMock(return_value=client))
 
 
 def test_shows_search_json(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1032,10 +1060,6 @@ def test_shows_search_json(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
             "shows",
             "search",
             "howard",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1055,7 +1079,7 @@ def test_shows_search_rich(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
 
     code, output = _run(
         app,
-        ["shows", "search", "howard", "-U", "u", "-P", "p", "--output", "rich"],
+        ["shows", "search", "howard", "--output", "rich"],
     )
 
     assert code == 0
@@ -1074,10 +1098,6 @@ def test_shows_search_failure(app: App, monkeypatch: pytest.MonkeyPatch) -> None
             "shows",
             "search",
             "howard",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1105,10 +1125,6 @@ def test_shows_search_filters_by_channel(
             "howard",
             "--channel-id",
             "37",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1139,10 +1155,6 @@ def test_shows_search_channel_filter_excludes_other_channels(
             "howard",
             "--channel-id",
             "turbo",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1168,10 +1180,6 @@ def test_shows_search_unknown_channel_filter(
             "howard",
             "--channel-id",
             "bogus",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1197,10 +1205,6 @@ def test_shows_detail_json(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
         [
             "shows",
             entity["id"],
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1218,7 +1222,7 @@ def test_shows_requires_id(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
 
     code, output = _run(
         app,
-        ["shows", "-U", "u", "-P", "p", "--output", "json"],
+        ["shows", "--output", "json"],
     )
 
     assert code == 1
@@ -1242,10 +1246,6 @@ def test_shows_by_channel_json(
             "shows",
             "--channel-id",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1273,10 +1273,6 @@ def test_shows_by_channel_failure(
             "shows",
             "--channel-id",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1300,10 +1296,6 @@ def test_shows_by_channel_unknown_channel(
             "shows",
             "--channel-id",
             "bogus",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1325,10 +1317,6 @@ def test_shows_detail_unknown(app: App, monkeypatch: pytest.MonkeyPatch) -> None
         [
             "shows",
             "bogus",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1351,10 +1339,6 @@ def test_episodes_search_json(app: App, monkeypatch: pytest.MonkeyPatch) -> None
             "episodes",
             "search",
             "howard",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1383,10 +1367,6 @@ def test_episodes_search_filters_by_channel(
             "howard",
             "--channel-id",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1413,10 +1393,6 @@ def test_episodes_search_unknown_channel_filter(
             "howard",
             "--channel-id",
             "bogus",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1440,10 +1416,6 @@ def test_episodes_by_show_json(app: App, monkeypatch: pytest.MonkeyPatch) -> Non
             "episodes",
             "--show",
             "show-guid",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1472,10 +1444,6 @@ def test_episodes_by_show_filters_by_channel(
             "show-guid",
             "--channel-id",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1500,10 +1468,6 @@ def test_episodes_detail_json(app: App, monkeypatch: pytest.MonkeyPatch) -> None
         [
             "episodes",
             entity["id"],
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1523,7 +1487,7 @@ def test_episodes_requires_id_or_show(
 
     code, output = _run(
         app,
-        ["episodes", "-U", "u", "-P", "p", "--output", "json"],
+        ["episodes", "--output", "json"],
     )
 
     assert code == 1
@@ -1547,10 +1511,6 @@ def test_episodes_by_channel_json(
             "episodes",
             "--channel-id",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1578,10 +1538,6 @@ def test_episodes_by_channel_failure(
             "episodes",
             "--channel-id",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1607,10 +1563,6 @@ def test_episodes_by_channel_unknown_channel(
             "episodes",
             "--channel-id",
             "bogus",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1632,10 +1584,6 @@ def test_episodes_detail_unknown(app: App, monkeypatch: pytest.MonkeyPatch) -> N
         [
             "episodes",
             "bogus",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1707,10 +1655,6 @@ def test_episodes_download_m4a_json(
             "ep1",
             "--output-file",
             str(out),
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1749,10 +1693,6 @@ def test_episodes_download_mp3_transcodes(
             "mp3",
             "--output-file",
             str(out),
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1782,7 +1722,7 @@ def test_episodes_download_defaults_to_episode_filename(
 
     code, output = _run(
         app,
-        ["episodes", "download", "ep1", "-U", "u", "-P", "p", "--output", "json"],
+        ["episodes", "download", "ep1", "--output", "json"],
     )
 
     assert code == 0, output
@@ -1811,10 +1751,6 @@ def test_episodes_download_aac_succeeds(
             "ep1",
             "--format",
             "aac",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1848,10 +1784,6 @@ def test_episodes_download_warns_on_extension_mismatch(
             "ep1",
             "--output-file",
             str(out),
-            "-U",
-            "u",
-            "-P",
-            "p",
         ],
     )
 
@@ -1896,10 +1828,6 @@ def test_episodes_download_removes_partial_file_on_failure(
             "ep1",
             "--output-file",
             str(out),
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1920,7 +1848,7 @@ def test_episodes_download_av_failure_reports_error(
     _wire_episode_download(client, [_adts_frames(1)])
     _install_client(monkeypatch, client)
     monkeypatch.setattr(
-        "sxm.cli.remux_m4a",
+        "sxm.cli.episodes.remux_m4a",
         MagicMock(side_effect=av.error.FFmpegError(1, "boom")),
     )
     out = tmp_path / "episode.m4a"
@@ -1933,10 +1861,6 @@ def test_episodes_download_av_failure_reports_error(
             "ep1",
             "--output-file",
             str(out),
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "json",
         ],
@@ -1959,7 +1883,7 @@ def test_episodes_download_unknown_episode(
 
     code, output = _run(
         app,
-        ["episodes", "download", "bogus", "-U", "u", "-P", "p", "--output", "json"],
+        ["episodes", "download", "bogus", "--output", "json"],
     )
 
     assert code == 1
@@ -2048,7 +1972,7 @@ def test_download_progress_reports_average_speed(
 ) -> None:
     """Test _DownloadProgress.speed_text reporting the average speed."""
     now = {"value": 100.0}
-    monkeypatch.setattr("sxm.cli.time.monotonic", lambda: now["value"])
+    monkeypatch.setattr("sxm.cli.episodes.time.monotonic", lambda: now["value"])
     progress = _DownloadProgress(
         enabled=True, total=10.0, description="Downloading episode.aac"
     )
@@ -2153,10 +2077,6 @@ def test_episodes_download_rich_renders_progress(
             "ep1",
             "--output-file",
             str(out),
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "rich",
         ],
@@ -2173,7 +2093,7 @@ def test_root_app_accepts_string_tokens(monkeypatch: pytest.MonkeyPatch) -> None
     out, err = io.StringIO(), io.StringIO()
 
     with redirect_stdout(out), redirect_stderr(err):
-        cli_app("channels -U u -P p", result_action="return_value")
+        cli_app("channels", result_action="return_value")
 
     assert out.getvalue() == "[]\n"  # the mock returns no channels
 
@@ -2200,61 +2120,40 @@ def test_channels_app_direct_call_strips_equals_option(
     client = MagicMock()
     client.get_channel.return_value = MagicMock(id="octane", is_xtra=False)
     client.get_now_playing.return_value = sample_json("live_update.json")
-    monkeypatch.setattr("sxm.cli.SXMClient", MagicMock(return_value=client))
+    for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
+        monkeypatch.setattr(f"{_mod}.SXMClient", MagicMock(return_value=client))
 
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         channels_app(
-            ["--username=u", "now-playing", "octane", "-U", "u", "-P", "p"],
+            ["--output=json", "now-playing", "octane", "--output", "json"],
             result_action="return_value",
         )
 
     client.get_channel.assert_called_once_with("octane")
 
 
-def test_resolve_credentials_prompts_for_both(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test _resolve_credentials prompting for username and password."""
-    monkeypatch.setattr("builtins.input", lambda: "  alice  ")
-    monkeypatch.setattr(
-        "sxm.cli.getpass.getpass", lambda _prompt, stream=None: "  secret  "
-    )
-
-    assert _resolve_credentials(None, None) == ("alice", "secret")
-
-
-def test_resolve_credentials_keeps_given_values(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Test _resolve_credentials not prompting when both values are given."""
-    monkeypatch.setattr("builtins.input", MagicMock(side_effect=AssertionError))
-    monkeypatch.setattr(
-        "sxm.cli.getpass.getpass", MagicMock(side_effect=AssertionError)
-    )
-
-    assert _resolve_credentials("u", "p") == ("u", "p")
-
-
 @pytest.mark.parametrize(
     ("duration_ms", "expected"),
     [(None, ""), (0, "0:00"), (42_000, "0:42"), (3_660_000, "61:00")],
 )
-def test_format_duration(duration_ms: int | None, expected: str) -> None:
-    """Test _format_duration."""
-    assert _format_duration(duration_ms) == expected
+def testformat_duration(duration_ms: int | None, expected: str) -> None:
+    """Test format_duration."""
+    assert format_duration(duration_ms) == expected
 
 
 @pytest.mark.parametrize(
     ("aired_at_ms", "expected"),
     [(None, ""), (0, "1970-01-01"), (1_700_000_000_000, "2023-11-14")],
 )
-def test_format_aired(aired_at_ms: int | None, expected: str) -> None:
-    """Test _format_aired."""
-    assert _format_aired(aired_at_ms) == expected
+def testformat_aired(aired_at_ms: int | None, expected: str) -> None:
+    """Test format_aired."""
+    assert format_aired(aired_at_ms) == expected
 
 
 def test_print_record_renders_table(capsys: pytest.CaptureFixture[str]) -> None:
-    """Test _print_record rendering a Field/Value table."""
-    _print_record({"guid": "ep1", "images": [{"name": "tile"}]})
+    """Test print_record rendering a Field/Value table."""
+    print_record({"guid": "ep1", "images": [{"name": "tile"}]})
 
     captured = capsys.readouterr().out
     assert "guid" in captured
@@ -2263,8 +2162,8 @@ def test_print_record_renders_table(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_print_episode_table_renders_rows(capsys: pytest.CaptureFixture[str]) -> None:
-    """Test _print_episode_table rendering episode rows."""
-    _print_episode_table(
+    """Test print_episode_table rendering episode rows."""
+    print_episode_table(
         [
             {
                 "guid": "ep1",
@@ -2328,7 +2227,7 @@ def test_download_progress_speed_text_at_elapsed_zero(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test _DownloadProgress.speed_text at zero elapsed."""
-    monkeypatch.setattr("sxm.cli.time.monotonic", lambda: 100.0)
+    monkeypatch.setattr("sxm.cli.episodes.time.monotonic", lambda: 100.0)
     progress = _DownloadProgress(
         enabled=True, total=10.0, description="Downloading episode.aac"
     )
@@ -2380,7 +2279,7 @@ def test_write_audio_file_missing_file_raises(
     """Test _write_audio_file raising when av creates no file."""
     out = tmp_path / "episode.m4a"
     monkeypatch.setattr(
-        "sxm.cli.remux_m4a", MagicMock(side_effect=lambda *_: out.unlink())
+        "sxm.cli.episodes.remux_m4a", MagicMock(side_effect=lambda *_: out.unlink())
     )
 
     with pytest.raises(_EpisodeDownloadError, match="av did not create"):
@@ -2400,7 +2299,7 @@ def test_now_playing_malformed_payload(
 
     code, output = _run(
         app,
-        ["channels", "now-playing", "octane", "-U", "u", "-P", "p", "--output", "json"],
+        ["channels", "now-playing", "octane", "--output", "json"],
     )
 
     assert code == 1
@@ -2419,7 +2318,7 @@ def test_now_playing_no_latest_cut(app: App, monkeypatch: pytest.MonkeyPatch) ->
 
     code, output = _run(
         app,
-        ["channels", "now-playing", "octane", "-U", "u", "-P", "p", "--output", "json"],
+        ["channels", "now-playing", "octane", "--output", "json"],
     )
 
     assert code == 1
@@ -2438,7 +2337,7 @@ def test_shows_by_channel_rich(
 
     code, output = _run(
         app,
-        ["shows", "--channel-id", "octane", "-U", "u", "-P", "p", "--output", "rich"],
+        ["shows", "--channel-id", "octane", "--output", "rich"],
     )
 
     assert code == 0
@@ -2455,7 +2354,7 @@ def test_shows_by_channel_unknown_channel_rich(
 
     code, output = _run(
         app,
-        ["shows", "--channel-id", "bogus", "-U", "u", "-P", "p", "--output", "rich"],
+        ["shows", "--channel-id", "bogus", "--output", "rich"],
     )
 
     assert code == 1
@@ -2474,7 +2373,7 @@ def test_shows_detail_rich(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
 
     code, output = _run(
         app,
-        ["shows", entity["id"], "-U", "u", "-P", "p", "--output", "rich"],
+        ["shows", entity["id"], "--output", "rich"],
     )
 
     assert code == 0
@@ -2495,7 +2394,7 @@ def test_shows_detail_episodes_none(app: App, monkeypatch: pytest.MonkeyPatch) -
 
     code, output = _run(
         app,
-        ["shows", "show-guid", "-U", "u", "-P", "p", "--output", "json"],
+        ["shows", "show-guid", "--output", "json"],
     )
 
     assert code == 1
@@ -2514,7 +2413,7 @@ def test_episodes_detail_rich(app: App, monkeypatch: pytest.MonkeyPatch) -> None
 
     code, output = _run(
         app,
-        ["episodes", entity["id"], "-U", "u", "-P", "p", "--output", "rich"],
+        ["episodes", entity["id"], "--output", "rich"],
     )
 
     assert code == 0
@@ -2537,10 +2436,6 @@ def test_episodes_by_channel_rich(
             "episodes",
             "--channel-id",
             "octane",
-            "-U",
-            "u",
-            "-P",
-            "p",
             "--output",
             "rich",
         ],
@@ -2560,7 +2455,7 @@ def test_episodes_by_channel_unknown_channel_rich(
 
     code, output = _run(
         app,
-        ["episodes", "--channel-id", "bogus", "-U", "u", "-P", "p", "--output", "rich"],
+        ["episodes", "--channel-id", "bogus", "--output", "rich"],
     )
 
     assert code == 1
@@ -2576,7 +2471,7 @@ def test_episodes_by_show_rich(app: App, monkeypatch: pytest.MonkeyPatch) -> Non
 
     code, output = _run(
         app,
-        ["episodes", "--show", "show-guid", "-U", "u", "-P", "p", "--output", "rich"],
+        ["episodes", "--show", "show-guid", "--output", "rich"],
     )
 
     assert code == 0
@@ -2591,7 +2486,7 @@ def test_episodes_by_show_none(app: App, monkeypatch: pytest.MonkeyPatch) -> Non
 
     code, output = _run(
         app,
-        ["episodes", "--show", "show-guid", "-U", "u", "-P", "p", "--output", "json"],
+        ["episodes", "--show", "show-guid", "--output", "json"],
     )
 
     assert code == 1
@@ -2609,7 +2504,7 @@ def test_episodes_search_rich(app: App, monkeypatch: pytest.MonkeyPatch) -> None
 
     code, output = _run(
         app,
-        ["episodes", "search", "howard", "-U", "u", "-P", "p", "--output", "rich"],
+        ["episodes", "search", "howard", "--output", "rich"],
     )
 
     assert code == 0
@@ -2624,7 +2519,7 @@ def test_episodes_search_failure(app: App, monkeypatch: pytest.MonkeyPatch) -> N
 
     code, output = _run(
         app,
-        ["episodes", "search", "howard", "-U", "u", "-P", "p", "--output", "json"],
+        ["episodes", "search", "howard", "--output", "json"],
     )
 
     assert code == 1
@@ -2642,7 +2537,7 @@ def test_episodes_download_playlist_none(
 
     code, output = _run(
         app,
-        ["episodes", "download", "ep1", "-U", "u", "-P", "p", "--output", "json"],
+        ["episodes", "download", "ep1", "--output", "json"],
     )
 
     assert code == 1
@@ -2664,7 +2559,7 @@ def test_episodes_download_malformed_playlist(
 
     code, output = _run(
         app,
-        ["episodes", "download", "ep1", "-U", "u", "-P", "p", "--output", "json"],
+        ["episodes", "download", "ep1", "--output", "json"],
     )
 
     assert code == 1
@@ -2682,7 +2577,7 @@ def test_episodes_download_no_segments(
 
     code, output = _run(
         app,
-        ["episodes", "download", "ep1", "-U", "u", "-P", "p", "--output", "json"],
+        ["episodes", "download", "ep1", "--output", "json"],
     )
 
     assert code == 1
@@ -2696,28 +2591,21 @@ def test_episodes_download_reraises_base_exception(
     client = MagicMock()
     _wire_episode_download(client, [_adts_frames(1)])
     _install_client(monkeypatch, client)
-    monkeypatch.setattr("sxm.cli.remux_m4a", MagicMock(side_effect=KeyboardInterrupt))
+    monkeypatch.setattr(
+        "sxm.cli.episodes.remux_m4a", MagicMock(side_effect=KeyboardInterrupt)
+    )
     out = tmp_path / "episode.m4a"
 
+    from sxm.cli import CONTEXT, ChannelsOutputChoice  # noqa: PLC0415
+
+    CONTEXT.output = ChannelsOutputChoice.JSON
     with pytest.raises(KeyboardInterrupt):
         episodes_download(
             "ep1",
             output_file=str(out),
-            username="u",
-            password="p",
-            output=OutputChoice.JSON,
         )
 
     assert not (tmp_path / f".{out.name}.part").exists()
-
-
-def test_player_unavailable(capsys: pytest.CaptureFixture[str]) -> None:
-    """Test _player_unavailable reporting the player extra."""
-    with pytest.raises(SystemExit) as excinfo:
-        _player_unavailable()
-
-    assert excinfo.value.code == 1
-    assert "pip install 'sxm-player[player]'" in capsys.readouterr().err
 
 
 def test_main_module_entry() -> None:
@@ -2772,3 +2660,157 @@ def test_python_m_sxm_help(tmp_path: pathlib.Path) -> None:
 
     assert result.returncode == 0
     assert "Usage:" in result.stdout
+
+
+def test_cli_export_requires_confirmation(
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """Test export without -y prompts and a 'n' answer cancels."""
+    exported: list[str] = []
+    monkeypatch.setattr("sxm.cli.Credentials", MagicMock(), raising=False)
+
+    async def fake_export(path: pathlib.Path) -> bool:
+        exported.append(str(path))
+        return True
+
+    monkeypatch.setattr(
+        "sxm.api.credentials.Credentials.export", staticmethod(fake_export)
+    )
+    code, output = _run(app, ["auth", "export", str(tmp_path / "c.json")], stdin="n\n")
+    assert code == 0
+    assert "Continue?" in output
+    assert exported == []
+
+
+def test_cli_export_yes_skips_prompt(
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """Test export -y skips the prompt."""
+
+    async def fake_export(path: pathlib.Path) -> bool:
+        return True
+
+    monkeypatch.setattr(
+        "sxm.api.credentials.Credentials.export", staticmethod(fake_export)
+    )
+    code, output = _run(
+        app, ["auth", "export", "-y", str(tmp_path / "c.json")], stdin=""
+    )
+    assert code == 0
+    assert "Continue?" not in output
+
+
+def _set_logged_in(monkeypatch: pytest.MonkeyPatch, logged_in: bool) -> None:
+    """Patch Credentials.load to report a live or missing credential set."""
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
+
+    creds = (
+        Credentials(
+            refresh_token="refresh-token", refresh_token_expires_at=9999999999.0
+        )
+        if logged_in
+        else None
+    )
+
+    async def _load(*args: object, **kwargs: object) -> Credentials | None:
+        return creds
+
+    monkeypatch.setattr("sxm.api.credentials.Credentials.load", staticmethod(_load))
+
+
+def test_cli_auth_status_logged_in(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test auth status reports a live refresh token."""
+    _set_logged_in(monkeypatch, True)
+    code, output = _run(app, ["auth", "status"])
+    assert code == 0
+    assert "Logged in." in output
+
+
+def test_cli_auth_status_not_logged_in(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test auth status reports missing credentials."""
+    _set_logged_in(monkeypatch, False)
+    code, output = _run(app, ["auth", "status"])
+    assert code == 0
+    assert "Not logged in." in output
+
+
+def test_cli_auth_login_errors_when_logged_in(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test auth login errors while credentials are already stored."""
+    _set_logged_in(monkeypatch, True)
+    code, output = _run(app, ["auth", "login"])
+    assert code == 1
+    assert "Already logged in." in output
+
+
+def test_cli_auth_import_errors_when_logged_in(
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """Test auth import errors while credentials are already stored."""
+    _set_logged_in(monkeypatch, True)
+    code, output = _run(app, ["auth", "import", str(tmp_path / "c.json")])
+    assert code == 1
+    assert "Already logged in." in output
+
+
+def test_cli_auth_export_errors_when_not_logged_in(
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """Test auth export errors with no stored credentials."""
+    _set_logged_in(monkeypatch, False)
+    code, output = _run(app, ["auth", "export", "-y", str(tmp_path / "c.json")])
+    assert code == 1
+    assert "Not logged in." in output
+
+
+def test_cli_auth_logout_errors_when_not_logged_in(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test auth logout errors with no stored credentials."""
+    _set_logged_in(monkeypatch, False)
+    code, output = _run(app, ["auth", "logout"])
+    assert code == 1
+    assert "Not logged in." in output
+
+
+def _force_terminal_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make sxm.cli's Console render ANSI colours under capsys."""
+    from rich.console import Console  # noqa: PLC0415
+
+    monkeypatch.setattr(
+        "sxm.cli.common.stdout_console",
+        lambda: Console(force_terminal=True),
+    )
+    monkeypatch.setattr(
+        "sxm.cli.common.stderr_console",
+        lambda: Console(stderr=True, force_terminal=True),
+    )
+
+
+def test_cli_error_message_red(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Test error messages are printed in red."""
+    _force_terminal_console(monkeypatch)
+    sxm_cli._error("boom")
+    assert "\033[31mboom\033[0m" in capsys.readouterr().err
+
+
+def test_cli_warning_message_yellow(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Test warning messages are printed in yellow."""
+    _force_terminal_console(monkeypatch)
+    sxm_cli._warning("careful")
+    assert "\033[33mcareful\033[0m" in capsys.readouterr().err
+
+
+def test_cli_error_message_plain_when_piped(capsys: pytest.CaptureFixture[str]) -> None:
+    """Test error messages carry no ANSI codes when stderr is not a terminal."""
+    sxm_cli._error("boom")
+    err = capsys.readouterr().err
+    assert err == "boom\n"
+    assert "\033" not in err

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
+import pathlib
+import signal
 import time
 from multiprocessing import Process, current_process
 from typing import TYPE_CHECKING, Any, Self, TypeVar
-
-import psutil
 
 from sxm.player.event_queue import Queue
 from sxm.player.signals import (
@@ -232,19 +233,29 @@ class Worker:
 
     def _kill_tree(self) -> None:
         """SIGKILLs the worker and any grandchildren."""
-        try:
-            parent = psutil.Process(self.process.pid)
-            children = parent.children(recursive=True)
-        except psutil.NoSuchProcess:
-            children = []
-
-        for child in children:
-            with contextlib.suppress(psutil.NoSuchProcess):
-                child.kill()
-
-        with contextlib.suppress(psutil.NoSuchProcess):
-            self.process.kill()
+        # walk /proc/<pid>/task/<pid>/children (Linux) instead of psutil
+        if self.process.pid is not None:
+            for pid in _descendants(self.process.pid):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        self.process.kill()
         self.process.join(1.0)
+
+
+def _descendants(pid: int) -> list[int]:
+    """PIDs of every process descended from `pid`, via /proc."""
+    result: list[int] = []
+    stack = [pid]
+    while stack:
+        current = stack.pop()
+        try:
+            raw = pathlib.Path(f"/proc/{current}/task/{current}/children").read_text()
+        except OSError:
+            continue
+        children = [int(child) for child in raw.split()]
+        result.extend(children)
+        stack.extend(children)
+    return result
 
 
 RunnerType = TypeVar("RunnerType", bound="Runner")

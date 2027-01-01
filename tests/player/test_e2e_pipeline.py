@@ -36,13 +36,13 @@ from typing import TYPE_CHECKING, Any, cast
 import psutil
 import pytest
 
+from sxm.player.db import init_db
 from sxm.player.event_queue import Queue
 from sxm.player.models import DBSong
 from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,
     from_fs_datetime,
-    init_db,
 )
 from sxm.player.workers.processor import ProcessorWorker
 from tests.player.test_metronome_baseline import HAS_SXM_CREDENTIALS, _find_credentials
@@ -97,14 +97,14 @@ class _PlayerRun:
 
     def __init__(self, args: list[Any], output_folder: Path) -> None:
         creds = _find_credentials()
-        assert creds is not None, "credentials vanished after module import"
+        assert creds, "credentials vanished after module import"
 
         self.output_folder = Path(output_folder)
         self.log_path = self.output_folder.parent / "player.log"
 
         env = os.environ.copy()
-        env["SXM_USERNAME"] = creds[0]
-        env["SXM_PASSWORD"] = creds[1]
+        # live runs need `sxm auth login` done first; env presence only
+        # gates the skip, the subprocess reads the secrets backend
 
         # the handle lives as long as the child's stdout; every read reopens
         # by path so appended log lines are always visible

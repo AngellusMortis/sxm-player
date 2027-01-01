@@ -61,7 +61,7 @@ def sxm_client_fixture(
     channels_response: list[dict[str, Any]], live_update_response: dict[str, Any]
 ) -> SXMClient:
     """Build a client logged in with the sample credentials."""
-    sxm = SXMClient("user", "password")
+    sxm = SXMClient()
     get_channels = MagicMock(return_value=channels_response)
 
     # asyncio.coroutine deprecated this pattern; the plain async wrapper keeps

@@ -11,7 +11,7 @@ The client is injected; the factory builds it from `SXM_CACHE_URL`.
 | `SXM_CACHE_BACKEND` | `redis` or `valkey`        |
 | `SXM_CACHE_URL`     | `redis://localhost:6379/0` |
 
-Install: `pip install 'sxm[redis]'`.
+Install: `pip install 'sxm-player[redis]'`.
 
 ## Related
 

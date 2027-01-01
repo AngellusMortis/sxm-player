@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import sys
 import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, override
 
 import cyclopts
 
+from sxm.cli.common import stderr_console
 from sxm.player.players.base import BasePlayer, PlayerParam
 from sxm.player.utils import MP3_BITRATE, AudioFormat
 from sxm.player.workers import BaseWorker, CLIPlayerWorker
@@ -190,4 +190,4 @@ class CLIPlayer(BasePlayer):
 
         border = "!" * 78
         body = "\n".join(f"!! {line}" for line in textwrap.wrap(message, 74))
-        print(f"\n{border}\n{body}\n{border}", file=sys.stderr)  # noqa: T201
+        stderr_console().print(f"\n{border}\n{body}\n{border}", style="yellow")

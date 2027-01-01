@@ -15,7 +15,7 @@ Install from [PyPI](https://pypi.org/project/sxm-player/):
 pip install sxm-player
 ```
 
-That installs the Python clients, the proxy as a library, and the `sxm channels`, `sxm shows` and `sxm episodes` commands. `sxm server` and `sxm player` need the `player` extra:
+That installs the Python clients, the proxy as a library, the `sxm server` command, and the `sxm channels`, `sxm shows` and `sxm episodes` commands. `sxm player` and `sxm db` need the `player` extra:
 
 ```bash
 pip install 'sxm-player[player]'
@@ -32,7 +32,7 @@ uv tool install 'sxm-player[player]'
 ```bash
 git clone https://github.com/AngellusMortis/sxm-player.git
 cd sxm-player
-pip install '.[player]'
+pip install .
 ```
 
 For a development setup, see [Contributing](contributing.md).

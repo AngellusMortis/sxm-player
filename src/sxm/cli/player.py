@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import getpass
+import asyncio
+import logging
 import os
 import shutil
 import sys
@@ -11,86 +12,51 @@ from multiprocessing import set_start_method
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 import cyclopts
-import psutil
 from cyclopts import App, CycloptsPanel, Parameter
 
 from sxm import QualitySize
 from sxm.api.storage import configure as configure_storage
 from sxm.api.storage.paths import files_root
+from sxm.cli.options import (  # noqa: F401
+    OPTION_CACHE_DIR,
+    OPTION_HOST,
+    OPTION_LOG_FILE,
+    OPTION_LOG_FILE_HANDLER,
+    OPTION_LOG_FILE_VERBOSE,
+    OPTION_LOG_HANDLER,
+    OPTION_PORT,
+    OPTION_PRECACHE,
+    OPTION_QUALITY,
+    OPTION_QUIET,
+    OPTION_VERBOSE,
+    PLAYER_CONTEXT,
+    PlayerContext,
+    _resolve_log_destinations,
+    _resolve_log_levels,
+)
 from sxm.player import handlers
 from sxm.player.command import PlayerApp, validate_player
+from sxm.player.db import prepare_db
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import PlayerState
 from sxm.player.players import BasePlayer
 from sxm.player.runner import Runner, WorkerSpec
 from sxm.player.utils import (
-    ACTIVE_PROCESS_STATUSES,
     AudioFormat,
     LogFileHandlerChoice,
     LogHandlerChoice,
     find_free_port,
     is_port_in_use,
     path_uri,
-    prepare_db,
 )
 from sxm.player.workers import HLSWorker, ServerWorker, StatusWorker
 
-if TYPE_CHECKING:
-    import logging
-
 # same flags, prompts, and env vars as the `sxm` CLI, but defined locally:
 # the root `sxm.cli` option constants are not part of its documented API
-OPTION_USERNAME = Annotated[
-    str | None, Parameter(alias="-U", env_var="SXM_USERNAME", help="SXM username")
-]
-OPTION_PASSWORD = Annotated[
-    str | None, Parameter(alias="-P", env_var="SXM_PASSWORD", help="SXM password")
-]
-OPTION_PORT = Annotated[
-    int,
-    Parameter(
-        alias="-p",
-        env_var="SXM_PORT",
-        help=(
-            "Port to run SXM server on; 0 auto-selects a free port so "
-            "multiple sxm instances can coexist"
-        ),
-    ),
-]
-OPTION_HOST = Annotated[
-    str,
-    Parameter(alias="-h", env_var="SXM_HOST", help="IP to bind SXM server to"),
-]
-OPTION_VERBOSE = Annotated[
-    bool, Parameter(alias="-v", env_var="SXM_DEBUG", help="Enable debug logging")
-]
-OPTION_QUIET = Annotated[
-    bool,
-    Parameter(
-        alias="-q",
-        env_var="SXM_QUIET",
-        help="Suppress console logging; records still go to --log-file if set",
-    ),
-]
-OPTION_QUALITY = Annotated[
-    QualitySize,
-    Parameter(
-        env_var="SXM_QUALITY",
-        help="Sets stream quality.",
-        converter=lambda type_, tokens: type_(tokens[0].value),
-        choices=[member.value for member in QualitySize],
-        show_default=lambda value: value.value,
-    ),
-]
-OPTION_PRECACHE = Annotated[
-    bool,
-    Parameter(
-        negative_alias="-n",
-        env_var="SXM_PRECACHE",
-        help="Turn off precaching AAC chunks",
-    ),
-]
 OPTION_FORMAT = Annotated[
     AudioFormat,
     Parameter(
@@ -173,68 +139,12 @@ def _resolve_path(type_: type[Path], tokens: list[Any]) -> Path | None:
     return type_(tokens[0].value).resolve() if tokens else None
 
 
-OPTION_CACHE_DIR = Annotated[
-    Path | None,
-    Parameter(
-        env_var="SXM_CACHE_DIR",
-        help=(
-            "Storage root for the channel lineup cache (and secrets); "
-            "defaults to the platform cache directory under sxm-player"
-        ),
-        converter=_resolve_path,
-    ),
-]
 OPTION_CONFIG_FILE = Annotated[
     Path | None,
     Parameter(
         alias="-c",
         help="Config file to read vars from",
         converter=_resolve_path,
-    ),
-]
-OPTION_LOG_FILE = Annotated[
-    Path | None,
-    Parameter(
-        alias="-l",
-        converter=_resolve_path,
-        help=(
-            "Additional log file written alongside the console log; format via "
-            "--log-file-handler (json by default). A file left by an earlier run "
-            "is renamed NAME.previous.EXT, and the file is rotated daily to "
-            "NAME.1.EXT through NAME.5.EXT"
-        ),
-    ),
-]
-OPTION_LOG_HANDLER = Annotated[
-    LogHandlerChoice,
-    Parameter(
-        env_var="SXM_LOG_HANDLER",
-        help=(
-            "Console log format: rich when attached to a terminal, JSON otherwise, "
-            "or one of rich, json, plain"
-        ),
-    ),
-]
-OPTION_LOG_FILE_HANDLER = Annotated[
-    LogFileHandlerChoice,
-    Parameter(
-        env_var="SXM_LOG_FILE_HANDLER",
-        help=(
-            "Format the --log-file destination writes: json or plain. Under "
-            "--quiet, a plain or json --log-handler is applied to the file unless "
-            "this option overrides it"
-        ),
-    ),
-]
-OPTION_LOG_FILE_VERBOSE = Annotated[
-    bool | None,
-    Parameter(
-        env_var="SXM_LOG_FILE_VERBOSE",
-        help=(
-            "Force the --log-file destination's level: debug with "
-            "--log-file-verbose, info with --no-log-file-verbose. Without it the "
-            "file follows --verbose"
-        ),
     ),
 ]
 OPTION_OUTPUT_FOLDER = Annotated[
@@ -270,69 +180,6 @@ def _report_usage_error(err: cyclopts.CycloptsError) -> None:
     raise SystemExit(2) from err
 
 
-def _prompt_credentials(username: str | None, password: str | None) -> tuple[str, str]:
-    """Prompt for whichever credential the options left unset."""
-    if username is None:
-        sys.stderr.write("Username: ")
-        sys.stderr.flush()
-        username = input().strip()
-    if password is None:
-        password = getpass.getpass("Password: ", stream=sys.stderr).strip()
-    return username, password
-
-
-def _resolve_log_destinations(
-    log_file: Path | None,
-    *,
-    quiet: bool,
-    log_handler: LogHandlerChoice,
-    log_file_handler: LogFileHandlerChoice,
-) -> tuple[LogHandlerChoice | None, LogFileHandlerChoice]:
-    """
-    Map the raw logging flags to the effective (console, file) formats.
-
-    The console is suppressed by --quiet, otherwise it uses --log-handler.
-    The file destination exists only with --log-file and uses
-    --log-file-handler. Under --quiet, --log-handler names the only
-    remaining readable destination, so plain/json carries over to the file
-    unless --log-file-handler overrides it; rich is console-only and is an
-    error there. Because json is --log-file-handler's own default, an
-    explicit `--log-file-handler json` under --quiet is indistinguishable
-    from leaving it unset; the override only wins for `plain`.
-    """
-    if not quiet:
-        return log_handler, log_file_handler
-
-    if log_file is None:
-        return None, log_file_handler
-
-    if log_file_handler is not LogFileHandlerChoice.JSON:
-        return None, log_file_handler
-
-    if log_handler is LogHandlerChoice.RICH:
-        msg = (
-            "rich is a console-only format and --quiet suppresses the console; "
-            "pick the file's format with --log-file-handler"
-        )
-        raise cyclopts.CycloptsError(msg)
-    if log_handler is LogHandlerChoice.PLAIN:
-        return None, LogFileHandlerChoice.PLAIN
-    return None, LogFileHandlerChoice.JSON
-
-
-def _resolve_log_levels(
-    *, verbose: bool, log_file_verbose: bool | None
-) -> tuple[bool, bool]:
-    """
-    Return (console_verbose, file_verbose); the file follows --verbose.
-
-    unless --log-file-verbose/--no-log-file-verbose overrides it.
-    """
-    file_verbose = verbose if log_file_verbose is None else log_file_verbose
-
-    return verbose, file_verbose
-
-
 def _check_archive_lists(allowlist: list[str], denylist: list[str]) -> None:
     """Reject setting both archive show lists at once."""
     if allowlist and denylist:
@@ -357,19 +204,50 @@ def _parse_stream_reset_time(value: str) -> tuple[int, int]:
 player_app = PlayerApp(name="player")
 
 
+def _player_meta(app: App) -> Callable[[], None]:  # type: ignore[valid-type]
+    """Meta default binding the logging options into PLAYER_CONTEXT."""
+
+    def launcher(
+        *tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)],
+        log_file: OPTION_LOG_FILE = None,
+        log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
+        log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
+        log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
+    ) -> None:
+        """Bind the logging options into PLAYER_CONTEXT, then dispatch."""
+        PLAYER_CONTEXT.log_file = log_file
+        PLAYER_CONTEXT.log_handler = log_handler
+        PLAYER_CONTEXT.log_file_handler = log_file_handler
+        PLAYER_CONTEXT.log_file_verbose = log_file_verbose
+        app.__dict__["_meta_active"] = True
+        app.meta.__dict__["_meta_active"] = True
+        try:
+            app(tokens)
+        finally:
+            app.__dict__["_meta_active"] = False
+            app.meta.__dict__["_meta_active"] = False
+
+    return launcher
+
+
+player_app.meta.default(_player_meta(player_app))
+
+
 @player_app.default
 def main(  # noqa: PLR0913
     player_class: ARG_PLAYER_CLASS = "CLIPlayer",
     *,
     config_file: OPTION_CONFIG_FILE = None,  # noqa: ARG001
-    log_file: OPTION_LOG_FILE = None,
-    log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
-    log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
+    log_file: Annotated[Path | None, Parameter(alias="-l", parse=False)] = None,  # noqa: ARG001  # noqa: ARG001
+    log_handler: Annotated[  # noqa: ARG001
+        LogHandlerChoice, Parameter(parse=False)
+    ] = LogHandlerChoice.AUTO,
+    log_file_handler: Annotated[  # noqa: ARG001
+        LogFileHandlerChoice, Parameter(parse=False)
+    ] = LogFileHandlerChoice.JSON,
     verbose: OPTION_VERBOSE = False,
-    log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
+    log_file_verbose: Annotated[bool | None, Parameter(parse=False)] = None,  # noqa: ARG001  # noqa: ARG001
     quiet: OPTION_QUIET = False,
-    username: OPTION_USERNAME = None,
-    password: OPTION_PASSWORD = None,
     quality: OPTION_QUALITY = QualitySize.LARGE_256k,
     port: OPTION_PORT = 9999,
     host: OPTION_HOST = "127.0.0.1",
@@ -409,22 +287,20 @@ def main(  # noqa: PLR0913
     else:
         klass = player_class
 
-    username, password = _prompt_credentials(username, password)
-
     console_handler, file_handler_choice = _resolve_log_destinations(
-        log_file,
+        PLAYER_CONTEXT.log_file,
         quiet=quiet,
-        log_handler=log_handler,
-        log_file_handler=log_file_handler,
+        log_handler=PLAYER_CONTEXT.log_handler,
+        log_file_handler=PLAYER_CONTEXT.log_file_handler,
     )
     console_verbose, file_verbose = _resolve_log_levels(
-        verbose=verbose, log_file_verbose=log_file_verbose
+        verbose=verbose, log_file_verbose=PLAYER_CONTEXT.log_file_verbose
     )
 
     try:
         _check_archive_lists(archive_show_allowlist, archive_show_denylist)
         return _supervise(
-            log_file=log_file,
+            log_file=PLAYER_CONTEXT.log_file,
             console_verbose=console_verbose,
             console_handler=console_handler,
             file_handler_choice=file_handler_choice,
@@ -432,8 +308,6 @@ def main(  # noqa: PLR0913
             verbose=verbose,
             host=host,
             port=port,
-            username=username,
-            password=password,
             quality=quality,
             precache=precache,
             # the player-class options live in **player_options, keyed by
@@ -453,58 +327,6 @@ def main(  # noqa: PLR0913
         # usage errors raised after parsing exit like parse errors
         _report_usage_error(err)
         return 0  # unreachable: _report_usage_error raises SystemExit
-
-
-server_app = App(name="server")
-
-
-@server_app.default
-def server(
-    log_file: OPTION_LOG_FILE = None,
-    log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
-    log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
-    *,
-    verbose: OPTION_VERBOSE = False,
-    log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
-    quiet: OPTION_QUIET = False,
-    username: OPTION_USERNAME = None,
-    password: OPTION_PASSWORD = None,
-    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
-    port: OPTION_PORT = 9999,
-    host: OPTION_HOST = "127.0.0.1",
-    precache: OPTION_PRECACHE = True,
-    cache_dir: OPTION_CACHE_DIR = None,
-) -> int:
-    """Run the local SXM HLS proxy server (no player or archiver)."""
-    set_start_method("spawn", force=True)
-
-    username, password = _prompt_credentials(username, password)
-
-    console_handler, file_handler_choice = _resolve_log_destinations(
-        log_file,
-        quiet=quiet,
-        log_handler=log_handler,
-        log_file_handler=log_file_handler,
-    )
-    console_verbose, file_verbose = _resolve_log_levels(
-        verbose=verbose, log_file_verbose=log_file_verbose
-    )
-
-    return _supervise(
-        log_file=log_file,
-        console_verbose=console_verbose,
-        console_handler=console_handler,
-        file_handler_choice=file_handler_choice,
-        file_verbose=file_verbose,
-        verbose=verbose,
-        host=host,
-        port=port,
-        username=username,
-        password=password,
-        quality=quality,
-        precache=precache,
-        cache_dir=cache_dir,
-    )
 
 
 # marker written into a legacy --output-folder once its files have been
@@ -545,7 +367,7 @@ def migrate_output_folder(output_folder: Path, log: logging.Logger) -> None:
     marker.write_text("")
 
 
-def _supervise(  # noqa: PLR0913, PLR0912
+def _supervise(  # noqa: PLR0913, PLR0912, C901
     log_file: Path | None,
     *,
     console_verbose: bool,
@@ -555,8 +377,6 @@ def _supervise(  # noqa: PLR0913, PLR0912
     verbose: bool,
     host: str,
     port: int,
-    username: str,
-    password: str,
     quality: QualitySize,
     precache: bool,
     klass: type[BasePlayer] | None = None,
@@ -583,6 +403,18 @@ def _supervise(  # noqa: PLR0913, PLR0912
         show_allowlist = frozenset()
     if show_denylist is None:
         show_denylist = frozenset()
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
+
+    creds = asyncio.run(Credentials.load())
+    if (
+        creds is None
+        or not creds.refresh_token
+        or creds.is_expired("refresh_token_expires_at")
+    ):
+        logging.getLogger(__name__).error(
+            "Not logged in. Run 'sxm auth login' first (see docs/usage.md#credentials)."
+        )
+        return 1
     if cache_dir is not None:
         # spawned workers inherit the environment, not module globals:
         # export the resolved root so every worker resolves the same one
@@ -683,8 +515,6 @@ def spawn_sxm_worker(
     runner: Runner,
     host: str,
     port: int,
-    username: str,
-    password: str,
     quality: QualitySize,
     *,
     precache: bool,
@@ -696,8 +526,6 @@ def spawn_sxm_worker(
         ServerWorker.NAME,
         port=port,
         ip=host,
-        username=username,
-        password=password,
         quality=quality,
         precache=precache,
     )
@@ -915,8 +743,9 @@ def check_player(runner: Runner, state: PlayerState) -> None:
         if player is None:
             continue
 
-        process = psutil.Process(player.process.pid)
-        if process.status() in ACTIVE_PROCESS_STATUSES:
+        # a worker is still running while its process is alive; is_alive()
+        # is the stdlib check (psutil is only a player-extra dependency)
+        if player.process.is_alive():
             return
 
     runner.log.info("All players have stopped, shutting down")

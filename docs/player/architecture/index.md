@@ -17,7 +17,7 @@ The `Runner` (`sxm.player.runner`) spawns each worker as its own process, tracks
 
 Each worker process signals readiness to the parent before the parent considers it started (`STARTUP_TIMEOUT` only bounds a hung startup), keeps a private `PlayerState` shaped by the events it receives, and can flag its own local shutdown when it can no longer do its job — or when it alone is sent SIGINT/SIGTERM (the shared shutdown flag is the runner's only to set); the parent then decides what to rebuild. Workers whose setup runs long (the server worker's authentication and catalog pull) override the timeout.
 
-Dead workers are recovered by policy (`check_workers` in `sxm.player.cli`):
+Dead workers are recovered by policy (`check_workers` in `sxm.cli.player`):
 
 - **Server worker** — its respawn belongs to the connect-and-cooldown machinery.
 - **Shared HLS recorder** (`hls`) — its teardown is synthesized so its archiver/processor come down, and the next player trigger rebuilds the pipeline.

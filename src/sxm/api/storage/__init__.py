@@ -71,12 +71,14 @@ def get_secrets_backend() -> SecretsBackend:
             return KeyringSecretsBackend()
         backend = "filesystem"
     if backend == "filesystem":
-        _LOGGER.warning(
-            "filesystem secrets backend is insecure: secrets are stored as "
-            "plaintext files. Set SXM_SECRETS_BACKEND=keyring (or another "
-            "backend) or resolve the issues with KeyringSecretsBackend "
-            "so secrets use the system keyring instead"
-        )
+        if "SXM_SECRETS_QUIET" not in os.environ:
+            _LOGGER.warning(
+                "filesystem secrets backend is insecure: secrets are stored as "
+                "plaintext files. Set SXM_SECRETS_BACKEND=keyring (or another "
+                "backend) or resolve the issues with KeyringSecretsBackend "
+                "(see https://angellusmortis.github.io/sxm-player/storage/secrets/keyring/) "  # noqa: E501
+                "so secrets use the system keyring instead"
+            )
         return FileSystemSecretsBackend(
             FileSystemClient(secrets_root(), dir_mode=0o700, file_mode=0o600)
         )

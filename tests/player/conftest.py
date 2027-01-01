@@ -10,7 +10,8 @@ import pytest
 
 if TYPE_CHECKING:
     from cyclopts import App
-from sxm.player.cli import main, server, server_app
+from sxm.cli.player import main
+from sxm.cli.server import server, server_app
 from sxm.player.command import PlayerApp
 
 BASE_DIR = pathlib.Path(__file__).parent.absolute()
@@ -23,8 +24,6 @@ def clean_sxm_env_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     # leak credentials or config into the tests
     """Remove SXM credentials from the environment."""
     for var in [
-        "SXM_USERNAME",
-        "SXM_PASSWORD",
         "SXM_PORT",
         "SXM_HOST",
         "SXM_DEBUG",
@@ -82,8 +81,13 @@ def app_fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[App, App]:
     # so each test gets a fresh pair of apps rather than the module-level
     # singletons, which a previous test may already have augmented
 
+    from sxm.cli.player import _player_meta  # noqa: PLC0415
+    from sxm.cli.server import _server_meta  # noqa: PLC0415
+
     fresh_player = PlayerApp(name="player")
+    fresh_player.meta.default(_player_meta(fresh_player))
     fresh_player.default(main)
     fresh_server = server_app.__class__(name="server")
+    fresh_server.meta.default(_server_meta(fresh_server))
     fresh_server.default(server)
     return fresh_player, fresh_server

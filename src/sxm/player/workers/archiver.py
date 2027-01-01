@@ -9,8 +9,8 @@ from time import monotonic
 from typing import Any, ClassVar, cast, override
 
 from sxm.api.storage import get_filesystem_storage_backend
+from sxm.player.db_models import DBEpisode
 from sxm.player.event_queue import EventMessage, EventTypes
-from sxm.player.models import DBEpisode
 from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,

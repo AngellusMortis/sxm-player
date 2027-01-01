@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from .catalog import ChannelSortFilter, ChannelTypeFilter
+    from .credentials import Credentials
 
 __all__ = ["SXMClient", "SXMClientAsync", "SegmentRetrievalException"]
 
@@ -137,10 +138,8 @@ class SXMClientAsync:
 
     Parameters
     ----------
-    username : str
-        SXM username
-    password : str
-        SXM password
+    credentials : Credentials | None
+        Stored passwordless credentials from `sxm auth login`
     quality : QualitySize
         Quality of the HLS streams. Defaults to `QualitySize.LARGE_256k`
     user_agent : Optional[str]
@@ -197,15 +196,14 @@ class SXMClientAsync:
 
     def __init__(
         self,
-        username: str,
-        password: str,
+        *,
         quality: QualitySize = QualitySize.LARGE_256k,
         user_agent: str | None = None,
         update_handler: Callable[[dict[str, Any]], None] | None = None,
-        *,
         channel_cache: bool = False,
         channel_cache_scope: str = "cli",
         _metronome: bool = True,
+        credentials: Credentials | None = None,
     ) -> None:
         ensure_event_loop()
 
@@ -214,7 +212,9 @@ class SXMClientAsync:
         # the metronome task that tracks the server clock offset only runs
         # for directly-owned async clients; the sync wrapper turns it off
         # and callers poll `get_offset` themselves when they need it
-        self._session = SXMSession(username, password, user_agent, metronome=_metronome)
+        self._session = SXMSession(
+            user_agent, metronome=_metronome, credentials=credentials
+        )
         # playback state; deliberately not cleared by reset_session so a
         # mid-stream session reset does not wipe what players are reading
         self._linear_states = {}
@@ -258,16 +258,6 @@ class SXMClientAsync:
     ) -> None:
         """Exit the async context manager, closing the session."""
         await self.close_session()
-
-    @property
-    def username(self) -> str:
-        """Get the session username."""
-        return self._session.username
-
-    @property
-    def password(self) -> str:
-        """Get the session password."""
-        return self._session.password
 
     @property
     def is_logged_in(self) -> bool:
@@ -364,11 +354,11 @@ class SXMClientAsync:
 
     async def login(self) -> bool:
         """
-        Log into SXM with the stored username/password, replacing any.
+        Log into SXM with the stored credentials, replacing any.
 
         session token the client already holds.
         """
-        self._log.debug(f"Logging in as {self.username}...")
+        self._log.debug("Logging in...")
 
         return await self._session.login()
 
@@ -1024,10 +1014,8 @@ class SXMClient:
 
     Parameters
     ----------
-    username : str
-        SXM username
-    password : str
-        SXM password
+    credentials : Credentials | None
+        Stored passwordless credentials from `sxm auth login`
     quality : QualitySize
         Quality of the HLS streams. Defaults to `QualitySize.LARGE_256k`
     user_agent : Optional[str]
@@ -1068,26 +1056,24 @@ class SXMClient:
 
     def __init__(
         self,
-        username: str,
-        password: str,
+        *,
         quality: QualitySize = QualitySize.LARGE_256k,
         user_agent: str | None = None,
         update_handler: Callable[[dict[str, Any]], None] | None = None,
-        *,
         channel_cache: bool = False,
         channel_cache_scope: str = "cli",
+        credentials: Credentials | None = None,
     ) -> None:
         ensure_event_loop()
 
         self.async_client = SXMClientAsync(
-            username=username,
-            password=password,
             quality=quality,
             user_agent=user_agent,
             update_handler=update_handler,
             channel_cache=channel_cache,
             channel_cache_scope=channel_cache_scope,
             _metronome=False,
+            credentials=credentials,
         )
 
     def _run(self, coro: Coroutine[Any, Any, T]) -> T:
@@ -1113,11 +1099,6 @@ class SXMClient:
         return self.async_client.last_renew
 
     @property
-    def password(self) -> str:
-        """Get the session password."""
-        return self.async_client.password
-
-    @property
     def update_handler(self) -> Callable[[dict[str, Any]], None] | None:
         """Get the update handler, if one is set."""
         return self.async_client.update_handler
@@ -1126,11 +1107,6 @@ class SXMClient:
     def update_interval(self) -> int:
         """Get the update interval in seconds."""
         return self.async_client.update_interval
-
-    @property
-    def username(self) -> str:
-        """Get the session username."""
-        return self.async_client.username
 
     @property
     def stream_quality(self) -> QualitySize:

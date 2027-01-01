@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, override
 
 import cyclopts
 
+from sxm.cli.db import db_app
 from sxm.player.db import init_db
-from sxm.player.db_cli import db_app
 from sxm.player.models import DBEpisode, DBSong
 
 if TYPE_CHECKING:
@@ -262,7 +262,7 @@ def test_db_search_missing_database_returns_zero_when_error_reported(
     """Test `sxm db search` returning 0 when the error reporter does not raise."""
     # _report_usage_error normally raises SystemExit(2); stub it so the
     # unreachable `return 0` after it is exercised
-    monkeypatch.setattr("sxm.player.db_cli._report_usage_error", lambda err: None)
+    monkeypatch.setattr("sxm.cli.db._report_usage_error", lambda err: None)
     code, _output = _run(["search", "Song", "-o", str(tmp_path / "output")])
     assert code == 0
 
@@ -271,7 +271,7 @@ def test_db_reset_error_returns_zero_when_error_reported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test `sxm db reset` returning 0 when the error reporter does not raise."""
-    monkeypatch.setattr("sxm.player.db_cli._report_usage_error", lambda err: None)
+    monkeypatch.setattr("sxm.cli.db._report_usage_error", lambda err: None)
     code, _output = _run(["reset"])
     assert code == 0
 
@@ -285,8 +285,8 @@ def test_db_merge_error_returns_zero_when_error_reported(
         msg = "no such folder"
         raise cyclopts.CycloptsError(msg)
 
-    monkeypatch.setattr("sxm.player.db_cli.merge_db", boom)
-    monkeypatch.setattr("sxm.player.db_cli._report_usage_error", lambda err: None)
+    monkeypatch.setattr("sxm.cli.db.merge_db", boom)
+    monkeypatch.setattr("sxm.cli.db._report_usage_error", lambda err: None)
     source = tmp_path / "source" / "processed"
     _seed(source, [])
     code, _output = _run(

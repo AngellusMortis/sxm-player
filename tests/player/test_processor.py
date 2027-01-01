@@ -22,6 +22,7 @@ from sxm.models import (
     XMLiveChannel,
     XMSong,
 )
+from sxm.player.db import init_db
 from sxm.player.event_queue import Queue
 from sxm.player.models import DBEpisode, DBSong
 from sxm.player.utils import (
@@ -31,7 +32,6 @@ from sxm.player.utils import (
     XTRA_TAIL_PAD,
     AudioFormat,
     create_fs_datetime,
-    init_db,
 )
 from sxm.player.workers import processor
 from sxm.player.workers.processor import ProcessorWorker

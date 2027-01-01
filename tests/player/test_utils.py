@@ -18,6 +18,7 @@ from rich.logging import RichHandler
 from rich.text import Text
 from sqlalchemy import text
 
+from sxm.player.db import init_db, prepare_db
 from sxm.player.models import DBEpisode, DBSong
 from sxm.player.utils import (
     LOG_FORMAT,
@@ -27,11 +28,9 @@ from sxm.player.utils import (
     LogHandlerChoice,
     configure_root_logger,
     find_free_port,
-    init_db,
     is_port_in_use,
     keep_previous_log,
     path_uri,
-    prepare_db,
     probe_duration,
     rotate_log,
     splice_file,
@@ -522,12 +521,12 @@ def test_auto_console_follows_the_terminal(monkeypatch: pytest.MonkeyPatch) -> N
     root, saved = _isolated_root()
 
     try:
-        monkeypatch.setattr("sxm.player.utils.sys.stderr", _FakeStream(True))
+        monkeypatch.setattr("sxm.player.logging_utils.sys.stderr", _FakeStream(True))
         configure_root_logger("INFO")
         assert isinstance(root.handlers[-1], RichHandler)
         root.handlers[:] = []
 
-        monkeypatch.setattr("sxm.player.utils.sys.stderr", _FakeStream(False))
+        monkeypatch.setattr("sxm.player.logging_utils.sys.stderr", _FakeStream(False))
         configure_root_logger("INFO")
         assert isinstance(
             root.handlers[-1].formatter, structlog.stdlib.ProcessorFormatter

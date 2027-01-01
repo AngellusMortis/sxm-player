@@ -7,8 +7,6 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr  # pylint: disable=no-name-in-module
-from sqlalchemy import Column, DateTime, String
-from sqlalchemy.orm import declarative_base
 
 from sxm.models import XMChannel, XMLiveChannel
 
@@ -17,54 +15,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm.session import Session
 
-# a live_data tuple carries a server-offset slot only when it is longer
-# than 3 (index 3); 3-tuples from older callers have no offset
-_LIVE_DATA_SLOTS = 3
-# a connection failure older than this resets the failure count
-_FAILURE_RESET_SECONDS = 300
-
-# successive failed connects pace their retries through this
-# schedule (seconds); after the last rung every retry waits 10 minutes
-COOLDOWN_SCHEDULE = (
-    1,
-    2,
-    2,
-    5,
-    10,
-    10,
-    30,
-    30,
-    60,
-    60,
-    120,
-    120,
-    300,
-    300,
-    600,
-)
-
-# XTRA live payloads only carry the clips appended since the previous
-# notification, while consumers like the processor poll far slower than
-# XTRA clips turn over; accumulated items rebuild the full timeline and
-# this cap keeps the merge bounded
-XTRA_ITEMS_CAP = 200
-
-Base = declarative_base()
-
-
-class DBSong(Base):
-    """Store a song row in the database."""
-
-    __tablename__ = "songs"
-
-    guid = Column(String, primary_key=True)
-    title = Column(String, index=True)
-    artist = Column(String, index=True)
-    album = Column(String, nullable=True)
-    air_time = Column(DateTime)
-    channel = Column(String)
-    file_path = Column(String)
-    image_url = Column(String, nullable=True)
+# re-exported so `from sxm.player.models import DBSong` keeps working
+from sxm.player.db_models import Base, DBEpisode, DBSong  # noqa: F401
 
 
 class Song(BaseModel):
@@ -112,20 +64,6 @@ class Song(BaseModel):
     def bold_name(self) -> str:
         """Returns a formatted name of song."""
         return Song.get_pretty_name(self.title, self.artist, bold=True)
-
-
-class DBEpisode(Base):
-    """Store an episode row in the database."""
-
-    __tablename__ = "episodes"
-
-    guid = Column(String, primary_key=True)
-    title = Column(String, index=True)
-    show = Column(String, nullable=True, index=True)
-    air_time = Column(DateTime)
-    channel = Column(String)
-    file_path = Column(String)
-    image_url = Column(String, nullable=True)
 
 
 class Episode(BaseModel):
@@ -210,6 +148,39 @@ def _merge_xtra_live(
     return merged
 
 
+# a live_data tuple carries a server-offset slot only when it is longer
+# than 3 (index 3); 3-tuples from older callers have no offset
+_LIVE_DATA_SLOTS = 3
+# a connection failure older than this resets the failure count
+_FAILURE_RESET_SECONDS = 300
+
+# successive failed connects pace their retries through this
+# schedule (seconds); after the last rung every retry waits 10 minutes
+COOLDOWN_SCHEDULE = (
+    1,
+    2,
+    2,
+    5,
+    10,
+    10,
+    30,
+    30,
+    60,
+    60,
+    120,
+    120,
+    300,
+    300,
+    600,
+)
+
+# XTRA live payloads only carry the clips appended since the previous
+# notification, while consumers like the processor poll far slower than
+# XTRA clips turn over; accumulated items rebuild the full timeline and
+# this cap keeps the merge bounded
+XTRA_ITEMS_CAP = 200
+
+
 class PlayerState(BaseModel):
     """Hold the player's runtime state."""
 
@@ -286,7 +257,7 @@ class PlayerState(BaseModel):
         if self._db is not None:
             return self._db
         if self.processed_folder is not None:
-            from sxm.player.utils import init_db  # noqa: PLC0415
+            from sxm.player.db import init_db  # noqa: PLC0415
 
             # the parent runs missing-file cleanup once per run before any
             # worker spawns; a worker running it per-process would clobber

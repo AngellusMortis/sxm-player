@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import os
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -44,63 +43,34 @@ MAX_RADIO_DRIFT = timedelta(seconds=30)
 # until one does
 MAX_CHANNEL_PROBES = 100
 
-# fixture values are echoed by pytest on failure, so the credentials are
-# deliberately kept out of fixtures; only presence, never values, is logged
-ENV_FILE = Path(__file__).parent.parent.parent / ".env"
 
-
-@pytest.fixture(name="clean_sxm_env", autouse=True)
-def clean_sxm_env_fixture() -> None:
-    # shadow the conftest scrub: the live check needs real credentials
-    # from the environment or the repo's `.env`
-    """Remove SXM credentials from the environment."""
-    return
-
-
-def _read_env_file(path: Path) -> dict[str, Any]:
-    values = {}
-    for raw_line in path.read_text().splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        values[key.strip()] = value.strip().strip("\"'")
-    return values
-
-
-def _find_credentials() -> tuple[str, str] | None:
-    # set by .bin/test.sh --no-sxm-creds: report no credentials even when the
-    # env vars or the repo .env file are present, so live tests skip
+def _find_credentials() -> bool:
+    # set by .bin/test.sh --no-sxm-creds: report no credentials even when
+    # stored credentials are present, so live tests skip
     if os.environ.get("SXM_NO_CREDS") is not None:
-        return None
+        return False
+    import asyncio  # noqa: PLC0415
 
-    username = os.environ.get("SXM_USERNAME")
-    password = os.environ.get("SXM_PASSWORD")
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
 
-    if (username is None or password is None) and ENV_FILE.exists():
-        values = _read_env_file(ENV_FILE)
-        username = username or values.get("SXM_USERNAME")
-        password = password or values.get("SXM_PASSWORD")
-
-    if username is not None and password is not None:
-        return username, password  # type: ignore[ty:unsound-return]  # values.get returns Any
-    return None
+    creds = asyncio.run(Credentials.load())
+    return creds is not None and bool(creds.refresh_token)
 
 
 # evaluated at import time, before the conftest env scrub fixtures run
-HAS_SXM_CREDENTIALS = _find_credentials() is not None
+HAS_SXM_CREDENTIALS = _find_credentials()
 
 
-async def _probe_live_pair(
-    username: str, password: str
-) -> tuple[timedelta | None, dict[str, Any], datetime, datetime]:
+async def _probe_live_pair() -> tuple[
+    timedelta | None, dict[str, Any], datetime, datetime
+]:
     """
     Measure the metronome offset and fetch live metadata in one burst.
 
     bracketing the fetch with wall-clock reads so the comparison window is
     known.
     """
-    client = SXMClientAsync(username=username, password=password)
+    client = SXMClientAsync()
     try:
         await client.authenticate()
 
@@ -142,13 +112,9 @@ async def _probe_live_pair(
 )
 def test_metronome_clock_shares_base_with_live_metadata(socket_enabled: None) -> None:
     """Test the metronome clock sharing its time base with live metadata."""
-    creds = _find_credentials()
-    assert creds is not None
-    username, password = creds
+    assert _find_credentials()
 
-    offset, data, utc_before, utc_after = asyncio.run(
-        _probe_live_pair(username=username, password=password)
-    )
+    offset, data, utc_before, utc_after = asyncio.run(_probe_live_pair())
 
     assert offset is not None, "metronome endpoint did not produce an offset"
     assert abs(offset) <= MAX_METRONOME_DRIFT, (

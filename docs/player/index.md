@@ -1,10 +1,6 @@
 # Player
 
-The `sxm` player is a pluggable SXM music player built on the [sxm](../index.md) client library, installed as the `player` extra:
-
-```bash
-pip install 'sxm-player[player]'
-```
+The `sxm` player is a pluggable SXM music player built on the [sxm](../index.md) client library.
 
 ## Features
 

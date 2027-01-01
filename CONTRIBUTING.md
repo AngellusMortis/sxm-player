@@ -39,7 +39,7 @@ CI runs the lint checks (`ruff check`, `ruff format --check`, `rumdl check` and 
 Every test run goes through `./.bin/test.sh`, and `just test` passes its arguments to it. New harness behavior goes in that script.
 
 - The suite runs with network access blocked, and a test that takes longer than 10 seconds fails.
-- The live tests are the exception. They log in to SXM, and they run only when `SXM_USERNAME` and `SXM_PASSWORD` are set in the environment or in the repo's `.env`. `just test --no-sxm-creds` skips them.
+- The live tests are the exception. They log in to SXM, and they run only when stored credentials exist (from `sxm auth login`). `just test --no-sxm-creds` skips them.
 - `just test --e2e` adds the live end-to-end pipeline tests, which take about 15 seconds each.
 - pytest's own options go after `--`: `just test -- -k lineup`.
 
@@ -57,7 +57,7 @@ The docs site is built from the Markdown under `docs/` with zensical (`zensical.
 
 - The API reference pages render the docstrings of the public names, so a docstring there is reference text.
 - `CONTRIBUTING.md`, `AUTHORS.md` and `HISTORY.md` are included into the site from the repo root, so a link in them is an absolute URL. `just docs-links` finds a relative one in the built site.
-- `docs/channels.md` builds its tables from `docs/_data/channels.csv`. `just docs-channels` regenerates that file from the lineup and needs `SXM_USERNAME` and `SXM_PASSWORD` set or in `.env`. Update the snapshot date on the page in the same change.
+- `docs/channels.md` builds its tables from `docs/_data/channels.csv`. `just docs-channels` regenerates that file from the lineup and needs stored credentials (from `sxm auth login`). Update the snapshot date on the page in the same change.
 - The proxy option defaults on the usage page come from `docs/_data/cli.json`, and the player class example on the player usage page is `docs/_examples/my_player.py`. Tests hold both to the code.
 
 ## Pull Requests

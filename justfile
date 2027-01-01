@@ -47,14 +47,12 @@ test *ARGS:
 build *ARGS:
     uv build {{ ARGS }}
 
-# Run the sxm player app (prompts for credentials unless
-# SXM_USERNAME/SXM_PASSWORD are set; extra args pass through:
+# Run the sxm player app (needs `sxm auth login` first; extra args pass through:
 # `just player --port 8888`)
 player *ARGS:
     uv run --no-sync sxm player {{ ARGS }}
 
-# Run the sxm HTTP server without the player (prompts for credentials unless
-# SXM_USERNAME/SXM_PASSWORD are set; extra args pass through:
+# Run the sxm HTTP server without the player (needs `sxm auth login` first; extra args pass through:
 # `just server --port 9999`)
 server *ARGS:
     uv run --no-sync sxm server {{ ARGS }}
@@ -92,8 +90,8 @@ docs-links:
     uv run --script .bin/check-site-links
 
 # Regenerate the channel table data (docs/_data/channels.csv) from the lineup.
-# Needs SXM_USERNAME/SXM_PASSWORD set or in .env: stdin is closed, so missing
-# credentials fail instead of prompting into the file. The lineup is cached
+# Needs stored credentials (from `sxm auth login`): stdin is closed, so
+# missing credentials fail instead of prompting into the file. The lineup is cached
 # for a day; point XDG_CACHE_HOME at an empty folder to force a fresh pull.
 # Update the snapshot date in docs/channels.md in the same change.
 docs-channels:

@@ -707,7 +707,7 @@ def test_get_segment_requires_a_resolved_directory_and_rejects_traversal() -> No
 
 def make_client(session: FakeSession) -> SXMClientAsync:
     """Build a client wired to the fake session."""
-    client = SXMClientAsync("user", "password")
+    client = SXMClientAsync()
     # the fake session replaces the real one before any request is made
     cast("Any", client)._session = session
     return client

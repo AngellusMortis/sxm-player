@@ -16,7 +16,7 @@ from sxm.api.storage import (
     get_processed_storage_backend,
 )
 from sxm.models import XMCutMarker, XMEpisodeMarker, XMSong
-from sxm.player.models import DBEpisode, DBSong
+from sxm.player.db_models import DBEpisode, DBSong
 from sxm.player.utils import (
     CUT_PADDING,
     CUT_TAIL_PADDING,

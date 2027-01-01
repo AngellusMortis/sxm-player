@@ -17,13 +17,11 @@ from typing import TYPE_CHECKING, Any, Self, cast, override
 from unittest.mock import MagicMock, patch
 
 import cyclopts
-import psutil
 import pytest
 from cyclopts import App
 
 from sxm import QualitySize
-from sxm.player import __main__ as sxm_player_main
-from sxm.player.cli import (
+from sxm.cli.player import (
     _parse_stream_reset_time,
     _report_usage_error,
     _resolve_log_destinations,
@@ -38,6 +36,7 @@ from sxm.player.cli import (
     spawn_sxm_worker,
     start_archive_streams,
 )
+from sxm.player import __main__ as sxm_player_main
 from sxm.player.event_queue import EventMessage, EventTypes
 from sxm.player.models import PlayerState
 from sxm.player.runner import Runner, Worker
@@ -107,12 +106,25 @@ def _run(app: App, tokens: list[str], *, stdin: str = "") -> tuple[int, str]:
         sys.stdin = old_stdin
 
 
+@pytest.fixture(name="stored_credentials", autouse=True)
+def stored_credentials_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Seed live stored credentials for the login gate."""
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
+
+    creds = Credentials(
+        refresh_token="refresh-token", refresh_token_expires_at=9999999999.0
+    )
+
+    async def _load(*args: object, **kwargs: object) -> Credentials:
+        return creds
+
+    monkeypatch.setattr("sxm.api.credentials.Credentials.load", staticmethod(_load))
+
+
 def _set_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    # prompts would otherwise fire before the validation errors the CLI
-    # tests assert on; a valid-looking env pair skips them without ever
-    # reaching `main`'s body
-    monkeypatch.setenv("SXM_USERNAME", "u")
-    monkeypatch.setenv("SXM_PASSWORD", "p")
+    # kept for call sites that used to seed env credentials; the
+    # stored_credentials fixture now covers the login gate
+    return
 
 
 def test_help(app: tuple[App, App]) -> None:
@@ -388,27 +400,20 @@ def test_cli_player_requires_channel_id(
     assert "--channel-id" in _flat(output)
 
 
-def test_credential_prompts(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+def test_not_logged_in_gate(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test main prompting for credentials."""
-    # with no credentials around, the CLI prompts for username and password
-    # before validating the other options
-    # prompts fire inside main's body, after parsing, so a bad env value
-    # would error first; the prompt test needs a valid parse
-    # getpass reads /dev/tty directly, so stub it; the username prompt
-    # still goes through input() and the captured stdin
-    with (
-        patch("sxm.player.cli.getpass.getpass", return_value="mypassword"),
-        patch("sxm.player.cli._supervise", return_value=0),
-    ):
-        code, output = _run(app[0], [], stdin="myuser\n")
+    """Test main failing when no stored credentials exist."""
 
-    assert code == 0
-    assert "Username" in output
+    async def _missing(*args: object, **kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr("sxm.api.credentials.Credentials.load", staticmethod(_missing))
+    assert main() == 1
+    assert "sxm auth login" in caplog.text
 
 
-@patch("sxm.player.cli._supervise", return_value=0)
+@patch("sxm.cli.player._supervise", return_value=0)
 def test_output_folder_resolves_relative_paths(
     supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -424,7 +429,7 @@ def test_output_folder_resolves_relative_paths(
     assert supervise.call_args.kwargs["output_folder"] == Path("output").resolve()
 
 
-@patch("sxm.player.cli._supervise", return_value=0)
+@patch("sxm.cli.player._supervise", return_value=0)
 def test_cache_dir_resolves_relative_paths(
     supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -437,7 +442,7 @@ def test_cache_dir_resolves_relative_paths(
     assert supervise.call_args.kwargs["cache_dir"] == Path("cache").resolve()
 
 
-@patch("sxm.player.cli._supervise", return_value=0)
+@patch("sxm.cli.server._run_proxy", return_value=0)
 def test_server_accepts_cache_dir(
     supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -450,7 +455,7 @@ def test_server_accepts_cache_dir(
     assert supervise.call_args.kwargs["cache_dir"] == Path("/tmp/cache").resolve()
 
 
-@patch("sxm.player.cli._supervise", return_value=0)
+@patch("sxm.cli.player._supervise", return_value=0)
 def test_log_file_resolves_relative_paths(
     supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -463,10 +468,10 @@ def test_log_file_resolves_relative_paths(
     assert supervise.call_args.kwargs["log_file"] == Path("player.log").resolve()
 
 
-def test_credentials_from_env_skip_prompts(
+def test_stored_credentials_skip_login_gate(
     app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test main skipping the prompts with credentials in the environment."""
+    """Test main reaching option validation with stored credentials."""
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
@@ -474,7 +479,6 @@ def test_credentials_from_env_skip_prompts(
 
     assert code == 2
     assert "Invalid value" in _flat(output)
-    assert "Username" not in output
 
 
 def test_config_file_feeds_options(
@@ -494,7 +498,7 @@ def test_config_file_feeds_options(
     assert "Invalid value" in _flat(output)
 
 
-@patch("sxm.player.cli._supervise", return_value=0)
+@patch("sxm.cli.player._supervise", return_value=0)
 def test_config_file_keys_are_option_names(
     supervise: MagicMock,
     app: tuple[App, App],
@@ -516,7 +520,7 @@ def test_config_file_keys_are_option_names(
     assert kwargs["precache"] is False
 
 
-@patch("sxm.player.cli._supervise", return_value=0)
+@patch("sxm.cli.player._supervise", return_value=0)
 def test_config_file_option_name_key_yields_to_command_line(
     supervise: MagicMock,
     app: tuple[App, App],
@@ -534,7 +538,7 @@ def test_config_file_option_name_key_yields_to_command_line(
     assert supervise.call_args.kwargs["audio_format"].value == "aac"
 
 
-@patch("sxm.player.cli._supervise", return_value=0)
+@patch("sxm.cli.player._supervise", return_value=0)
 def test_config_file_unknown_key_is_reported(
     supervise: MagicMock,
     app: tuple[App, App],
@@ -642,7 +646,7 @@ def docs_player_class_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     sys.modules.pop("my_player", None)
 
 
-@patch("sxm.player.cli._supervise")
+@patch("sxm.cli.player._supervise")
 def test_docs_player_class_example(
     supervise: MagicMock,
     app: tuple[App, App],
@@ -856,9 +860,9 @@ def test_main_clears_screen_when_tty(monkeypatch: pytest.MonkeyPatch) -> None:
 
     fake_stdout = SimpleNamespace(isatty=lambda: True, write=_write)
     monkeypatch.setattr("sys.stdout", fake_stdout)
-    monkeypatch.setattr("sxm.player.cli._supervise", MagicMock(return_value=0))
+    monkeypatch.setattr("sxm.cli.player._supervise", MagicMock(return_value=0))
 
-    result = main(username="u", password="p")
+    result = main()
 
     assert result == 0
     assert any("\x1b[2J\x1b[H" in chunk for chunk in written)
@@ -870,8 +874,8 @@ def test_main_with_player_class_none(
     """Test main passing klass=None through to _supervise."""
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_PLAYER_CLASS", "")
-    monkeypatch.setattr("sxm.player.cli._supervise", MagicMock(return_value=0))
-    monkeypatch.setattr("sxm.player.cli.validate_player", lambda _name: None)
+    monkeypatch.setattr("sxm.cli.player._supervise", MagicMock(return_value=0))
+    monkeypatch.setattr("sxm.cli.player.validate_player", lambda _name: None)
 
     code, _output = _run(app[0], [])
 
@@ -884,7 +888,7 @@ def test_main_cyclopts_error_from_supervise(
     """Test main turning a _supervise CycloptsError into a usage exit."""
     _set_credentials(monkeypatch)
     monkeypatch.setattr(
-        "sxm.player.cli._supervise",
+        "sxm.cli.player._supervise",
         MagicMock(side_effect=cyclopts.CycloptsError("late usage"), return_value=0),
     )
 
@@ -899,9 +903,9 @@ def test_supervise_proxy_only_with_fixed_port(
 ) -> None:
     """Test _supervise serving the proxy only on a fixed port."""
     fake = _fake_supervise_runner(monkeypatch)
-    monkeypatch.setattr("sxm.player.cli.is_port_in_use", lambda _host, _port: False)
-    monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
-    monkeypatch.setattr("sxm.player.cli.prepare_db", lambda _path: None)
+    monkeypatch.setattr("sxm.cli.player.is_port_in_use", lambda _host, _port: False)
+    monkeypatch.setattr("sxm.cli.player.event_loop", lambda **_kwargs: None)
+    monkeypatch.setattr("sxm.cli.player.prepare_db", lambda _path: None)
     monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.chdir(tmp_path)
 
@@ -914,8 +918,6 @@ def test_supervise_proxy_only_with_fixed_port(
         verbose=False,
         host="127.0.0.1",
         port=9999,
-        username="u",
-        password="p",
         quality=QualitySize.LARGE_256k,
         precache=False,
     )
@@ -933,10 +935,10 @@ def test_supervise_halts_with_output_folder_after_migration(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "output").mkdir()
     fake = _fake_supervise_runner(monkeypatch)
-    monkeypatch.setattr("sxm.player.cli.is_port_in_use", lambda _host, _port: False)
-    monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
+    monkeypatch.setattr("sxm.cli.player.is_port_in_use", lambda _host, _port: False)
+    monkeypatch.setattr("sxm.cli.player.event_loop", lambda **_kwargs: None)
     prepared: list[str] = []
-    monkeypatch.setattr("sxm.player.cli.prepare_db", prepared.append)
+    monkeypatch.setattr("sxm.cli.player.prepare_db", prepared.append)
 
     result = _supervise(
         None,
@@ -947,8 +949,6 @@ def test_supervise_halts_with_output_folder_after_migration(
         verbose=False,
         host="127.0.0.1",
         port=9999,
-        username="u",
-        password="p",
         quality=QualitySize.LARGE_256k,
         precache=False,
         output_folder=tmp_path / "output",
@@ -963,11 +963,11 @@ def test_supervise_halts_with_output_folder_after_migration(
 def test_supervise_auto_port_and_player_spawns(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test _supervise resolving an auto port and spawning a player."""
     fake = _fake_supervise_runner(monkeypatch)
-    monkeypatch.setattr("sxm.player.cli.find_free_port", lambda _host: 54321)
-    monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
-    monkeypatch.setattr("sxm.player.cli.prepare_db", lambda _path: None)
-    monkeypatch.setattr("sxm.player.cli.path_uri", lambda _path: "file:///tmp/out")
-    monkeypatch.setattr("sxm.player.cli.migrate_output_folder", lambda *_a: None)
+    monkeypatch.setattr("sxm.cli.player.find_free_port", lambda _host: 54321)
+    monkeypatch.setattr("sxm.cli.player.event_loop", lambda **_kwargs: None)
+    monkeypatch.setattr("sxm.cli.player.prepare_db", lambda _path: None)
+    monkeypatch.setattr("sxm.cli.player.path_uri", lambda _path: "file:///tmp/out")
+    monkeypatch.setattr("sxm.cli.player.migrate_output_folder", lambda *_a: None)
 
     class FakePlayer:
         @staticmethod
@@ -985,8 +985,6 @@ def test_supervise_auto_port_and_player_spawns(monkeypatch: pytest.MonkeyPatch) 
         verbose=False,
         host="127.0.0.1",
         port=0,
-        username="u",
-        password="p",
         quality=QualitySize.LARGE_256k,
         precache=False,
         klass=FakePlayer,  # ty: ignore[invalid-argument-type]
@@ -1006,9 +1004,9 @@ def test_supervise_exports_cache_dir_env(
 ) -> None:
     """Test _supervise exporting SXM_CACHE_DIR for spawned workers."""
     _fake_supervise_runner(monkeypatch)
-    monkeypatch.setattr("sxm.player.cli.is_port_in_use", lambda _host, _port: False)
-    monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
-    monkeypatch.setattr("sxm.player.cli.prepare_db", lambda _path: None)
+    monkeypatch.setattr("sxm.cli.player.is_port_in_use", lambda _host, _port: False)
+    monkeypatch.setattr("sxm.cli.player.event_loop", lambda **_kwargs: None)
+    monkeypatch.setattr("sxm.cli.player.prepare_db", lambda _path: None)
     monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("SXM_CACHE_DIR", raising=False)
@@ -1022,8 +1020,6 @@ def test_supervise_exports_cache_dir_env(
         verbose=False,
         host="127.0.0.1",
         port=9999,
-        username="u",
-        password="p",
         quality=QualitySize.LARGE_256k,
         precache=False,
         cache_dir=tmp_path / "storage",
@@ -1066,10 +1062,10 @@ def test_supervise_defaults_to_files_root_and_migrates_cwd_output(
     (tmp_path / "output" / "processed").mkdir(parents=True)
     (tmp_path / "output" / "processed" / "song.mp3").write_bytes(b"audio")
     fake = _fake_supervise_runner(monkeypatch)
-    monkeypatch.setattr("sxm.player.cli.is_port_in_use", lambda _host, _port: False)
-    monkeypatch.setattr("sxm.player.cli.event_loop", lambda **_kwargs: None)
+    monkeypatch.setattr("sxm.cli.player.is_port_in_use", lambda _host, _port: False)
+    monkeypatch.setattr("sxm.cli.player.event_loop", lambda **_kwargs: None)
     prepared: list[str] = []
-    monkeypatch.setattr("sxm.player.cli.prepare_db", prepared.append)
+    monkeypatch.setattr("sxm.cli.player.prepare_db", prepared.append)
 
     _supervise(
         None,
@@ -1080,8 +1076,6 @@ def test_supervise_defaults_to_files_root_and_migrates_cwd_output(
         verbose=False,
         host="127.0.0.1",
         port=9999,
-        username="u",
-        password="p",
         quality=QualitySize.LARGE_256k,
         precache=False,
     )
@@ -1140,7 +1134,7 @@ def _fake_supervise_runner(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             fake["created"].append({"name": name, "args": args, "kwargs": kwargs})
             return FakeWorker(name)
 
-    monkeypatch.setattr("sxm.player.cli.Runner", FakeRunner)
+    monkeypatch.setattr("sxm.cli.player.Runner", FakeRunner)
     return fake
 
 
@@ -1237,8 +1231,6 @@ def _event_loop_kwargs() -> dict[str, Any]:
     return {
         "host": "127.0.0.1",
         "port": 9999,
-        "username": "u",
-        "password": "p",
         "quality": QualitySize.LARGE_256k,
         "precache": False,
         "verbose": False,
@@ -1409,8 +1401,6 @@ def test_spawn_sxm_worker_records_credentials(
     kwargs = created[0].spawn_kwargs
     assert kwargs["ip"] == "127.0.0.1"
     assert kwargs["port"] == 9999
-    assert kwargs["username"] == "u"
-    assert kwargs["password"] == "p"
     assert kwargs["quality"] == QualitySize.LARGE_256k
     assert kwargs["precache"] is False
 
@@ -1476,7 +1466,7 @@ def test_event_loop_failed_spawn_enters_cooldown(
         msg = "never started"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr("sxm.player.cli.spawn_sxm_worker", boom)
+    monkeypatch.setattr("sxm.cli.player.spawn_sxm_worker", boom)
 
     event_loop(fake_runner, state, **_event_loop_kwargs())
 
@@ -1611,23 +1601,15 @@ def test_check_player_shuts_down_when_player_missing(
 def _player_with_status(
     supervisor: tuple[Runner, PlayerState, list[FakeWorker], dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
-    status: str,
+    alive: bool,
 ) -> tuple[Runner, PlayerState]:
-    # registers a player worker whose process reports the given psutil
-    # status; psutil is patched at the cli import site so no real process
-    # is looked up
+    # registers a player worker whose process reports the given liveness;
+    # check_player only reads .is_alive(), never a real process object
     fake_runner, state, _, _ = supervisor
     state.player_names = ["player1"]
     player = FakeWorker("player1")
-    # a bare pid stub: check_player only reads .pid and hands it to the
-    # patched psutil.Process, never the real process object
-    player.process = SimpleNamespace(pid=1234)  # type: ignore[ty:invalid-assignment]
+    player.process = SimpleNamespace(is_alive=lambda: alive)  # type: ignore[ty:invalid-assignment]
     fake_runner.workers["player1"] = player
-
-    monkeypatch.setattr(
-        "sxm.player.cli.psutil.Process",
-        lambda _pid: SimpleNamespace(status=lambda: status),
-    )
 
     return fake_runner, state
 
@@ -1637,10 +1619,8 @@ def test_check_player_keeps_running_while_player_alive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test check_player keeping the runner up while the player is alive."""
-    # a player process still in an active state leaves the runner alone
-    fake_runner, state = _player_with_status(
-        supervisor, monkeypatch, psutil.STATUS_RUNNING
-    )
+    # a player process still alive leaves the runner alone
+    fake_runner, state = _player_with_status(supervisor, monkeypatch, True)
 
     check_player(fake_runner, state)
 
@@ -1653,11 +1633,8 @@ def test_check_player_shuts_down_when_player_process_dead(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test check_player shutting down when the player process is dead."""
-    # a player process that left the active states (e.g. a zombie) is a
-    # stopped player and shuts the runner down
-    fake_runner, state = _player_with_status(
-        supervisor, monkeypatch, psutil.STATUS_ZOMBIE
-    )
+    # a dead player process is a stopped player and shuts the runner down
+    fake_runner, state = _player_with_status(supervisor, monkeypatch, False)
     caplog.set_level(logging.INFO)
 
     check_player(fake_runner, state)
@@ -1676,18 +1653,10 @@ def test_check_player_runs_until_all_players_stop(
     fake_runner, state, _, _ = supervisor
     state.player_names = ["player1", "player2"]
 
-    def status_by_pid(pid: int) -> str:
-        return psutil.STATUS_RUNNING if pid == 1234 else psutil.STATUS_ZOMBIE
-
     for i, name in enumerate(["player1", "player2"]):
         player = FakeWorker(name)
-        player.process = SimpleNamespace(pid=1234 + i)  # type: ignore[ty:invalid-assignment]
+        player.process = SimpleNamespace(is_alive=lambda i=i: i == 0)  # type: ignore[ty:invalid-assignment]
         fake_runner.workers[name] = player
-
-    monkeypatch.setattr(
-        "sxm.player.cli.psutil.Process",
-        lambda pid: SimpleNamespace(status=lambda: status_by_pid(pid)),
-    )
 
     check_player(fake_runner, state)
     assert not fake_runner.shutdown_event.is_set()
@@ -1707,7 +1676,7 @@ def test_archive_flags_forwarded_to_supervise(
     # the event loop and the ProcessorWorker spawns
     _set_credentials(monkeypatch)
     supervise = MagicMock(return_value=0)
-    monkeypatch.setattr("sxm.player.cli._supervise", supervise)
+    monkeypatch.setattr("sxm.cli.player._supervise", supervise)
 
     code, _output = _run(
         app[0],
@@ -1738,7 +1707,7 @@ def test_archive_flag_env_vars(
     monkeypatch.setenv("SXM_ARCHIVE_SHOWS", "false")
     monkeypatch.setenv("SXM_ARCHIVE_SHOW_DENYLIST", "Show A,Show B")
     supervise = MagicMock(return_value=0)
-    monkeypatch.setattr("sxm.player.cli._supervise", supervise)
+    monkeypatch.setattr("sxm.cli.player._supervise", supervise)
 
     code, _output = _run(app[0], [])
 
@@ -1757,7 +1726,7 @@ def test_archive_flag_beats_env_var(
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_ARCHIVE_SONGS", "false")
     supervise = MagicMock(return_value=0)
-    monkeypatch.setattr("sxm.player.cli._supervise", supervise)
+    monkeypatch.setattr("sxm.cli.player._supervise", supervise)
 
     code, _output = _run(app[0], ["--archive-songs"])
 
@@ -1771,7 +1740,7 @@ def test_archive_both_lists_is_a_usage_error(
     """Test main rejecting both archive show lists together."""
     # the mutual-exclusion check fires before any worker spawns
     _set_credentials(monkeypatch)
-    monkeypatch.setattr("sxm.player.cli._supervise", MagicMock(return_value=0))
+    monkeypatch.setattr("sxm.cli.player._supervise", MagicMock(return_value=0))
 
     code, output = _run(
         app[0],

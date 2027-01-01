@@ -193,8 +193,6 @@ class ServerWorker(InterruptableWorker):
         self,
         port: int,
         ip: str,
-        username: str,
-        password: str,
         quality: QualitySize,
         precache: bool,  # noqa: FBT001  # forwarded positionally through Worker
         *args: Any,
@@ -214,8 +212,6 @@ class ServerWorker(InterruptableWorker):
         self._last_anchors = {}
 
         self.sxm = SXMClient(
-            username=username,
-            password=password,
             quality=quality,
             update_handler=self._make_update_handler(),
             channel_cache=True,

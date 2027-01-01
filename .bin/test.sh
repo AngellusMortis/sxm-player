@@ -21,8 +21,8 @@
 #
 # Contract: exporting SXM_NO_CREDS=1 makes _find_credentials() in
 # tests/player/test_metronome_baseline.py return None before it checks the
-# SXM_USERNAME/SXM_PASSWORD env vars or the repo .env file, so live
-# (credential-gated) tests skip instead of picking up local credentials.
+# stored credentials, so live (credential-gated) tests skip instead
+# of picking up local credentials.
 #
 # * --e2e exports SXM_E2E=1, which opts in to the live E2E pipeline tests
 #   in tests/player/test_e2e_pipeline.py (they take ~15s each and hit the
@@ -129,7 +129,6 @@ if [ "$CI_MODE" -eq 1 ]; then
 fi
 
 if [ "$STRIP_CREDS" -eq 1 ]; then
-    unset SXM_USERNAME SXM_PASSWORD
     export SXM_NO_CREDS=1
 fi
 

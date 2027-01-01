@@ -11,7 +11,7 @@ A Python library and CLI for the SiriusXM internet radio service, with a pluggab
 - An HTTP proxy that serves any SXM channel or on-demand episode as a stream a player can open: HLS, AAC, M4A or MP3
 - A `sxm` CLI that lists the channel lineup, reports what is playing, and browses and downloads on-demand shows and episodes
 - Sync and async Python clients for the SXM API, with pydantic models for its data
-- An optional supervised player application, installed as the `player` extra: `sxm server` keeps the proxy connected, and `sxm player` records channels to audio files, archives them, and splices out the songs and shows
+- A supervised player application: `sxm server` keeps the proxy connected, and `sxm player` records channels to audio files, archives them, and splices out the songs and shows
 - A plugin API for building your own players on top of it
 
 ## Where to Go

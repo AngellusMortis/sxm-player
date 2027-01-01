@@ -9,7 +9,7 @@ Two static methods define a player:
 - **`get_params()`** — the `PlayerParam` options to append to `sxm player`, so a player brings its own options. The parsed values reach the player as keyword arguments to `get_worker_args()`, which is how `CLIPlayer` reads its `--channel-id` and `--filename`.
 - **`get_worker_args(runner, state, **kwargs)`** — returns one `(worker class, worker name, worker kwargs)` spec per worker the player wants running, `[]` when it wants none, or `None` when it spawns its workers itself through events (the debug player does so via `DEBUG_START_PLAYER`/`DEBUG_STOP_PLAYER`).
 
-The kwargs in a spec are whatever the worker's constructor takes. `get_worker_args` itself receives every setting of the run as a keyword argument: `host`, `port`, `quality`, `precache`, `output_folder`, `audio_format`, the logging choices and the rest, the account's `username` and `password` among them. A player can also inspect the `PlayerState` — channel catalog, SXM status, live data — while building specs.
+The kwargs in a spec are whatever the worker's constructor takes. `get_worker_args` itself receives every setting of the run as a keyword argument: `host`, `port`, `quality`, `precache`, `output_folder`, `audio_format`, the logging choices and the rest, the run's other settings among them. A player can also inspect the `PlayerState` — channel catalog, SXM status, live data — while building specs.
 
 ## Life of a Player Run
 

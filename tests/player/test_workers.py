@@ -26,12 +26,12 @@ import sxm.player.workers.base as worker_base
 from sxm.models import XMEpisodeMarker, XMLiveChannel
 from sxm.player import TerminateInterrupt
 from sxm.player.av import AvRecorder
+from sxm.player.db import init_db
 from sxm.player.event_queue import EventMessage, EventTypes, Queue
 from sxm.player.models import DBEpisode
 from sxm.player.utils import (
     AudioFormat,
     create_fs_datetime,
-    init_db,
 )
 from sxm.player.workers import (
     ArchiveWorker,

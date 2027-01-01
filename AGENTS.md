@@ -1,6 +1,6 @@
 # sxm
 
-Python library and CLI for the SiriusXM internet radio service, published to PyPI as `sxm`, with the supervised player application (`sxm player` / `sxm server`, `player` extra) merged in from the former sxm-player package. Designed for personal use only (see README.md).
+Python library and CLI for the SiriusXM internet radio service, published to PyPI as `sxm-player`, with the supervised player application (`sxm player` / `sxm server`) merged in from the former sxm-player package. Designed for personal use only (see README.md).
 
 ## Commands
 
@@ -12,7 +12,7 @@ Python library and CLI for the SiriusXM internet radio service, published to PyP
 
 ## Layout
 
-- `src/sxm/`: client package. `cli.py` is the base `sxm` typer CLI (command groups `channels`: lineup, single channel, `now-playing`; `shows`: single show, `search`; `episodes`: single episode, `search`, `download`; it registers `player`/`server` from `sxm.player.cli` when the player extra is installed). `models.py` pydantic models; `utils.py`; `__main__.py` builds the CLI.
+- `src/sxm/`: client package. `cli.py` is the base `sxm` typer CLI (command groups `channels`: lineup, single channel, `now-playing`; `shows`: single show, `search`; `episodes`: single episode, `search`, `download`; it registers `player` from `sxm.cli.player` and `server` from `sxm.cli.server`). `models.py` pydantic models; `utils.py`; `__main__.py` builds the CLI.
 - `src/sxm/api/`: SXM API machinery — `client.py` (sync/async clients), `session.py` (login, authorized requests, clock sync), `catalog.py` (channel lineup), `cache.py` (on-disk lineup cache), `playback.py`, `linear.py` and `xtra.py` (tuning and playlists for live and XTRA channels), `now_playing.py`, `shows.py` and `episode.py` (on-demand search, browse and playback), `hls.py` (playlist parsing, AES-128 decryption), `audio.py` (bitrates, size estimates, download names), `payloads.py` (shared CLI/HTTP JSON builders), `routing.py` (route decorator, trailing-slash middleware, `BaseRequestHandler`), `openapi.py` (hand-maintained OpenAPI 3.0 schema + Swagger UI page, served at `/api/docs/openapi.json` and `/api/docs/`).
 - `src/sxm/api/http/`: the proxy. `__init__.py` assembles the app (`make_apis`, `make_http_dispatcher`, `make_http_application`, `run_http_server`); one request handler per module (`channels.py`, `shows.py`, `episodes.py`, `key.py`, `docs.py`); `streaming.py` shared audio-stream helpers.
 - `src/sxm/player/`: the player app. `cli.py` is the `sxm player`/`sxm server` commands and `__main__.py` the `python -m sxm.player` alias; `command.py` custom click command; `runner.py` spawns and supervises worker processes; `event_queue.py` event queue; `signals.py` signal handling; `handlers.py` music event handlers; `models.py` pydantic models; `utils.py`; `av.py` (`AvRecorder`, the PyAV demux/mux loop behind the recorders); `debug/` debug player/worker.

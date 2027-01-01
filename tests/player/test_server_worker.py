@@ -144,8 +144,6 @@ def _build_server_worker(
         ServerWorker,
         59999,
         "127.0.0.1",
-        "user",
-        "password",
         QualitySize.LARGE_256k,
         False,
     )
@@ -1207,13 +1205,10 @@ def test_server_worker_xtra_streams_disconnect_on_xtra_windows(
 def test_server_worker_hands_credentials_to_sxm_client(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test ServerWorker handing the credentials to the SXM client."""
+    """Test ServerWorker handing the connection parameters to the SXM client."""
     # the CLI's connection parameters reach the SXM client, which also gets
     # the worker's metadata hook to call on playlist updates
     _, sxm = _build_server_worker(runtime, monkeypatch)
-
-    assert sxm.constructor_kwargs["username"] == "user"
-    assert sxm.constructor_kwargs["password"] == "password"
     assert sxm.constructor_kwargs["quality"] == QualitySize.LARGE_256k
     assert callable(sxm.constructor_kwargs["update_handler"])
 

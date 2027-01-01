@@ -2,34 +2,37 @@
 
 ## Command Line Interface
 
-`sxm` has five commands, and each one lists its options with `--help`:
+`sxm` has six commands, and each one lists its options with `--help`:
 
+- `sxm auth` logs in, logs out, checks status, and exports or imports stored credentials (see [Credentials](#credentials)).
 - `sxm server` runs the [HTTP proxy](#http-proxy-server) that serves channels and episodes as streams.
 - `sxm player` runs the same proxy plus a player that records and archives channels. It has its own pages, starting at [Player](player/index.md).
 - `sxm channels` prints the [channel lineup](#channels) or one channel, and reports [what is playing](#now-playing).
 - `sxm shows` finds and prints [on-demand shows](#on-demand-shows-and-episodes).
 - `sxm episodes` finds, prints and downloads [on-demand episodes](#on-demand-shows-and-episodes).
 
-`server` and `player` come with the `player` extra (`pip install 'sxm-player[player]'`). Without it they print an install hint.
-
 `channels`, `shows` and `episodes` print formatted text on a terminal and JSON when piped. `--output rich` or `--output json` (or `SXM_OUTPUT`) picks one. An error comes in the same format, with an `error` key in JSON, and the command exits non-zero.
 
 ### Credentials
 
-Every command needs your SXM username and password. `sxm` takes each one from the first of these that has it:
-
-1. The `--username` (`-U`) and `--password` (`-P`) options.
-2. The `SXM_USERNAME` and `SXM_PASSWORD` environment variables.
-3. A `.env` file that sets those two variables. `sxm` reads the first `.env` it finds in the working directory or in a folder above it. Without one there, it looks in the folder it is installed in and the folders above that: the project folder when the virtual environment is `project/.venv`, and the repository root in a checkout.
-4. A prompt.
+`sxm` never handles your SXM password. `sxm auth login` prints a URL and a device code; enter the code on the URL (on any device, no browser opening is attempted) and sign in there. `sxm` polls until the link completes, then stores the tokens in the [secrets backend](storage/secrets/keyring.md) and stays logged in, refreshing automatically.
 
 ```bash
-export SXM_USERNAME=myuser
-export SXM_PASSWORD=mypassword
-sxm channels
+sxm auth login
 ```
 
-The examples below leave the credentials out.
+`sxm auth logout` deletes the stored credentials.
+
+`sxm auth status` reports whether stored credentials exist with a live refresh token, without touching the secrets backend otherwise. `sxm auth login` and `sxm auth import` error if you are already logged in; `sxm auth export` and `sxm auth logout` error if you are not.
+
+Move credentials between installs with `sxm auth export` and `sxm auth import`. `export` asks for confirmation first (pass `-y` to skip it), then writes the credentials as JSON (mode `0600`) and **deletes them from the local store**:
+
+```bash
+sxm auth export -y credentials.json   # local store now empty
+sxm auth import credentials.json   # restore into the local secrets store
+```
+
+The local copy is deleted because the refresh token rotates on use: once the exported file is used, the refresh token in the local store is stale, so only one instance can use the credentials at a time. The exported JSON is a plain `Credentials` model; to use it as a Kubernetes Secret, create a `Secret` named `sxm-player` in the namespace, with a single `data` entry whose key is `credentials.json` and whose value is the exported JSON, base64-encoded (the API transport handles base64, and the [Kubernetes secrets backend](storage/secrets/kubernetes.md) reads it back as bytes). Set `SXM_SECRETS_BACKEND=kubernetes` and `SXM_SECRETS_NAMESPACE` to that namespace.
 
 ### HTTP Proxy Server
 
@@ -53,7 +56,7 @@ sxm server --port 8000 --host 0.0.0.0 --quality MEDIUM
 
 `--log-file` also writes the log to a file. A log file left by an earlier run is renamed first (`player.log` to `player.previous.log`), and the file is rotated every 24 hours to `player.1.log`, keeping the newest five. `--quiet` turns the console log off, and `--no-precache` stops the proxy from downloading upcoming segments ahead of the player. `sxm server --help` lists every option. There is no region option: US and Canadian accounts use the same API, and only a US account has been tested.
 
-When SXM rejects the password, `sxm server` and `sxm player` keep running on an anonymous session and log `Edge-gateway identity auth failed; using anonymous session`. The channel lineup still works, and nothing plays: `live.m3u8` answers `503`.
+When the stored refresh token is rejected, `sxm server` and `sxm player` keep running on an anonymous session. The channel lineup still works, and nothing plays: `live.m3u8` answers `503`. Run `sxm auth login` again to fix it.
 
 The proxy is also a library: [Bare HTTP Proxy Server](#bare-http-proxy-server) runs it from Python, and [HTTP Server](http-server.md) covers how it works.
 
@@ -208,15 +211,11 @@ The CLI is built on two Python clients. `SXMClient` is the synchronous one, for 
 ```python
 from sxm import QualitySize, SXMClient
 
-sxm = SXMClient(
-    'username',
-    'password',
-    quality=QualitySize.LARGE_256k,
-)
+sxm = SXMClient(quality=QualitySize.LARGE_256k)
 assert sxm.authenticate()
 ```
 
-`authenticate()` logs in and returns `False` when SXM rejects the credentials or cannot be reached. It does not raise. Any request logs in on demand, so the call is optional, but it is how to find out early that the credentials are wrong: with a rejected password the client falls back to an anonymous session, which can browse the lineup and cannot play anything. The session renews itself, so one login is enough.
+`authenticate()` refreshes the stored credentials and returns `False` when the refresh token is rejected or cannot be reached. It does not raise. Any request logs in on demand, so the call is optional, but it is how to find out early that the stored credentials are wrong: with a rejected refresh the client falls back to an anonymous session, which can browse the lineup and cannot play anything. The session renews itself, so one login is enough.
 
 The client is a context manager: `with SXMClient(...) as sxm:` closes its HTTP session on exit.
 
@@ -312,7 +311,7 @@ from sxm import SXMClientAsync, XMLiveChannel
 
 
 async def main() -> None:
-    sxm = SXMClientAsync('username', 'password')
+    sxm = SXMClientAsync()
 
     if await sxm.authenticate():
         octane = await sxm.get_channel('octane')
@@ -335,7 +334,7 @@ Call `close()` when done: it releases the HTTP session and is safe to call more 
 ```python
 from sxm import SXMClient, run_http_server
 
-sxm = SXMClient('username', 'password')
+sxm = SXMClient()
 
 # serves on http://0.0.0.0:9000; pass ip='127.0.0.1' for loopback only
 run_http_server(sxm, 9000)
@@ -356,7 +355,7 @@ from sxm import (
     trailing_slash_middleware,
 )
 
-sxm = SXMClientAsync('username', 'password')
+sxm = SXMClientAsync()
 
 if asyncio.run(sxm.authenticate()):
     # the ready-made app, with the routes of `sxm server`

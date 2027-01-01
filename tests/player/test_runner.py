@@ -7,7 +7,6 @@ import signal
 import time
 from typing import TYPE_CHECKING, Any, cast, override
 
-import psutil
 import pytest
 
 from sxm.player.event_queue import JOIN_THREAD_TIMEOUT, EventMessage, EventTypes, Queue
@@ -821,7 +820,7 @@ def test_worker_terminate_returns_false_when_process_survives_sigkill(
     monkeypatch.setattr(worker.process, "is_alive", lambda: True)
     monkeypatch.setattr(worker.process, "kill", lambda: None)
     monkeypatch.setattr(worker.process, "join", lambda *a, **k: None)
-    monkeypatch.setattr("sxm.player.runner.psutil.Process", lambda pid: _FakeParent())
+    monkeypatch.setattr("sxm.player.runner._descendants", lambda pid: [])
 
     assert worker.terminate() is False
 
@@ -833,11 +832,6 @@ def test_worker_terminate_returns_false_when_process_survives_sigkill(
     assert runner.stop_queues() >= 0
 
 
-class _FakeParent:
-    def children(self, *, recursive: bool) -> list[object]:
-        return []
-
-
 def test_kill_tree_kills_children_and_process(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -846,20 +840,15 @@ def test_kill_tree_kills_children_and_process(
     worker = runner.create_worker(UnkillableWorker, UnkillableWorker.NAME)
     killed: list[str] = []
 
-    class FakeChild:
-        def kill(self) -> None:
-            killed.append("child")
-
-    class FakeParent:
-        def children(self, *, recursive: bool) -> list[FakeChild]:
-            return [FakeChild()]
-
-    monkeypatch.setattr("sxm.player.runner.psutil.Process", lambda pid: FakeParent())
+    monkeypatch.setattr("sxm.player.runner._descendants", lambda pid: [4242, 4243])
+    monkeypatch.setattr(
+        "sxm.player.runner.os.kill", lambda pid, sig: killed.append(str(pid))
+    )
     monkeypatch.setattr(worker.process, "kill", lambda: killed.append("process"))
 
     worker._kill_tree()
 
-    assert killed == ["child", "process"]
+    assert killed == ["4242", "4243", "process"]
 
     monkeypatch.setattr("sxm.player.runner.TERMINATE_JOIN_SECS", 0.05)
     monkeypatch.undo()
@@ -876,10 +865,7 @@ def test_kill_tree_tolerates_missing_parent(
     worker = runner.create_worker(UnkillableWorker, UnkillableWorker.NAME)
     killed: list[str] = []
 
-    def raise_no_such(pid: int) -> object:
-        raise psutil.NoSuchProcess(pid)
-
-    monkeypatch.setattr("sxm.player.runner.psutil.Process", raise_no_such)
+    monkeypatch.setattr("sxm.player.runner._descendants", lambda pid: [])
     monkeypatch.setattr(worker.process, "kill", lambda: killed.append("process"))
 
     worker._kill_tree()

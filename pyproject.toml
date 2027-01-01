@@ -37,6 +37,8 @@ dependencies = [
     "tenacity",
     "cyclopts>=5.10,<5.11",
     "av==19.1.0",
+    "structlog",
+    "ua-parser",
 ]
 dynamic = ["version"]
 
@@ -52,16 +54,15 @@ Homepage = "https://github.com/AngellusMortis/sxm-player"
 sxm = "sxm.__main__:main"
 
 [project.optional-dependencies]
-# the player half of the package needs deps beyond the client; mirror of the
-# `player` dependency group (uv dev-only) so pip users can install the extra
+# mirrors of the uv dependency groups below (redis/kubernetes are dev-only
+# groups there, so pip users need these extras); `player` is the `sxm player`
+# half (the proxy-only `sxm server` needs none of these)
+redis = ["redis>=8"]
+kubernetes = ["kubernetes-asyncio>=37"]
 player = [
-    "av==19.1.0",
-    "ipython",
     "mutagen",
     "psutil",
     "sqlalchemy",
-    "structlog",
-    "ua-parser",
 ]
 
 [dependency-groups]
@@ -69,13 +70,9 @@ player = [
 # plain `uv sync` (and `just install`) skips them unless requested with
 # `uv sync --group redis` / `uv sync --group kubernetes`
 player = [
-    # deps that only the `sxm player` half of the package needs
-    "ipython",
     "mutagen",
     "psutil",
     "sqlalchemy",
-    "structlog",
-    "ua-parser",
 ]
 redis = ["redis>=8"]
 kubernetes = ["kubernetes-asyncio>=37"]
@@ -193,6 +190,9 @@ max-returns = 7
 [tool.ruff.lint.per-file-ignores]
 # The debug worker exists to drop into an interactive debugger.
 "src/sxm/player/debug/**" = ["T100"]
+# cyclopts resolves command annotations at registration, so Path must be a
+# real import (not a lazy one) in the CLI modules
+"src/sxm/cli/server.py" = ["TC003"]
 # docs/ is loaded by module path (zensical.extensions.macros), not as a package.
 "docs/**/*.py" = ["INP001"]
 "tests/**/*.py" = [

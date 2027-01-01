@@ -39,6 +39,10 @@ class PlayerApp(App):
         tokens = list(tokens) if tokens is not None else None
         if tokens is None:
             tokens = sys.argv[1:]
+        if self._meta_parent is None and not getattr(self, "_meta_active", False):
+            # the meta default binds the logging options into
+            # PLAYER_CONTEXT, then dispatches through _prepare below
+            return self.meta(tokens, **kwargs)
         if not self._needs_second_pass(tokens):
             return super().__call__(tokens, **kwargs)
 
@@ -58,17 +62,20 @@ class PlayerApp(App):
         return bool(tokens)
 
     def _prepare(self, tokens: list[str]) -> None:
-        if not hasattr(self, "_registered"):
-            self._registered = set()
+        # when invoked through the meta app, register on the parent app
+        # (its default command is the real one, not the meta launcher)
+        target: PlayerApp = self._meta_parent if self._meta_parent is not None else self  # type: ignore[ty:invalid-assignment]
+        registered: set[str] = getattr(target, "_registered", None) or set()  # type: ignore[ty:unsound-assignment]
+        target._registered = registered  # type: ignore[ty:missing-attribute]
         player_class = self._player_class(tokens)
-        if player_class is not None and player_class.__name__ not in self._registered:
-            self._registered.add(player_class.__name__)
-            self._register_player_params(player_class)
+        if player_class is not None and player_class.__name__ not in registered:
+            registered.add(player_class.__name__)
+            target._register_player_params(player_class)
 
         config_file = self._config_file(tokens)
         if config_file is not None:
             config = self._load_config(config_file)
-            self.config = [cyclopts.config.Dict(self._known_keys(config))]
+            target.config = [cyclopts.config.Dict(target._known_keys(config))]
 
     @staticmethod
     def _config_file(tokens: list[str]) -> str | None:
@@ -144,7 +151,13 @@ class PlayerApp(App):
 
     def _known_flags(self) -> set[str]:
         """Return every flag spelling the default command accepts."""
-        fn = self.default_command
+        # through the meta app the default command is the meta launcher;
+        # the real command lives on the parent app
+        fn = (
+            self._meta_parent.default_command
+            if self._meta_parent is not None
+            else self.default_command
+        )
         if fn is None:
             return set()
         hints = get_type_hints(fn, include_extras=True)

@@ -1,6 +1,6 @@
 # Passwordless Auth Plan
 
-One-time interactive device link so `sxm` / `sxm player` never asks for or stores a SiriusXM email/password, and stays logged in indefinitely (like a Sonos speaker). The user opens one URL in a browser, signs in however they like (password, OTP, passkey — never seen by our code), and the CLI finishes linking on its own.
+One-time interactive device link so `sxm` / `sxm player` never asks for or stores a SiriusXM email/password, and stays logged in indefinitely (stays logged in indefinitely). The user opens one URL in a browser, signs in however they like (password, OTP, passkey — never seen by our code), and the CLI finishes linking on its own.
 
 ## Goals
 
@@ -14,9 +14,9 @@ One-time interactive device link so `sxm` / `sxm player` never asks for or store
 
 - Official OIDC/OAuth/API keys — SXM does not offer them (verified: no `/.well-known/*`, no authorize/token endpoints; `session/v1/oauth/auth-code` exists but needs a server-side-allowlisted `clientId` with no way to obtain one).
 - Storing or refreshing the account password.
-- Supporting the broken standard device-authorization flow (`device-authorization/sessions/create` returns a deterministic 500 on the current gateway build; a Gateway regression as of 2026-12-17). Revisit only if SXM fixes it and it offers something the Sonos flow lacks.
+- Supporting the broken standard device-authorization flow (`device-authorization/sessions/create` returns a deterministic 500 on the current gateway build; a Gateway regression as of 2026-12-17). Revisit only if SXM fixes it and it offers something the device-linking flow lacks.
 
-## Verified Flow (Sonos Device Linking)
+## Verified Flow (Device Linking)
 
 All endpoints on `https://api.edge-gateway.siriusxm.com`, verified live end to end 2026-12-18:
 
@@ -25,10 +25,10 @@ All endpoints on `https://api.edge-gateway.siriusxm.com`, verified live end to e
 3. `POST /session/v1/sonos/link-codes/generate` `{householdId: <uuid>}` (Bearer anon token) → `{linkCode, linkDeviceId}`.
 4. **User** opens `https://care.siriusxm.com/phx-wc/onboarding/device-linking/login?activationcode=<CODE>&vendor=sonos` and signs in. The page calls `POST /session/v1/sonos/link-codes/authorize` `{"linkCode": CODE}` with their browser-authenticated token.
 5. Poll `POST /session/v1/sonos/sessions/create` `{householdId, linkCode, linkDeviceId}` (Bearer the **same** anon token). Pending returns `401 tokenServicesTeam.sessionService.unauthorized`; success returns `{accessToken (~3h), accessTokenId, refreshToken (1y), refreshTokenExpiresAt, …}`. The access token is a `device.platform: "sonos"` JWT with roles `[authenticated, identity]`.
-6. `POST /session/v1/sonos/sessions/refresh` (empty body, Bearer the Sonos refresh token) → new `accessToken` + **rotated** `refreshToken`, each with a fresh 1-year expiry. Confirmed live; treat as single-use/rotating.
+6. `POST /session/v1/sonos/sessions/refresh` (empty body, Bearer the refresh token) → new `accessToken` + **rotated** `refreshToken`, each with a fresh 1-year expiry. Confirmed live; treat as single-use/rotating.
 7. `POST /device/v2/grant/refresh` (no auth, body = stored `refreshGrant`) → renewed device grant (~6mo). Run occasionally, not per request.
 
-The resulting Sonos token works with the existing API surface unchanged — verified with the real library: `iter_channels` catalog and `tune_source` playback both succeed.
+The resulting token works with the existing API surface unchanged — verified with the real library: `iter_channels` catalog and `tune_source` playback both succeed.
 
 ## Critical Quirks Learned During Testing
 
@@ -36,14 +36,14 @@ The resulting Sonos token works with the existing API surface unchanged — veri
 - **Poll state is 401**, not an `invalid-link-code` error. Anything other than 200/401 (or repeated 401 past timeout) is a real failure.
 - **Link-code TTL is short** (observed expiry after a few minutes of inattention). Regenerate on expiry rather than showing a dead code.
 - `sessions/create` requires all three body fields (`householdId`, `linkCode`, `linkDeviceId`) or fails with a misleading `invalid-link-code`.
-- Sonos refresh is `/session/v1/sonos/sessions/refresh` — not `/session/v1/sessions/refresh` (cookie-based, for web sessions).
+- Refresh is `/session/v1/sonos/sessions/refresh` — not `/session/v1/sessions/refresh` (cookie-based, for web sessions).
 - Creating a **new anonymous session on the same device grant invalidates the previous anon token** (401). Keep exactly one live anon token per device during the link, or register a fresh device per attempt.
 - `sessions/refresh` rotates: persist the new refresh token before anything else; retries after a failed write are unrecoverable.
 
 ## Storage and Token Lifecycle
 
 - Credential file: `$XDG_CONFIG_HOME/sxm/credentials.json` (fallback `~/.config/sxm/credentials.json`), same XDG-resolution pattern as `src/sxm/api/cache.py` (`_cache_root` checks `XDG_CACHE_HOME` absolute, else `~/.cache`). Mode `0600`, atomic write (`tempfile` in the same dir + `chmod` + `os.replace`). Once `plans/storage-backend.md` lands, this moves to `SecretsBackend` (`secrets/credentials.json` under `SXM_DATA_DIR/secrets`, default `platformdirs.user_data_dir("sxm-player")/secrets`); the `0600` file / `0700` dir contract is unchanged.
-- Contents: device grant + expiry, `refreshGrant` + expiry, `householdId`, `linkDeviceId`, current Sonos refresh token + expiry, cached access token + expiry. **No username, email, or password.**
+- Contents: device grant + expiry, `refreshGrant` + expiry, `householdId`, `linkDeviceId`, current refresh token + expiry, cached access token + expiry. **No username, email, or password.**
 - Access token: on startup or when within a renewal margin (~2 min, existing `TOKEN_RENEW_MARGIN`) → `/session/v1/sonos/sessions/refresh`, store both new tokens atomically. On mid-flight 401, existing retry in `SXMSession.request` already clears the token and re-enters `_get_token`, which becomes a refresh.
 - Refresh failure (rejected/expired refresh token) → clear cached access token, log an actionable "run `sxm login`" message, return None.
 - Device-grant refresh: when `deviceGrantExpiresAt` is near (e.g. inside 7 days), call `/device/v2/grant/refresh` once and persist the result. Failure is non-fatal while the session refresh token is valid.
@@ -84,8 +84,8 @@ All runs go through `./.bin/test.sh`, plus `ruff check .`, `ruff format --check 
 
 ## Risks / Open Questions
 
-- **Unofficial API:** the Sonos linking endpoints are an internal SXM API; they can change without notice. Keep the flow isolated in `linking.py` so breakage is a contained fix, and surface a clear error.
-- **Token scope:** the linked identity is a Sonos-platform token. Works for catalog, playback, and metadata today; if SXM later restricts profile/account endpoints by platform, note it.
+- **Unofficial API:** the device-linking endpoints are an internal SXM API; they can change without notice. Keep the flow isolated in `linking.py` so breakage is a contained fix, and surface a clear error.
+- **Token scope:** the linked identity is a device-platform token. Works for catalog, playback, and metadata today; if SXM later restricts profile/account endpoints by platform, note it.
 - **Link-code TTL value** is not published; the regeneration loop makes the exact number irrelevant, but measure it during implementation to pick a sane poll timeout.
 - **Refresh rotation race** across processes sharing a credential file (decided above: settle with a lock or re-read-and-reuse strategy).
 - **`sessions/create` session accumulation:** every linked session appears in `dmp/v1/connected-devices`; repeated testing leaves entries. Not user-visible in normal use (one link per install), but worth noting in docs if a user wants to revoke.

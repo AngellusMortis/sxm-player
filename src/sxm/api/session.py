@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from fake_useragent import UserAgent
 
+from sxm.api.credentials import Credentials
 from sxm.utils import json_object, parse_expiry
 
 if TYPE_CHECKING:
@@ -30,7 +31,7 @@ FALLBACK_UA = (
 # channel catalog, playback and live metadata
 EDGE_GATEWAY_BASE = "https://api.edge-gateway.siriusxm.com"
 # seconds an anonymous fallback session waits before logging in again
-# after playback turns it down, so a rejected password is not hammered
+# after playback turns it down, so a rejected refresh is not hammered
 LOGIN_COOLDOWN = 60
 # seconds before its expiry a session token is replaced
 TOKEN_RENEW_MARGIN = 120
@@ -39,6 +40,12 @@ TOKEN_RENEW_MARGIN = 120
 # settles into after its startup burst
 METRONOME_PATH = "/time/v1/metronome"
 METRONOME_INTERVAL = 15 * 60
+
+
+async def _save_quietly(creds: Credentials) -> None:
+    """Persist rotated tokens, ignoring a read-only secrets store."""
+    with contextlib.suppress(OSError):
+        await creds.save()
 
 
 class SXMSession:
@@ -50,10 +57,8 @@ class SXMSession:
 
     Parameters
     ----------
-    username : str
-        SXM username
-    password : str
-        SXM password
+    credentials : Credentials | None
+        Stored passwordless credentials from `sxm auth login`
     user_agent : Optional[str]
         User agent to send to SXM. A real browser's one is generated when
         `None` is passed
@@ -68,11 +73,10 @@ class SXMSession:
 
     def __init__(
         self,
-        username: str,
-        password: str,
         user_agent: str | None = None,
         *,
         metronome: bool = True,
+        credentials: Credentials | None = None,
     ) -> None:
         if user_agent is None:
             try:
@@ -82,8 +86,7 @@ class SXMSession:
             except Exception:  # noqa: BLE001
                 user_agent = FALLBACK_UA
 
-        self.username = username
-        self.password = password
+        self.credentials = credentials
         self.user_agent = user_agent
 
         # session token and whether it is an authenticated one
@@ -100,6 +103,10 @@ class SXMSession:
         self._metronome_task: asyncio.Task[None] | None = None
 
         self._http: httpx.AsyncClient | None = None
+        # serializes token refreshes: the metronome loop and a request can
+        # both enter _get_token before either stores a token, and the
+        # rotating refresh token only survives one use
+        self._token_lock = asyncio.Lock()
         # event loop `_http` last made a request on
         self._loop: asyncio.AbstractEventLoop | None = None
         # close task kept alive while `__del__` runs on a live loop
@@ -299,133 +306,38 @@ class SXMSession:
 
     async def _get_token(self, max_attempts: int = 3) -> str | None:
         """Return the session token, logging in when it is missing or lapsing."""
-        if (
-            self._token is not None
-            and time.time() < self._token_expiry - TOKEN_RENEW_MARGIN
-        ):
-            return self._token
+        async with self._token_lock:
+            if (
+                self._token is not None
+                and time.time() < self._token_expiry - TOKEN_RENEW_MARGIN
+            ):
+                return self._token
 
-        for _ in range(max_attempts):
-            token, expiry, authenticated = await self._authenticate()
-            if token is not None:
-                self._token = token
-                self._token_expiry = expiry
-                self._authenticated = authenticated
-                self._login_time = time.monotonic()
-                return token
+            for _ in range(max_attempts):
+                token, expiry, authenticated = await self._authenticate()
+                if token is not None:
+                    self._token = token
+                    self._token_expiry = expiry
+                    self._authenticated = authenticated
+                    self._login_time = time.monotonic()
+                    return token
 
-        _LOGGER.error("Unable to get an edge-gateway session token")
-        return None
+            _LOGGER.error("Unable to get an edge-gateway session token")
+            return None
 
-    async def _authenticate(self) -> tuple[str | None, float, bool]:  # noqa: PLR0911
-        """
-        Run the edge-gateway device/identity/session auth chain and.
-
-        returns `(token, expiry_epoch, authenticated)`.
-        """
-        # 1. register a device and collect its grant
-
-        http = self.http()
-        try:
-            response = await http.post(
-                f"{EDGE_GATEWAY_BASE}/device/v2/devices",
-                json={
-                    "devicePlatform": "web-desktop",
-                    "deviceAttributes": {"browser": {}},
-                    "grantVersion": "v2",
-                    "tenant": "sxm",
-                },
-            )
-        except httpx.RequestError:
-            _LOGGER.exception("Error registering edge-gateway device")
-            return None, 0.0, False
-        if response.is_error:
-            _LOGGER.warning("Edge-gateway device registration failed")
-            return None, 0.0, False
-
-        device_grant = json_object(response).get("grant")
-        if device_grant is None:
-            _LOGGER.warning("Edge-gateway device registration returned no grant")
-            return None, 0.0, False
-
-        # 2. open an anonymous session with the device grant
-        try:
-            response = await http.post(
-                f"{EDGE_GATEWAY_BASE}/session/v1/sessions/anonymous",
-                json={},
-                headers={"Authorization": f"Bearer {device_grant}"},
-            )
-        except httpx.RequestError:
-            _LOGGER.exception("Error opening anonymous edge session")
-            return None, 0.0, False
-        if response.is_error:
-            _LOGGER.warning("Edge-gateway anonymous session failed")
-            return None, 0.0, False
-
-        anon_data = json_object(response)
-        token: str | None = anon_data.get("accessToken")  # type: ignore[ty:unsound-assignment]  # json_object returns Any values
-        if token is None:
-            _LOGGER.warning("Edge-gateway anonymous session returned no token")
-            return None, 0.0, False
-        expiry = parse_expiry(anon_data.get("accessTokenExpiresAt"))
-
-        # 3. upgrade to an authenticated session so playback works, falling
-        #    back to the anonymous token so the catalog is still usable
-        try:
-            response = await http.post(
-                f"{EDGE_GATEWAY_BASE}/identity/v1/identities/authenticate/password",
-                json={"handle": self.username, "password": self.password},
-                headers={"Authorization": f"Bearer {token}"},
-            )
-        except httpx.RequestError:
-            _LOGGER.exception("Error authenticating edge identity")
-            return token, expiry, False
-        if response.is_error:
-            _LOGGER.warning(
-                "Edge-gateway identity auth failed; using anonymous session"
-            )
-            return token, expiry, False
-
-        identity_grant = json_object(response).get("grant")
-        if identity_grant is None:
-            _LOGGER.warning(
-                "Edge-gateway identity auth returned no grant; using anonymous session"
-            )
-            return token, expiry, False
-
-        try:
-            response = await http.post(
-                f"{EDGE_GATEWAY_BASE}/session/v1/sessions/authenticated",
-                json={},
-                headers={"Authorization": f"Bearer {identity_grant}"},
-            )
-        except httpx.RequestError:
-            _LOGGER.exception("Error opening authenticated edge session")
-            return token, expiry, False
-        if response.is_error:
-            _LOGGER.warning(
-                "Edge-gateway authenticated session failed; using anonymous session"
-            )
-            return token, expiry, False
-
-        auth_data = json_object(response)
-        auth_token = auth_data.get("accessToken")
-        if auth_token is None:
-            _LOGGER.warning(
-                "Authenticated edge session missing a token; using anonymous session"
-            )
-            return token, expiry, False
-
-        return (
-            auth_token,
-            parse_expiry(auth_data.get("accessTokenExpiresAt")),
-            True,
-        )  # type: ignore[ty:unsound-return]  # json_object returns Any values
+    async def _authenticate(self) -> tuple[str | None, float, bool]:
+        """Refresh the Sonos session from stored credentials."""
+        return await self._authenticate_passwordless()
 
     def _ensure_metronome_task(self) -> None:
         """Start the metronome refresh task if it is not already running."""
-        # never restart after `close`, where the gone session is the signal
-        if not self._metronome_enabled or self._http is None:
+        if not self._metronome_enabled:
+            return
+        # open the session so the loop can run; a closed session (after
+        # `close`) reopens here, so only skip when the loop is unbound
+        try:
+            self.http()
+        except RuntimeError:
             return
 
         if self._metronome_task is None or self._metronome_task.done():
@@ -444,3 +356,43 @@ class SXMSession:
                 _LOGGER.warning("Metronome offset refresh failed", exc_info=True)
 
             await asyncio.sleep(METRONOME_INTERVAL)
+
+    async def _authenticate_passwordless(self) -> tuple[str | None, float, bool]:
+        """Refresh the Sonos session from stored credentials."""
+        creds = self.credentials
+        if creds is None:
+            creds = await Credentials.load()
+            self.credentials = creds
+        if creds is None or not creds.refresh_token:
+            _LOGGER.warning("No stored credentials; run `sxm auth login`")
+            return None, 0.0, False
+        if creds.is_expired("refresh_token_expires_at"):
+            _LOGGER.warning("Stored credentials expired; run `sxm auth login`")
+            creds.access_token = ""
+            await _save_quietly(creds)
+            return None, 0.0, False
+        if creds.is_expired("device_grant_expires_at"):
+            pass  # non-fatal while the session refresh token is valid
+        try:
+            response = await self.http().post(
+                f"{EDGE_GATEWAY_BASE}/session/v1/sonos/sessions/refresh",
+                json={},
+                headers={"Authorization": f"Bearer {creds.refresh_token}"},
+            )
+        except httpx.RequestError:
+            _LOGGER.exception("Error refreshing Sonos session")
+            return None, 0.0, False
+        if response.is_error:
+            _LOGGER.warning("Stored credentials rejected; run `sxm auth login`")
+            creds.access_token = ""
+            await _save_quietly(creds)
+            return None, 0.0, False
+        data = json_object(response)
+        if not data.get("accessToken"):
+            return None, 0.0, False
+        creds.refresh_token = data.get("refreshToken", creds.refresh_token)
+        creds.refresh_token_expires_at = parse_expiry(data.get("refreshTokenExpiresAt"))
+        creds.access_token = data.get("accessToken", "")
+        creds.access_token_expires_at = parse_expiry(data.get("accessTokenExpiresAt"))
+        await _save_quietly(creds)
+        return str(creds.access_token), creds.access_token_expires_at, True

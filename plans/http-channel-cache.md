@@ -21,7 +21,7 @@ Cache the HTTP server's channel lineup in the storage layer's cache backend, und
 
 ## Background (Current Behavior)
 
-- `ServerWorker.__init__` (`src/sxm/player/workers/server.py:216`) builds `SXMClient(username=…, password=…, quality=…, update_handler=…)` — no `channel_cache`, so `_channel_cache` is `False` and the disk cache is never consulted.
+- `ServerWorker.__init__` (`src/sxm/player/workers/server.py:216`) builds `SXMClient(quality=…, update_handler=…)` — no `channel_cache`, so `_channel_cache` is `False` and the disk cache is never consulted.
 - `GET /api/channels/` (`ChannelsRequestHandler._channels`, `src/sxm/api/http/channels.py:194`) calls `self._sxm.get_channels(xtra_channels=True, channel_type=…, sort=…)` on every request. With `_channel_cache` off, `get_channels` always runs `iter_channels` — the full paged catalog walk, plus the XTRA fetch — and never writes the cache. The client's in-memory `_channels` map is bypassed by this route.
 - `ServerWorker.send_channel_list()` calls `get_channels(xtra_channels=True)` at startup and on every status-worker refresh, so the paged walk runs there too.
 - `SXMClient`/`SXMClientAsync` already accept `channel_cache` / `channel_cache_scope` (keyword-only, defaults `False` / `"cli"`); the only missing piece is registering the `http` TTL and passing those two kwargs from `ServerWorker`.
@@ -51,8 +51,6 @@ TTL choice: **1h** (candidate from the storage-backend plan). The server is long
 
 ```python
 self.sxm = SXMClient(
-    username=username,
-    password=password,
     quality=quality,
     update_handler=self._make_update_handler(),
     channel_cache=True,
