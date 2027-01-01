@@ -6,7 +6,7 @@ import asyncio
 import json
 import stat
 import time
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -20,6 +20,9 @@ from sxm.api.storage import (
     FileSystemClient,
     FileSystemSecretsBackend,
     FileSystemStorageBackend,
+    KeyringSecretsBackend,
+    KubernetesSecretsBackend,
+    RedisCacheBackend,
     SecretsBackend,
     StorageBackend,
     configure,
@@ -42,8 +45,57 @@ def _make_secrets_backend(tmp_path: Path) -> SecretsBackend:
     )
 
 
+def _make_redis_backend(tmp_path: Path) -> RedisCacheBackend:
+    fakeredis = pytest.importorskip("fakeredis.aioredis")
+    return RedisCacheBackend(fakeredis.FakeRedis(decode_responses=False))
+
+
+def _make_keyring_backend(tmp_path: Path) -> KeyringSecretsBackend:
+    pytest.importorskip("keyring")
+    import keyring  # noqa: PLC0415
+    import keyring.backend  # noqa: PLC0415
+
+    # use a dict-backed keyring via keyutils test backend if available
+    class _DictKeyring(keyring.backend.KeyringBackend):
+        def __init__(self) -> None:
+            self.store: dict[tuple[str, str], str] = {}
+
+        @override
+        def get_password(self, service: str, username: str) -> str | None:
+            value: str | None = self.store.get((service, username))
+            return value
+
+        @override
+        def set_password(self, service: str, username: str, password: str) -> None:
+            self.store[(service, username)] = password
+
+        @override
+        def delete_password(self, service: str, username: str) -> None:
+            self.store.pop((service, username), None)
+
+        def get_keyring(self):  # noqa: ANN202
+            return self
+
+    keyring.set_keyring(_DictKeyring())
+    return KeyringSecretsBackend()
+
+
+def _make_kubernetes_backend(tmp_path: Path) -> KubernetesSecretsBackend:
+    pytest.importorskip("kubernetes_asyncio")
+    return KubernetesSecretsBackend(
+        namespace="default", api=cast("Any", _FakeSecretApi())
+    )
+
+
 @pytest.fixture(
-    name="backend_factory", params=[_make_cache_backend, _make_secrets_backend]
+    name="backend_factory",
+    params=[
+        _make_cache_backend,
+        _make_secrets_backend,
+        _make_redis_backend,
+        _make_keyring_backend,
+        _make_kubernetes_backend,
+    ],
 )
 def backend_factory_fixture(
     request: pytest.FixtureRequest, tmp_path: Path
@@ -324,6 +376,7 @@ async def test_factories_return_filesystem_backends(
     """Test the factories returning filesystem backends at the resolved root."""
     monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "root"))
     monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "root"))
+    monkeypatch.setenv("SXM_SECRETS_BACKEND", "filesystem")
     cache = get_cache_backend()
     secrets = get_secrets_backend()
     assert isinstance(cache, FileSystemCacheBackend)
@@ -510,3 +563,121 @@ async def test_storage_processed_backend_respects_env(
     monkeypatch.setenv("SXM_STORAGE_BACKEND", "nope")
     with pytest.raises(ValueError, match="unknown storage backend"):
         get_processed_storage_backend(str(tmp_path / "processed"))
+
+
+class _FakeSecretApi:
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+
+    async def read_namespaced_secret(self, name: str, namespace: str):  # noqa: ANN202
+        if not self.data:
+            raise _NotFoundError
+        return _FakeSecret(self.data)
+
+    async def patch_namespaced_secret(
+        self, name: str, namespace: str, body: object, **kwargs: object
+    ) -> _FakeSecret:
+        self.data.clear()
+        data = getattr(body, "data", None) or {}
+        self.data.update(data)
+        return _FakeSecret(self.data)
+
+
+class _FakeSecret:
+    def __init__(self, data: dict[str, str]) -> None:
+        self.data = data
+
+
+class _NotFoundError(Exception):
+    status = 404
+
+
+async def test_redis_prefix_and_ttl(tmp_path: Path) -> None:
+    """Test the Redis backend prefixing keys and expiring entries."""
+    backend = _make_redis_backend(tmp_path)
+    await backend.set("channels/cli.json", b"v", ttl=1)
+    assert await backend.client.get("sxm-player:channels/cli.json") == b"v"
+    await backend.set("persistent", b"v")
+    assert await backend.get("persistent") == b"v"
+
+
+async def test_redis_lenient_on_dead_connection(tmp_path: Path) -> None:
+    """Test the Redis backend reading as a miss on a dead connection."""
+    backend = RedisCacheBackend(
+        __import__("redis.asyncio", fromlist=["Redis"]).Redis(
+            host="127.0.0.1", port=6399, socket_connect_timeout=0.1
+        )
+    )
+    assert await backend.get("k") is None
+
+
+async def test_keyring_binary_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test the keyring backend round-tripping binary via base64."""
+    store: dict[tuple[str, str], str] = {}
+    monkeypatch.setattr(
+        "keyring.set_password", lambda s, u, p: store.__setitem__((s, u), p)
+    )
+    monkeypatch.setattr("keyring.get_password", lambda s, u: store.get((s, u)))
+    backend = KeyringSecretsBackend()
+    await backend.set("k", b"\x00\xff")
+    assert await backend.get("k") == b"\x00\xff"
+    assert await backend.get("absent") is None
+
+
+async def test_kubernetes_base64_and_missing(tmp_path: Path) -> None:
+    """Test the Kubernetes backend base64 round-trip and missing reads."""
+    backend = _make_kubernetes_backend(tmp_path)
+    await backend.set("k", b"\x00\xff")
+    assert await backend.get("k") == b"\x00\xff"
+    assert await backend.get("absent") is None
+    await backend.delete("absent")
+
+
+async def test_factories_select_backends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test factories selecting backends from env vars."""
+    monkeypatch.setenv("SXM_CACHE_BACKEND", "valkey")
+    assert isinstance(get_cache_backend(), RedisCacheBackend)
+    monkeypatch.setenv("SXM_CACHE_BACKEND", "bogus")
+    with pytest.raises(ValueError, match="unknown cache backend"):
+        get_cache_backend()
+    monkeypatch.setenv("SXM_SECRETS_BACKEND", "keyring")
+    assert isinstance(get_secrets_backend(), KeyringSecretsBackend)
+    monkeypatch.setenv("SXM_SECRETS_BACKEND", "kubernetes")
+    assert isinstance(get_secrets_backend(), KubernetesSecretsBackend)
+    monkeypatch.setenv("SXM_SECRETS_BACKEND", "bogus")
+    with pytest.raises(ValueError, match="unknown secrets backend"):
+        get_secrets_backend()
+
+
+async def test_filesystem_secrets_warning_fires(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test the filesystem secrets factory warning."""
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SXM_SECRETS_BACKEND", "filesystem")
+    with caplog.at_level("WARNING", logger="sxm.api.storage"):
+        get_secrets_backend()
+    assert "insecure" in caplog.text
+    assert "SXM_SECRETS_BACKEND" in caplog.text
+
+
+async def test_unset_secrets_backend_probes_keyring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test unset SXM_SECRETS_BACKEND probing keyring, falling back."""
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("SXM_SECRETS_BACKEND", raising=False)
+    monkeypatch.setattr(
+        "sxm.api.storage.keyring.is_keyring_supported", lambda **kw: True
+    )
+    assert isinstance(get_secrets_backend(), KeyringSecretsBackend)
+    monkeypatch.setattr(
+        "sxm.api.storage.keyring.is_keyring_supported", lambda **kw: False
+    )
+    with caplog.at_level("WARNING", logger="sxm.api.storage"):
+        assert isinstance(get_secrets_backend(), FileSystemSecretsBackend)
+    assert "insecure" in caplog.text

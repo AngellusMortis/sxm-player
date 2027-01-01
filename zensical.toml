@@ -20,6 +20,21 @@ nav = [
     { "Usage" = "usage.md" },
     { "Channels" = "channels.md" },
     { "HTTP Server" = "http-server.md" },
+    { "Storage" = [
+        { "Overview" = "storage/index.md" },
+        { "Cache" = [
+            { "Filesystem" = "storage/cache/filesystem.md" },
+            { "Redis / Valkey" = "storage/cache/redis.md" },
+        ] },
+        { "Secrets" = [
+            { "Filesystem" = "storage/secrets/filesystem.md" },
+            { "System Keyring" = "storage/secrets/keyring.md" },
+            { "Kubernetes" = "storage/secrets/kubernetes.md" },
+        ] },
+        { "Files" = [
+            { "Filesystem" = "storage/files/filesystem.md" },
+        ] },
+    ] },
     { "API Reference" = "api.md" },
     { "Contributing" = "contributing.md" },
     { "History" = "history.md" },

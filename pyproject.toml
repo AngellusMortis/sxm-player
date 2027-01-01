@@ -29,6 +29,7 @@ dependencies = [
     "cryptography",
     "fake-useragent",
     "httpx",
+    "keyring>=25",
     "platformdirs",
     "pydantic>=2,<3",
     "python-dotenv",
@@ -64,6 +65,9 @@ player = [
 ]
 
 [dependency-groups]
+# redis and kubernetes are opt-in: they are not in default-groups, so a
+# plain `uv sync` (and `just install`) skips them unless requested with
+# `uv sync --group redis` / `uv sync --group kubernetes`
 player = [
     # deps that only the `sxm player` half of the package needs
     "ipython",
@@ -73,6 +77,8 @@ player = [
     "structlog",
     "ua-parser",
 ]
+redis = ["redis>=8"]
+kubernetes = ["kubernetes-asyncio>=37"]
 test = [
     # coverage-rich reads its config from pyproject.toml through anyconfig,
     # which needs its TOML extra to parse the file
@@ -87,7 +93,7 @@ test = [
     "pytest-socket",
     "pytest-timeout>=2.4.0",
 ]
-dev = ["ruff>=0.8", "rumdl>=0.4", "ty>=1.0"]
+dev = ["ruff>=0.8", "rumdl>=0.4", "ty>=1.0", "fakeredis>=2.40"]
 docs = [
     # the docs site toolchain; zensical needs py3.12+ (the dev toolchain
     # is py3.15), and mkdocstrings reads the sources from src/ (paths
@@ -100,6 +106,12 @@ docs = [
     "mike @ git+https://github.com/squidfunk/mike.git@2.2.0+zensical-0.1.2",
 ]
 # the dev tools run on the pinned dev toolchain (see .python-version)
+
+[tool.uv]
+# redis and kubernetes are opt-in: not in default-groups, so a plain
+# `uv sync` (and `just install`) skips them unless requested with
+# `uv sync --group redis` / `uv sync --group kubernetes`
+default-groups = ["player", "test", "dev", "docs"]
 
 ## build backend metadata
 # the version is derived from git tags; releases are made by tagging vX.Y.Z
