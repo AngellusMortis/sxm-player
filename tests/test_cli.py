@@ -404,9 +404,10 @@ def test_docs_cli_defaults(command_name: str) -> None:
     }
     if "quality" in documented:
         from sxm.cli import _root  # noqa: PLC0415
+        from sxm.cli import app as root_app  # noqa: PLC0415
 
         defaults["quality"] = (
-            inspect.signature(_root).parameters["quality"].default.value
+            inspect.signature(_root(root_app)).parameters["quality"].default.value
         )
 
     assert defaults == documented

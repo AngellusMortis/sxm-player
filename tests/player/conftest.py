@@ -10,8 +10,9 @@ import pytest
 
 if TYPE_CHECKING:
     from cyclopts import App
+
 from sxm.cli.player import main
-from sxm.cli.server import server, server_app
+from sxm.cli.server import server
 from sxm.player.command import PlayerApp
 
 BASE_DIR = pathlib.Path(__file__).parent.absolute()
@@ -68,26 +69,27 @@ def xm_live_channel_fixture(xm_live_channel_response: dict[str, Any]) -> dict[st
 
 
 @pytest.fixture(name="app")
-def app_fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[App, App]:
+def app_fixture(monkeypatch: pytest.MonkeyPatch) -> App:
     # cyclopts renders help and error panels at the detected console
     # width; under pytest capture that is 80 columns, which truncates long
     # option names with an ellipsis (e.g. `--log-file-han…`) and wraps panel
     # text mid-token, breaking the CLI tests' substring assertions. Pin a
     # wide width so panels render without wrapping.
-    """Build the player CLI app with a wide terminal."""
+    """Build a fresh root app with the player and server commands."""
     monkeypatch.setenv("COLUMNS", "200")
 
     # PlayerApp mutates its default command as it registers player params,
-    # so each test gets a fresh pair of apps rather than the module-level
-    # singletons, which a previous test may already have augmented
-
-    from sxm.cli.player import _player_meta  # noqa: PLC0415
-    from sxm.cli.server import _server_meta  # noqa: PLC0415
+    # so each test gets a fresh root app rather than the module-level
+    # singleton, which a previous test may already have augmented
+    from sxm.cli import RootApp, _root  # noqa: PLC0415
+    from sxm.cli.server import server_app  # noqa: PLC0415
 
     fresh_player = PlayerApp(name="player")
-    fresh_player.meta.default(_player_meta(fresh_player))
     fresh_player.default(main)
     fresh_server = server_app.__class__(name="server")
-    fresh_server.meta.default(_server_meta(fresh_server))
     fresh_server.default(server)
-    return fresh_player, fresh_server
+    fresh = RootApp(name="sxm")
+    fresh.meta.default(_root(fresh))
+    fresh.command(fresh_player, name="player")
+    fresh.command(fresh_server, name="server")
+    return fresh

@@ -13,27 +13,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from sxm import QualitySize
 
 import cyclopts
-from cyclopts import App, CycloptsPanel, Parameter
+from cyclopts import CycloptsPanel, Parameter
 
-from sxm import QualitySize
 from sxm.api.storage import configure as configure_storage
 from sxm.api.storage.paths import files_root
 from sxm.cli import CONTEXT, Context
 from sxm.cli.options import (
-    OPTION_CACHE_DIR,
     OPTION_HOST,
-    OPTION_LOG_FILE,
-    OPTION_LOG_FILE_HANDLER,
-    OPTION_LOG_FILE_VERBOSE,
-    OPTION_LOG_HANDLER,
     OPTION_PORT,
     OPTION_PRECACHE,
-    OPTION_QUALITY,
-    OPTION_QUIET,
-    OPTION_VERBOSE,
     _resolve_log_destinations,
     _resolve_log_levels,
 )
@@ -201,43 +192,6 @@ def _parse_stream_reset_time(value: str) -> tuple[int, int]:
 
 
 player_app = PlayerApp(name="player")
-
-
-def _player_meta(app: App) -> Callable[[], None]:  # type: ignore[valid-type]
-    """Meta default re-dispatching; the root meta binds every option."""
-
-    def launcher(
-        *tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)],
-        log_file: OPTION_LOG_FILE = None,
-        log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
-        log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
-        log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
-        cache_dir: OPTION_CACHE_DIR = None,
-        quality: OPTION_QUALITY = QualitySize.LARGE_256k,
-        verbose: OPTION_VERBOSE = False,
-        quiet: OPTION_QUIET = False,
-    ) -> None:
-        """Bind every global option into CONTEXT, then dispatch."""
-        CONTEXT.log_file = log_file
-        CONTEXT.log_handler = log_handler
-        CONTEXT.log_file_handler = log_file_handler
-        CONTEXT.log_file_verbose = log_file_verbose
-        CONTEXT.cache_dir = cache_dir
-        CONTEXT.quality = quality
-        CONTEXT.verbose = verbose
-        CONTEXT.quiet = quiet
-        app.__dict__["_meta_active"] = True
-        app.meta.__dict__["_meta_active"] = True
-        try:
-            app(tokens)
-        finally:
-            app.__dict__["_meta_active"] = False
-            app.meta.__dict__["_meta_active"] = False
-
-    return launcher
-
-
-player_app.meta.default(_player_meta(player_app))
 
 
 @player_app.default

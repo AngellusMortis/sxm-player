@@ -127,9 +127,9 @@ def _set_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     return
 
 
-def test_help(app: tuple[App, App]) -> None:
+def test_help(app: App) -> None:
     """Test main with --help."""
-    code, output = _run(app[0], ["--help"])
+    code, output = _run(app, ["player", "--help"])
 
     assert code == 0
     assert "--port" in output
@@ -141,7 +141,7 @@ def test_help(app: tuple[App, App]) -> None:
 
 
 def test_log_file_handler_rejects_rich_and_auto(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main rejecting rich and auto for --log-file-handler."""
     # --log-file-handler takes only plain/json; rich is console-only and
@@ -151,7 +151,7 @@ def test_log_file_handler_rejects_rich_and_auto(
     for bogus in ("rich", "auto"):
         monkeypatch.setenv("SXM_LOG_FILE_HANDLER", bogus)
 
-        code, output = _run(app[0], [])
+        code, output = _run(app, ["player"])
 
         assert code == 2
         assert 'Invalid value "rich" for SXM_LOG_FILE_HANDLER' in _flat(
@@ -295,16 +295,14 @@ def test_parse_stream_reset_time_rejects_invalid(value: str) -> None:
         _parse_stream_reset_time(value)
 
 
-def test_log_handler_invalid_choice(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_log_handler_invalid_choice(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test main with an invalid --log-handler choice."""
     # --log-handler accepts only the enum's values; anything else surfaces
     # as the normal usage error
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_LOG_HANDLER", "bogus")
 
-    code, output = _run(app[0], [])
+    code, output = _run(app, ["player"])
 
     assert code == 2
     assert 'Invalid value "bogus" for SXM_LOG_HANDLER' in _flat(output)
@@ -323,63 +321,55 @@ def test_main_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
     assert excinfo.value.code == 0
 
 
-def test_player_help(app: tuple[App, App], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_player_help(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test main help listing a player class's own options."""
     # a PLAYER_CLASS contributes its own CLI options; `sxm player
     # sxm.player.players.CLIPlayer --help` must show them
     _set_credentials(monkeypatch)
 
-    code, output = _run(app[0], ["sxm.player.players.CLIPlayer", "--help"])
+    code, output = _run(app, ["player", "sxm.player.players.CLIPlayer", "--help"])
 
     assert code == 0
     assert "--channel-id" in output
     assert "--filename" in output
 
 
-def test_player_class_missing_module(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_player_class_missing_module(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test main with a player class from a missing module."""
     _set_credentials(monkeypatch)
 
-    code, output = _run(app[0], ["sxm.player.no_such_module.Foo"])
+    code, output = _run(app, ["player", "sxm.player.no_such_module.Foo"])
 
     assert code == 2
     assert "sxm.player.no_such_module is not a Python module" in _flat(output)
     assert "is not a Python module" in _flat(output)
 
 
-def test_player_class_unknown_name(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_player_class_unknown_name(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test main with an unknown player class name."""
     _set_credentials(monkeypatch)
 
-    code, output = _run(app[0], ["Foo"])
+    code, output = _run(app, ["player", "Foo"])
 
     assert code == 2
     assert "Foo does not exist in sxm.player.players" in _flat(output)
 
 
-def test_player_class_not_a_class(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_player_class_not_a_class(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test main with a player class path that is not a class."""
     _set_credentials(monkeypatch)
 
-    code, output = _run(app[0], ["sxm.player.command.BASE_PLAYER"])
+    code, output = _run(app, ["player", "sxm.player.command.BASE_PLAYER"])
 
     assert code == 2
     assert "BASE_PLAYER is not a class" in _flat(output)
 
 
-def test_player_class_not_a_player(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_player_class_not_a_player(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test main with a player class that is not a player."""
     _set_credentials(monkeypatch)
 
-    code, output = _run(app[0], ["sxm.player.command.PlayerApp"])
+    code, output = _run(app, ["player", "sxm.player.command.PlayerApp"])
 
     assert code == 2
     assert "PlayerApp does not inherit from" in _flat(output)
@@ -387,14 +377,14 @@ def test_player_class_not_a_player(
 
 
 def test_cli_player_requires_channel_id(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main requiring --channel-id for CLIPlayer."""
     # CLIPlayer's params are appended only when the player class is selected;
     # a required option from that set must then abort startup with exit 2
     _set_credentials(monkeypatch)
 
-    code, output = _run(app[0], ["sxm.player.players.CLIPlayer"])
+    code, output = _run(app, ["player", "sxm.player.players.CLIPlayer"])
 
     assert code == 2
     assert "--channel-id" in _flat(output)
@@ -415,7 +405,7 @@ def test_not_logged_in_gate(
 
 @patch("sxm.cli.player._supervise", return_value=0)
 def test_output_folder_resolves_relative_paths(
-    supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    supervise: MagicMock, app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main resolving a relative --output-folder to an absolute path."""
     # Typer's resolve_path=True made this absolute at parse time; without
@@ -423,7 +413,7 @@ def test_output_folder_resolves_relative_paths(
     # `output`, not a path) and ffmpeg cannot open the stream file
     _set_credentials(monkeypatch)
 
-    code, _output = _run(app[0], ["--output-folder", "output"])
+    code, _output = _run(app, ["player", "--output-folder", "output"])
 
     assert code == 0
     assert supervise.call_args.kwargs["output_folder"] == Path("output").resolve()
@@ -431,12 +421,12 @@ def test_output_folder_resolves_relative_paths(
 
 @patch("sxm.cli.player._supervise", return_value=0)
 def test_cache_dir_resolves_relative_paths(
-    supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    supervise: MagicMock, app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main resolving a relative --cache-dir to an absolute path."""
     _set_credentials(monkeypatch)
 
-    code, _output = _run(app[0], ["--cache-dir", "cache"])
+    code, _output = _run(app, ["player", "--cache-dir", "cache"])
 
     assert code == 0
     assert supervise.call_args.kwargs["cache_dir"] == Path("cache").resolve()
@@ -444,12 +434,12 @@ def test_cache_dir_resolves_relative_paths(
 
 @patch("sxm.cli.server._run_proxy", return_value=0)
 def test_server_accepts_cache_dir(
-    supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    supervise: MagicMock, app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test server accepting --cache-dir."""
     _set_credentials(monkeypatch)
 
-    code, _output = _run(app[1], ["--cache-dir", "/tmp/cache"])
+    code, _output = _run(app, ["server", "--cache-dir", "/tmp/cache"])
 
     assert code == 0
     assert supervise.call_args.kwargs["cache_dir"] == Path("/tmp/cache").resolve()
@@ -457,32 +447,32 @@ def test_server_accepts_cache_dir(
 
 @patch("sxm.cli.player._supervise", return_value=0)
 def test_log_file_resolves_relative_paths(
-    supervise: MagicMock, app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    supervise: MagicMock, app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main resolving a relative --log-file to an absolute path."""
     _set_credentials(monkeypatch)
 
-    code, _output = _run(app[0], ["--log-file", "player.log"])
+    code, _output = _run(app, ["player", "--log-file", "player.log"])
 
     assert code == 0
     assert supervise.call_args.kwargs["log_file"] == Path("player.log").resolve()
 
 
 def test_stored_credentials_skip_login_gate(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main reaching option validation with stored credentials."""
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
-    code, output = _run(app[0], [])
+    code, output = _run(app, ["player"])
 
     assert code == 2
     assert "Invalid value" in _flat(output)
 
 
 def test_config_file_feeds_options(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test main taking option values from the config file."""
     # options set in the config file are applied like defaults for the CLI
@@ -492,7 +482,7 @@ def test_config_file_feeds_options(
     config_file = tmp_path / "sxm-player.toml"
     config_file.write_text('port = "not-a-port"\n')
 
-    code, output = _run(app[0], ["-c", str(config_file)])
+    code, output = _run(app, ["player", "-c", str(config_file)])
 
     assert code == 2
     assert "Invalid value" in _flat(output)
@@ -501,7 +491,7 @@ def test_config_file_feeds_options(
 @patch("sxm.cli.player._supervise", return_value=0)
 def test_config_file_keys_are_option_names(
     supervise: MagicMock,
-    app: tuple[App, App],
+    app: App,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -512,7 +502,7 @@ def test_config_file_keys_are_option_names(
         'channel_id = ["octane"]\nformat = "mp3"\nno_precache = true\n'
     )
 
-    code, _output = _run(app[0], ["-c", str(config_file)])
+    code, _output = _run(app, ["player", "-c", str(config_file)])
 
     assert code == 0
     kwargs = supervise.call_args.kwargs
@@ -523,7 +513,7 @@ def test_config_file_keys_are_option_names(
 @patch("sxm.cli.player._supervise", return_value=0)
 def test_config_file_option_name_key_yields_to_command_line(
     supervise: MagicMock,
-    app: tuple[App, App],
+    app: App,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -532,7 +522,7 @@ def test_config_file_option_name_key_yields_to_command_line(
     config_file = tmp_path / "sxm-player.toml"
     config_file.write_text('channel_id = ["octane"]\nformat = "mp3"\n')
 
-    code, _output = _run(app[0], ["-c", str(config_file), "--format", "aac"])
+    code, _output = _run(app, ["player", "-c", str(config_file), "--format", "aac"])
 
     assert code == 0
     assert supervise.call_args.kwargs["audio_format"].value == "aac"
@@ -541,7 +531,7 @@ def test_config_file_option_name_key_yields_to_command_line(
 @patch("sxm.cli.player._supervise", return_value=0)
 def test_config_file_unknown_key_is_reported(
     supervise: MagicMock,
-    app: tuple[App, App],
+    app: App,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -550,7 +540,7 @@ def test_config_file_unknown_key_is_reported(
     config_file = tmp_path / "sxm-player.toml"
     config_file.write_text('channel_id = ["octane"]\nformat = "mp3"\nformt = "aac"\n')
 
-    code, _output = _run(app[0], ["-c", str(config_file)])
+    code, _output = _run(app, ["player", "-c", str(config_file)])
 
     assert code == 0
     # unknown keys are dropped silently (the old click command reported
@@ -559,21 +549,21 @@ def test_config_file_unknown_key_is_reported(
 
 
 def test_config_file_missing_is_usage_error(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test main with a missing config file."""
     # the config load happens before click validates `exists=True`, so a
     # missing file must surface as a usage error, not a raw traceback
     _set_credentials(monkeypatch)
 
-    code, output = _run(app[0], ["-c", str(tmp_path / "missing.toml")])
+    code, output = _run(app, ["player", "-c", str(tmp_path / "missing.toml")])
 
     assert code == 2
     assert "could not read config file" in _flat(output)
 
 
 def test_config_file_bad_toml_is_usage_error(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test main with a config file that is not valid TOML."""
     _set_credentials(monkeypatch)
@@ -581,14 +571,14 @@ def test_config_file_bad_toml_is_usage_error(
     config_file = tmp_path / "sxm-player.toml"
     config_file.write_text("quality = [unclosed\n")
 
-    code, output = _run(app[0], ["-c", str(config_file)])
+    code, output = _run(app, ["player", "-c", str(config_file)])
 
     assert code == 2
     assert "invalid TOML in config file" in _flat(output)
 
 
 def test_player_class_from_envvar_registers_params(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main registering player options for SXM_PLAYER_CLASS."""
     # the player's own options must register when the class arrives via
@@ -596,14 +586,14 @@ def test_player_class_from_envvar_registers_params(
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_PLAYER_CLASS", "sxm.player.players.CLIPlayer")
 
-    code, output = _run(app[0], ["--help"])
+    code, output = _run(app, ["player", "--help"])
 
     assert code == 0
     assert "--channel-id" in output
 
 
 def test_player_class_from_envvar_accepts_player_options(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main accepting player options with SXM_PLAYER_CLASS."""
     _set_credentials(monkeypatch)
@@ -611,7 +601,7 @@ def test_player_class_from_envvar_accepts_player_options(
     # a downstream validation error proves parsing got past --channel-id
     monkeypatch.setenv("SXM_QUALITY", "not-a-quality")
 
-    code, output = _run(app[0], ["--channel-id", "octane"])
+    code, output = _run(app, ["player", "--channel-id", "octane"])
 
     assert code == 2
     assert "Invalid value" in _flat(output)
@@ -619,7 +609,7 @@ def test_player_class_from_envvar_accepts_player_options(
 
 
 def test_player_class_from_config_file_registers_params(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test main registering player options for a config file player class."""
     _set_credentials(monkeypatch)
@@ -628,7 +618,9 @@ def test_player_class_from_config_file_registers_params(
     config_file = tmp_path / "sxm-player.toml"
     config_file.write_text('player_class = "sxm.player.players.CLIPlayer"\n')
 
-    code, output = _run(app[0], ["-c", str(config_file), "--channel-id", "octane"])
+    code, output = _run(
+        app, ["player", "-c", str(config_file), "--channel-id", "octane"]
+    )
 
     assert code == 2
     assert "Invalid value" in _flat(output)
@@ -649,7 +641,7 @@ def docs_player_class_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 @patch("sxm.cli.player._supervise")
 def test_docs_player_class_example(
     supervise: MagicMock,
-    app: tuple[App, App],
+    app: App,
     docs_player_class: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -670,7 +662,7 @@ def test_docs_player_class_example(
     supervise.side_effect = collect_specs
     _set_credentials(monkeypatch)
 
-    code, _output = _run(app[0], [docs_player_class, "--my-option", "value"])
+    code, _output = _run(app, ["player", docs_player_class, "--my-option", "value"])
 
     assert code == 0
     [(worker_class, name, params)] = specs
@@ -698,17 +690,17 @@ def _restored_signals_and_root_logger_fixture() -> Iterator[None]:
 
 @pytest.mark.usefixtures("_restored_signals_and_root_logger")
 def test_database_flags_are_removed_from_player(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main rejecting --reset-songs and --rebase-paths."""
     # reset and rebase are `sxm db` subcommands now; the player options
     # leaked into every player class's signature, so they are gone
     _set_credentials(monkeypatch)
 
-    code, _output = _run(app[0], ["--reset-songs"])
+    code, _output = _run(app, ["player", "--reset-songs"])
     assert code == 2
 
-    code, _output = _run(app[0], ["--rebase-paths", "/old/processed"])
+    code, _output = _run(app, ["player", "--rebase-paths", "/old/processed"])
     assert code == 2
 
 
@@ -868,22 +860,20 @@ def test_main_clears_screen_when_tty(monkeypatch: pytest.MonkeyPatch) -> None:
     assert any("\x1b[2J\x1b[H" in chunk for chunk in written)
 
 
-def test_main_with_player_class_none(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_main_with_player_class_none(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test main passing klass=None through to _supervise."""
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_PLAYER_CLASS", "")
     monkeypatch.setattr("sxm.cli.player._supervise", MagicMock(return_value=0))
     monkeypatch.setattr("sxm.cli.player.validate_player", lambda _name: None)
 
-    code, _output = _run(app[0], [])
+    code, _output = _run(app, ["player"])
 
     assert code == 0
 
 
 def test_main_cyclopts_error_from_supervise(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main turning a _supervise CycloptsError into a usage exit."""
     _set_credentials(monkeypatch)
@@ -892,7 +882,7 @@ def test_main_cyclopts_error_from_supervise(
         MagicMock(side_effect=cyclopts.CycloptsError("late usage"), return_value=0),
     )
 
-    code, output = _run(app[0], [])
+    code, output = _run(app, ["player"])
 
     assert code == 2
     assert "late usage" in output
@@ -1669,7 +1659,7 @@ def test_check_player_runs_until_all_players_stop(
 
 
 def test_archive_flags_forwarded_to_supervise(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main forwarding the archive options to _supervise."""
     # both toggles and both lists reach _supervise, which threads them to
@@ -1679,8 +1669,9 @@ def test_archive_flags_forwarded_to_supervise(
     monkeypatch.setattr("sxm.cli.player._supervise", supervise)
 
     code, _output = _run(
-        app[0],
+        app,
         [
+            "player",
             "--no-archive-songs",
             "--archive-show-allowlist",
             "Big Uns Countdown with Caity Babs",
@@ -1699,9 +1690,7 @@ def test_archive_flags_forwarded_to_supervise(
     assert kwargs["show_denylist"] == frozenset()
 
 
-def test_archive_flag_env_vars(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_archive_flag_env_vars(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test the archive options reading SXM_ARCHIVE_* env vars."""
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_ARCHIVE_SHOWS", "false")
@@ -1709,7 +1698,7 @@ def test_archive_flag_env_vars(
     supervise = MagicMock(return_value=0)
     monkeypatch.setattr("sxm.cli.player._supervise", supervise)
 
-    code, _output = _run(app[0], [])
+    code, _output = _run(app, ["player"])
 
     assert code == 0
     kwargs = supervise.call_args.kwargs
@@ -1719,23 +1708,21 @@ def test_archive_flag_env_vars(
     assert kwargs["show_denylist"] == frozenset({"Show A", "Show B"})
 
 
-def test_archive_flag_beats_env_var(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_archive_flag_beats_env_var(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test an archive flag beating its SXM_ARCHIVE_* env var."""
     _set_credentials(monkeypatch)
     monkeypatch.setenv("SXM_ARCHIVE_SONGS", "false")
     supervise = MagicMock(return_value=0)
     monkeypatch.setattr("sxm.cli.player._supervise", supervise)
 
-    code, _output = _run(app[0], ["--archive-songs"])
+    code, _output = _run(app, ["player", "--archive-songs"])
 
     assert code == 0
     assert supervise.call_args.kwargs["archive_songs"] is True
 
 
 def test_archive_both_lists_is_a_usage_error(
-    app: tuple[App, App], monkeypatch: pytest.MonkeyPatch
+    app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test main rejecting both archive show lists together."""
     # the mutual-exclusion check fires before any worker spawns
@@ -1743,8 +1730,9 @@ def test_archive_both_lists_is_a_usage_error(
     monkeypatch.setattr("sxm.cli.player._supervise", MagicMock(return_value=0))
 
     code, output = _run(
-        app[0],
+        app,
         [
+            "player",
             "--archive-show-allowlist",
             "Show A",
             "--archive-show-denylist",

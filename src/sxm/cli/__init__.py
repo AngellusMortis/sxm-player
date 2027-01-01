@@ -9,7 +9,10 @@ import logging
 import pathlib
 import sys
 from enum import StrEnum
-from typing import Annotated, Any, NoReturn, override
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn, override
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from cyclopts import App, Parameter
 from pydantic import BaseModel, ConfigDict
@@ -60,7 +63,7 @@ class RootApp(App):
             # the meta default binds --output/--cache-dir from anywhere in
             # the token stream into CONTEXT, then re-dispatches; the meta
             # app itself (whose _meta_parent is this app) skips this
-            return self.meta(tokens, **kwargs)
+            return self.meta(_hoist_global_options(self, tokens), **kwargs)
         # the meta app's command table lives on its parent
         commands = (
             self._meta_parent._commands  # noqa: SLF001
@@ -80,7 +83,13 @@ class RootApp(App):
             player = commands[tokens[0]]
             prepare = getattr(player, "_prepare", None)
             if prepare is not None:
-                prepare(tokens[1:])
+                try:
+                    prepare(tokens[1:])
+                except Exception as err:
+                    handle = getattr(player, "_handle_parse_error", None)
+                    if handle is not None:
+                        handle(err, tokens[1:])  # exits like a usage error
+                    raise
         return super().__call__(tokens, **kwargs)
 
 
@@ -244,56 +253,148 @@ def _wants_json(output: OutputChoice | ChannelsOutputChoice) -> bool:
     return output == OutputChoice.JSON
 
 
-@app.meta.default
-def _root(
-    *tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)],
-    output: OPTION_CHANNELS_OUTPUT = ChannelsOutputChoice.AUTO,
-    cache_dir: OPTION_CACHE_DIR = None,
-    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
-    verbose: OPTION_VERBOSE = False,
-    quiet: OPTION_QUIET = False,
-    log_file: OPTION_LOG_FILE = None,
-    log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
-    log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
-    log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
-) -> None:
-    """Bind the universal options into CONTEXT, then dispatch."""
-    context = Context(
-        output=output,
-        cache_dir=cache_dir,
-        quality=quality,
-        verbose=verbose,
-        quiet=quiet,
-        log_file=log_file,
-        log_handler=log_handler,
-        log_file_handler=log_file_handler,
-        log_file_verbose=log_file_verbose,
-    )
-    # keep the module singleton in sync for direct (non-meta) calls
-    CONTEXT.output = context.output
-    CONTEXT.cache_dir = context.cache_dir
-    CONTEXT.quality = context.quality
-    CONTEXT.verbose = context.verbose
-    CONTEXT.quiet = context.quiet
-    CONTEXT.log_file = context.log_file
-    CONTEXT.log_handler = context.log_handler
-    CONTEXT.log_file_handler = context.log_file_handler
-    CONTEXT.log_file_verbose = context.log_file_verbose
-    command, bound, ignored = app.parse_args(tokens)
-    additional_kwargs = {}
-    if "context" in ignored:
-        additional_kwargs["context"] = context
-    if (
-        output == ChannelsOutputChoice.CSV
-        and getattr(command, "__name__", "") != "channels"
-    ):
-        # only the lineup's default command has a ChannelsOutputChoice
-        # slot; every other command's output slot is OutputChoice
-        # only the lineup command declares ChannelsOutputChoice; every
-        # other command's output slot is OutputChoice, which has no csv
-        _error("csv output is only available for the channel lineup")
-        raise SystemExit(2)
-    command(*bound.args, **bound.kwargs, **additional_kwargs)
+# Global options bound by the meta launcher, wherever they appear.
+# (flag, takes_value) — hoisted ahead of the subcommand token so the
+# meta default can bind them; the subcommand re-parses without them.
+_GLOBAL_OPTIONS: tuple[tuple[str, bool], ...] = (
+    ("--output", True),
+    ("-o", True),
+    ("--cache-dir", True),
+    ("--quality", True),
+    ("--verbose", False),
+    ("-v", False),
+    ("--quiet", False),
+    ("-q", False),
+    ("--log-file", True),
+    ("-l", True),
+    ("--log-handler", True),
+    ("--log-file-handler", True),
+    ("--log-file-verbose", False),
+    ("--no-log-file-verbose", False),
+    ("--no-verbose", False),
+    ("--no-quiet", False),
+)
+_GLOBAL_BY_FLAG = dict(_GLOBAL_OPTIONS)
+
+
+def _hoist_global_options(root: RootApp, tokens: list[str]) -> list[str]:
+    """
+    Move global options ahead of the subcommand token.
+
+    The meta launcher binds globals only before the subcommand; hoisting
+    lets `sxm player --cache-dir X` bind like `sxm --cache-dir X player`.
+    `=`-forms are left in place. Returns `tokens` unchanged when there
+    is no subcommand or no global option after it.
+    """
+    commands = root._commands  # noqa: SLF001
+    index = next((i for i, t in enumerate(tokens) if t in commands), None)
+    if index is None:
+        return tokens
+    tail = tokens[index + 1 :]
+    hoisted: list[str] = []
+    kept: list[str] = []
+    skip = False
+    for token in tail:
+        if skip:
+            skip = False
+            hoisted.append(token)
+            continue
+        if token in _GLOBAL_BY_FLAG:
+            hoisted.append(token)
+            if _GLOBAL_BY_FLAG[token]:
+                skip = True
+            continue
+        kept.append(token)
+    if not hoisted:
+        return tokens
+    return [*tokens[:index], *hoisted, tokens[index], *kept]
+
+
+def _parse_via_subcommand(
+    root: RootApp, tokens: tuple[str, ...]
+) -> tuple[Any, Any, dict[str, Any]]:
+    """
+    Parse through the subcommand app when one is named.
+
+    `root.parse_args` resolves the command but never runs the subcommand
+    app's own `__call__`, so a `PlayerApp`'s two-pass parse (player-class
+    options, config-file `Dict`) would be skipped. Parsing through the
+    subcommand app (which runs `PlayerApp.__call__` first) keeps it;
+    `parse_args` is a pure parse, so it never invokes the command twice.
+    """
+    if tokens:
+        sub = root._commands.get(tokens[0])  # noqa: SLF001
+        if sub is not None and not isinstance(sub, GroupApp):
+            try:
+                prepare = getattr(sub, "_prepare", None)
+                if prepare is not None:
+                    prepare(tokens[1:])
+                return sub.parse_args(tokens[1:])  # type: ignore[ty:missing-union-attribute]
+            except Exception as err:
+                handle = getattr(sub, "_handle_parse_error", None)
+                if handle is not None:
+                    handle(err, tokens[1:])  # exits like a usage error
+                raise
+    return root.parse_args(tokens)
+
+
+def _root(root: RootApp) -> Callable[[], None]:  # type: ignore[valid-type]
+    """Meta default binding the universal options into CONTEXT."""
+
+    def launcher(
+        *tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)],
+        output: OPTION_CHANNELS_OUTPUT = ChannelsOutputChoice.AUTO,
+        cache_dir: OPTION_CACHE_DIR = None,
+        quality: OPTION_QUALITY = QualitySize.LARGE_256k,
+        verbose: OPTION_VERBOSE = False,
+        quiet: OPTION_QUIET = False,
+        log_file: OPTION_LOG_FILE = None,
+        log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
+        log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
+        log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
+    ) -> None:
+        """Bind the universal options into CONTEXT, then dispatch."""
+        context = Context(
+            output=output,
+            cache_dir=cache_dir,
+            quality=quality,
+            verbose=verbose,
+            quiet=quiet,
+            log_file=log_file,
+            log_handler=log_handler,
+            log_file_handler=log_file_handler,
+            log_file_verbose=log_file_verbose,
+        )
+        # keep the module singleton in sync for direct (non-meta) calls
+        CONTEXT.output = context.output
+        CONTEXT.cache_dir = context.cache_dir
+        CONTEXT.quality = context.quality
+        CONTEXT.verbose = context.verbose
+        CONTEXT.quiet = context.quiet
+        CONTEXT.log_file = context.log_file
+        CONTEXT.log_handler = context.log_handler
+        CONTEXT.log_file_handler = context.log_file_handler
+        CONTEXT.log_file_verbose = context.log_file_verbose
+        command, bound, ignored = _parse_via_subcommand(root, tokens)
+        additional_kwargs = {}
+        if "context" in ignored:
+            additional_kwargs["context"] = context
+        if (
+            output == ChannelsOutputChoice.CSV
+            and getattr(command, "__name__", "") != "channels"
+        ):
+            # only the lineup's default command has a ChannelsOutputChoice
+            # slot; every other command's output slot is OutputChoice
+            # only the lineup command declares ChannelsOutputChoice; every
+            # other command's output slot is OutputChoice, which has no csv
+            _error("csv output is only available for the channel lineup")
+            raise SystemExit(2)
+        command(*bound.args, **bound.kwargs, **additional_kwargs)
+
+    return launcher
+
+
+app.meta.default(_root(app))
 
 
 def _emit_json(payload: dict[str, Any] | list[Any]) -> None:
