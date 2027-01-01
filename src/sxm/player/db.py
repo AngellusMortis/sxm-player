@@ -189,7 +189,7 @@ def init_db(
             logger.warning("deleted missing songs/shows: %s", removed)
             db_session.commit()
 
-    logger.info("Database initalized")
+    logger.info("Database initialized")
     return db_session
 
 
