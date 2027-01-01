@@ -17,8 +17,8 @@
 # reads site/versions.json, which this script writes; no mike package is
 # involved.
 #
-# Run from the repo root after `just install` (zensical lives in the docs
-# group).
+# Run from the repo root; the build tools (zensical, in the docs group)
+# resolve through `uv run --no-sync`, so `just install` must have run.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -117,7 +117,7 @@ if [[ "${1:-}" == "dev" ]]; then
     # Build master, then move the build under site/dev/ and assemble the
     # rest around it: the committed versions at their URL paths, the
     # newest under stable/, and the selector + root redirect at the root.
-    MIKE_DOCS_VERSION="dev" zensical build --clean >/dev/null
+    MIKE_DOCS_VERSION="dev" uv run --no-sync zensical build --clean >/dev/null
 
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
@@ -158,7 +158,7 @@ version="$(minor_of "$tag").x"   # v0.3.1 -> 0.3.x (the committed folder name)
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 git archive "$tag" | tar -x -C "$tmp"
-(cd "$tmp" && MIKE_DOCS_VERSION="$(minor_of "$tag")" zensical build --clean >/dev/null)
+(cd "$tmp" && MIKE_DOCS_VERSION="$(minor_of "$tag")" uv run --no-sync zensical build --clean >/dev/null)
 
 mkdir -p "$VERSIONS_DIR/$version"
 cp -a "$tmp/site/." "$VERSIONS_DIR/$version/"
