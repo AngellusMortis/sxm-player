@@ -320,6 +320,7 @@ async def test_secrets_get_raises_on_unreadable_file(tmp_path: Path) -> None:
         (tmp_path / "secrets" / "k").chmod(0o600)
 
 
+@pytest.mark.storage_paths
 async def test_storage_root_prefers_process_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -332,6 +333,7 @@ async def test_storage_root_prefers_process_override(
         configure(None)
 
 
+@pytest.mark.storage_paths
 async def test_storage_root_uses_env_var(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -340,6 +342,7 @@ async def test_storage_root_uses_env_var(
     assert storage_root() == (tmp_path / "env").resolve()
 
 
+@pytest.mark.storage_paths
 async def test_storage_root_expands_tilde(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -349,6 +352,7 @@ async def test_storage_root_expands_tilde(
     assert storage_root() == (tmp_path / "storage").resolve()
 
 
+@pytest.mark.storage_paths
 async def test_storage_root_rejects_relative_env_var(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -358,6 +362,7 @@ async def test_storage_root_rejects_relative_env_var(
         storage_root()
 
 
+@pytest.mark.storage_paths
 async def test_storage_root_defaults_to_platformdirs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -370,6 +375,7 @@ async def test_storage_root_defaults_to_platformdirs(
     assert storage_root() == (tmp_path / "platform" / "sxm-player").resolve()
 
 
+@pytest.mark.storage_paths
 async def test_factories_return_filesystem_backends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -492,6 +498,7 @@ async def test_storage_exists_reflects_presence(tmp_path: Path) -> None:
     assert await backend.exists("k") is False
 
 
+@pytest.mark.storage_paths
 async def test_storage_get_storage_backend_selects_filesystem(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -503,6 +510,7 @@ async def test_storage_get_storage_backend_selects_filesystem(
     assert files_root() == (tmp_path / "root" / "files").resolve()
 
 
+@pytest.mark.storage_paths
 async def test_storage_get_storage_backend_rejects_unknown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -512,6 +520,7 @@ async def test_storage_get_storage_backend_rejects_unknown(
         get_storage_backend()
 
 
+@pytest.mark.storage_paths
 async def test_cache_root_uses_env_var(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -520,6 +529,7 @@ async def test_cache_root_uses_env_var(
     assert cache_root() == (tmp_path / "cache").resolve()
 
 
+@pytest.mark.storage_paths
 async def test_cache_root_defaults_to_platformdirs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -532,6 +542,7 @@ async def test_cache_root_defaults_to_platformdirs(
     assert cache_root() == (tmp_path / "platform" / "sxm-player").resolve()
 
 
+@pytest.mark.storage_paths
 async def test_cache_root_rejects_relative_env_var(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -653,6 +664,7 @@ async def test_factories_select_backends(
         get_secrets_backend()
 
 
+@pytest.mark.storage_paths
 async def test_filesystem_secrets_warning_fires(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -677,6 +689,7 @@ async def test_filesystem_secrets_warning_quiet_env(
     assert "insecure" not in caplog.text
 
 
+@pytest.mark.storage_paths
 async def test_unset_secrets_backend_probes_keyring(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

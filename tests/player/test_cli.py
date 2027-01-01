@@ -1028,6 +1028,7 @@ def test_supervise_exports_cache_dir_env(
     os.environ.pop("SXM_DATA_DIR", None)
 
 
+@pytest.mark.storage_paths
 def test_migrate_output_folder_copies_tree_and_marks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1048,6 +1049,7 @@ def test_migrate_output_folder_copies_tree_and_marks(
     assert (source / "processed" / "octane" / "song.mp3").exists()
 
 
+@pytest.mark.storage_paths
 def test_supervise_defaults_to_files_root_and_migrates_cwd_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

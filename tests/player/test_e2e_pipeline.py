@@ -45,7 +45,7 @@ from sxm.player.utils import (
     from_fs_datetime,
 )
 from sxm.player.workers.processor import ProcessorWorker
-from tests.player.test_metronome_baseline import HAS_SXM_CREDENTIALS, _find_credentials
+from tests.player.test_metronome_baseline import _find_credentials
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -72,17 +72,15 @@ pytestmark = [
         os.environ.get("SXM_E2E") != "1",
         reason="opt-in: run with ./.bin/test.sh --e2e (hits the real SXM API)",
     ),
-    pytest.mark.skipif(
-        not HAS_SXM_CREDENTIALS, reason="live check needs SXM credentials (env or .env)"
-    ),
+    pytest.mark.usefixtures("live_credentials"),
 ]
 
 
+# The live pipeline needs real credentials from the environment or the
+# repo's `.env`, so shadow the conftest scrub for this module only.
 @pytest.fixture(name="clean_sxm_env", autouse=True)
 def clean_sxm_env_fixture() -> None:
-    # shadow the conftest scrub: the live pipeline needs real credentials
-    # from the environment or the repo's `.env`
-    """Remove SXM credentials from the environment."""
+    """Shadow the hermetic scrub: live pipeline reads the real store."""
     return
 
 

@@ -57,8 +57,14 @@ def _find_credentials() -> bool:
     return creds is not None and bool(creds.refresh_token)
 
 
-# evaluated at import time, before the conftest env scrub fixtures run
-HAS_SXM_CREDENTIALS = _find_credentials()
+# The real secrets backend (keyring / real SXM_DATA_DIR) is read only
+# inside this fixture, at live-test runtime — never at import/collection
+# time, and never for non-live tests.
+@pytest.fixture(name="live_credentials")
+def live_credentials_fixture() -> None:
+    """Skip unless stored credentials exist in the real secrets backend."""
+    if not _find_credentials():
+        pytest.skip("live check needs SXM credentials (env or .env)")
 
 
 async def _probe_live_pair() -> tuple[
@@ -107,10 +113,9 @@ async def _probe_live_pair() -> tuple[
 
 
 @pytest.mark.live
-@pytest.mark.skipif(
-    not HAS_SXM_CREDENTIALS, reason="live check needs SXM credentials (env or .env)"
-)
-def test_metronome_clock_shares_base_with_live_metadata(socket_enabled: None) -> None:
+def test_metronome_clock_shares_base_with_live_metadata(
+    socket_enabled: None, live_credentials: None
+) -> None:
     """Test the metronome clock sharing its time base with live metadata."""
     assert _find_credentials()
 

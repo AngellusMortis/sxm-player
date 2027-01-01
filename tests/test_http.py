@@ -185,7 +185,7 @@ def isolate_cache_fixture(
     # episode audio files are cached on disk; keep every test off the real
     # XDG cache directory and hand back the temp root so tests can inspect it
     """Isolate the lineup cache in a temporary directory."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "sxm-player"))
     return tmp_path
 
 

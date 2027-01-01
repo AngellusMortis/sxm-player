@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import pathlib
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
@@ -27,6 +28,26 @@ def _reset_storage_override_fixture() -> Iterator[None]:
     """Reset the storage process override after each test."""
     yield
     configure(None)
+
+
+# Tests must never touch the real secrets/cache/files roots: default the
+# storage roots to a per-test tmp dir and force the filesystem secrets
+# backend, unless the test is marked live (real SXM API + real store).
+@pytest.fixture(name="_hermetic_storage", autouse=True)
+def _hermetic_storage_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Isolate storage roots from the real user data/cache dirs."""
+    # tests that resolve roots/factories themselves set their own env
+    if "live" in request.keywords or "storage_paths" in request.keywords:
+        return
+    configure(tmp_path / "storage")
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "storage"))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "storage"))
+    monkeypatch.setenv("SXM_SECRETS_BACKEND", "filesystem")
+    monkeypatch.setenv("SXM_SECRETS_QUIET", "1")
+    monkeypatch.delenv("SXM_CACHE_BACKEND", raising=False)
+    monkeypatch.delenv("SXM_STORAGE_BACKEND", raising=False)
 
 
 # asyncio.run() (used by the async client tests) clears the thread's current

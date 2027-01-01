@@ -59,21 +59,13 @@ sxm = "sxm.__main__:main"
 # half (the proxy-only `sxm server` needs none of these)
 redis = ["redis>=8"]
 kubernetes = ["kubernetes-asyncio>=37"]
-player = [
-    "mutagen",
-    "psutil",
-    "sqlalchemy",
-]
+player = ["mutagen", "psutil", "sqlalchemy"]
 
 [dependency-groups]
 # redis and kubernetes are opt-in: they are not in default-groups, so a
 # plain `uv sync` (and `just install`) skips them unless requested with
 # `uv sync --group redis` / `uv sync --group kubernetes`
-player = [
-    "mutagen",
-    "psutil",
-    "sqlalchemy",
-]
+player = ["mutagen", "psutil", "sqlalchemy"]
 redis = ["redis>=8"]
 kubernetes = ["kubernetes-asyncio>=37"]
 test = [
@@ -263,7 +255,10 @@ testpaths = ["tests"]
 # pytest runs therefore render without rich
 addopts = "--disable-socket --allow-unix-socket --cov-report=term --cov=sxm --cov-append"
 asyncio_mode = "auto"
-markers = ["live: hits the real SXM API (skipped without credentials)"]
+markers = [
+    "live: hits the real SXM API (skipped without credentials)",
+    "storage_paths: test resolves storage roots itself (hermetic fixture off)",
+]
 # a hung event loop or a stalled SXM mock must fail the build, not stall it;
 # tests that legitimately need longer opt out with @pytest.mark.timeout(0)
 timeout = 10

@@ -125,7 +125,7 @@ def isolated_channel_cache_fixture(
     # at the test's tmp dir so tests start cold and never touch the
     # developer's
     """Isolate the channel cache in a temporary directory."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "cache"))
 
 
 @pytest.fixture(name="app")

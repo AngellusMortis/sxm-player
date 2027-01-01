@@ -1494,6 +1494,7 @@ def test_channels_are_cached(fake_sxm: FakeSXM) -> None:
     assert fake_sxm.count(BROWSE_PATH) == CATALOG_PAGES + 1
 
 
+@pytest.mark.storage_paths
 def test_channel_cache_round_trips(
     channels_response: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
@@ -1503,7 +1504,7 @@ def test_channel_cache_round_trips(
     # the on-disk lineup cache: a client with channel_cache set writes the
     # catalog after fetching it, and a later client resolves the same
     # lineup — and a filtered XTRA-free view of it — without a request
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "sxm-player"))
     fake = FakeSXM(channels_response, {})
 
     async def fetch() -> list[dict[str, Any]]:
@@ -1523,13 +1524,14 @@ def test_channel_cache_round_trips(
     assert len(run(reader.get_channels())) == LINEAR_CHANNELS
 
 
+@pytest.mark.storage_paths
 def test_channel_cache_is_opt_in(
     channels_response: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     """Test the on-disk channel cache being opt-in."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "sxm-player"))
     fake = FakeSXM(channels_response, {})
 
     async def fetch() -> list[dict[str, Any]]:
@@ -1546,13 +1548,14 @@ def test_channel_cache_is_opt_in(
     assert not (tmp_path / "sxm-player" / "channels" / "cli.json").exists()
 
 
+@pytest.mark.storage_paths
 def test_channel_cache_refreshes_when_a_day_old(
     channels_response: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     """Test the on-disk channel cache refreshing when a day old."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "sxm-player"))
     fake = FakeSXM(channels_response, {})
 
     async def fetch() -> list[dict[str, Any]]:
@@ -1586,6 +1589,7 @@ def test_channel_cache_refreshes_when_a_day_old(
         '{"version": 99, "channels": [{}]}',
     ],
 )
+@pytest.mark.storage_paths
 def test_channel_cache_treats_bad_files_as_misses(
     channels_response: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
@@ -1595,7 +1599,7 @@ def test_channel_cache_treats_bad_files_as_misses(
     """Test the on-disk channel cache treating bad files as misses."""
     # a corrupt, empty, or foreign-format cache reads as a miss: the
     # catalog is fetched again and the unusable file is replaced
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "sxm-player"))
     cache_dir = tmp_path / "sxm-player" / "channels"
     cache_dir.mkdir(parents=True)
     (cache_dir / "cli.json").write_text(body)
@@ -1615,11 +1619,12 @@ def test_channel_cache_treats_bad_files_as_misses(
     assert len(stored["channels"]) == ALL_CHANNELS
 
 
+@pytest.mark.storage_paths
 def test_channel_cache_never_stores_an_empty_catalog(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Test the on-disk channel cache never storing an empty catalog."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "sxm-player"))
     fake = FakeSXM([], {})
 
     async def fetch() -> list[dict[str, Any]]:
@@ -1633,6 +1638,7 @@ def test_channel_cache_never_stores_an_empty_catalog(
     assert not (tmp_path / "sxm-player" / "channels" / "cli.json").exists()
 
 
+@pytest.mark.storage_paths
 def test_channel_cache_marks_favorites_live(
     channels_response: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
@@ -1641,7 +1647,7 @@ def test_channel_cache_marks_favorites_live(
     """Test the on-disk channel cache leaving favorites to a live request."""
     # favorites are not part of the cache: the library request still runs
     # even when the catalog itself came from the file
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "sxm-player"))
 
     async def seed() -> None:
         client = make_cached_client(FakeSXM(channels_response, {}))
@@ -1667,6 +1673,7 @@ def test_channel_cache_marks_favorites_live(
     assert fresh.filters_seen == ["in-library"]
 
 
+@pytest.mark.storage_paths
 def test_channel_cache_bypasses_on_filtered_or_sorted_views(
     channels_response: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
@@ -1675,7 +1682,7 @@ def test_channel_cache_bypasses_on_filtered_or_sorted_views(
     """Test the on-disk channel cache being bypassed for filtered or sorted views."""
     # the file holds the full unfiltered catalog; filtered and sorted
     # calls go to SXM even with a warm cache, and never rewrite it
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "sxm-player"))
 
     async def seed() -> None:
         client = make_cached_client(FakeSXM(channels_response, {}))
@@ -1708,13 +1715,14 @@ def test_channel_cache_bypasses_on_filtered_or_sorted_views(
     assert fresh.count(BROWSE_PATH) == 1 + CATALOG_PAGES
 
 
+@pytest.mark.storage_paths
 def test_sync_client_uses_the_channel_cache(
     channels_response: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     """Test SXMClient using the on-disk channel cache."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "sxm-player"))
     fake = FakeSXM(channels_response, {})
 
     with SXMClient(user_agent=TEST_UA, channel_cache=True) as writer:
