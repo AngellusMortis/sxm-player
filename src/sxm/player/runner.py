@@ -313,6 +313,13 @@ class Runner:
             log_level, log_file, log_handler, log_file_handler, self.file_log_level
         )
         self.log = logging.getLogger("sxm.player")
+        if log_file is not None:
+            self.log.info(
+                "File logging enabled: %s (%s, %s)",
+                log_file,
+                log_file_handler.value,
+                self.file_log_level,
+            )
         self.log_level = log_level
         self.log_file = log_file
         self.log_handler = log_handler

@@ -99,6 +99,13 @@ def server(
         file_handler_choice,
         "DEBUG" if file_verbose else "INFO",
     )
+    if context.log_file is not None:
+        logging.getLogger(__name__).info(
+            "File logging enabled: %s (%s, %s)",
+            context.log_file,
+            file_handler_choice.value,
+            "DEBUG" if file_verbose else "INFO",
+        )
 
     return _run_proxy(
         quality=context.quality,

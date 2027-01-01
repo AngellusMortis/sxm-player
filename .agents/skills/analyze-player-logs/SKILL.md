@@ -1,6 +1,6 @@
 ---
 name: analyze-player-logs
-description: Analyze recent `player.*.log` files (JSON-lines, repo root) for signs of code bugs, exclude SXM network errors, and record findings as numbered issues in `plans/issues.md`. Use when the user asks to triage player logs, check a long-lived run for bugs, or write up log findings as issues.
+description: Analyze recent `player.*.log` files (JSON-lines, under the storage backend's `files/logs` directory) for signs of code bugs, exclude SXM network errors, and record findings as numbered issues in `plans/issues.md`. Use when the user asks to triage player logs, check a long-lived run for bugs, or write up log findings as issues.
 ---
 
 # Analyze Player Logs
@@ -14,18 +14,25 @@ Triage the recent `player.*.log` files for evidence of code bugs, discard SXM ne
 
 ## Sandbox
 
-Run every command in Zed's sandbox; never request `unsandboxed`, `allow_hosts`, `fs_write_paths`, or `allow_fs_write_all` for this workflow. The sandbox already grants everything it needs: read access to the repo-root `player*.log` files, write access to the worktree (for `plans/issues.md` and `.rumdl_cache/`), and no network access is required. `command -v` is a shell builtin and works inside the sandbox, as do `jq`, `grep`, `head`, and `rumdl check plans/issues.md`.
+Run every command in Zed's sandbox; never request `unsandboxed`, `allow_hosts`, `fs_write_paths`, or `allow_fs_write_all` for this workflow. The sandbox already grants everything it needs: read access to the discovered `player*.log` directory (the storage backend's `files/logs` directory or the repo root), write access to the worktree (for `plans/issues.md` and `.rumdl_cache/`), and no network access is required. `command -v` is a shell builtin and works inside the sandbox, as do `jq`, `grep`, `head`, and `rumdl check plans/issues.md`.
 
 If a terminal call fails before the command runs with `bwrap: execvp ... (deleted): No such file or directory` (or `[sandbox] bwrap probe failed`), the sandbox runtime itself is broken — usually because Zed's executable was replaced on disk by an update while it was running. Stop and ask the user to restart Zed and re-run; do not bypass the sandbox and do not substitute tools.
 
 ## Parameters
 
 - **Window**: how recent a log file must be to count. Default `24 hours` ("within the last day"). Accept an override from the invocation, e.g. "last 6 hours", "48h", "2 days", "1 week". Parse it into seconds; a file is _fresh_ when its modification time is within the window (`mtime > now - window_seconds`). Freshness is by file `mtime` only, never by the `timestamp` field inside log lines.
-- **Log directory**: the repository root. If no `player*.log` file exists there, stop and ask the user where the logs are; do not search recursively or guess another location.
+
+- **Log directory**: discover it automatically unless the invocation gives a path. An explicit path may be a single `player*.log` file or a directory containing them; use exactly that. Otherwise check, in order, and use the first directory that contains any `player*.log` file:
+
+    1. `$SXM_DATA_DIR/files/logs` when `SXM_DATA_DIR` is set (the `--cache-dir` / `SXM_DATA_DIR` storage root; see `src/sxm/api/storage/paths.py`).
+    2. The resolved `default_log_file()` directory: `uv run --no-sync python -c "from sxm.api.storage.paths import default_log_file; print(default_log_file().parent)"` (falls back to `platformdirs.user_data_dir("sxm-player")/files/logs`, e.g. `~/.local/share/sxm-player/files/logs` on Linux).
+    3. The repository root (legacy location, before the log file moved under the storage backend).
+
+    Do not search recursively. If no candidate directory contains a `player*.log` file, stop and ask the user where the logs are. State the discovered directory (and which candidate won) in the report.
 
 ## Select the Logs
 
-List `player*.log` at the repo root with sizes and modification times, then select:
+List `player*.log` in the discovered log directory with sizes and modification times, then select:
 
 1. If `player.previous.log` exists and is fresh, analyze only the fresh `player.N.log` files and `player.previous.log`. Exclude `player.log` entirely, fresh or not.
 2. Otherwise (no `player.previous.log`, or it is stale), analyze only the fresh `player.log` and fresh `player.N.log` files.
