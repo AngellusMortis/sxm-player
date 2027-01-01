@@ -1371,6 +1371,30 @@ def test_server_worker_run_raises_when_auth_fails(
     assert not worker.startup_event.is_set()
 
 
+def test_server_worker_run_raises_when_bind_fails(
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test ServerWorker.run dying right away when the port cannot be bound."""
+    # a bind failure is fatal for the worker: run re-raises so the process
+    # dies before it signals ready, and the parent's startup wait notices
+    # the dead process and fails immediately instead of waiting out the
+    # startup timeout
+    worker, _sxm = _build_server_worker(runtime, monkeypatch)
+    caplog.set_level(logging.ERROR)
+
+    def fake_run_app(_app: web.Application, **_kwargs: object) -> None:
+        msg = "address already in use"
+        raise OSError(msg)
+
+    monkeypatch.setattr("sxm.player.workers.server.web.run_app", fake_run_app)
+
+    with pytest.raises(OSError, match="address already in use"):
+        worker.run()
+
+    assert "Could not bind 127.0.0.1:59999" in caplog.text
+    assert not worker.startup_event.is_set()
+
+
 def test_server_worker_signals_ready_once_client_is_ready(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:

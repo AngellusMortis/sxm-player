@@ -416,22 +416,21 @@ def test_docs_cli_defaults(command_name: str) -> None:
     # equals the documented string)
 
     command = {"server": server, "player": main}[command_name]
+    params = inspect.signature(command).parameters
+    # the port default is documented per command: the player auto-selects
+    # (0), the server keeps the hardcoded port
+    assert params["port"].default == documented[f"{command_name}_port"]
+    assert params["host"].default == documented["host"]
+
     # quality now lives on the root meta app (the five globals), not on
     # the command; its default is read from the meta default instead
-    defaults = {
-        name: param.default
-        for name, param in inspect.signature(command).parameters.items()
-        if name in documented
-    }
-    if "quality" in documented:
-        from sxm.cli import _root  # noqa: PLC0415
-        from sxm.cli import app as root_app  # noqa: PLC0415
+    from sxm.cli import _root  # noqa: PLC0415
+    from sxm.cli import app as root_app  # noqa: PLC0415
 
-        defaults["quality"] = (
-            inspect.signature(_root(root_app)).parameters["quality"].default.value
-        )
-
-    assert defaults == documented
+    assert (
+        inspect.signature(_root(root_app)).parameters["quality"].default.value
+        == documented["quality"]
+    )
 
 
 def test_channels_lineup(

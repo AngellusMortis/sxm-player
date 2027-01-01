@@ -604,11 +604,19 @@ class ServerWorker(InterruptableWorker):
                 )
             ),
         )
-        with contextlib.suppress(KeyboardInterrupt, TerminateInterrupt):
-            web.run_app(
-                app,
-                host=self._ip,
-                port=self._port,
-                access_log=request_logger,
-                print=None,
-            )
+        try:
+            with contextlib.suppress(KeyboardInterrupt, TerminateInterrupt):
+                web.run_app(
+                    app,
+                    host=self._ip,
+                    port=self._port,
+                    access_log=request_logger,
+                    print=None,
+                )
+        except OSError as err:
+            # the bind failure (port taken) kills the worker right away;
+            # the startup event stays unset, so the parent's startup wait
+            # notices the dead process and fails immediately instead of
+            # waiting out STARTUP_TIMEOUT
+            self._log.error("Could not bind %s:%s: %s", self._ip, self._port, err)
+            raise

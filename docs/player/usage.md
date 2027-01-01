@@ -6,7 +6,7 @@
 sxm player --help
 ```
 
-The [credentials](../usage.md#credentials), the proxy options (`--port`, `--host`, `--quality`) and the [stream URLs](../usage.md#streams) are the same as for `sxm server`. The examples below leave the credentials out.
+The [credentials](../usage.md#credentials) and the proxy options (`--host`, `--quality`) are the same as for `sxm server`; `--port` differs — the player auto-selects a free port by default (`--port 0`), while the server keeps the hardcoded default. The [stream URLs](../usage.md#streams) work the same, with the port the player logged. The examples below leave the credentials out.
 
 ## Docker
 
@@ -133,11 +133,13 @@ sxm player -c /path/to/config.toml
 
 ## A Second Instance
 
-Two instances cannot share one proxy port. Start the second one with `--port 0`: it picks a free port for the proxy, logs it as `Auto-selected SXM server port: <port>`, and picks free playback ports for its recorders.
+`sxm player` picks a free proxy port by default, so a second instance just works:
 
 ```bash
-sxm player --port 0 --channel-id nitro --filename nitro.m4a
+sxm player --channel-id nitro --filename nitro.m4a
 ```
+
+Pass `--port <n>` to pin one; a port already in use is fatal, and `sxm player` exits right away instead of starting workers it cannot bind.
 
 ## Player Classes
 

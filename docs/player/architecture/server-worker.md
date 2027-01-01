@@ -6,7 +6,7 @@ No other worker contacts SXM directly: everything they learn about the connectio
 
 ## Startup
 
-Startup runs authentication and the full channel catalog pull (with XTRA channels included) before the process reports ready, so its `STARTUP_TIMEOUT` is 60 seconds rather than the 10-second default — and once ready, it announces the catalog as `UPDATE_CHANNELS`.
+Startup runs authentication and the full channel catalog pull (with XTRA channels included) before the process reports ready, so its `STARTUP_TIMEOUT` is 60 seconds rather than the 10-second default — and once ready, it announces the catalog as `UPDATE_CHANNELS`. A bind failure (the port already taken) is fatal: the worker logs it and dies before reporting ready, so the parent's startup wait notices the dead process and fails immediately instead of waiting out the timeout.
 
 ## Stream Tracking
 

@@ -264,3 +264,8 @@ def run_http_server(
         )
     except KeyboardInterrupt:
         pass
+    except OSError:
+        # a bind failure (port already taken) is fatal: exit now instead of
+        # limping on with no server
+        logger.exception("Could not bind %s:%s", ip, port)
+        sys.exit(1)

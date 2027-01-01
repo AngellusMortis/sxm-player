@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import io
 import logging
 import os
@@ -953,6 +954,79 @@ def test_supervise_halts_with_output_folder_after_migration(
     assert prepared == []
     assert fake["created"] == []
     assert (tmp_path / "output" / ".migrated").exists()
+
+
+def test_supervise_fails_when_fixed_port_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test _supervise exiting right away when the fixed --port is taken."""
+    # a fixed-port collision must not spawn workers: binding is fatal, so
+    # exiting before any worker starts beats starting them to fail later
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.chdir(tmp_path)
+    fake = _fake_supervise_runner(monkeypatch)
+    monkeypatch.setattr("sxm.cli.player.is_port_in_use", lambda _host, _port: True)
+    monkeypatch.setattr("sxm.cli.player.event_loop", lambda **_kwargs: None)
+    monkeypatch.setattr("sxm.cli.player.prepare_db", lambda _path: None)
+    monkeypatch.setattr("sxm.cli.player.path_uri", lambda _path: "file:///tmp/out")
+    monkeypatch.setattr("sxm.cli.player.migrate_output_folder", lambda *_a: None)
+
+    result = _supervise(
+        None,
+        console_verbose=False,
+        console_handler=None,
+        file_handler_choice=LogFileHandlerChoice.JSON,
+        file_verbose=False,
+        verbose=False,
+        host="127.0.0.1",
+        port=9999,
+        quality=QualitySize.LARGE_256k,
+        precache=False,
+    )
+
+    assert result == 1
+    assert fake["created"] == []
+
+
+def test_supervise_logs_the_fixed_port_when_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test _supervise logging the fixed --port it will bind."""
+    monkeypatch.setenv("SXM_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.chdir(tmp_path)
+    fake = _fake_supervise_runner(monkeypatch)
+    monkeypatch.setattr("sxm.cli.player.is_port_in_use", lambda _host, _port: False)
+    monkeypatch.setattr("sxm.cli.player.event_loop", lambda **_kwargs: None)
+    monkeypatch.setattr("sxm.cli.player.prepare_db", lambda _path: None)
+    monkeypatch.setattr("sxm.cli.player.path_uri", lambda _path: "file:///tmp/out")
+    monkeypatch.setattr("sxm.cli.player.migrate_output_folder", lambda *_a: None)
+    caplog.set_level(logging.INFO, logger="sxm.player")
+
+    result = _supervise(
+        None,
+        console_verbose=False,
+        console_handler=None,
+        file_handler_choice=LogFileHandlerChoice.JSON,
+        file_verbose=False,
+        verbose=False,
+        host="127.0.0.1",
+        port=9999,
+        quality=QualitySize.LARGE_256k,
+        precache=False,
+    )
+
+    assert result == 0
+    assert "Using SXM server port: 9999" in caplog.text
+    assert fake["created"][0]["kwargs"]["port"] == 9999
+
+
+def test_main_player_default_port_is_auto() -> None:
+    """Test the sxm player command defaulting its port to auto-selection."""
+    # "just work" by default: the player picks a free port unless --port
+    # pins one, so two instances never collide
+    params = inspect.signature(main).parameters
+
+    assert params["port"].default == 0
 
 
 def test_supervise_auto_port_and_player_spawns(monkeypatch: pytest.MonkeyPatch) -> None:

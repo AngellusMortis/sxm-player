@@ -1962,6 +1962,27 @@ def test_run_http_server_starts_app() -> None:
     assert kwargs["port"] == 9999
 
 
+def test_run_http_server_exits_when_bind_fails() -> None:
+    """Test run_http_server exiting when the port cannot be bound."""
+    # a bind failure (port taken) is fatal: exit now instead of limping on
+    # with no server
+    sxm = MagicMock()
+    sxm.authenticate.return_value = True
+    logger = MagicMock()
+
+    with (
+        patch("sxm.api.http.web.run_app", side_effect=OSError("address in use")),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        run_http_server(sxm, 9999, logger=logger)
+
+    assert exc_info.value.code == 1
+    # the message is lazily formatted: the template plus the bind target
+    message, *values = logger.exception.call_args.args
+    assert "Could not bind" in message
+    assert values == ["0.0.0.0", 9999]
+
+
 def test_run_http_server_passes_precache_flag() -> None:
     """Test run_http_server passing the precache flag to make_apis."""
     sxm = MagicMock()

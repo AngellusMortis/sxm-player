@@ -39,6 +39,17 @@ OPTION_PORT = Annotated[
         ),
     ),
 ]
+OPTION_PLAYER_PORT = Annotated[
+    int,
+    Parameter(
+        alias="-p",
+        env_var="SXM_PORT",
+        help=(
+            "Port to run SXM server on; the default (0) auto-selects a free "
+            "port, so instances never collide"
+        ),
+    ),
+]
 OPTION_HOST = Annotated[
     str,
     Parameter(alias="-h", env_var="SXM_HOST", help="IP to bind SXM server to"),

@@ -44,11 +44,11 @@ sxm server
 
 It reconnects on its own when the SXM session or the network fails. The proxy asks for no credentials of its own, so anyone who can reach the port can listen.
 
-| Option          | Environment variable | Default             | Sets                                                                      |
-| --------------- | -------------------- | ------------------- | ------------------------------------------------------------------------- |
-| `--port` / `-p` | `SXM_PORT`           | `{{ cli.port }}`    | The port to serve on. `0` picks a free one                                |
-| `--host` / `-h` | `SXM_HOST`           | `{{ cli.host }}`    | The address to bind                                                       |
-| `--quality`     | `SXM_QUALITY`        | `{{ cli.quality }}` | The bitrate: `SMALL` (64 kbps), `MEDIUM` (128 kbps) or `LARGE` (256 kbps) |
+| Option          | Environment variable | Default                 | Sets                                                                      |
+| --------------- | -------------------- | ----------------------- | ------------------------------------------------------------------------- |
+| `--port` / `-p` | `SXM_PORT`           | `{{ cli.server_port }}` | The port to serve on. `0` picks a free one                                |
+| `--host` / `-h` | `SXM_HOST`           | `{{ cli.host }}`        | The address to bind                                                       |
+| `--quality`     | `SXM_QUALITY`        | `{{ cli.quality }}`     | The bitrate: `SMALL` (64 kbps), `MEDIUM` (128 kbps) or `LARGE` (256 kbps) |
 
 ```bash
 sxm server --port 8000 --host 0.0.0.0 --quality MEDIUM
@@ -62,7 +62,7 @@ The proxy is also a library: [Bare HTTP Proxy Server](#bare-http-proxy-server) r
 
 ### Streams
 
-With the proxy running, open a stream URL in a player. `{channel}` is a channel's name, number, ID or GUID, so these all play Octane:
+With the proxy running, open a stream URL in a player. `{channel}` is a channel's name, number, ID or GUID, so these all play Octane (`127.0.0.1:9999` is `sxm server`'s default port):
 
 ```text
 {{ stream_url('octane') }}
@@ -102,7 +102,7 @@ This table lists what the API's OpenAPI 3.0 schema documents. The schema is at `
 - **Trailing slashes.** A JSON or docs route ends in a slash, and a request without it answers `308` to the canonical URL. A file route (`live.m3u8`, `stream.mp3`, `openapi.json`, a segment) never does, and answers `404` with one.
 - **Errors.** An unknown channel, show or episode answers `404`, a missing query parameter `400`, and a failed lookup at SXM `503`.
 
-Record a channel with `ffmpeg` to check the proxy. Both commands run until `ffmpeg` is stopped, and both keep the source AAC audio:
+Record a channel with `ffmpeg` to check the proxy (at `sxm server`'s default port). Both commands run until `ffmpeg` is stopped, and both keep the source AAC audio:
 
 ```bash
 ffmpeg -nostdin -y -i http://127.0.0.1:9999/api/channels/octane/live.m3u8 \

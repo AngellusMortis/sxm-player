@@ -23,7 +23,7 @@ from sxm.api.storage.paths import files_root
 from sxm.cli import CONTEXT, Context, _fail_not_logged_in, _verify_logged_in
 from sxm.cli.options import (
     OPTION_HOST,
-    OPTION_PORT,
+    OPTION_PLAYER_PORT,
     OPTION_PRECACHE,
     _resolve_log_destinations,
     _resolve_log_levels,
@@ -199,7 +199,7 @@ def main(
     player_class: ARG_PLAYER_CLASS = "CLIPlayer",
     *,
     config_file: OPTION_CONFIG_FILE = None,  # noqa: ARG001
-    port: OPTION_PORT = 9999,
+    port: OPTION_PLAYER_PORT = 0,
     host: OPTION_HOST = "127.0.0.1",
     output_folder: OPTION_OUTPUT_FOLDER = None,
     precache: OPTION_PRECACHE = True,
@@ -406,15 +406,19 @@ def _supervise(  # noqa: PLR0913, PLR0912, C901, PLR0915
             # every downstream consumer then sees the concrete value
             port = find_free_port(host)
             runner.log.info("Auto-selected SXM server port: %s", port)
-        elif is_port_in_use(host, port):
-            # a second fixed-port instance fails when the proxy binds;
-            # pointing at --port 0 beats guessing what is holding it
-            runner.log.warning(
-                "Port %s:%s is already in use — another sxm instance "
-                "running? Use --port 0 to auto-select a free port",
-                host,
-                port,
-            )
+        else:
+            # a fixed --port is an explicit choice, but binding is the real
+            # test: refuse to spawn workers on a port we cannot take, so a
+            # collision exits now instead of failing later inside the proxy
+            if is_port_in_use(host, port):
+                runner.log.error(
+                    "Port %s:%s is already in use — another sxm instance "
+                    "running? Pass --port 0 to auto-select a free port",
+                    host,
+                    port,
+                )
+                return 1
+            runner.log.info("Using SXM server port: %s", port)
 
         runner.log.info(
             "SXM client setup: quality %s, precache %s", quality.name, precache

@@ -8,7 +8,7 @@ The shared worker is named `hls`; one per archived channel, the recorders are sc
 
 The loop copies the source AAC untouched from the proxy's `live.m3u8` into an MPEG-TS output with up to two sinks:
 
-- **Playback sink** — `udp://ip:port` (defaulting to the proxy port + 1, or a free port when `--port 0` auto-selection is on) or a unix socket file (listen mode), keyed by channel and proxy port so concurrent instances never collide. Without an output folder the sockets share one temp dir.
+- **Playback sink** — `udp://ip:port` (defaulting to the proxy port + 1; recorders pick a free UDP port when the proxy port was auto-selected, which is the `sxm player` default) or a unix socket file (listen mode), keyed by channel and proxy port so concurrent instances never collide. Without an output folder the sockets share one temp dir.
 - **Buffer sink** — `streams/<channel>.aac` (or `.mp3` with `--format mp3`), appended to by the same demux loop. The buffer must stay a raw ADTS/MP3 stream: an mp4-family container only becomes readable at a clean shutdown. An existing buffer is deleted at startup, so position 0 always matches this run.
 
 ## Lifecycle
