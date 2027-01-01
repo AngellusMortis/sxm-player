@@ -490,7 +490,7 @@ def test_config_file_feeds_options(
     _set_credentials(monkeypatch)
 
     config_file = tmp_path / "sxm-player.toml"
-    config_file.write_text('quality = "not-a-quality"\n')
+    config_file.write_text('port = "not-a-port"\n')
 
     code, output = _run(app[0], ["-c", str(config_file)])
 

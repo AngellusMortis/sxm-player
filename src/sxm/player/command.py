@@ -41,7 +41,7 @@ class PlayerApp(App):
             tokens = sys.argv[1:]
         if self._meta_parent is None and not getattr(self, "_meta_active", False):
             # the meta default binds the logging options into
-            # PLAYER_CONTEXT, then dispatches through _prepare below
+            # CONTEXT, then dispatches through _prepare below
             return self.meta(tokens, **kwargs)
         if not self._needs_second_pass(tokens):
             return super().__call__(tokens, **kwargs)

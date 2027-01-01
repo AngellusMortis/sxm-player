@@ -21,7 +21,8 @@ from cyclopts import App, CycloptsPanel, Parameter
 from sxm import QualitySize
 from sxm.api.storage import configure as configure_storage
 from sxm.api.storage.paths import files_root
-from sxm.cli.options import (  # noqa: F401
+from sxm.cli import CONTEXT, Context
+from sxm.cli.options import (
     OPTION_CACHE_DIR,
     OPTION_HOST,
     OPTION_LOG_FILE,
@@ -33,8 +34,6 @@ from sxm.cli.options import (  # noqa: F401
     OPTION_QUALITY,
     OPTION_QUIET,
     OPTION_VERBOSE,
-    PLAYER_CONTEXT,
-    PlayerContext,
     _resolve_log_destinations,
     _resolve_log_levels,
 )
@@ -205,7 +204,7 @@ player_app = PlayerApp(name="player")
 
 
 def _player_meta(app: App) -> Callable[[], None]:  # type: ignore[valid-type]
-    """Meta default binding the logging options into PLAYER_CONTEXT."""
+    """Meta default re-dispatching; the root meta binds every option."""
 
     def launcher(
         *tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)],
@@ -213,12 +212,20 @@ def _player_meta(app: App) -> Callable[[], None]:  # type: ignore[valid-type]
         log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
         log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
         log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
+        cache_dir: OPTION_CACHE_DIR = None,
+        quality: OPTION_QUALITY = QualitySize.LARGE_256k,
+        verbose: OPTION_VERBOSE = False,
+        quiet: OPTION_QUIET = False,
     ) -> None:
-        """Bind the logging options into PLAYER_CONTEXT, then dispatch."""
-        PLAYER_CONTEXT.log_file = log_file
-        PLAYER_CONTEXT.log_handler = log_handler
-        PLAYER_CONTEXT.log_file_handler = log_file_handler
-        PLAYER_CONTEXT.log_file_verbose = log_file_verbose
+        """Bind every global option into CONTEXT, then dispatch."""
+        CONTEXT.log_file = log_file
+        CONTEXT.log_handler = log_handler
+        CONTEXT.log_file_handler = log_file_handler
+        CONTEXT.log_file_verbose = log_file_verbose
+        CONTEXT.cache_dir = cache_dir
+        CONTEXT.quality = quality
+        CONTEXT.verbose = verbose
+        CONTEXT.quiet = quiet
         app.__dict__["_meta_active"] = True
         app.meta.__dict__["_meta_active"] = True
         try:
@@ -234,21 +241,10 @@ player_app.meta.default(_player_meta(player_app))
 
 
 @player_app.default
-def main(  # noqa: PLR0913
+def main(
     player_class: ARG_PLAYER_CLASS = "CLIPlayer",
     *,
     config_file: OPTION_CONFIG_FILE = None,  # noqa: ARG001
-    log_file: Annotated[Path | None, Parameter(alias="-l", parse=False)] = None,  # noqa: ARG001  # noqa: ARG001
-    log_handler: Annotated[  # noqa: ARG001
-        LogHandlerChoice, Parameter(parse=False)
-    ] = LogHandlerChoice.AUTO,
-    log_file_handler: Annotated[  # noqa: ARG001
-        LogFileHandlerChoice, Parameter(parse=False)
-    ] = LogFileHandlerChoice.JSON,
-    verbose: OPTION_VERBOSE = False,
-    log_file_verbose: Annotated[bool | None, Parameter(parse=False)] = None,  # noqa: ARG001  # noqa: ARG001
-    quiet: OPTION_QUIET = False,
-    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
     port: OPTION_PORT = 9999,
     host: OPTION_HOST = "127.0.0.1",
     output_folder: OPTION_OUTPUT_FOLDER = None,
@@ -259,7 +255,7 @@ def main(  # noqa: PLR0913
     archive_shows: OPTION_ARCHIVE_SHOWS = None,
     archive_show_allowlist: OPTION_ARCHIVE_SHOW_ALLOWLIST = None,
     archive_show_denylist: OPTION_ARCHIVE_SHOW_DENYLIST = None,
-    cache_dir: OPTION_CACHE_DIR = None,
+    context: Annotated[Context, Parameter(parse=False)] = CONTEXT,
     **player_options: Annotated[Any, Parameter(show=False)],
 ) -> int:
     """Run the SXM player: HLS proxy, archive pipeline, and player."""
@@ -288,27 +284,27 @@ def main(  # noqa: PLR0913
         klass = player_class
 
     console_handler, file_handler_choice = _resolve_log_destinations(
-        PLAYER_CONTEXT.log_file,
-        quiet=quiet,
-        log_handler=PLAYER_CONTEXT.log_handler,
-        log_file_handler=PLAYER_CONTEXT.log_file_handler,
+        context.log_file,
+        quiet=context.quiet,
+        log_handler=context.log_handler,
+        log_file_handler=context.log_file_handler,
     )
     console_verbose, file_verbose = _resolve_log_levels(
-        verbose=verbose, log_file_verbose=PLAYER_CONTEXT.log_file_verbose
+        verbose=context.verbose, log_file_verbose=context.log_file_verbose
     )
 
     try:
         _check_archive_lists(archive_show_allowlist, archive_show_denylist)
         return _supervise(
-            log_file=PLAYER_CONTEXT.log_file,
+            log_file=context.log_file,
             console_verbose=console_verbose,
             console_handler=console_handler,
             file_handler_choice=file_handler_choice,
             file_verbose=file_verbose,
-            verbose=verbose,
+            verbose=context.verbose,
             host=host,
             port=port,
-            quality=quality,
+            quality=context.quality,
             precache=precache,
             # the player-class options live in **player_options, keyed by
             # the parameter name (e.g. channel_id, filename)
@@ -320,7 +316,7 @@ def main(  # noqa: PLR0913
             archive_shows=archive_shows,
             show_allowlist=frozenset(archive_show_allowlist),
             show_denylist=frozenset(archive_show_denylist),
-            cache_dir=cache_dir,
+            cache_dir=context.cache_dir,
             **player_options,
         )
     except cyclopts.CycloptsError as err:

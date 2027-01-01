@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -13,6 +12,7 @@ import cyclopts
 from cyclopts import App, CycloptsPanel, Parameter
 from rich.table import Table
 
+from sxm.cli import CONTEXT, Context, _wants_json
 from sxm.cli.common import stdout_console
 from sxm.player.db import merge_db, reset_db, search_db
 
@@ -40,21 +40,6 @@ class KindChoice(StrEnum):
     ALL = "all"
     SONG = "song"
     EPISODE = "episode"
-
-
-class FormatChoice(StrEnum):
-    """Format `sxm db search` results are printed in."""
-
-    RICH = "rich"
-    JSON = "json"
-
-
-OPTION_FORMAT = Annotated[
-    FormatChoice,
-    Parameter(
-        help="Output format: rich or json (json when piped unless pinned)",
-    ),
-]
 
 
 db_app = App(name="db")
@@ -92,7 +77,7 @@ def search(
         KindChoice, Parameter(help="Search songs, episodes, or both")
     ] = KindChoice.ALL,
     limit: Annotated[int, Parameter(help="Maximum number of results")] = 20,
-    format: OPTION_FORMAT = FormatChoice.RICH,  # noqa: A002
+    context: Annotated[Context, Parameter(parse=False)] = CONTEXT,
 ) -> int:
     """Search the song database for a song or show."""
     try:
@@ -106,7 +91,7 @@ def search(
         processed_folder, query, channel=channel, kind=kind.value, limit=limit
     )
 
-    if format == FormatChoice.JSON or not sys.stdout.isatty():
+    if _wants_json(context.output):
         print(  # noqa: T201
             json.dumps(
                 [

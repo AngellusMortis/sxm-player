@@ -395,11 +395,19 @@ def test_docs_cli_defaults(command_name: str) -> None:
     # equals the documented string)
 
     command = {"server": server, "player": main}[command_name]
+    # quality now lives on the root meta app (the five globals), not on
+    # the command; its default is read from the meta default instead
     defaults = {
         name: param.default
         for name, param in inspect.signature(command).parameters.items()
         if name in documented
     }
+    if "quality" in documented:
+        from sxm.cli import _root  # noqa: PLC0415
+
+        defaults["quality"] = (
+            inspect.signature(_root).parameters["quality"].default.value
+        )
 
     assert defaults == documented
 
@@ -2123,10 +2131,13 @@ def test_channels_app_direct_call_strips_equals_option(
     for _mod in ("sxm.cli.channels", "sxm.cli.shows", "sxm.cli.episodes"):
         monkeypatch.setattr(f"{_mod}.SXMClient", MagicMock(return_value=client))
 
+    from sxm.cli import CONTEXT, ChannelsOutputChoice  # noqa: PLC0415
+
+    CONTEXT.output = ChannelsOutputChoice.JSON
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         channels_app(
-            ["--output=json", "now-playing", "octane", "--output", "json"],
+            ["--output=json", "now-playing", "octane"],
             result_action="return_value",
         )
 
@@ -2606,6 +2617,33 @@ def test_episodes_download_reraises_base_exception(
         )
 
     assert not (tmp_path / f".{out.name}.part").exists()
+
+
+def test_global_options_before_subcommand(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test --quality/--quiet/--verbose/-o/--cache-dir before any subcommand."""
+    from sxm.cli import CONTEXT, ChannelsOutputChoice  # noqa: PLC0415
+
+    _mock_cli_client(monkeypatch)
+    _set_logged_in(monkeypatch, True)
+    code, _output = _run(
+        app,
+        [
+            "--quality",
+            "SMALL",
+            "--quiet",
+            "-o",
+            "json",
+            "--cache-dir",
+            str(pathlib.Path("/tmp/sxm-cache")),
+            "channels",
+        ],
+    )
+    assert code == 0
+    assert CONTEXT.quality.value == "SMALL"
+    assert CONTEXT.quiet is True
+    assert CONTEXT.output == ChannelsOutputChoice.JSON
 
 
 def test_main_module_entry() -> None:

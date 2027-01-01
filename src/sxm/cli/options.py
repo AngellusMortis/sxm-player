@@ -8,7 +8,6 @@ from typing import Annotated
 
 import cyclopts
 from cyclopts import Parameter
-from pydantic import BaseModel, ConfigDict
 
 from sxm import QualitySize
 
@@ -187,17 +186,3 @@ def _resolve_log_levels(
     file_verbose = verbose if log_file_verbose is None else log_file_verbose
 
     return verbose, file_verbose
-
-
-class PlayerContext(BaseModel):
-    """Process-wide logging options for `sxm player` / `sxm server`."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    log_file: Path | None = None
-    log_handler: LogHandlerChoice = LogHandlerChoice.AUTO
-    log_file_handler: LogFileHandlerChoice = LogFileHandlerChoice.JSON
-    log_file_verbose: bool | None = None
-
-
-PLAYER_CONTEXT = PlayerContext()

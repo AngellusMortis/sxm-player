@@ -22,7 +22,7 @@ from rich.progress import (
 )
 from rich.text import Text
 
-from sxm import QualitySize, SXMClient
+from sxm import SXMClient
 from sxm.api import (
     StreamSegment,
     decrypt_segment,
@@ -36,12 +36,9 @@ from sxm.api.av import remux_m4a, split_adts, transcode_mp3
 from sxm.cli import (
     CONTEXT,
     OPTION_DOWNLOAD_FORMAT,
-    OPTION_QUALITY,
-    OPTION_QUIET,
-    OPTION_VERBOSE,
+    Context,
     DownloadFormat,
     GroupApp,
-    OutputChoice,
     _emit_json,
     _fail,
     _require_login,
@@ -93,59 +90,53 @@ def episodes(
     *,
     show: OPTION_EPISODES_SHOW = None,
     channel_id: OPTION_EPISODES_CHANNEL_ID = None,
-    verbose: OPTION_VERBOSE = False,
-    quiet: OPTION_QUIET = False,
-    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
-    output: Annotated[OutputChoice, Parameter(alias="-o")] = OutputChoice.AUTO,
-    cache_dir: Annotated[pathlib.Path | None, Parameter()] = None,
+    context: Annotated[Context, Parameter(parse=False)] = CONTEXT,
 ) -> None:
     """Show one on-demand episode, or lists a show's or channel's episodes."""
-    _setup_logging(verbose=verbose, quiet=quiet)
-    CONTEXT.output = output
-    CONTEXT.cache_dir = cache_dir
+    _setup_logging(verbose=context.verbose, quiet=context.quiet)
     if episode_id is None and show is None and channel_id is None:
         _fail(
             "Provide an episode id, `--show <show_id>`, `--channel-id <channel>` "
             "or use `sxm episodes search <query>`",
-            CONTEXT.output,
+            context.output,
         )
 
-    _require_login(CONTEXT.output)
-    sxm = SXMClient(quality=quality, channel_cache=True)
+    _require_login(context.output)
+    sxm = SXMClient(quality=context.quality, channel_cache=True)
 
     if episode_id is not None:
         data = sxm.get_episode(episode_id)
         if data is None:
-            _fail(f"No episode found for '{episode_id}'", CONTEXT.output)
+            _fail(f"No episode found for '{episode_id}'", context.output)
         payload = episode_payload(data)
-        if _wants_json(CONTEXT.output):
+        if _wants_json(context.output):
             _emit_json(payload)
         else:
             print_record(payload)
         return
 
     if show is None:
-        channel = _resolve_channel_filter(sxm, channel_id, CONTEXT.output)
+        channel = _resolve_channel_filter(sxm, channel_id, context.output)
         if channel is None:
-            _fail(f"No channel found for '{channel_id}'", CONTEXT.output)
+            _fail(f"No channel found for '{channel_id}'", context.output)
         items = sxm.get_channel_episodes(channel)
         if items is None:
-            _fail(f"Could not get episodes for channel '{channel_id}'", CONTEXT.output)
+            _fail(f"Could not get episodes for channel '{channel_id}'", context.output)
         payloads = [episode_payload(item) for item in items]
-        if _wants_json(CONTEXT.output):
+        if _wants_json(context.output):
             _emit_json(payloads)
             return
         print_episode_table(payloads)
         return
 
-    channel = _resolve_channel_filter(sxm, channel_id, CONTEXT.output)
+    channel = _resolve_channel_filter(sxm, channel_id, context.output)
     items = sxm.get_show_episodes(show)
     if items is None:
-        _fail(f"Could not get episodes for show '{show}'", CONTEXT.output)
+        _fail(f"Could not get episodes for show '{show}'", context.output)
     if channel is not None:
         items = filter_items_by_channel(items, channel)
     payloads = [episode_payload(item) for item in items]
-    if _wants_json(CONTEXT.output):
+    if _wants_json(context.output):
         _emit_json(payloads)
         return
     print_episode_table(payloads)
@@ -156,27 +147,21 @@ def episodes_search(
     query: OPTION_EPISODES_SEARCH_QUERY,
     *,
     channel_id: OPTION_EPISODES_SEARCH_CHANNEL_ID = None,
-    verbose: OPTION_VERBOSE = False,
-    quiet: OPTION_QUIET = False,
-    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
-    output: Annotated[OutputChoice, Parameter(alias="-o")] = OutputChoice.AUTO,
-    cache_dir: Annotated[pathlib.Path | None, Parameter()] = None,
+    context: Annotated[Context, Parameter(parse=False)] = CONTEXT,
 ) -> None:
     """Search SXM's on-demand catalog for episodes."""
-    _setup_logging(verbose=verbose, quiet=quiet)
-    CONTEXT.output = output
-    CONTEXT.cache_dir = cache_dir
-    _require_login(CONTEXT.output)
-    sxm = SXMClient(quality=quality, channel_cache=True)
-    channel = _resolve_channel_filter(sxm, channel_id, CONTEXT.output)
+    _setup_logging(verbose=context.verbose, quiet=context.quiet)
+    _require_login(context.output)
+    sxm = SXMClient(quality=context.quality, channel_cache=True)
+    channel = _resolve_channel_filter(sxm, channel_id, context.output)
 
     items = sxm.search_episodes(query)
     if items is None:
-        _fail("Could not search SXM for episodes", CONTEXT.output)
+        _fail("Could not search SXM for episodes", context.output)
     if channel is not None:
         items = filter_items_by_channel(items, channel)
     payloads = [episode_payload(item) for item in items]
-    if _wants_json(CONTEXT.output):
+    if _wants_json(context.output):
         _emit_json(payloads)
         return
     print_episode_table(payloads)
@@ -187,7 +172,7 @@ class _EpisodeDownloadError(Exception):
 
 
 def _warn_download(message: str) -> None:
-    """Print a loud warning to stderr without polluting piped CONTEXT.output."""
+    """Print a loud warning to stderr without polluting piped context.output."""
     border = "!" * 78
     body = "\n".join(f"!! {line}" for line in textwrap.wrap(message, 74))
     _warning(f"\n{border}\n{body}\n{border}")
@@ -277,7 +262,7 @@ class _DownloadProgress:
     Rich progress bar for one episode download.
 
     Tracks seconds of audio and bytes written; the bar is only rendered
-    when enabled, so piped or JSON CONTEXT.output is left untouched.
+    when enabled, so piped or JSON context.output is left untouched.
     """
 
     def __init__(self, *, enabled: bool, total: float | None, description: str) -> None:
@@ -496,34 +481,28 @@ def _packets(
 
 
 @episodes_app.command(name="download")
-def episodes_download(  # noqa: PLR0915
+def episodes_download(
     episode_id: OPTION_EPISODES_DOWNLOAD_EPISODE_ID,
     *,
     audio_format: OPTION_DOWNLOAD_FORMAT = None,
     output_file: OPTION_EPISODES_DOWNLOAD_OUTPUT_FILE = None,
-    verbose: OPTION_VERBOSE = False,
-    quiet: OPTION_QUIET = False,
-    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
-    output: Annotated[OutputChoice, Parameter(alias="-o")] = OutputChoice.AUTO,
-    cache_dir: Annotated[pathlib.Path | None, Parameter()] = None,
+    context: Annotated[Context, Parameter(parse=False)] = CONTEXT,
 ) -> None:
     """
     Download an on-demand episode as an M4A, MP3 or AAC file.
 
     M4A is the default; AAC is the raw stream and MP3 needs a transcode.
     """
-    _setup_logging(verbose=verbose, quiet=quiet)
-    CONTEXT.output = output
-    CONTEXT.cache_dir = cache_dir
+    _setup_logging(verbose=context.verbose, quiet=context.quiet)
 
     if audio_format is None:
         audio_format = DownloadFormat.M4A
 
-    _require_login(CONTEXT.output)
-    sxm = SXMClient(quality=quality, channel_cache=True)
+    _require_login(context.output)
+    sxm = SXMClient(quality=context.quality, channel_cache=True)
     data = sxm.get_episode(episode_id)
     if data is None:
-        _fail(f"No episode found for '{episode_id}'", CONTEXT.output)
+        _fail(f"No episode found for '{episode_id}'", context.output)
     info = episode_payload(data)
 
     ext = f".{audio_format.value}"
@@ -539,12 +518,12 @@ def episodes_download(  # noqa: PLR0915
     # name only once it completes, so a truncated file never carries the
     # final extension
     part_path = path.parent / f".{path.name}.part"
-    progress_enabled = not _wants_json(CONTEXT.output)
+    progress_enabled = not _wants_json(context.output)
     kind: str | None = None
     bitrate = ""
     if audio_format is DownloadFormat.MP3:
         kind = "mp3"
-        bitrate = mp3_bitrate(quality)
+        bitrate = mp3_bitrate(context.quality)
     elif audio_format is DownloadFormat.M4A:
         kind = "m4a"
 
@@ -552,14 +531,14 @@ def episodes_download(  # noqa: PLR0915
     if playlist is None:
         _fail(
             f"Could not get playback playlist for episode '{episode_id}'",
-            CONTEXT.output,
+            context.output,
         )
     try:
         segments = parse_stream_playlist(playlist)
     except ValueError:
-        _fail(f"Playlist for episode '{episode_id}' is malformed", CONTEXT.output)
+        _fail(f"Playlist for episode '{episode_id}' is malformed", context.output)
     if not segments:
-        _fail(f"Episode '{episode_id}' has no playable segments", CONTEXT.output)
+        _fail(f"Episode '{episode_id}' has no playable segments", context.output)
 
     total_seconds = _episode_audio_seconds(segments, info.get("duration_ms"))
     progress = _DownloadProgress(
@@ -578,14 +557,14 @@ def episodes_download(  # noqa: PLR0915
             )
     except _EpisodeDownloadError as ex:
         _remove_partial_download(part_path)
-        _fail(str(ex), CONTEXT.output)
+        _fail(str(ex), context.output)
     except BaseException:
         _remove_partial_download(part_path)
         raise
     part_path.replace(path)
 
     saved_format = audio_format.value
-    if _wants_json(CONTEXT.output):
+    if _wants_json(context.output):
         _emit_json(
             {"path": str(path), "format": saved_format, "bytes": path.stat().st_size}
         )

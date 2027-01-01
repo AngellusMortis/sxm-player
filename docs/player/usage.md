@@ -105,7 +105,7 @@ sxm player --archive-show-allowlist "Big Uns Countdown with Caity Babs" --output
 `processed/songs.db` has a row for every spliced song and show, read with the [metadata models](api.md#metadata-models). `archive` and `streams` always use `FileSystemStorageBackend`, ignoring `SXM_STORAGE_BACKEND`; `processed` uses whatever `SXM_STORAGE_BACKEND` selects. Its `file_path` is a `FileSystemStorageBackend` key — the path relative to `processed` — so the output folder can move. Opening the database migrates any pre-storage-backend absolute `file_path` values to keys automatically.
 
 - Startup removes the rows whose keys no longer exist in the backend.
-- `sxm db` manages the database before any player starts, without a player class or credentials: `sxm db search QUERY` looks a song or show up, `sxm db reset` deletes the database and recreates an empty schema, and `sxm db merge SOURCE` moves another `songs.db`'s rows and files into the current tree.
+- `sxm db` manages the database before any player starts, without a player class or credentials: `sxm db search QUERY` looks a song or show up (its format follows the global `--output`, like every other command), `sxm db reset` deletes the database and recreates an empty schema, and `sxm db merge SOURCE` moves another `songs.db`'s rows and files into the current tree.
 
 ```bash
 sxm db search "Song One" --output-folder /path/to/output

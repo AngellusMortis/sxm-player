@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, override
 
 import cyclopts
 
+from sxm.cli import CONTEXT, ChannelsOutputChoice
 from sxm.cli.db import db_app
 from sxm.player.db import init_db
 from sxm.player.models import DBEpisode, DBSong
@@ -22,6 +23,11 @@ if TYPE_CHECKING:
 
 def _run(tokens: list[str]) -> tuple[int, str]:
     """Run the db CLI, returning (exit code, combined output)."""
+    # --output is bound by the root meta app; db_app alone needs CONTEXT set
+    for index, token in enumerate(tokens):
+        if token == "--output" and index + 1 < len(tokens):
+            CONTEXT.output = ChannelsOutputChoice(tokens[index + 1])
+            tokens = tokens[:index] + tokens[index + 2 :]
     out, err = io.StringIO(), io.StringIO()
     old_stdin = sys.stdin
     sys.stdin = io.StringIO("")
@@ -76,7 +82,14 @@ def test_db_search_json(tmp_path: Path) -> None:
     )
 
     code, output = _run(
-        ["search", "Song", "-o", str(tmp_path / "output"), "--format", "json"]
+        [
+            "search",
+            "Song",
+            "--output-folder",
+            str(tmp_path / "output"),
+            "--output",
+            "json",
+        ]
     )
 
     assert code == 0
@@ -198,6 +211,7 @@ def test_db_search_rich_table_renders_song_and_episode(tmp_path: Path) -> None:
         def isatty(self) -> bool:
             return True
 
+    CONTEXT.output = ChannelsOutputChoice.RICH
     tty_out = TtyProxy()
     old_stdin = sys.stdin
     sys.stdin = io.StringIO("")
@@ -211,8 +225,6 @@ def test_db_search_rich_table_renders_song_and_episode(tmp_path: Path) -> None:
                         "One",
                         "-o",
                         str(tmp_path / "output"),
-                        "--format",
-                        "rich",
                     ],
                     result_action="return_value",
                 )

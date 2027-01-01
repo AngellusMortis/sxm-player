@@ -17,6 +17,14 @@ from rich.text import Text
 
 from sxm import QualitySize, SXMClient, XMChannel
 from sxm.cli import common
+from sxm.cli.options import (
+    OPTION_LOG_FILE,
+    OPTION_LOG_FILE_HANDLER,
+    OPTION_LOG_FILE_VERBOSE,
+    OPTION_LOG_HANDLER,
+    LogFileHandlerChoice,
+    LogHandlerChoice,
+)
 
 try:
     from sxm.player.command import PlayerApp
@@ -117,6 +125,15 @@ class Context(BaseModel):
 
     output: OutputChoice | ChannelsOutputChoice = ChannelsOutputChoice.AUTO
     cache_dir: pathlib.Path | None = None
+    quality: QualitySize = QualitySize.LARGE_256k
+    verbose: bool = False
+    quiet: bool = False
+    # only read by `sxm server` / `sxm player`, but defined here so any
+    # command can use them
+    log_file: pathlib.Path | None = None
+    log_handler: LogHandlerChoice = LogHandlerChoice.AUTO
+    log_file_handler: LogFileHandlerChoice = LogFileHandlerChoice.JSON
+    log_file_verbose: bool | None = None
 
 
 # commands read the context set by the root default before dispatching
@@ -232,24 +249,51 @@ def _root(
     *tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)],
     output: OPTION_CHANNELS_OUTPUT = ChannelsOutputChoice.AUTO,
     cache_dir: OPTION_CACHE_DIR = None,
+    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
+    verbose: OPTION_VERBOSE = False,
+    quiet: OPTION_QUIET = False,
+    log_file: OPTION_LOG_FILE = None,
+    log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
+    log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
+    log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
 ) -> None:
     """Bind the universal options into CONTEXT, then dispatch."""
-    CONTEXT.output = output
-    CONTEXT.cache_dir = cache_dir
-    # the meta binding already consumed --output/--cache-dir from the
-    # token stream, so inject them into the command's parse=False slots
+    context = Context(
+        output=output,
+        cache_dir=cache_dir,
+        quality=quality,
+        verbose=verbose,
+        quiet=quiet,
+        log_file=log_file,
+        log_handler=log_handler,
+        log_file_handler=log_file_handler,
+        log_file_verbose=log_file_verbose,
+    )
+    # keep the module singleton in sync for direct (non-meta) calls
+    CONTEXT.output = context.output
+    CONTEXT.cache_dir = context.cache_dir
+    CONTEXT.quality = context.quality
+    CONTEXT.verbose = context.verbose
+    CONTEXT.quiet = context.quiet
+    CONTEXT.log_file = context.log_file
+    CONTEXT.log_handler = context.log_handler
+    CONTEXT.log_file_handler = context.log_file_handler
+    CONTEXT.log_file_verbose = context.log_file_verbose
     command, bound, ignored = app.parse_args(tokens)
-    if output == ChannelsOutputChoice.CSV and "output" not in ignored:
+    additional_kwargs = {}
+    if "context" in ignored:
+        additional_kwargs["context"] = context
+    if (
+        output == ChannelsOutputChoice.CSV
+        and getattr(command, "__name__", "") != "channels"
+    ):
+        # only the lineup's default command has a ChannelsOutputChoice
+        # slot; every other command's output slot is OutputChoice
         # only the lineup command declares ChannelsOutputChoice; every
         # other command's output slot is OutputChoice, which has no csv
         _error("csv output is only available for the channel lineup")
         raise SystemExit(2)
-    extra = {
-        key: (output if key == "output" else cache_dir)
-        for key in ("output", "cache_dir")
-        if key in ignored
-    }
-    command(*bound.args, **bound.kwargs, **extra)
+    command(*bound.args, **bound.kwargs, **additional_kwargs)
 
 
 def _emit_json(payload: dict[str, Any] | list[Any]) -> None:

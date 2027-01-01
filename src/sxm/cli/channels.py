@@ -3,22 +3,19 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path  # noqa: TC003
 from typing import Annotated
 
 from cyclopts import Parameter
 from rich.table import Table
 
-from sxm import QualitySize, SXMClient, XMChannel
+from sxm import SXMClient, XMChannel
 from sxm.api import channel_payload, channels_payload, now_playing_payload
 from sxm.api.storage import configure as configure_storage
 from sxm.cli import (
     CONTEXT,
     ERROR_CSV_LINEUP_ONLY,
-    OPTION_QUALITY,
-    OPTION_QUIET,
-    OPTION_VERBOSE,
     ChannelsOutputChoice,
+    Context,
     GroupApp,
     OutputChoice,
     _emit_json,
@@ -63,25 +60,19 @@ def channels(
     *,
     channel_type: OPTION_CHANNELS_CHANNEL_TYPE = None,
     sort: OPTION_CHANNELS_SORT = None,
-    verbose: OPTION_VERBOSE = False,
-    quiet: OPTION_QUIET = False,
-    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
-    output: Annotated[  # noqa: ARG001
-        ChannelsOutputChoice, Parameter(alias="-o", parse=False)
-    ] = ChannelsOutputChoice.AUTO,
-    cache_dir: Annotated[Path | None, Parameter(parse=False)] = None,  # noqa: ARG001
+    context: Annotated[Context, Parameter(parse=False)] = CONTEXT,
 ) -> None:
     """List the SXM channel lineup, or shows one channel."""
-    _setup_logging(verbose=verbose, quiet=quiet)
-    as_csv = CONTEXT.output == ChannelsOutputChoice.CSV
+    _setup_logging(verbose=context.verbose, quiet=context.quiet)
+    as_csv = context.output == ChannelsOutputChoice.CSV
     # errors and the single-channel view only come as rich or json
-    plain_output = OutputChoice.RICH if as_csv else OutputChoice(CONTEXT.output.value)
+    plain_output = OutputChoice.RICH if as_csv else OutputChoice(context.output.value)
     if as_csv and channel_id is not None:
         _fail(ERROR_CSV_LINEUP_ONLY, plain_output)
 
-    configure_storage(CONTEXT.cache_dir)
+    configure_storage(context.cache_dir)
     _require_login(plain_output)
-    sxm = SXMClient(quality=quality, channel_cache=True)
+    sxm = SXMClient(quality=context.quality, channel_cache=True)
 
     if channel_id is not None:
         channel = sxm.get_channel(channel_id)
@@ -125,46 +116,38 @@ OPTION_NOW_PLAYING_CHANNEL_ID = Annotated[str, Parameter(help="SXM channel to ch
 def now_playing(
     channel_id: OPTION_NOW_PLAYING_CHANNEL_ID,
     *,
-    verbose: OPTION_VERBOSE = False,
-    quiet: OPTION_QUIET = False,
-    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
-    output: Annotated[
-        ChannelsOutputChoice, Parameter(alias="-o")
-    ] = ChannelsOutputChoice.AUTO,
-    cache_dir: Annotated[Path | None, Parameter()] = None,
+    context: Annotated[Context, Parameter(parse=False)] = CONTEXT,
 ) -> None:
     """Get the currently playing song on a SXM channel."""
-    _setup_logging(verbose=verbose, quiet=quiet)
-    if output == ChannelsOutputChoice.CSV:
+    _setup_logging(verbose=context.verbose, quiet=context.quiet)
+    if context.output == ChannelsOutputChoice.CSV:
         _error("csv output is only available for the channel lineup")
         raise SystemExit(2)
-    CONTEXT.output = output
-    CONTEXT.cache_dir = cache_dir
-    configure_storage(CONTEXT.cache_dir)
-    _require_login(CONTEXT.output)
-    sxm = SXMClient(quality=quality, channel_cache=True)
+    configure_storage(context.cache_dir)
+    _require_login(context.output)
+    sxm = SXMClient(quality=context.quality, channel_cache=True)
 
     channel = sxm.get_channel(channel_id)
     if channel is None:
-        _fail(f"No channel found for '{channel_id}'", CONTEXT.output)
+        _fail(f"No channel found for '{channel_id}'", context.output)
     if channel.is_xtra:
         _fail(
             f"'{channel_id}' is an XTRA channel (curated clips streamed "
             "on demand), so it has no live now-playing data",
-            CONTEXT.output,
+            context.output,
         )
 
     data = sxm.get_now_playing(channel)
     if data is None:
-        _fail(f"Could not get live channel data for '{channel_id}'", CONTEXT.output)
+        _fail(f"Could not get live channel data for '{channel_id}'", context.output)
     try:
         payload = now_playing_payload(channel, data)
     except (KeyError, ValueError):
-        _fail("Error parsing SXM live channel response", CONTEXT.output)
+        _fail("Error parsing SXM live channel response", context.output)
     if payload is None:
-        _fail(f"Could not get latest cut for '{channel_id}'", CONTEXT.output)
+        _fail(f"Could not get latest cut for '{channel_id}'", context.output)
 
-    if _wants_json(CONTEXT.output):
+    if _wants_json(context.output):
         _emit_json(payload)
         return
 

@@ -15,6 +15,7 @@ from cyclopts import App, Parameter
 
 from sxm import QualitySize
 from sxm.api.http import run_http_server
+from sxm.cli import CONTEXT, Context
 from sxm.cli.options import (
     OPTION_CACHE_DIR,
     OPTION_HOST,
@@ -27,7 +28,6 @@ from sxm.cli.options import (
     OPTION_QUALITY,
     OPTION_QUIET,
     OPTION_VERBOSE,
-    PLAYER_CONTEXT,
     LogFileHandlerChoice,
     LogHandlerChoice,
     _resolve_log_destinations,
@@ -51,7 +51,7 @@ server_app = ServerApp(name="server")
 
 
 def _server_meta(app: App) -> Callable[[], None]:  # type: ignore[valid-type]
-    """Meta default binding the logging options into PLAYER_CONTEXT."""
+    """Meta default re-dispatching; the root meta binds every option."""
 
     def launcher(
         *tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)],
@@ -59,12 +59,20 @@ def _server_meta(app: App) -> Callable[[], None]:  # type: ignore[valid-type]
         log_handler: OPTION_LOG_HANDLER = LogHandlerChoice.AUTO,
         log_file_handler: OPTION_LOG_FILE_HANDLER = LogFileHandlerChoice.JSON,
         log_file_verbose: OPTION_LOG_FILE_VERBOSE = None,
+        cache_dir: OPTION_CACHE_DIR = None,
+        quality: OPTION_QUALITY = QualitySize.LARGE_256k,
+        verbose: OPTION_VERBOSE = False,
+        quiet: OPTION_QUIET = False,
     ) -> None:
-        """Bind the logging options into PLAYER_CONTEXT, then dispatch."""
-        PLAYER_CONTEXT.log_file = log_file
-        PLAYER_CONTEXT.log_handler = log_handler
-        PLAYER_CONTEXT.log_file_handler = log_file_handler
-        PLAYER_CONTEXT.log_file_verbose = log_file_verbose
+        """Bind every global option into CONTEXT, then dispatch."""
+        CONTEXT.log_file = log_file
+        CONTEXT.log_handler = log_handler
+        CONTEXT.log_file_handler = log_file_handler
+        CONTEXT.log_file_verbose = log_file_verbose
+        CONTEXT.cache_dir = cache_dir
+        CONTEXT.quality = quality
+        CONTEXT.verbose = verbose
+        CONTEXT.quiet = quiet
         app.__dict__["_meta_active"] = True
         app.meta.__dict__["_meta_active"] = True
         try:
@@ -123,47 +131,36 @@ def _run_proxy(
 
 @server_app.default
 def server(
-    log_file: Annotated[Path | None, Parameter(alias="-l", parse=False)] = None,  # noqa: ARG001
-    log_handler: Annotated[  # noqa: ARG001
-        LogHandlerChoice, Parameter(parse=False)
-    ] = LogHandlerChoice.AUTO,
-    log_file_handler: Annotated[  # noqa: ARG001
-        LogFileHandlerChoice, Parameter(parse=False)
-    ] = LogFileHandlerChoice.JSON,
     *,
-    verbose: OPTION_VERBOSE = False,
-    log_file_verbose: Annotated[bool | None, Parameter(parse=False)] = None,  # noqa: ARG001
-    quiet: OPTION_QUIET = False,
-    quality: OPTION_QUALITY = QualitySize.LARGE_256k,
     port: OPTION_PORT = 9999,
     host: OPTION_HOST = "127.0.0.1",
     precache: OPTION_PRECACHE = True,
-    cache_dir: OPTION_CACHE_DIR = None,
+    context: Annotated[Context, Parameter(parse=False)] = CONTEXT,
 ) -> int:
     """Run the local SXM HLS proxy server (no player or archiver)."""
     console_handler, file_handler_choice = _resolve_log_destinations(
-        PLAYER_CONTEXT.log_file,
-        quiet=quiet,
-        log_handler=PLAYER_CONTEXT.log_handler,
-        log_file_handler=PLAYER_CONTEXT.log_file_handler,
+        context.log_file,
+        quiet=context.quiet,
+        log_handler=context.log_handler,
+        log_file_handler=context.log_file_handler,
     )
     console_verbose, file_verbose = _resolve_log_levels(
-        verbose=verbose, log_file_verbose=PLAYER_CONTEXT.log_file_verbose
+        verbose=context.verbose, log_file_verbose=context.log_file_verbose
     )
-    if PLAYER_CONTEXT.log_file is not None:
-        keep_previous_log(PLAYER_CONTEXT.log_file)
+    if context.log_file is not None:
+        keep_previous_log(context.log_file)
     configure_root_logger(
         "DEBUG" if console_verbose else "INFO",
-        PLAYER_CONTEXT.log_file,
+        context.log_file,
         console_handler,
         file_handler_choice,
         "DEBUG" if file_verbose else "INFO",
     )
 
     return _run_proxy(
-        quality=quality,
+        quality=context.quality,
         port=port,
         host=host,
         precache=precache,
-        cache_dir=cache_dir,
+        cache_dir=context.cache_dir,
     )
