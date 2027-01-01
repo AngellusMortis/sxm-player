@@ -7,11 +7,13 @@ copyright = "MIT — Christopher Bailey"
 repo_url = "https://github.com/AngellusMortis/sxm-player"
 repo_name = "AngellusMortis/sxm-player"
 edit_uri = "edit/master/docs/"
-# docs files that are never published with the site
+# docs files that are never published with the site (the committed
+# built sites under _versions/ are copied verbatim, never re-rendered)
 exclude_docs = """
 macros.py
 _data/*
 _examples/*
+_versions/*
 """
 
 nav = [

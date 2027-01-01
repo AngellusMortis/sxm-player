@@ -1,81 +1,186 @@
 #!/usr/bin/env bash
-# Publish the versioned docs site with mike, harvesting the result into
-# site/ for the GitHub Actions Pages workflow (the site is served from
-# Actions, not the gh-pages branch).
+# Assemble the versioned docs site: build master as `dev`, copy the
+# committed versions from docs/_versions/ into site/, and write the
+# version selector. The result is uploaded by the GitHub Actions Pages
+# workflow (the site is served from Actions, not a gh-pages branch).
 #
 # Usage:
-#   .bin/publish-docs <tag>    deploy a vX.Y.Z tag as version vX.Y.x (with the
-#                              `stable` alias when it is the newest minor)
-#   .bin/publish-docs dev      deploy master as the `dev` version
+#   .bin/publish-docs dev          build master + assemble (what docs.yml runs)
+#   .bin/publish-docs <vX.Y.Z>     build the tag's site into
+#                                  docs/_versions/<X.Y.x>/ and apply the
+#                                  pruning rule (what the release workflow
+#                                  runs before committing)
 #
-# Run from the repo root after `just install` (mike is in the docs group).
-# Assumes a clean tree at the right commit. Leaves the accumulated
-# gh-pages branch in place locally (each run starts from it) and extracts
-# it into site/; CI uploads site/ as the Pages artifact.
+# Committed folders are named by mike version label (0.3.x); served URLs
+# drop the suffix (site/0.3/, site/dev/, site/stable/). The selector's
+# display title keeps the label (v0.3.x). The theme's version selector
+# reads site/versions.json, which this script writes; no mike package is
+# involved.
+#
+# Run from the repo root after `just install` (zensical lives in the docs
+# group).
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-MIKE="uv run --no-sync mike"
+VERSIONS_DIR="docs/_versions"
+SITE_URL="https://angellusmortis.github.io/sxm-player"
 
-if [ "${1:-}" = "dev" ]; then
-    git checkout master --quiet
-    $MIKE deploy dev -u -m "Deployed dev to docs"
-    # stable stays the default: also deploy the newest tag as vX.Y.x with the
-    # stable alias (each CI run starts from a fresh gh-pages branch)
-    newest=$(git tag --list 'v*' --sort=-v:refname | head -1)
-    if [ -n "$newest" ]; then
-        version="${newest%.*}.x"   # v0.3.1 -> v0.3.x (per-minor: newest patch replaces)
-        git checkout "$newest" --quiet
-        if ! grep -q 'plugins.mike' zensical.toml; then
-            cat >> zensical.toml <<'EOF'
+# "0.3" from "v0.3.1" or "0.3.x"
+minor_of() { echo "${1#v}" | cut -d. -f1,2; }
 
-[project.plugins.mike]
-version_selector = true
-
-[project.extra.version]
-provider = "mike"
-default = "stable"
-EOF
+# Write the selector's alias map. Each entry is {"version": <url-path>,
+# "aliases": [...], "title": <display-text>}: the theme's JS fetches
+# ../versions.json relative to the site root and builds each version's
+# URL from the version field, so the entries carry the served URL paths
+# (0.3, dev) while the title keeps the display label (v0.3.x, dev). The
+# newest kept version carries the `stable` alias.
+write_versions_json() {
+    local out="$1" newest="$2"
+    shift 2
+    local v url entries=()
+    for v in "$@"; do
+        url="$(minor_of "$v")"
+        if [[ "$v" == "$newest" ]]; then
+            entries+=("{\"version\": \"$url\", \"aliases\": [\"stable\"], \"title\": \"v$v\"}")
+        else
+            entries+=("{\"version\": \"$url\", \"aliases\": [], \"title\": \"v$v\"}")
         fi
-        $MIKE deploy "$version" stable -u -m "Deployed $version to docs"
-        $MIKE set-default stable
-    fi
-    # mike leaves its build in site/; harvest the branch into a clean one
-    rm -rf site
+    done
+    entries+=("{\"version\": \"dev\", \"aliases\": [], \"title\": \"dev\"}")
+    printf '[%s]' "$(IFS=,; echo "${entries[*]}")" >"$out"
+}
+
+# Write the root index.html: a redirect to stable/ so the repo-root URL
+# keeps working (the dev build itself lives at site/dev/).
+write_root_redirect() {
+    cat >site/index.html <<EOF
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0; url=stable/">
+<link rel="canonical" href="$SITE_URL/stable/">
+<title>sxm</title>
+</head>
+<body>
+<p>Redirecting to <a href="stable/">the stable docs</a>…</p>
+</body>
+</html>
+EOF
+}
+
+# The version folders that survive pruning: for every major track except
+# the newest, only the latest minor; for the newest major, all its minors
+# (each 0.x counts as its own major track, so within the 0 series nothing
+# is pruned and 1.0.0 collapses the 0.x series to its latest minor).
+prune_versions() {
+    # Group key: for a 1.x+ release the major is the track; while the
+    # project is 0.x each minor counts as its own track (the agreed
+    # rule), so the key is the minor.
+    local tracks=()
+    local v track major newest_track
+    for v in "$@"; do
+        major="${v%%.*}"
+        if [[ "$major" == "0" ]]; then
+            track="$(echo "$v" | cut -d. -f1,2)"
+        else
+            track="$major"
+        fi
+        if [[ " ${tracks[*]-} " != *" $track "* ]]; then
+            tracks+=("$track")
+        fi
+    done
+    newest_track="$(printf '%s\n' "${tracks[@]}" | sort -V | tail -n 1)"
+    for track in "${tracks[@]}"; do
+        local matching=()
+        for v in "$@"; do
+            major="${v%%.*}"
+            if [[ "$major" == "0" ]]; then
+                vtrack="$(echo "$v" | cut -d. -f1,2)"
+            else
+                vtrack="$major"
+            fi
+            if [[ "$vtrack" == "$track" ]]; then
+                matching+=("$v")
+            fi
+        done
+        if [[ "$track" == "$newest_track" ]]; then
+            printf '%s\n' "${matching[@]}"
+        else
+            printf '%s\n' "${matching[@]}" | sort -V | tail -n 1
+        fi
+    done | sort -uV
+}
+
+if [[ "${1:-}" == "dev" ]]; then
+    # Build master, then move the build under site/dev/ and assemble the
+    # rest around it: the committed versions at their URL paths, the
+    # newest under stable/, and the selector + root redirect at the root.
+    MIKE_DOCS_VERSION="dev" zensical build --clean >/dev/null
+
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    mv site "$tmp/build"
     mkdir site
-    git archive gh-pages | tar -x -C site
+    mv "$tmp/build" site/dev
+
+    kept=()
+    dir=""
+    for dir in "$VERSIONS_DIR"/*/; do
+        [[ -d "$dir" ]] || continue
+        v="$(basename "$dir")"
+        kept+=("$v")
+        mkdir -p "site/$(minor_of "$v")"
+        cp -a "$dir". "site/$(minor_of "$v")/"
+    done
+    if [[ ${#kept[@]} -eq 0 ]]; then
+        echo "::error::no committed versions under $VERSIONS_DIR" >&2
+        exit 1
+    fi
+
+    newest="$(printf '%s\n' "${kept[@]}" | sort -V | tail -n 1)"
+    cp -a "site/$(minor_of "$newest")" site/stable
+
+    write_versions_json site/versions.json "$newest" "${kept[@]}"
+    write_root_redirect
     exit 0
 fi
 
 tag="${1:?usage: .bin/publish-docs <vX.Y.Z|dev>}"
-version="${tag%.*}.x"   # v0.3.1 -> v0.3.x (per-minor: newest patch replaces)
-git checkout "$tag" --quiet
-# tags predating the mike config (v0.3.1) need the plugin block re-applied
-if ! grep -q 'plugins.mike' zensical.toml; then
-    cat >> zensical.toml <<'EOF'
+version="$(minor_of "$tag").x"   # v0.3.1 -> 0.3.x (the committed folder name)
 
-[project.plugins.mike]
-version_selector = true
+# Build the tag's site in a temp tree: git archive avoids touching the
+# working tree, which the release workflow runs dirty (HISTORY.md has
+# just been updated). MIKE_DOCS_VERSION makes zensical rewrite the
+# canonical links to the served URL path (site/0.3/), and the theme
+# emits relative URLs everywhere else, so the build copies verbatim.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git archive "$tag" | tar -x -C "$tmp"
+(cd "$tmp" && MIKE_DOCS_VERSION="$(minor_of "$tag")" zensical build --clean >/dev/null)
 
-[project.extra.version]
-provider = "mike"
-default = "stable"
-EOF
+mkdir -p "$VERSIONS_DIR/$version"
+cp -a "$tmp/site/." "$VERSIONS_DIR/$version/"
+
+# Apply the pruning rule to the committed tree.
+all_versions=()
+for dir in "$VERSIONS_DIR"/*/; do
+    [[ -d "$dir" ]] || continue
+    all_versions+=("$(basename "$dir")")
+done
+if [[ ${#all_versions[@]} -gt 0 ]]; then
+    mapfile -t kept < <(prune_versions "${all_versions[@]}")
+    for v in "${all_versions[@]}"; do
+        keep=false
+        for k in "${kept[@]}"; do
+            if [[ "$v" == "$k" ]]; then
+                keep=true
+                break
+            fi
+        done
+        if ! $keep; then
+            rm -rf "$VERSIONS_DIR/$v"
+        fi
+    done
 fi
-
-# newest minor tag gets the stable alias; older minors keep their own slot
-newest=$(git tag --list 'v*' --sort=-v:refname | head -1)
-aliases=()
-if [ "$tag" = "$newest" ]; then
-    aliases=(stable)
-fi
-
-$MIKE deploy "$version" "${aliases[@]}" -u -m "Deployed $version to docs"
-if [ "${#aliases[@]}" -gt 0 ]; then
-    $MIKE set-default stable
-fi
-# mike leaves its build in site/; harvest the branch into a clean one
-rm -rf site
-mkdir site
-git archive gh-pages | tar -x -C site

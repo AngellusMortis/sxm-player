@@ -82,7 +82,7 @@ Releases are cut by the [Cut Release workflow](https://github.com/AngellusMortis
 
 2. The workflow generates the changelog section for the new version with [git-cliff](https://git-cliff.org) (pinned to v2.14.2), commits it to `HISTORY.md` on `master`, tags that exact commit, and creates the GitHub release with the generated section as its body.
 
-3. The release fires the [PyPI publish workflow](https://github.com/AngellusMortis/sxm-player/blob/master/.github/workflows/pypi.yml), which builds the package and publishes it to PyPI. The Cut Release workflow also deploys the versioned docs itself, since a token-created tag does not trigger `docs.yml`.
+3. The release fires the [PyPI publish workflow](https://github.com/AngellusMortis/sxm-player/blob/master/.github/workflows/pypi.yml), which builds the package and publishes it to PyPI. The same commit also carries the new version's built docs site in `docs/_versions/<X.Y.x>/` (overwriting the existing minor on a patch release, creating a new folder for a new minor/major), so the docs deploy with the next master push: `docs.yml` assembles the committed versions plus a fresh dev build and publishes them to GitHub Pages.
 
 Manual tagging remains a fallback: push the changelog entry by hand, then `git tag vX.Y.Z && git push --tags` and publish a GitHub release for the tag (the release body does not matter to the automation).
 

@@ -1,0 +1,2098 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A Python client for the SiriusXM internet radio service, with a pluggable player">
+      
+      
+        <meta name="author" content="Christopher Bailey">
+      
+      
+        <link rel="canonical" href="https://angellusmortis.github.io/sxm-player/0.3/usage/">
+      
+      
+      
+      
+        <link rel="prev" href="../installation/">
+      
+      
+        <link rel="next" href="../channels/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Usage - sxm</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/monokai.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="sxm" class="md-header__button md-logo" aria-label="sxm" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            sxm
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Usage
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun-moon" viewBox="0 0 24 24"><path d="M12 2v2M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715M16 12a4 4 0 0 0-4-4M19 5l-1.256 1.256M20 12h2"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/AngellusMortis/sxm-player" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    AngellusMortis/sxm-player
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="sxm" class="md-nav__button md-logo" aria-label="sxm" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    sxm
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/AngellusMortis/sxm-player" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    AngellusMortis/sxm-player
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#command-line-interface" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Command Line Interface
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Command Line Interface">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#credentials" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Credentials
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#http-proxy-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        HTTP Proxy Server
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Streams
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#channels" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Channels
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#now-playing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Now Playing
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#on-demand-shows-and-episodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        On-Demand Shows and Episodes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#xtra-channels" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        XTRA Channels
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Python API
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Python API">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sxm-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SXM Client
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SXM Client">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#channel-lineup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Channel Lineup
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#live-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Live Data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#playlists-and-segments" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Playlists and Segments
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#shows-and-episodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Shows and Episodes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#async-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Async Client
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bare-http-proxy-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bare HTTP Proxy Server
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../channels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HTTP Server
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API Reference
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Contributing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../history/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  History
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../authors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Credits
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Player
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Player
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_10_3" id="__nav_10_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_10_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_10_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Architecture
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10_3_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_10_3_2" id="__nav_10_3_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Players
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_10_3_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_10_3_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Players
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/base-player/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Base Player
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/cli-player/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  CLI Player
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10_3_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_10_3_3" id="__nav_10_3_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Workers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_10_3_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_10_3_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Workers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/server-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Server Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/status-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/hls-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HLS Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/archiver-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Archiver Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/processor-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Processor Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/cli-player-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  CLI Player Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API Reference
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#command-line-interface" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Command Line Interface
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Command Line Interface">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#credentials" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Credentials
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#http-proxy-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        HTTP Proxy Server
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Streams
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#channels" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Channels
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#now-playing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Now Playing
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#on-demand-shows-and-episodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        On-Demand Shows and Episodes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#xtra-channels" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        XTRA Channels
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Python API
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Python API">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sxm-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SXM Client
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SXM Client">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#channel-lineup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Channel Lineup
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#live-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Live Data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#playlists-and-segments" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Playlists and Segments
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#shows-and-episodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Shows and Episodes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#async-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Async Client
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bare-http-proxy-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bare HTTP Proxy Server
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h1>
+<h2 id="command-line-interface">Command Line Interface<a class="headerlink" href="#command-line-interface" title="Permanent link">&para;</a></h2>
+<p><code>sxm</code> has five commands, and each one lists its options with <code>--help</code>:</p>
+<ul>
+<li><code>sxm server</code> runs the <a data-preview="" href="#http-proxy-server">HTTP proxy</a> that serves channels and episodes as streams.</li>
+<li><code>sxm player</code> runs the same proxy plus a player that records and archives channels. It has its own pages, starting at <a data-preview="" href="../player/">Player</a>.</li>
+<li><code>sxm channels</code> prints the <a data-preview="" href="#channels">channel lineup</a> or one channel, and reports <a data-preview="" href="#now-playing">what is playing</a>.</li>
+<li><code>sxm shows</code> finds and prints <a data-preview="" href="#on-demand-shows-and-episodes">on-demand shows</a>.</li>
+<li><code>sxm episodes</code> finds, prints and downloads <a data-preview="" href="#on-demand-shows-and-episodes">on-demand episodes</a>.</li>
+</ul>
+<p><code>server</code> and <code>player</code> come with the <code>player</code> extra (<code>pip install 'sxm-player[player]'</code>). Without it they print an install hint.</p>
+<p><code>channels</code>, <code>shows</code> and <code>episodes</code> print formatted text on a terminal and JSON when piped. <code>--output rich</code> or <code>--output json</code> (or <code>SXM_OUTPUT</code>) picks one. An error comes in the same format, with an <code>error</code> key in JSON, and the command exits non-zero.</p>
+<h3 id="credentials">Credentials<a class="headerlink" href="#credentials" title="Permanent link">&para;</a></h3>
+<p>Every command needs your SXM username and password. <code>sxm</code> takes each one from the first of these that has it:</p>
+<ol>
+<li>The <code>--username</code> (<code>-U</code>) and <code>--password</code> (<code>-P</code>) options.</li>
+<li>The <code>SXM_USERNAME</code> and <code>SXM_PASSWORD</code> environment variables.</li>
+<li>A <code>.env</code> file that sets those two variables. <code>sxm</code> reads the first <code>.env</code> it finds in the working directory or in a folder above it. Without one there, it looks in the folder it is installed in and the folders above that: the project folder when the virtual environment is <code>project/.venv</code>, and the repository root in a checkout.</li>
+<li>A prompt.</li>
+</ol>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">SXM_USERNAME</span><span class="o">=</span>myuser
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">SXM_PASSWORD</span><span class="o">=</span>mypassword
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>sxm<span class="w"> </span>channels
+</span></code></pre></div>
+<p>The examples below leave the credentials out.</p>
+<h3 id="http-proxy-server">HTTP Proxy Server<a class="headerlink" href="#http-proxy-server" title="Permanent link">&para;</a></h3>
+<p><code>sxm server</code> logs in to SXM and serves every channel and on-demand episode at <code>http://127.0.0.1:9999</code>:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>sxm<span class="w"> </span>server
+</span></code></pre></div>
+<p>It reconnects on its own when the SXM session or the network fails. The proxy asks for no credentials of its own, so anyone who can reach the port can listen.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Environment variable</th>
+<th>Default</th>
+<th>Sets</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--port</code> / <code>-p</code></td>
+<td><code>SXM_PORT</code></td>
+<td><code>9999</code></td>
+<td>The port to serve on. <code>0</code> picks a free one</td>
+</tr>
+<tr>
+<td><code>--host</code> / <code>-h</code></td>
+<td><code>SXM_HOST</code></td>
+<td><code>127.0.0.1</code></td>
+<td>The address to bind</td>
+</tr>
+<tr>
+<td><code>--quality</code></td>
+<td><code>SXM_QUALITY</code></td>
+<td><code>LARGE</code></td>
+<td>The bitrate: <code>SMALL</code> (64 kbps), <code>MEDIUM</code> (128 kbps) or <code>LARGE</code> (256 kbps)</td>
+</tr>
+</tbody>
+</table>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>sxm<span class="w"> </span>server<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span><span class="w"> </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--quality<span class="w"> </span>MEDIUM
+</span></code></pre></div>
+<p><code>--log-file</code> also writes the log to a file. A log file left by an earlier run is renamed first (<code>player.log</code> to <code>player.previous.log</code>), and the file is rotated every 24 hours to <code>player.1.log</code>, keeping the newest five. <code>--quiet</code> turns the console log off, and <code>--no-precache</code> stops the proxy from downloading upcoming segments ahead of the player. <code>sxm server --help</code> lists every option. There is no region option: US and Canadian accounts use the same API, and only a US account has been tested.</p>
+<p>When SXM rejects the password, <code>sxm server</code> and <code>sxm player</code> keep running on an anonymous session and log <code>Edge-gateway identity auth failed; using anonymous session</code>. The channel lineup still works, and nothing plays: <code>live.m3u8</code> answers <code>503</code>.</p>
+<p>The proxy is also a library: <a data-preview="" href="#bare-http-proxy-server">Bare HTTP Proxy Server</a> runs it from Python, and <a data-preview="" href="../http-server/">HTTP Server</a> covers how it works.</p>
+<h3 id="streams">Streams<a class="headerlink" href="#streams" title="Permanent link">&para;</a></h3>
+<p>With the proxy running, open a stream URL in a player. <code>{channel}</code> is a channel's name, number, ID or GUID, so these all play Octane:</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>http://127.0.0.1:9999/api/channels/octane/live.m3u8
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>http://127.0.0.1:9999/api/channels/37/live.m3u8
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>http://127.0.0.1:9999/api/channels/Octane/live.m3u8
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>http://127.0.0.1:9999/api/channels/0fed9647-cc82-24d7-526d-98762e8a52cd/live.m3u8
+</span></code></pre></div>
+<p>The data and stream routes all live under <code>/api/</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Route</th>
+<th>Serves</th>
+<th>Content type</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/api/channels/</code></td>
+<td>The channel lineup, XTRA channels included</td>
+<td><code>application/json</code></td>
+</tr>
+<tr>
+<td><code>/api/channels/{channel}/</code></td>
+<td>One channel</td>
+<td><code>application/json</code></td>
+</tr>
+<tr>
+<td><code>/api/channels/{channel}/now-playing/</code></td>
+<td>The cut airing on the channel</td>
+<td><code>application/json</code></td>
+</tr>
+<tr>
+<td><code>/api/channels/{channel}/live.m3u8</code></td>
+<td>The channel as an HLS playlist, for HLS players: VLC, mpv, ffmpeg, QuickTime</td>
+<td><code>application/x-mpegURL</code></td>
+</tr>
+<tr>
+<td><code>/api/channels/{channel}/live.aac</code></td>
+<td>The channel as one continuous AAC stream, for players that take a plain audio URL: MPD, moOde, ffplay</td>
+<td><code>audio/aac</code></td>
+</tr>
+<tr>
+<td><code>/api/channels/{channel}/live.m4a</code></td>
+<td>The same audio in an M4A container, for players that need MP4</td>
+<td><code>audio/mp4</code></td>
+</tr>
+<tr>
+<td><code>/api/channels/{channel}/live.mp3</code></td>
+<td>The channel transcoded to MP3, for players that take neither HLS nor AAC</td>
+<td><code>audio/mpeg</code></td>
+</tr>
+<tr>
+<td><code>/api/channels/{channel}/{segment-path}</code></td>
+<td>An AAC segment a channel playlist lists</td>
+<td><code>audio/x-aac</code></td>
+</tr>
+<tr>
+<td><code>/api/shows/</code></td>
+<td>Shows matching <code>q</code>, or one channel's shows with <code>channel_id</code></td>
+<td><code>application/json</code></td>
+</tr>
+<tr>
+<td><code>/api/shows/{show_id}/</code></td>
+<td>One show and its latest episodes</td>
+<td><code>application/json</code></td>
+</tr>
+<tr>
+<td><code>/api/episodes/</code></td>
+<td>Episodes matching <code>q</code>, or one show's or channel's episodes with <code>show_id</code> or <code>channel_id</code></td>
+<td><code>application/json</code></td>
+</tr>
+<tr>
+<td><code>/api/episodes/{episode_id}/</code></td>
+<td>One episode</td>
+<td><code>application/json</code></td>
+</tr>
+<tr>
+<td><code>/api/episodes/{episode_id}/stream.m3u8</code></td>
+<td>The episode as an HLS playlist, for HLS players</td>
+<td><code>application/x-mpegURL</code></td>
+</tr>
+<tr>
+<td><code>/api/episodes/{episode_id}/stream.aac</code></td>
+<td>The episode as AAC with an exact length and byte ranges, for players that seek and for downloads</td>
+<td><code>audio/aac</code></td>
+</tr>
+<tr>
+<td><code>/api/episodes/{episode_id}/stream.m4a</code></td>
+<td>The episode in an M4A container, without seeking</td>
+<td><code>audio/mp4</code></td>
+</tr>
+<tr>
+<td><code>/api/episodes/{episode_id}/stream.mp3</code></td>
+<td>The episode transcoded to MP3, without seeking</td>
+<td><code>audio/mpeg</code></td>
+</tr>
+<tr>
+<td><code>/api/episodes/{episode_id}/{segment-path}</code></td>
+<td>An AAC segment an episode playlist lists</td>
+<td><code>audio/x-aac</code></td>
+</tr>
+</tbody>
+</table>
+<p>This table lists what the API's OpenAPI 3.0 schema documents. The schema is at <code>/api/docs/openapi.json</code>, and <code>/api/docs/</code> browses it with Swagger UI, which loads its assets from the unpkg CDN. <code>/</code> and <code>/api/</code> redirect there.</p>
+<ul>
+<li><strong>Lineup filters.</strong> <code>/api/channels/?channel_type=music--rock</code> narrows the lineup by a catalog filter id (<code>music</code>, <code>talk</code>, <code>sports</code>, <code>in-library</code>, or a genre id such as <code>music--rock</code>), and <code>?sort=</code> orders it (<code>ALPHABETICAL_ASC</code>, <code>CHANNEL_NUMBER_ASC</code> or <code>RECENTLY_PLAYED</code>).</li>
+<li><strong>On-demand filters.</strong> <code>/api/shows/</code> needs <code>q</code> or <code>channel_id</code>, and <code>/api/episodes/</code> needs <code>q</code>, <code>show_id</code> or <code>channel_id</code>. <code>channel_id</code> takes a channel's name, number, ID or GUID. Next to <code>q</code> or <code>show_id</code> it keeps only that channel's results.</li>
+<li><strong>Song titles in the stream.</strong> <code>live.aac</code>, <code>live.mp3</code>, <code>stream.aac</code> and <code>stream.mp3</code> carry icecast ICY metadata for a request that sends an <code>Icy-MetaData: 1</code> header.</li>
+<li><strong>Keys.</strong> <code>/key/{key-id}/</code> serves the AES-128 key a playlist's <code>#EXT-X-KEY</code> line names. It sits outside <code>/api/</code> and the schema, because playlists embed its absolute path.</li>
+<li><strong>Trailing slashes.</strong> A JSON or docs route ends in a slash, and a request without it answers <code>308</code> to the canonical URL. A file route (<code>live.m3u8</code>, <code>stream.mp3</code>, <code>openapi.json</code>, a segment) never does, and answers <code>404</code> with one.</li>
+<li><strong>Errors.</strong> An unknown channel, show or episode answers <code>404</code>, a missing query parameter <code>400</code>, and a failed lookup at SXM <code>503</code>.</li>
+</ul>
+<p>Record a channel with <code>ffmpeg</code> to check the proxy. Both commands run until <code>ffmpeg</code> is stopped, and both keep the source AAC audio:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>ffmpeg<span class="w"> </span>-nostdin<span class="w"> </span>-y<span class="w"> </span>-i<span class="w"> </span>http://127.0.0.1:9999/api/channels/octane/live.m3u8<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">    </span>-c:a<span class="w"> </span>copy<span class="w"> </span>-bsf:a<span class="w"> </span>aac_adtstoasc<span class="w"> </span>output.m4a
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>ffmpeg<span class="w"> </span>-nostdin<span class="w"> </span>-y<span class="w"> </span>-i<span class="w"> </span>http://127.0.0.1:9999/api/channels/octane/live.aac<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">    </span>-c:a<span class="w"> </span>copy<span class="w"> </span>output.aac
+</span></code></pre></div>
+<h3 id="channels">Channels<a class="headerlink" href="#channels" title="Permanent link">&para;</a></h3>
+<p><code>sxm channels</code> prints the lineup: the ID, number and name of every channel, XTRA channels included.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>sxm<span class="w"> </span>channels
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>sxm<span class="w"> </span>channels<span class="w"> </span>--channel-type<span class="w"> </span>music--rock<span class="w"> </span>--sort<span class="w"> </span>ALPHABETICAL_ASC
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>sxm<span class="w"> </span>channels<span class="w"> </span>octane
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>sxm<span class="w"> </span>channels<span class="w"> </span>--output<span class="w"> </span>csv
+</span></code></pre></div>
+<ul>
+<li><code>--channel-type</code> and <code>--sort</code> take the same values as the <a data-preview="" href="#streams">lineup filters</a> of <code>/api/channels/</code>.</li>
+<li>A channel's name, number, ID or GUID prints that channel alone: the JSON the proxy serves at <code>/api/channels/{channel}/</code>.</li>
+<li><code>--output csv</code> prints the lineup as CSV: a header, then one <code>channel_number,name,channel_id,type</code> row per channel, where <code>type</code> is <code>satellite</code>, <code>streaming</code> (no satellite feed) or <code>xtra</code>. Only the lineup has a CSV form.</li>
+</ul>
+<p>The lineup is cached for a day in <code>$XDG_CACHE_HOME/sxm/channels.json</code> (<code>~/.cache/sxm/channels.json</code> by default). Delete the file to refresh it. Favorites always come live from your account.</p>
+<p>The lineup rotates through the year, and <code>sxm channels</code> always prints the current one. The <a data-preview="" href="../channels/">Channels</a> page keeps a snapshot of it.</p>
+<h3 id="now-playing">Now Playing<a class="headerlink" href="#now-playing" title="Permanent link">&para;</a></h3>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>sxm<span class="w"> </span>channels<span class="w"> </span>now-playing<span class="w"> </span>octane
+</span></code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>Currently playing on octane
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>  Title: Ten Thousand Fists
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>  Artist: Disturbed
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>  Album: Ten Thousand Fists
+</span></code></pre></div>
+<p>Piped, or with <code>--output json</code>, the command prints the JSON the proxy serves at <code>/api/channels/{channel}/now-playing/</code>:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">    </span><span class="nt">"channel_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"octane"</span><span class="p">,</span>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">    </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Ten Thousand Fists"</span><span class="p">,</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">    </span><span class="nt">"artist"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Disturbed"</span><span class="p">,</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span><span class="nt">"album"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Ten Thousand Fists"</span><span class="p">,</span>
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">    </span><span class="nt">"show_title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Octane"</span><span class="p">,</span>
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w">    </span><span class="nt">"images"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="w">        </span><span class="p">{</span>
+</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="w">            </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tile_aspect_1x1"</span><span class="p">,</span>
+</span><span id="__span-8-10"><a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="w">            </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://imgsrv-sxm-prod-device.streaming.siriusxm.com/..."</span><span class="p">,</span>
+</span><span id="__span-8-11"><a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="w">            </span><span class="nt">"width"</span><span class="p">:</span><span class="w"> </span><span class="mi">450</span><span class="p">,</span>
+</span><span id="__span-8-12"><a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="w">            </span><span class="nt">"height"</span><span class="p">:</span><span class="w"> </span><span class="mi">450</span>
+</span><span id="__span-8-13"><a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="w">        </span><span class="p">}</span>
+</span><span id="__span-8-14"><a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="w">    </span><span class="p">],</span>
+</span><span id="__span-8-15"><a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="w">    </span><span class="nt">"played_at_ms"</span><span class="p">:</span><span class="w"> </span><span class="mi">1626294400000</span>
+</span><span id="__span-8-16"><a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a><span class="p">}</span>
+</span></code></pre></div>
+<p><code>images</code> carries the album art, or the show art when the cut has none. <code>played_at_ms</code> is when the cut started airing, in epoch milliseconds.</p>
+<ul>
+<li>An <a data-preview="" href="#xtra-channels">XTRA channel</a> has no live data: the command fails with an error that says so, and the route answers <code>422</code>.</li>
+<li>A channel SXM has no live data for answers <code>503</code>.</li>
+<li>A few live channels (play-by-play sports, some talk) publish no cut timeline. For those <code>sxm</code> reports the title and artist from SXM's public "look around" feed.</li>
+</ul>
+<h3 id="on-demand-shows-and-episodes">On-Demand Shows and Episodes<a class="headerlink" href="#on-demand-shows-and-episodes" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Prints</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sxm shows search &lt;query&gt;</code></td>
+<td>The shows matching a query</td>
+</tr>
+<tr>
+<td><code>sxm shows &lt;show_id&gt;</code></td>
+<td>One show and its latest episodes</td>
+</tr>
+<tr>
+<td><code>sxm shows --channel-id &lt;channel&gt;</code></td>
+<td>A channel's shows</td>
+</tr>
+<tr>
+<td><code>sxm episodes search &lt;query&gt;</code></td>
+<td>The episodes matching a query</td>
+</tr>
+<tr>
+<td><code>sxm episodes &lt;episode_id&gt;</code></td>
+<td>One episode</td>
+</tr>
+<tr>
+<td><code>sxm episodes --show &lt;show_id&gt;</code></td>
+<td>A show's episodes</td>
+</tr>
+<tr>
+<td><code>sxm episodes --channel-id &lt;channel&gt;</code></td>
+<td>A channel's episodes</td>
+</tr>
+<tr>
+<td><code>sxm episodes download &lt;episode_id&gt;</code></td>
+<td>The path of the audio file it saves</td>
+</tr>
+</tbody>
+</table>
+<p>The ID column of a listing (<code>guid</code> in JSON) is the ID the other commands take. <code>--channel-id</code> also narrows <code>sxm shows search</code>, <code>sxm episodes search</code> and <code>sxm episodes --show</code> to one channel.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>sxm<span class="w"> </span>episodes<span class="w"> </span>download<span class="w"> </span>&lt;episode_id&gt;<span class="w"> </span>--format<span class="w"> </span>mp3<span class="w"> </span>--output-file<span class="w"> </span>episode.mp3
+</span></code></pre></div>
+<ul>
+<li><code>--format</code> is <code>m4a</code> (the source AAC in an M4A container), <code>mp3</code> (transcoded) or <code>aac</code> (the raw stream). The default is <code>m4a</code>.</li>
+<li><code>--output-file</code> sets the path, and warns when its extension does not match the format. The default is <code>&lt;Show&gt; - &lt;Title&gt;.&lt;format&gt;</code> in the working directory.</li>
+<li><code>--output json</code> prints the path, the format and the size in bytes, and hides the progress bar.</li>
+</ul>
+<p>The audio is written to a hidden <code>.part</code> file next to the target and renamed when the download completes.</p>
+<h3 id="xtra-channels">XTRA Channels<a class="headerlink" href="#xtra-channels" title="Permanent link">&para;</a></h3>
+<p>XTRA channels, such as Nitro and Octane Top Hits, play a shuffled queue of curated clips instead of a live broadcast. They are in the lineup and stream from the same URLs as every other channel. Two things differ:</p>
+<ul>
+<li>They have no <a data-preview="" href="#now-playing">now-playing</a> data.</li>
+<li><code>sxm channels --output csv</code> gives them the type <code>xtra</code>, and the Python API flags them with <code>XMChannel.is_xtra</code>.</li>
+</ul>
+<h2 id="python-api">Python API<a class="headerlink" href="#python-api" title="Permanent link">&para;</a></h2>
+<p>The CLI is built on two Python clients. <code>SXMClient</code> is the synchronous one, for scripts. <code>SXMClientAsync</code> has the same methods as coroutines, for <code>asyncio</code> applications. The <a data-preview="" href="../api/">API Reference</a> lists every method and model.</p>
+<h3 id="sxm-client">SXM Client<a class="headerlink" href="#sxm-client" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">sxm</span><span class="w"> </span><span class="kn">import</span> <span class="n">QualitySize</span><span class="p">,</span> <span class="n">SXMClient</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">sxm</span> <span class="o">=</span> <span class="n">SXMClient</span><span class="p">(</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>    <span class="s1">'username'</span><span class="p">,</span>
+</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>    <span class="s1">'password'</span><span class="p">,</span>
+</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>    <span class="n">quality</span><span class="o">=</span><span class="n">QualitySize</span><span class="o">.</span><span class="n">LARGE_256k</span><span class="p">,</span>
+</span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="p">)</span>
+</span><span id="__span-10-8"><a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="k">assert</span> <span class="n">sxm</span><span class="o">.</span><span class="n">authenticate</span><span class="p">()</span>
+</span></code></pre></div>
+<p><code>authenticate()</code> logs in and returns <code>False</code> when SXM rejects the credentials or cannot be reached. It does not raise. Any request logs in on demand, so the call is optional, but it is how to find out early that the credentials are wrong: with a rejected password the client falls back to an anonymous session, which can browse the lineup and cannot play anything. The session renews itself, so one login is enough.</p>
+<p>The client is a context manager: <code>with SXMClient(...) as sxm:</code> closes its HTTP session on exit.</p>
+<h4 id="channel-lineup">Channel Lineup<a class="headerlink" href="#channel-lineup" title="Permanent link">&para;</a></h4>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="n">channels</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">channels</span>              <span class="c1"># Dict[str, XMChannel] keyed by GUID, in channel number order</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">favorites</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">favorite_channels</span>    <span class="c1"># the same mapping, favorites only</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">octane</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_channel</span><span class="p">(</span><span class="s1">'octane'</span><span class="p">)</span>   <span class="c1"># None when there is no such channel</span>
+</span></code></pre></div>
+<p><code>get_channel()</code> takes a channel's name, number, ID or GUID. A name also matches in its dashed form (<code>siriusxm turbo</code> as <code>siriusxm-turbo</code>) and without <code>siriusxm</code> (<code>turbo</code>), and <code>XMChannel.normalized_names</code> lists every key a channel answers to. Three flags sort the lineup: <code>XMChannel.is_xtra</code> for XTRA channels, <code>ip_only</code> for channels with no satellite feed, and <code>is_favorite</code> for the ones saved to the account's library.</p>
+<p>The lineup is also available as the raw dictionaries SXM sends, which <code>XMChannel.from_dict</code> parses:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">sxm</span><span class="w"> </span><span class="kn">import</span> <span class="n">ChannelSort</span><span class="p">,</span> <span class="n">ChannelType</span><span class="p">,</span> <span class="n">MusicChannelType</span>
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>
+</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="n">channels</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_channels</span><span class="p">()</span>                    <span class="c1"># live channels</span>
+</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="n">channels</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_channels</span><span class="p">(</span><span class="n">xtra_channels</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>  <span class="c1"># XTRA channels appended</span>
+</span><span id="__span-12-5"><a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="n">xtra</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_xtra_channels</span><span class="p">()</span>                   <span class="c1"># XTRA channels only</span>
+</span><span id="__span-12-6"><a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>
+</span><span id="__span-12-7"><a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="n">music</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_channels</span><span class="p">(</span><span class="n">channel_type</span><span class="o">=</span><span class="n">ChannelType</span><span class="o">.</span><span class="n">MUSIC</span><span class="p">)</span>
+</span><span id="__span-12-8"><a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="n">rock</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_channels</span><span class="p">(</span><span class="n">channel_type</span><span class="o">=</span><span class="n">MusicChannelType</span><span class="o">.</span><span class="n">ROCK</span><span class="p">)</span>
+</span><span id="__span-12-9"><a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="n">alpha</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_channels</span><span class="p">(</span><span class="n">sort</span><span class="o">=</span><span class="n">ChannelSort</span><span class="o">.</span><span class="n">ALPHABETICAL</span><span class="p">)</span>
+</span></code></pre></div>
+<p><code>channel_type</code> takes a <code>ChannelType</code>, a genre member (<code>MusicChannelType</code>, <code>TalkChannelType</code>, <code>SportsChannelType</code>) or a raw filter id string. An unknown filter id filters nothing. <code>iter_channels()</code> and <code>iter_xtra_channels()</code> take the same arguments and yield the dictionaries one catalog page at a time.</p>
+<h4 id="live-data">Live Data<a class="headerlink" href="#live-data" title="Permanent link">&para;</a></h4>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">sxm</span><span class="w"> </span><span class="kn">import</span> <span class="n">XMLiveChannel</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="n">data</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_now_playing</span><span class="p">(</span><span class="n">octane</span><span class="p">)</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="n">now_playing</span> <span class="o">=</span> <span class="n">XMLiveChannel</span><span class="o">.</span><span class="n">from_dict</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="n">current_song</span> <span class="o">=</span> <span class="n">now_playing</span><span class="o">.</span><span class="n">get_latest_cut</span><span class="p">()</span><span class="o">.</span><span class="n">cut</span>
+</span></code></pre></div>
+<p><code>get_now_playing()</code> returns the channel's live timeline as SXM sends it, or <code>None</code> when SXM has no live data for the channel, which is always the case for an XTRA channel. <code>XMLiveChannel</code> parses it into episode and cut markers: <code>get_latest_cut()</code>, <code>get_latest_episode()</code> and <code>get_latest_song()</code> return the marker airing at a given time (now by default), and <code>song_cuts</code> lists the songs in the cut history.</p>
+<p>An <code>update_handler</code> callback passed to the client receives the same dictionary when a channel is tuned and each time its playlist is fetched, at most once every <code>update_interval</code> seconds (5 by default). For an XTRA channel it also receives SXM's raw tune and peek responses. Only the live channel data carries an <code>items</code> or <code>episodes</code> list: for an XTRA channel its <code>type</code> is <code>channel-xtra</code>, <code>episodes</code> is empty, and <code>items</code> holds a <code>SONG</code> cut for each clip that is a whole track.</p>
+<h4 id="playlists-and-segments">Playlists and Segments<a class="headerlink" href="#playlists-and-segments" title="Permanent link">&para;</a></h4>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="n">playlist</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_playlist</span><span class="p">(</span><span class="s1">'octane'</span><span class="p">)</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">paths</span> <span class="o">=</span> <span class="p">[</span><span class="n">line</span> <span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">playlist</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span> <span class="k">if</span> <span class="n">line</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s1">'.aac'</span><span class="p">)]</span>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">segment</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_segment</span><span class="p">(</span><span class="n">paths</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+</span></code></pre></div>
+<ul>
+<li><code>get_playlist()</code> returns the HLS playlist text for a channel ID. A channel is tuned once and its stream URLs are reused until shortly before they expire, about a day later. <code>use_cache=False</code> tunes it again.</li>
+<li><code>get_segment()</code> returns the bytes of a segment the playlist lists, or <code>None</code> when SXM does not have it. It raises <code>SegmentRetrievalException</code> when the channel's stream URLs have lapsed: fetch the playlist again. A segment path only resolves on the client that built the playlist.</li>
+<li>Segments are AES-128 encrypted. Each <code>#EXT-X-KEY</code> line of a playlist names its key as <code>/key/&lt;key-id&gt;</code>, and <code>get_playback_key('&lt;key-id&gt;')</code> returns the 16 key bytes.</li>
+<li>Every live channel has a primary and a secondary stream. <code>set_primary(False)</code> selects the secondary one for every channel. When a channel's playlist fetch fails on its stream and the other one answers, that channel alone moves to the other stream and stays there until it fails in turn. The two streams number their segments independently, so the playlist keeps its media sequence continuous across the move and a player carries on where it was.</li>
+</ul>
+<h3 id="shows-and-episodes">Shows and Episodes<a class="headerlink" href="#shows-and-episodes" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="n">shows</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">search_shows</span><span class="p">(</span><span class="s1">'howard stern'</span><span class="p">)</span>
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="n">show_id</span> <span class="o">=</span> <span class="n">shows</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="s1">'entity'</span><span class="p">][</span><span class="s1">'id'</span><span class="p">]</span>
+</span><span id="__span-15-3"><a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>
+</span><span id="__span-15-4"><a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="n">show</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_show</span><span class="p">(</span><span class="n">show_id</span><span class="p">)</span>
+</span><span id="__span-15-5"><a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="n">episodes</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_show_episodes</span><span class="p">(</span><span class="n">show_id</span><span class="p">)</span>
+</span><span id="__span-15-6"><a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a><span class="n">episode_id</span> <span class="o">=</span> <span class="n">episodes</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="s1">'entity'</span><span class="p">][</span><span class="s1">'id'</span><span class="p">]</span>
+</span><span id="__span-15-7"><a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>
+</span><span id="__span-15-8"><a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a><span class="n">episode</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_episode</span><span class="p">(</span><span class="n">episode_id</span><span class="p">)</span>
+</span><span id="__span-15-9"><a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a><span class="n">playlist</span> <span class="o">=</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_episode_playlist</span><span class="p">(</span><span class="n">episode_id</span><span class="p">)</span>
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>search_shows(query)</code></td>
+<td>The shows matching a query</td>
+</tr>
+<tr>
+<td><code>get_show(show_id)</code></td>
+<td>One show</td>
+</tr>
+<tr>
+<td><code>get_show_episodes(show_id)</code></td>
+<td>The episodes a show's page lists</td>
+</tr>
+<tr>
+<td><code>get_channel_shows(channel)</code></td>
+<td>The shows an <code>XMChannel</code>'s page lists</td>
+</tr>
+<tr>
+<td><code>search_episodes(query)</code></td>
+<td>The episodes matching a query</td>
+</tr>
+<tr>
+<td><code>get_episode(episode_id)</code></td>
+<td>One episode, as its <code>entity</code> and its playback <code>metadata</code></td>
+</tr>
+<tr>
+<td><code>get_channel_episodes(channel)</code></td>
+<td>The episodes an <code>XMChannel</code>'s page lists</td>
+</tr>
+<tr>
+<td><code>get_episode_playlist(episode_id)</code></td>
+<td>The episode's HLS playlist text</td>
+</tr>
+<tr>
+<td><code>get_episode_segment(episode_id, name)</code></td>
+<td>The bytes of a segment the episode's playlist lists</td>
+</tr>
+</tbody>
+</table>
+<p>The results are SXM's own dictionaries. <code>get_show()</code> returns the show itself, and an entry of a list wraps its show or episode in <code>entity</code>, so its ID is <code>['entity']['id']</code>. Every method returns <code>None</code> when SXM cannot serve the request or does not know the ID, and a search without a match returns an empty list.</p>
+<h3 id="async-client">Async Client<a class="headerlink" href="#async-client" title="Permanent link">&para;</a></h3>
+<p><code>SXMClientAsync</code> is the same client for <code>asyncio</code> code. Every method that makes a request is a coroutine, and the lineup properties (<code>channels</code>, <code>favorite_channels</code>) are awaited:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>
+</span><span id="__span-16-3"><a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">sxm</span><span class="w"> </span><span class="kn">import</span> <span class="n">SXMClientAsync</span><span class="p">,</span> <span class="n">XMLiveChannel</span>
+</span><span id="__span-16-4"><a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>
+</span><span id="__span-16-5"><a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>
+</span><span id="__span-16-6"><a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="__span-16-7"><a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a>    <span class="n">sxm</span> <span class="o">=</span> <span class="n">SXMClientAsync</span><span class="p">(</span><span class="s1">'username'</span><span class="p">,</span> <span class="s1">'password'</span><span class="p">)</span>
+</span><span id="__span-16-8"><a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>
+</span><span id="__span-16-9"><a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a>    <span class="k">if</span> <span class="k">await</span> <span class="n">sxm</span><span class="o">.</span><span class="n">authenticate</span><span class="p">():</span>
+</span><span id="__span-16-10"><a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a>        <span class="n">octane</span> <span class="o">=</span> <span class="k">await</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_channel</span><span class="p">(</span><span class="s1">'octane'</span><span class="p">)</span>
+</span><span id="__span-16-11"><a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a>        <span class="n">data</span> <span class="o">=</span> <span class="k">await</span> <span class="n">sxm</span><span class="o">.</span><span class="n">get_now_playing</span><span class="p">(</span><span class="n">octane</span><span class="p">)</span>
+</span><span id="__span-16-12"><a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a>        <span class="n">now_playing</span> <span class="o">=</span> <span class="n">XMLiveChannel</span><span class="o">.</span><span class="n">from_dict</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+</span><span id="__span-16-13"><a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a>        <span class="nb">print</span><span class="p">(</span><span class="n">now_playing</span><span class="o">.</span><span class="n">get_latest_cut</span><span class="p">()</span><span class="o">.</span><span class="n">cut</span><span class="o">.</span><span class="n">title</span><span class="p">)</span>
+</span><span id="__span-16-14"><a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a>
+</span><span id="__span-16-15"><a id="__codelineno-16-15" name="__codelineno-16-15" href="#__codelineno-16-15"></a>    <span class="k">await</span> <span class="n">sxm</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</span><span id="__span-16-16"><a id="__codelineno-16-16" name="__codelineno-16-16" href="#__codelineno-16-16"></a>
+</span><span id="__span-16-17"><a id="__codelineno-16-17" name="__codelineno-16-17" href="#__codelineno-16-17"></a>
+</span><span id="__span-16-18"><a id="__codelineno-16-18" name="__codelineno-16-18" href="#__codelineno-16-18"></a><span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</span></code></pre></div>
+<p>Call <code>close()</code> when done: it releases the HTTP session and is safe to call more than once. The async client is also a context manager: <code>async with SXMClientAsync(...) as sxm:</code> closes the session on exit.</p>
+<h3 id="bare-http-proxy-server">Bare HTTP Proxy Server<a class="headerlink" href="#bare-http-proxy-server" title="Permanent link">&para;</a></h3>
+<p><code>run_http_server</code> logs in and serves the same routes as <code>sxm server</code>, with no supervision: nothing reconnects for it. It blocks until interrupted, and exits when the login fails.</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">sxm</span><span class="w"> </span><span class="kn">import</span> <span class="n">SXMClient</span><span class="p">,</span> <span class="n">run_http_server</span>
+</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>
+</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="n">sxm</span> <span class="o">=</span> <span class="n">SXMClient</span><span class="p">(</span><span class="s1">'username'</span><span class="p">,</span> <span class="s1">'password'</span><span class="p">)</span>
+</span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>
+</span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="c1"># serves on http://0.0.0.0:9000; pass ip='127.0.0.1' for loopback only</span>
+</span><span id="__span-17-6"><a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="n">run_http_server</span><span class="p">(</span><span class="n">sxm</span><span class="p">,</span> <span class="mi">9000</span><span class="p">)</span>
+</span></code></pre></div>
+<p><code>make_http_application</code> builds the same aiohttp application without running it, and <code>make_apis</code> with <code>make_http_dispatcher</code> gives the request handlers to mount in an application of your own:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>
+</span><span id="__span-18-3"><a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">aiohttp</span><span class="w"> </span><span class="kn">import</span> <span class="n">web</span>
+</span><span id="__span-18-4"><a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>
+</span><span id="__span-18-5"><a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">sxm</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+</span><span id="__span-18-6"><a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>    <span class="n">SXMClientAsync</span><span class="p">,</span>
+</span><span id="__span-18-7"><a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a>    <span class="n">make_apis</span><span class="p">,</span>
+</span><span id="__span-18-8"><a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a>    <span class="n">make_http_application</span><span class="p">,</span>
+</span><span id="__span-18-9"><a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>    <span class="n">make_http_dispatcher</span><span class="p">,</span>
+</span><span id="__span-18-10"><a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a>    <span class="n">trailing_slash_middleware</span><span class="p">,</span>
+</span><span id="__span-18-11"><a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a><span class="p">)</span>
+</span><span id="__span-18-12"><a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a>
+</span><span id="__span-18-13"><a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a><span class="n">sxm</span> <span class="o">=</span> <span class="n">SXMClientAsync</span><span class="p">(</span><span class="s1">'username'</span><span class="p">,</span> <span class="s1">'password'</span><span class="p">)</span>
+</span><span id="__span-18-14"><a id="__codelineno-18-14" name="__codelineno-18-14" href="#__codelineno-18-14"></a>
+</span><span id="__span-18-15"><a id="__codelineno-18-15" name="__codelineno-18-15" href="#__codelineno-18-15"></a><span class="k">if</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">sxm</span><span class="o">.</span><span class="n">authenticate</span><span class="p">()):</span>
+</span><span id="__span-18-16"><a id="__codelineno-18-16" name="__codelineno-18-16" href="#__codelineno-18-16"></a>    <span class="c1"># the ready-made app, with the routes of `sxm server`</span>
+</span><span id="__span-18-17"><a id="__codelineno-18-17" name="__codelineno-18-17" href="#__codelineno-18-17"></a>    <span class="n">app</span> <span class="o">=</span> <span class="n">make_http_application</span><span class="p">(</span><span class="n">sxm</span><span class="p">)</span>
+</span><span id="__span-18-18"><a id="__codelineno-18-18" name="__codelineno-18-18" href="#__codelineno-18-18"></a>
+</span><span id="__span-18-19"><a id="__codelineno-18-19" name="__codelineno-18-19" href="#__codelineno-18-19"></a>    <span class="c1"># or mount the handlers into your own application</span>
+</span><span id="__span-18-20"><a id="__codelineno-18-20" name="__codelineno-18-20" href="#__codelineno-18-20"></a>    <span class="n">custom</span> <span class="o">=</span> <span class="n">web</span><span class="o">.</span><span class="n">Application</span><span class="p">(</span><span class="n">middlewares</span><span class="o">=</span><span class="p">[</span><span class="n">trailing_slash_middleware</span><span class="p">])</span>
+</span><span id="__span-18-21"><a id="__codelineno-18-21" name="__codelineno-18-21" href="#__codelineno-18-21"></a>    <span class="n">custom</span><span class="o">.</span><span class="n">router</span><span class="o">.</span><span class="n">add_get</span><span class="p">(</span><span class="s1">'/{_:.*}'</span><span class="p">,</span> <span class="n">make_http_dispatcher</span><span class="p">(</span><span class="n">make_apis</span><span class="p">(</span><span class="n">sxm</span><span class="p">)))</span>
+</span></code></pre></div>
+<p><code>make_apis</code> returns the handlers in a dict keyed <code>key</code>, <code>channels</code>, <code>shows</code> and <code>episodes</code>. <code>precache=False</code>, on <code>make_apis</code> or <code>make_http_application</code>, turns off the background segment prefetching.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../installation/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Installation">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Installation
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../channels/" class="md-footer__link md-footer__link--next" aria-label="Next: Channels">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Channels
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT — Christopher Bailey
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.code.annotate","content.code.copy","content.code.select","content.footnote.tooltips","content.tooltips","navigation.footer","navigation.path","navigation.top","navigation.tracking","search.highlight","search.suggest"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -97,10 +97,11 @@ docs-links:
 docs-channels:
     uv run --no-sync sxm channels --output csv < /dev/null > docs/_data/channels.csv
 
-# Publish versioned docs (see .bin/publish-docs): a vX.Y.Z tag deploys as
-# X.Y (stable alias on the newest minor), `dev` deploys master. Leaves the
-# harvested site/ in place for the Actions Pages workflow.
-# Requires `just install` first.
+# Assemble the versioned docs site (see .bin/publish-docs): `dev` builds
+# master and assembles the committed versions from docs/_versions/ into
+# site/; a vX.Y.Z tag writes that version's built site into
+# docs/_versions/<X.Y.x>/ (what the release workflow runs before
+# committing). Requires `just install` first.
 docs-publish *ARGS:
     ./.bin/publish-docs {{ ARGS }}
 

@@ -1,0 +1,1569 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A Python client for the SiriusXM internet radio service, with a pluggable player">
+      
+      
+        <meta name="author" content="Christopher Bailey">
+      
+      
+        <link rel="canonical" href="https://angellusmortis.github.io/sxm-player/0.3/http-server/">
+      
+      
+      
+      
+        <link rel="prev" href="../channels/">
+      
+      
+        <link rel="next" href="../api/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>HTTP Server - sxm</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/monokai.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="sxm" class="md-header__button md-logo" aria-label="sxm" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            sxm
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              HTTP Server
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun-moon" viewBox="0 0 24 24"><path d="M12 2v2M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715M16 12a4 4 0 0 0-4-4M19 5l-1.256 1.256M20 12h2"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/AngellusMortis/sxm-player" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    AngellusMortis/sxm-player
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="sxm" class="md-nav__button md-logo" aria-label="sxm" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    sxm
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/AngellusMortis/sxm-player" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    AngellusMortis/sxm-player
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../channels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HTTP Server
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HTTP Server
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Routes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How It Works
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How It Works">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#audio-paths" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Audio Paths
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#xtra-channels" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        XTRA Channels
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#on-demand-shows-and-episodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        On-Demand Shows and Episodes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-go-next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Where to Go Next
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API Reference
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Contributing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../history/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  History
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../authors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Credits
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Player
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Player
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_10_3" id="__nav_10_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_10_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_10_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Architecture
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10_3_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_10_3_2" id="__nav_10_3_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Players
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_10_3_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_10_3_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Players
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/base-player/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Base Player
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/cli-player/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  CLI Player
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10_3_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_10_3_3" id="__nav_10_3_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Workers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_10_3_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_10_3_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Workers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/server-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Server Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/status-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/hls-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HLS Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/archiver-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Archiver Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/processor-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Processor Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/architecture/cli-player-worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  CLI Player Worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../player/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API Reference
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Routes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How It Works
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How It Works">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#audio-paths" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Audio Paths
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#xtra-channels" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        XTRA Channels
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#on-demand-shows-and-episodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        On-Demand Shows and Episodes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-go-next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Where to Go Next
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="http-server">HTTP Server<a class="headerlink" href="#http-server" title="Permanent link">&para;</a></h1>
+<p>The HTTP server is the proxy at the heart of both <code>sxm server</code> and <code>sxm player</code>: one aiohttp application that exposes the SXM API to local clients as a unified <a data-preview="" href="../usage/#http-proxy-server"><code>/api/channels/</code></a> API, so that any player — VLC, ffmpeg, mpd, a browser — can listen to SXM without talking to SXM itself. The routes live on the handler classes in <code>sxm.api.http</code> (<code>channels</code>, <code>key</code>, <code>shows</code>, <code>episodes</code> and <code>docs</code>), built on the routing machinery in <code>sxm.api.routing</code> and assembled by <code>make_apis</code>, <code>make_http_dispatcher</code> and <code>make_http_application</code>; the same handlers power:</p>
+<ul>
+<li><strong><code>sxm server</code></strong> — the bare proxy, supervised but with no player or archiver attached (see <a data-preview="" href="../player/architecture/server-worker/">Server Worker</a>)</li>
+<li><strong><code>sxm player</code></strong> — the same proxy embedded in the player's server worker, feeding its recorder pipeline</li>
+<li><strong><code>run_http_server</code></strong> — a library entry point with no supervision at all, for embedding in your own application</li>
+</ul>
+<h2 id="routes">Routes<a class="headerlink" href="#routes" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Route</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/channels/</code></td>
+<td>The full channel lineup, including XTRA channels; supports <code>channel_type</code> and <code>sort</code> filters</td>
+</tr>
+<tr>
+<td><code>GET /api/channels/{channel_id}/</code></td>
+<td>Catalog data for one channel</td>
+</tr>
+<tr>
+<td><code>GET /api/channels/{channel_id}/now-playing/</code></td>
+<td>Live now-playing data for one channel</td>
+</tr>
+<tr>
+<td><code>GET /api/channels/{channel_id}/live.m3u8</code></td>
+<td>The HLS playlist for one channel</td>
+</tr>
+<tr>
+<td><code>GET /api/channels/{channel_id}/live.aac</code></td>
+<td>Continuous decrypted AAC audio for one channel</td>
+</tr>
+<tr>
+<td><code>GET /api/channels/{channel_id}/live.m4a</code></td>
+<td>The AAC stream losslessly remuxed to M4A by PyAV</td>
+</tr>
+<tr>
+<td><code>GET /api/channels/{channel_id}/live.mp3</code></td>
+<td>The AAC stream transcoded to MP3 by PyAV</td>
+</tr>
+<tr>
+<td><code>GET /api/channels/{channel_id}/{segment}</code></td>
+<td>Catch-all proxy for the HLS segments behind the playlists</td>
+</tr>
+<tr>
+<td><code>GET /api/shows/</code></td>
+<td>Search on-demand shows with <code>q</code>, or list one channel's shows with <code>channel_id</code> (one is required)</td>
+</tr>
+<tr>
+<td><code>GET /api/shows/{show_id}/</code></td>
+<td>One show and its latest episodes</td>
+</tr>
+<tr>
+<td><code>GET /api/episodes/</code></td>
+<td>Search on-demand episodes with <code>q</code>, or list a show's or channel's episodes with <code>show_id</code> or <code>channel_id</code> (one is required)</td>
+</tr>
+<tr>
+<td><code>GET /api/episodes/{episode_id}/</code></td>
+<td>One episode's details</td>
+</tr>
+<tr>
+<td><code>GET /api/episodes/{episode_id}/stream.m3u8</code></td>
+<td>The HLS playlist for the episode</td>
+</tr>
+<tr>
+<td><code>GET /api/episodes/{episode_id}/stream.aac</code></td>
+<td>The episode's decrypted AAC audio with an exact <code>Content-Length</code> and single byte ranges</td>
+</tr>
+<tr>
+<td><code>GET /api/episodes/{episode_id}/stream.m4a</code></td>
+<td>The episode losslessly remuxed to a fragmented M4A (MP4) stream with an estimated <code>Content-Length</code> (no byte ranges)</td>
+</tr>
+<tr>
+<td><code>GET /api/episodes/{episode_id}/stream.mp3</code></td>
+<td>The episode transcoded on the fly to MP3 with an estimated <code>Content-Length</code> (no byte ranges)</td>
+</tr>
+<tr>
+<td><code>GET /api/episodes/{episode_id}/{segment}</code></td>
+<td>Catch-all proxy for the episode's HLS segments</td>
+</tr>
+<tr>
+<td><code>GET /key/{key_id}/</code></td>
+<td>The AES key for segment decryption — deliberately unprefixed, because served playlists embed absolute <code>/key/&lt;id&gt;</code> URIs</td>
+</tr>
+<tr>
+<td><code>GET /api/docs/</code></td>
+<td>Swagger UI browsing the schema</td>
+</tr>
+<tr>
+<td><code>GET /api/docs/openapi.json</code></td>
+<td>The OpenAPI 3.0 schema of every route above except the docs' own</td>
+</tr>
+<tr>
+<td><code>GET /</code> and <code>GET /api/</code></td>
+<td>A <code>308</code> redirect to <code>/api/docs/</code></td>
+</tr>
+</tbody>
+</table>
+<p>Each route has exactly one canonical URL: directories and documents carry a trailing slash and a missing one answers a <code>308 Permanent Redirect</code>, while audio files (<code>live.m3u8</code>, <code>live.aac</code>, <code>live.m4a</code>, <code>live.mp3</code>) never take a trailing slash and a slashed file URL is a plain <code>404</code>.</p>
+<p>The schema at <code>/api/docs/openapi.json</code> documents every <code>/api/</code> endpoint, generated from the same pydantic models the CLI and HTTP API share, and a test pins the schema to the handlers' route tables so the two cannot drift apart.</p>
+<p><code>GET /api/channels/</code> accepts the client's lineup filters as query parameters: <code>channel_type</code> (a catalog filter id such as <code>music</code>, <code>talk</code>, <code>sports</code>, <code>in-library</code>, or <code>music--rock</code>) and <code>sort</code> (<code>ALPHABETICAL_ASC</code>, <code>CHANNEL_NUMBER_ASC</code>, or <code>RECENTLY_PLAYED</code>).</p>
+<h2 id="how-it-works">How It Works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
+<p>Every request travels through the same pipeline: match the path to a route, resolve the channel, then either render catalog data as JSON or stream audio. Audio streaming differs per route:</p>
+<ul>
+<li><strong><code>live.m3u8</code></strong> — tunes the channel upstream, fetches the live playlist, rewrites its segment and key URIs to point at the proxy, and serves a sliding window over the newest 30 segments (about five minutes of the five-hour rewind buffer SXM publishes), so players start near the live edge. With <code>precache</code> enabled a background loop keeps the newest segments warm.</li>
+<li><strong><code>live.aac</code></strong> — reads the upstream HLS segments, decrypts each AES-128 segment, and writes one continuous ADTS stream. The stream joins a few segments behind the live edge so each one is complete before it is decrypted.</li>
+<li><strong><code>live.m4a</code></strong> — pipes the same decrypted AAC through a PyAV encoder (one per listener) that wraps it in a fragmented M4A (MP4) container with a bit-exact packet copy (no re-encode). It never interleaves ICY blocks because they would corrupt the MP4 boxes.</li>
+<li><strong><code>live.mp3</code></strong> — pipes the same decrypted AAC through a PyAV encoder (one per listener) that transcodes to MP3 at the configured stream quality's bitrate.</li>
+</ul>
+<p><code>live.aac</code> and <code>live.mp3</code> can embed icecast <strong>ICY metadata</strong>: a listener sending <code>Icy-MetaData: 1</code> receives an <code>icy-metaint</code> header and a <code>StreamTitle</code> block every 16000 bytes carrying the current song's artist and title. <code>live.m4a</code> never does.</p>
+<pre class="mermaid"><code>flowchart TD
+    subgraph clients["Local clients (VLC, ffmpeg, mpd, browser…)"]
+        A["HLS player&lt;br /&gt;m3u8 + segments + key"]
+        B["Raw audio player&lt;br /&gt;live.aac / live.m4a / live.mp3"]
+        C["Metadata reader&lt;br /&gt;channels + now-playing JSON"]
+    end
+
+    subgraph proxy["HTTP API handlers (aiohttp)"]
+        R["Route dispatch&lt;br /&gt;trailing-slash middleware"]
+        J["Catalog + now-playing&lt;br /&gt;JSON payloads"]
+        P["Playlist rewriter&lt;br /&gt;key + segment URI mapping"]
+        S["Segment proxy&lt;br /&gt;precache loop"]
+        D["AES-128 decrypt + ADTS join&lt;br /&gt;continuous AAC writer"]
+        K["AES key endpoint&lt;br /&gt;/key/{key-id}/"]
+    end
+
+    subgraph upstream["SXM edge gateway"]
+        U1["Login + session tokens"]
+        U2["Channel catalog + live data"]
+        U3["HLS playlists"]
+        U4["Encrypted AAC segments"]
+    end
+
+    F["PyAV encoder&lt;br /&gt;AAC → M4A (remux) / MP3, one per listener"]
+    I["ICY metadata&lt;br /&gt;StreamTitle blocks"]
+
+    A --&gt;|"GET /api/channels/{id}/live.m3u8"| R --&gt; P
+    A --&gt;|"GET /api/channels/{id}/{segment}"| R --&gt; S
+    A --&gt;|"GET /key/{key-id}/"| R --&gt; K
+    B --&gt;|"GET /api/channels/{id}/live.aac"| R --&gt; D
+    B --&gt;|"GET /api/channels/{id}/live.mp3"| R --&gt; F
+    B --&gt;|"GET /api/channels/{id}/live.m4a"| R --&gt; F
+    C --&gt;|"GET /api/channels/{id}/…"| R --&gt; J
+    B &lt;-.-&gt; I
+
+    P --&gt;|"tune + fetch playlist"| U3
+    S --&gt;|"fetch segments"| U4
+    D --&gt;|"fetch + decrypt segments"| U4
+    K --&gt;|"fetch AES keys"| U3
+    J --&gt;|"login + catalog"| U1
+    J --&gt;|"live data"| U2</code></pre>
+<h3 id="audio-paths">Audio Paths<a class="headerlink" href="#audio-paths" title="Permanent link">&para;</a></h3>
+<p>The decryption path deserves a note: SXM serves HLS segments as AES-128-encrypted AAC. A compliant HLS player fetches <code>/key/{key-id}/</code> and decrypts on its own — that is why the key endpoint exists and stays unprefixed. The <code>live.aac</code>, <code>live.m4a</code> and <code>live.mp3</code> routes instead decrypt in the proxy, so players without HLS or AES support can still listen.</p>
+<h3 id="xtra-channels">XTRA Channels<a class="headerlink" href="#xtra-channels" title="Permanent link">&para;</a></h3>
+<p>An XTRA channel has no live stream. On tune the client receives a queue of short on-demand clips, and it keeps asking SXM for the next clip ("peeking") to stay ahead of the player. The clips are stitched into a live-style sliding-window playlist, so the stream routes serve an XTRA channel the way they serve a live one. A clip's playlist can declare more time per segment than the segment holds, so the client downloads each clip's first and last segment, counts their audio frames and builds the timeline from that. The playlist then advances at the pace of the audio. A clip that cannot be measured keeps its declared lengths, with a warning. Clip segments are AES-128 encrypted with a key per clip, which the proxy fetches and caches behind <code>/key/{key-id}/</code>.</p>
+<h3 id="on-demand-shows-and-episodes">On-Demand Shows and Episodes<a class="headerlink" href="#on-demand-shows-and-episodes" title="Permanent link">&para;</a></h3>
+<p>The <code>shows</code> and <code>episodes</code> handlers are separate <code>BaseRequestHandler</code> subclasses sharing the same <code>SXMClientAsync</code>. <code>/api/shows/?q=</code> and <code>/api/episodes/?q=</code> forward to SXM's search endpoint and return the tunable shows or episodes from the response. <code>/api/shows/{show_id}/</code> returns the show plus its latest episodes (<code>episodes</code> list), and <code>/api/episodes/?show_id={show_id}</code> lists a show's episodes on their own. <code>/api/episodes/{episode_id}/</code> describes one episode. Both <code>/api/shows/</code> and <code>/api/episodes/</code> accept an optional <code>channel_id</code> filter that takes any standard channel lookup (name, url id, channel number, or GUID), resolves it to the channel, and keeps only the results upstream tagged with that channel. Passed on its own — with no <code>q</code> or <code>show_id</code> — <code>channel_id</code> instead lists the channel's shows or episodes from SXM's channel browse page, which carries paginated <code>show</code> and <code>episode-audio</code> containers.</p>
+<p>The episode streams reuse the audio pipeline from the channels handler: <code>stream.m3u8</code> rewrites the episode's playlist key and segment URIs, and each audio route decrypts the VOD playlist's segments one at a time without staging the episode on disk. <code>stream.aac</code> serves that audio as it is: it probes the first and last bytes of every segment to size the episode exactly, so it announces <code>Content-Length</code>, accepts a single byte range (<code>206</code>, or <code>416</code> for a range outside the file) and fetches only the segments the range covers. A request with <code>Icy-MetaData: 1</code> gets a chunked stream with interleaved metadata instead. <code>stream.m4a</code> losslessly remuxes the decrypted ADTS AAC into a fragmented MP4 (M4A) container with one PyAV encoder per listener (packet copy with the <code>aac_adtstoasc</code> bitstream filter, short fragments flushed as they complete), and <code>stream.mp3</code> transcodes the same audio to MP3. Both advertise an estimated <code>Content-Length</code> so downloads show progress: the transcoders' output cannot be sized exactly ahead of time, so the estimate is a deliberate upper bound (the AAC size for M4A, the episode duration at the MP3 bitrate for MP3) and the tail is padded to match — a <code>free</code> box after the MP4 stream, zero bytes after the MP3 (chunked encoding is used instead when no estimate is available, or when <code>stream.mp3</code> interleaves ICY metadata). Neither supports byte ranges. Only <code>stream.mp3</code> interleaves ICY metadata blocks for <code>Icy-MetaData: 1</code> requests (falling back to chunked encoding, without a <code>Content-Length</code>); <code>stream.m4a</code> cannot, because metadata blocks would corrupt the MP4 box structure. The <code>live.m4a</code> route follows the same rule. The playlist's key URI is rewritten with a broad regex so an episode playlist key id that differs from the playback key id still resolves through the proxy.</p>
+<h2 id="where-to-go-next">Where to Go Next<a class="headerlink" href="#where-to-go-next" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a data-preview="" href="../usage/#http-proxy-server">Usage: HTTP Proxy Server</a> — how to run the proxy and point players at it</li>
+<li><a data-preview="" href="../player/architecture/server-worker/">Server Worker</a> — how the player supervises this handler and what events it publishes</li>
+<li><a data-preview="" href="../player/architecture/">Player Architecture</a> — the full player the proxy is embedded in</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../channels/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Channels">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Channels
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../api/" class="md-footer__link md-footer__link--next" aria-label="Next: API Reference">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                API Reference
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT — Christopher Bailey
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.code.annotate","content.code.copy","content.code.select","content.footnote.tooltips","content.tooltips","navigation.footer","navigation.path","navigation.top","navigation.tracking","search.highlight","search.suggest"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,9 +1,9 @@
 name: 📚 Docs
 
 on:
+    workflow_dispatch:
     push:
         branches: [master]
-        tags: ["v*.*.*"]
         paths:
             - docs/**
             - src/sxm/**
@@ -48,9 +48,9 @@ jobs:
                   python-version: "3.15"
 
             - name: 📦 Install dependencies
-              # the docs group (zensical + mkdocstrings + mike) is synced
-              # into .venv; mkdocstrings reads the sources from src/
-              # (paths option)
+              # the docs group (zensical + mkdocstrings) is synced into
+              # .venv; mkdocstrings reads the sources from src/ (paths
+              # option)
               run: uv sync --all-groups
 
             - name: 🔨 Build docs site
@@ -76,8 +76,6 @@ jobs:
         steps:
             - name: ⬇️ Checkout Repo
               uses: actions/checkout@v7
-              with:
-                  fetch-depth: 0
 
             - name: 📦 Install uv
               uses: astral-sh/setup-uv@v7
@@ -87,19 +85,12 @@ jobs:
             - name: 📦 Install dependencies
               run: uv sync --all-groups
 
-            - name: 🚀 Build Versioned Site
-              # tags deploy as their minor (v0.3.1 -> v0.3.x, stable alias on
-              # the newest minor); master deploys as `dev`. mike accumulates
-              # every version on a local gh-pages branch; publish-docs
-              # extracts it into site/ for the Pages artifact below.
-              run: |
-                  git config user.name "github-actions"
-                  git config user.email "github-actions@github.com"
-                  if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-                      ./.bin/publish-docs "$GITHUB_REF_NAME"
-                  else
-                      ./.bin/publish-docs dev
-                  fi
+            - name: 🚀 Assemble Versioned Site
+              # builds master as `dev`, copies the committed versions from
+              # docs/_versions/ into site/<X.Y>/ (the newest also under
+              # stable/), and writes site/versions.json for the theme's
+              # version selector
+              run: ./.bin/publish-docs dev
 
             - name: 📤 Upload Pages artifact
               uses: actions/upload-pages-artifact@v3
