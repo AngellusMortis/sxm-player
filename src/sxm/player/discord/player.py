@@ -1,15 +1,9 @@
-"""
-Provide the Discord audio player implementation.
-
-Filled in by later phases of the discord-merge plan: this module is the
-Phase 1 scaffold; the worker, audio, views, embeds and state modules are
-minimal stubs until their phases land.
-"""
-
-from __future__ import annotations
+"""Provide the Discord audio player implementation."""
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, override
+
+from cyclopts import exceptions
 
 from sxm.player.players.base import BasePlayer, PlayerParam
 from sxm.player.workers import BaseWorker
@@ -68,16 +62,24 @@ class DiscordPlayer(BasePlayer):
     ) -> list[WorkerSpec] | None:
         # discord.py is an optional dependency: the worker (and with it the
         # whole bot) is only importable when the `discord` extra is installed
-        from sxm.player.discord.worker import (  # noqa: PLC0415
-            DiscordWorker,  # type: ignore[ty:missing-module-member]  # Phase 2 fills in the worker stub
-        )
+        from sxm.player.discord.worker import DiscordWorker  # noqa: PLC0415
+
+        token = kwargs.get("token")
+        if not token:
+            msg = (
+                "Discord bot token is not set. Pass --token or set "
+                "SXM_DISCORD_TOKEN in the environment or the repo's .env "
+                "file."
+            )
+            raise exceptions.CycloptsError(msg)
 
         params = {
-            "token": kwargs.get("token"),
+            "token": token,
             "description": kwargs.get("description"),
             "output_channel_id": kwargs.get("output_channel_id"),
             "sxm_status": state.sxm_running,
             "stream_data": state.stream_data,
+            "channels": state.get_raw_channels(),
             "raw_live_data": state.get_raw_live(),
         }
 

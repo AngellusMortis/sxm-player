@@ -57,6 +57,12 @@ player *ARGS:
 server *ARGS:
     uv run --no-sync sxm server {{ ARGS }}
 
+# Run the Discord bot player (needs `sxm auth login` first and a bot token in
+# SXM_DISCORD_TOKEN, e.g. via the repo's gitignored `.env`; extra args pass
+# through: `just discord --port 8888`)
+discord *ARGS:
+    uv run --no-sync sxm player --player-class DiscordPlayer {{ ARGS }}
+
 # Record a channel through the running proxy (`just player`) keeping
 # the source AAC audio: hls splices the segmented playlist into
 # streams/<channel>.m4a and aac copies the continuous ADTS stream to

@@ -7,6 +7,7 @@ from typing import Any
 import cyclopts
 import pytest
 
+from sxm.player.discord.player import DiscordPlayer
 from sxm.player.models import PlayerState
 from sxm.player.players import BasePlayer, CLIPlayer
 from sxm.player.runner import Runner
@@ -34,6 +35,71 @@ def test_cli_player_params() -> None:
     param_names = [param.name for param in CLIPlayer.get_params()]
 
     assert param_names == ["channel_id", "filename"]
+
+
+def _discord_player_specs(
+    **kwargs: Any,
+) -> list[tuple[type[BaseWorker], str, dict[str, Any]]] | None:
+    # builds the DiscordPlayer specs for the given parsed option values the
+    # way `_supervise` forwards them from `main`'s **player_options
+    state = PlayerState()
+    runner = Runner(None, debug=False)
+
+    try:
+        specs = DiscordPlayer.get_worker_args(runner, state, **kwargs)
+    finally:
+        runner.stop_queues()
+
+    return specs
+
+
+def test_discord_player_params() -> None:
+    """Test DiscordPlayer.get_params listing the token and bot options."""
+    param_names = [param.name for param in DiscordPlayer.get_params()]
+
+    assert param_names == [
+        "token",
+        "root_command",
+        "description",
+        "output_channel_id",
+    ]
+
+
+def test_discord_player_worker_args() -> None:
+    """Test DiscordPlayer.get_worker_args building the worker spec."""
+    from sxm.player.discord.worker import DiscordWorker  # noqa: PLC0415
+
+    specs = _discord_player_specs(
+        token="discord-token", description="desc", output_channel_id=123
+    )
+
+    assert specs is not None
+    assert len(specs) == 1
+    assert specs[0][0] is DiscordWorker
+    assert specs[0][1] == "discord"
+    assert specs[0][2]["token"] == "discord-token"
+    assert specs[0][2]["description"] == "desc"
+    assert specs[0][2]["output_channel_id"] == 123
+
+
+def test_discord_player_worker_args_missing_token() -> None:
+    """Test DiscordPlayer.get_worker_args failing with a message naming .env."""
+    with pytest.raises(cyclopts.CycloptsError, match=r"\.env"):
+        _discord_player_specs()
+
+
+def test_discord_player_worker_args_empty_token() -> None:
+    """Test DiscordPlayer.get_worker_args failing on an empty token."""
+    with pytest.raises(cyclopts.CycloptsError, match=r"\.env"):
+        _discord_player_specs(token="")
+
+
+def test_discord_player_worker_args_output_folder() -> None:
+    """Test DiscordPlayer.get_worker_args deriving the processed folder."""
+    specs = _discord_player_specs(token="discord-token", output_folder="/tmp/out")
+
+    assert specs is not None
+    assert specs[0][2]["processed_folder"] == "/tmp/out/processed"
 
 
 def _cli_player_specs(
