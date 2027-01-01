@@ -20,7 +20,7 @@ from cyclopts import CycloptsPanel, Parameter
 
 from sxm.api.storage import configure as configure_storage
 from sxm.api.storage.paths import files_root
-from sxm.cli import CONTEXT, Context
+from sxm.cli import CONTEXT, Context, _fail_not_logged_in, _verify_logged_in
 from sxm.cli.options import (
     OPTION_HOST,
     OPTION_PORT,
@@ -225,6 +225,11 @@ def main(
     # children inherit signal handlers and locks in states that break them.
     # force keeps a second in-process invocation (tests, embedding) working
     set_start_method("spawn", force=True)
+
+    # Check auth before clearing the screen, so a not-logged-in exit
+    # leaves the terminal untouched.
+    if not _verify_logged_in():
+        _fail_not_logged_in()
 
     if sys.stdout.isatty():
         print("\033[2J\033[H", end="")  # noqa: T201

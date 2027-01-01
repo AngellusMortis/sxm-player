@@ -2889,6 +2889,21 @@ def test_cli_error_message_markdown_link(
     assert "https://" not in plain
 
 
+def test_player_main_exits_before_clear_when_not_logged_in(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test `sxm player` exits without clearing the screen when logged out."""
+    _set_logged_in(monkeypatch, False)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    supervise = MagicMock(return_value=0)
+    monkeypatch.setattr("sxm.cli.player._supervise", supervise)
+    code, output = _run(app, ["player", "--channel-id", "octane"])
+    assert code == 1, output
+    assert "\033[2J" not in output
+    assert "Not logged in." in output
+    supervise.assert_not_called()
+
+
 def test_cli_error_message_plain_when_piped(capsys: pytest.CaptureFixture[str]) -> None:
     """Test error messages carry no ANSI codes when stderr is not a terminal."""
     sxm_cli._error("boom")
