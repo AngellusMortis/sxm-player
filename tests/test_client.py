@@ -1131,6 +1131,32 @@ def test_read_only_session_uses_stored_access_token(
     assert saved == []
 
 
+def test_dead_refresh_token_posts_once(
+    fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test a 401 with an unchanged store POSTs refresh only once."""
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
+
+    stored = Credentials(
+        refresh_token="refresh-token", refresh_token_expires_at=9999999999.0
+    )
+    fake_sxm.identity_statuses = [401] * 30
+
+    async def _load(*_args: object, **_kwargs: object) -> Credentials:
+        return stored
+
+    monkeypatch.setattr("sxm.api.session.Credentials.load", staticmethod(_load))
+
+    async def scenario() -> bool:
+        client = attach_fake(SXMClientAsync(user_agent=TEST_UA), fake_sxm)
+        logged_in = await client.login()
+        await client.close_session()
+        return logged_in
+
+    assert run(scenario()) is False
+    assert fake_sxm.count(EDGE_REFRESH_PATH) == 1
+
+
 def test_refresh_owner_post_refresh_and_saves(
     fake_sxm: FakeSXM, monkeypatch: pytest.MonkeyPatch
 ) -> None:

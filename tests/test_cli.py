@@ -2872,6 +2872,23 @@ def test_cli_warning_message_yellow(
     assert "\033[33mcareful\033[0m" in capsys.readouterr().err
 
 
+def test_cli_error_message_markdown_link(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Test error messages render Markdown links as OSC 8 hyperlinks."""
+    _force_terminal_console(monkeypatch)
+    sxm_cli._error(sxm_cli.NOT_LOGGED_IN)
+    err = capsys.readouterr().err
+    assert "Credentials" in err
+    assert "\x1b]8;" in err
+    assert (
+        "https://angellusmortis.github.io/sxm-player/stable/usage/#credentials" in err
+    )
+    assert "docs/usage.md" not in err
+    plain = err.replace("\x1b]8;;\x1b\\", "").split("\x1b]8;")[0]
+    assert "https://" not in plain
+
+
 def test_cli_error_message_plain_when_piped(capsys: pytest.CaptureFixture[str]) -> None:
     """Test error messages carry no ANSI codes when stderr is not a terminal."""
     sxm_cli._error("boom")

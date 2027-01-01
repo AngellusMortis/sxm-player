@@ -365,9 +365,20 @@ def _supervise(  # noqa: PLR0913, PLR0912, C901, PLR0915
         or creds.is_expired("refresh_token_expires_at")
     ):
         logging.getLogger(__name__).error(
-            "Not logged in. Run 'sxm auth login' first (see docs/usage.md#credentials)."
+            "Not logged in. Run 'sxm auth login' first. "
+            "See the [Credentials](https://angellusmortis.github.io/sxm-player/stable/usage/#credentials) docs."  # noqa: E501
         )
         return 1
+    if not asyncio.run(Credentials.verify()):
+        logging.getLogger(__name__).error(
+            "Stored credentials no longer refresh. "
+            "Run 'sxm auth login' first. "
+            "See the [Credentials](https://angellusmortis.github.io/sxm-player/stable/usage/#credentials) docs."  # noqa: E501
+        )
+        return 1
+    creds = asyncio.run(Credentials.load())
+    if creds is None:
+        return 1  # verified above
     if cache_dir is not None:
         # spawned workers inherit the environment, not module globals:
         # export the resolved root so every worker resolves the same one
@@ -471,6 +482,7 @@ def spawn_sxm_worker(
     quality: QualitySize,
     *,
     precache: bool,
+    refresh_owner: bool = True,
     **kwargs: Any,  # noqa: ARG001
 ) -> None:
     """Spawn an SXM worker process."""
@@ -481,6 +493,7 @@ def spawn_sxm_worker(
         ip=host,
         quality=quality,
         precache=precache,
+        refresh_owner=refresh_owner,
     )
 
 

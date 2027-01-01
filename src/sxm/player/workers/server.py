@@ -196,6 +196,7 @@ class ServerWorker(InterruptableWorker):
         quality: QualitySize,
         precache: bool,  # noqa: FBT001  # forwarded positionally through Worker
         *args: Any,
+        refresh_owner: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -216,6 +217,7 @@ class ServerWorker(InterruptableWorker):
             update_handler=self._make_update_handler(),
             channel_cache=True,
             channel_cache_scope="http",
+            refresh_owner=refresh_owner,
         )
 
     def _make_update_handler(self) -> Callable[[dict[str, Any]], None]:

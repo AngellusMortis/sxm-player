@@ -50,9 +50,20 @@ def _run_proxy(
         or creds.is_expired("refresh_token_expires_at")
     ):
         logging.getLogger(__name__).error(
-            "Not logged in. Run 'sxm auth login' first (see docs/usage.md#credentials)."
+            "Not logged in. Run 'sxm auth login' first. "
+            "See the [Credentials](https://angellusmortis.github.io/sxm-player/stable/usage/#credentials) docs."  # noqa: E501
         )
         return 1
+    if not asyncio.run(Credentials.verify()):
+        logging.getLogger(__name__).error(
+            "Stored credentials no longer refresh. "
+            "Run 'sxm auth login' first. "
+            "See the [Credentials](https://angellusmortis.github.io/sxm-player/stable/usage/#credentials) docs."  # noqa: E501
+        )
+        return 1
+    creds = asyncio.run(Credentials.load())
+    if creds is None:
+        return 1  # verified above
     if cache_dir is not None:
         configure_storage(cache_dir)
         os.environ["SXM_CACHE_DIR"] = str(cache_dir)

@@ -8,6 +8,7 @@ from typing import Any
 
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 _stdout_console: Console | None = None
 _stderr_console: Console | None = None
@@ -27,6 +28,28 @@ def stderr_console() -> Console:
     if _stderr_console is None:
         _stderr_console = Console(stderr=True, highlight=False)
     return _stderr_console
+
+
+def markdown_text(message: str, *, style: str) -> Text:
+    """Render `message` as `Text`, turning `[label](url)` links into hyperlinks."""
+    text = Text(style=style)
+    rest = message
+    while True:
+        label_start = rest.find("[")
+        if label_start < 0:
+            break
+        close = rest.find("](", label_start)
+        end = rest.find(")", close + 2) if close >= 0 else -1
+        if close < 0 or end < 0:
+            break
+        text.append(rest[:label_start])
+        text.append(
+            rest[label_start + 1 : close],
+            style=f"link {rest[close + 2 : end]}",
+        )
+        rest = rest[end + 1 :]
+    text.append(rest)
+    return text
 
 
 def print_record(payload: dict[str, Any]) -> None:

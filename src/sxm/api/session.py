@@ -89,6 +89,9 @@ class SXMSession:
 
         self.credentials = credentials
         self.refresh_owner = refresh_owner
+        # set once a refresh 401s with the store's token unchanged; the
+        # token is dead, so stop re-POSTing it until the store changes
+        self._dead_refresh_token: str | None = None
         # broadcast set by the refresh owner after it saves rotated tokens
         self.credentials_updated = asyncio.Event()
         self.user_agent = user_agent
@@ -325,8 +328,16 @@ class SXMSession:
                     self._authenticated = authenticated
                     self._login_time = time.monotonic()
                     return token
+                if self._dead_refresh_token is not None:
+                    break
 
-            _LOGGER.error("Unable to get an edge-gateway session token")
+            _LOGGER.error(
+                "Unable to get an edge-gateway session token (refresh token "
+                "%s; run `sxm auth login`)",
+                f"401 rejected: {self._dead_refresh_token}"
+                if self._dead_refresh_token is not None
+                else "no token",
+            )
             return None
 
     async def _authenticate(self) -> tuple[str | None, float, bool]:
@@ -385,6 +396,12 @@ class SXMSession:
             return await self._pull_stored_access_token()
         for attempt in range(2):
             creds = await Credentials.load()
+            if (
+                self._dead_refresh_token is not None
+                and creds is not None
+                and creds.refresh_token == self._dead_refresh_token
+            ):
+                return None, 0.0, False
             if creds is None or not creds.refresh_token:
                 _LOGGER.warning("No stored credentials; run `sxm auth login`")
                 return None, 0.0, False
@@ -409,6 +426,10 @@ class SXMSession:
                 if fresh is not None and fresh.refresh_token != creds.refresh_token:
                     _LOGGER.debug("Refresh token rotated elsewhere; retrying")
                     continue
+                self._dead_refresh_token = creds.refresh_token
+                _LOGGER.warning(
+                    "Stored refresh token rejected (401); run `sxm auth login`"
+                )
                 return None, 0.0, False
             if response.is_error:
                 _LOGGER.warning("Stored credentials rejected; run `sxm auth login`")

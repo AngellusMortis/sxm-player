@@ -16,7 +16,6 @@ if TYPE_CHECKING:
 
 from cyclopts import App, Parameter
 from pydantic import BaseModel, ConfigDict
-from rich.text import Text
 
 from sxm import QualitySize, SXMClient, XMChannel
 from sxm.cli import common
@@ -425,12 +424,12 @@ def _emit_lineup_csv(raw_channels: list[dict[str, Any]]) -> None:
 
 def _error(message: str) -> None:
     """Print an error message in red to stderr."""
-    common.stderr_console().print(Text(message, style="red"))
+    common.stderr_console().print(common.markdown_text(message, style="red"))
 
 
 def _warning(message: str) -> None:
     """Print a warning message in yellow to stderr."""
-    common.stderr_console().print(Text(message, style="yellow"))
+    common.stderr_console().print(common.markdown_text(message, style="yellow"))
 
 
 def _fail(message: str, output: OutputChoice | ChannelsOutputChoice) -> NoReturn:
@@ -442,7 +441,8 @@ def _fail(message: str, output: OutputChoice | ChannelsOutputChoice) -> NoReturn
 
 
 NOT_LOGGED_IN = (
-    "Not logged in. Run 'sxm auth login' first (see docs/usage.md#credentials)."
+    "Not logged in. Run 'sxm auth login' first. "
+    "See the [Credentials](https://angellusmortis.github.io/sxm-player/stable/usage/#credentials) docs."  # noqa: E501
 )
 
 
@@ -470,8 +470,8 @@ def _verify_logged_in() -> bool:
 
 
 def _require_login(output: OutputChoice | ChannelsOutputChoice) -> None:
-    """Fail unless stored credentials exist and the refresh token is live."""
-    if not _is_logged_in():
+    """Fail unless stored credentials still refresh against SXM."""
+    if not _verify_logged_in():
         _fail(NOT_LOGGED_IN, output)
 
 
