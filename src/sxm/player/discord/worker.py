@@ -41,7 +41,10 @@ class DiscordWorker(ComboLoopedWorker):
 
     _state: DiscordState  # type: ignore[ty:incompatible-attribute-override]  # the bot keeps its own richer state view than the base's PlayerState
     _bot: discord.Client
-    _player: AudioPlayer
+    # set in _setup, once the bot's own event loop is running; before
+    # that (or if the bot never logged in) it stays None and every
+    # reader must guard against it
+    _player: AudioPlayer | None = None
     _output_channel: TextChannel | None = None
     _output_channel_id: int | None = None
     _last_update: float = 0
@@ -80,13 +83,25 @@ class DiscordWorker(ComboLoopedWorker):
             description=description,
             intents=discord.Intents.default(),
         )
-        self._player = AudioPlayer(self.event_queue, self._bot.loop)
-
-        self._bot.loop.create_task(self.event_loop())
 
         # the bot's own lifecycle hooks; readiness is when the output
         # channel can be resolved and presence first set
         self._bot.event(self._on_ready)
+
+    async def _setup(self) -> None:
+        """
+        Set up the audio player and the event loop task.
+
+        discord.py exposes ``Client.loop`` only once the bot's own event
+        loop is running (accessing it earlier raises ``AttributeError``),
+        so the loop-dependent setup runs in ``setup_hook`` — discord.py's
+        pre-login hook, called inside the running loop — rather than in
+        ``__init__``.
+        """
+        if self._player is not None:
+            return
+        self._player = AudioPlayer(self.event_queue, self._bot.loop)
+        self._bot.loop.create_task(self.event_loop())
 
     async def _on_ready(self) -> None:
         """Resolve the output channel and announce readiness."""
@@ -116,21 +131,44 @@ class DiscordWorker(ComboLoopedWorker):
     @override
     def run(self) -> None:
         self._log.info("Discord bot has started")
+        # discord.py's own docs steer async setup into setup_hook; bind it
+        # to the worker's setup so the loop-dependent tasks start inside
+        # the bot's running loop (see _setup)
+        self._bot.setup_hook = self._setup  # type: ignore[method-assign]  # Client declares setup_hook as a plain async method; assigning a bound method keeps the same signature
         try:
             self._bot.run(self.token)
-        except (KeyboardInterrupt, TerminateInterrupt, RuntimeError):
-            pass
+        except (KeyboardInterrupt, TerminateInterrupt):
+            # a deliberate stop signalled mid-run: not an error
+            self._log.debug("discord interrupted, stopping")
+        except Exception:
+            # discord.py raises RuntimeError for real misconfiguration
+            # (bad token, failed login, gateway problems); log it so the
+            # cause survives in the log file instead of dying silently,
+            # then let it propagate so the runner notices the death
+            self._log.exception("Discord bot run failed")
+            raise
         finally:
             self.cleanup()
 
     @override
     def cleanup(self) -> None:
-        self._bot.loop.create_task(self._bot_output("Music bot shutting down"))
+        # the bot's loop is only set while discord.py is running; once
+        # run() exits it is closed, and touching it raises
+        # AttributeError ("loop attribute cannot be accessed in
+        # non-async contexts"), so every scheduled task is guarded
+        try:
+            self._bot.loop.create_task(self._bot_output("Music bot shutting down"))
+        except AttributeError:
+            self._log.debug("bot loop closed, skipping shutdown output")
 
-        # the base declares _player optional; this worker always has one
-        if self._player is not None:  # type: ignore[ty:redundant-condition-strict]  # base contract allows None
-            self._player.cleanup()  # type: ignore[ty:unused-coroutine]  # AudioPlayer.cleanup is a coroutine scheduled on the bot loop
-            self._bot.loop.create_task(self._player.stop())
+        # the player exists only once _setup has run; before that there
+        # is nothing to clean up
+        if self._player is not None:
+            try:
+                self._player.cleanup()  # type: ignore[ty:unused-coroutine]  # AudioPlayer.cleanup is a coroutine scheduled on the bot loop
+                self._bot.loop.create_task(self._player.stop())
+            except AttributeError:
+                self._log.debug("bot loop closed, skipping player cleanup")
 
     # -- event handling ----------------------------------------------------
 
@@ -138,7 +176,7 @@ class DiscordWorker(ComboLoopedWorker):
     def _handle_event(self, event: EventMessage) -> None:
         if event.msg_type == EventTypes.SXM_STATUS:
             self._state.sxm_running = event.msg
-        elif event.msg_type == EventTypes.HLS_STREAM_STARTED:
+        if event.msg_type == EventTypes.HLS_STREAM_STARTED:
             self._state.update_stream_data(event.msg)
             self._bot.loop.create_task(self._on_stream_started(event.msg))
         elif event.msg_type == EventTypes.UPDATE_METADATA:
@@ -146,7 +184,8 @@ class DiscordWorker(ComboLoopedWorker):
         elif event.msg_type == EventTypes.UPDATE_CHANNELS:
             self._state.update_channels(event.msg)
         elif event.msg_type == EventTypes.KILL_HLS_STREAM:
-            self._bot.loop.create_task(self._player.stop(kill_hls=False))
+            if self._player is not None:
+                self._bot.loop.create_task(self._player.stop(kill_hls=False))
             if event.msg_src == self.name:
                 self._pending = None
             elif self._pending is not None and self._state.sxm_running:
@@ -160,37 +199,44 @@ class DiscordWorker(ComboLoopedWorker):
         self, stream_data: tuple[str | None, str | None]
     ) -> None:
         """React to a new HLS stream: play it unless a file is queued."""
-        play_type = self._player.play_type
+        player = self._player
+        if player is None:
+            return
+
+        play_type = player.play_type
         if play_type is not None and play_type is not PlayType.LIVE:
             self._log.debug("Ignoring new HLS stream")
             return
 
         if play_type is PlayType.LIVE:
-            await self._player.stop(disconnect=False)
+            await player.stop(disconnect=False)
 
         if stream_data[0] is not None:
             xm_channel = self._state.get_channel(stream_data[0])
             if xm_channel is not None:
-                await self._player.add_live_stream(xm_channel, stream_data[1])
+                await player.add_live_stream(xm_channel, stream_data[1])
 
     # -- presence ----------------------------------------------------------
 
     async def update(self) -> None:
         """Update the bot's presence and voice state."""
         activity: Activity | None = None
-        if self._player.is_playing:
+        player = self._player
+        if player is None:
+            self._voice_timeout = 0
+        elif player.is_playing:
             self._voice_timeout = 0
             activity = self._get_activity()
-        elif self._player.voice is not None:
+        elif player.voice is not None:
             self._voice_timeout += 1
 
             if self._voice_timeout > VOICE_TIMEOUT:
                 self._log.info("In voice, but nothing is playing, exiting...")
-                await self._player.stop(kill_hls=False)
+                await player.stop(kill_hls=False)
                 if self._pending is not None and self._state.sxm_running:
                     self._log.info("SXM stream disappeared. Restarting...")
                     self._bot.loop.create_task(self._reset_live(self._pending))
-        elif self._player.voice is None and self._bot.user is not None:  # type: ignore[ty:redundant-condition-strict]  # _bot.user is set once the bot is ready; the guard keeps the member lookup honest
+        elif player.voice is None and self._bot.user is not None:  # type: ignore[ty:redundant-condition-strict]  # _bot.user is set once the bot is ready; the guard keeps the member lookup honest
             self._voice_timeout = 0
 
             if len(self._bot.guilds) > 0:
@@ -236,12 +282,15 @@ class DiscordWorker(ComboLoopedWorker):
 
     async def _reset_live(self, pending: tuple[XMChannel, VoiceChannel]) -> None:
         """Restart the live stream for a pending channel."""
-        await self._player.stop(kill_hls=False)
-        await self._player.cleanup()
-        self._player = AudioPlayer(self.event_queue, self._bot.loop)
+        player = self._player
+        if player is not None:
+            await player.stop(kill_hls=False)
+            await player.cleanup()
+        rebuilt = AudioPlayer(self.event_queue, self._bot.loop)
+        self._player = rebuilt
         await asyncio.sleep(10)
-        await self._player.set_voice(pending[1])
-        await self._player.add_live_stream(pending[0])
+        await rebuilt.set_voice(pending[1])
+        await rebuilt.add_live_stream(pending[0])
 
     async def event_loop(self) -> None:
         """Run the event loop, restarting on error."""
@@ -278,8 +327,13 @@ class DiscordWorker(ComboLoopedWorker):
                 await self._bot_output(
                     "Connection to SXM was lost. Will automatically reconnect"
                 )
-                if self._player.is_playing and self._player.play_type == PlayType.LIVE:
-                    await self._player.stop(disconnect=False)
+                player = self._player
+                if (
+                    player is not None
+                    and player.is_playing
+                    and player.play_type == PlayType.LIVE
+                ):
+                    await player.stop(disconnect=False)
 
             if time.monotonic() > (self._last_update + self._update_interval):
                 await self.update()

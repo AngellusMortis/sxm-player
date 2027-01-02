@@ -18,12 +18,13 @@ from discord import (
 )
 
 from sxm.models import XMChannel
+from sxm.player.discord.audio import AudioPlayer
 from sxm.player.discord.worker import VOICE_TIMEOUT, DiscordWorker
 from sxm.player.event_queue import EventMessage, EventTypes, Queue
 from sxm.player.signals import SharedFlag
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Coroutine, Iterator
 
 FAKE_TOKEN = "fake-token"
 FAKE_DESCRIPTION = "test description"
@@ -81,7 +82,7 @@ def discord_worker_fixture(
             "sxm.player.discord.audio.AudioPlayer._audio_player",
             AsyncMock(),
         )
-        yield DiscordWorker(
+        worker = DiscordWorker(
             FAKE_TOKEN,
             FAKE_DESCRIPTION,
             startup_event=SharedFlag(),
@@ -94,6 +95,78 @@ def discord_worker_fixture(
             stream_data=(None, None),
             raw_live_data=(None, None, None, None),
         )
+        # the fixture's loop is a mock, so setup runs outside a real loop;
+        # the player and event-loop task exist for tests that need them
+        asyncio.run(worker._setup())
+        yield worker
+
+
+def test_discord_worker_init_does_not_touch_bot_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test DiscordWorker construction does not touch the bot's loop."""
+
+    class LooplessClient:
+        def event(
+            self, coro: Callable[[], Coroutine[Any, Any, None]]
+        ) -> Callable[[], Coroutine[Any, Any, None]]:
+            return coro
+
+        def __getattr__(self, name: str) -> object:
+            if name == "loop":
+                msg = "loop attribute cannot be accessed in non-async contexts"
+                raise AttributeError(msg)
+            raise AttributeError(name)
+
+    monkeypatch.setattr(
+        "sxm.player.discord.worker.discord.Client",
+        lambda **_kwargs: LooplessClient(),
+    )
+
+    worker = DiscordWorker(
+        FAKE_TOKEN,
+        FAKE_DESCRIPTION,
+        startup_event=SharedFlag(),
+        shutdown_event=SharedFlag(),
+        local_shutdown_event=SharedFlag(),
+        event_queue=MagicMock(spec=Queue),
+        sxm_status_queue=MagicMock(spec=Queue),
+        hls_stream_queue=MagicMock(spec=Queue),
+        sxm_status=False,
+        stream_data=(None, None),
+        raw_live_data=(None, None, None, None),
+    )
+
+    assert worker._player is None
+
+
+def test_discord_worker_setup_builds_player_and_schedules_event_loop(
+    discord_worker: DiscordWorker,
+) -> None:
+    """Test DiscordWorker setup builds the player and schedules the loop."""
+    asyncio.run(discord_worker._setup())
+
+    create_task = discord_worker._bot.loop.create_task
+    # the mock's call record exposes the coroutine it wraps, whose
+    # __name__ is the wrapped function's name
+    scheduled = [
+        call.args[0].__name__
+        for call in create_task.call_args_list  # type: ignore[ty:missing-attribute]  # the mocked loop's create_task is a MagicMock, not the real bound method
+    ]
+    assert "event_loop" in scheduled
+
+
+def test_discord_worker_run_binds_setup_hook(
+    discord_worker: DiscordWorker,
+) -> None:
+    """Test DiscordWorker run binds the worker setup as the bot's hook."""
+    discord_worker._bot.run = MagicMock(  # type: ignore[method-assign]  # the mock replaces the real blocking run with a controlled side effect
+        side_effect=KeyboardInterrupt,
+    )
+
+    discord_worker.run()
+
+    assert discord_worker._bot.setup_hook == discord_worker._setup
 
 
 def test_discord_worker_builds_state_from_kwargs(
@@ -256,6 +329,73 @@ def test_discord_worker_cleanup_schedules_shutdown_messages(
     assert "_bot_output" in scheduled
 
 
+def test_discord_worker_run_swallows_interrupts(
+    discord_worker: DiscordWorker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test DiscordWorker run swallows interrupt exceptions."""
+    discord_worker._bot.run = MagicMock(  # type: ignore[method-assign]  # the mock replaces the real blocking run with a controlled side effect
+        side_effect=KeyboardInterrupt,
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        discord_worker.run()
+
+    assert "discord interrupted, stopping" in caplog.text
+
+
+def test_discord_worker_run_logs_runtime_error(
+    discord_worker: DiscordWorker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test DiscordWorker run logs and re-raises a discord.py RuntimeError."""
+    discord_worker._bot.run = MagicMock(  # type: ignore[method-assign]  # the mock replaces the real blocking run with a controlled side effect
+        side_effect=RuntimeError("bad token"),
+    )
+
+    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="bad token"):
+        discord_worker.run()
+
+    assert "Discord bot run failed" in caplog.text
+
+
+def test_discord_worker_run_logs_and_raises_other_exceptions(
+    discord_worker: DiscordWorker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test DiscordWorker run logs and re-raises an unexpected exception."""
+    discord_worker._bot.run = MagicMock(  # type: ignore[method-assign]  # the mock replaces the real blocking run with a controlled side effect
+        side_effect=ValueError("boom"),
+    )
+
+    with caplog.at_level(logging.ERROR), pytest.raises(ValueError, match="boom"):
+        discord_worker.run()
+
+    assert "Discord bot run failed" in caplog.text
+
+
+def test_discord_worker_cleanup_survives_closed_loop(
+    discord_worker: DiscordWorker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test DiscordWorker cleanup does not raise when the bot loop is closed."""
+    closed_loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    closed_loop.create_task.side_effect = AttributeError(
+        "loop attribute cannot be accessed in non-async contexts"
+    )
+    discord_worker._bot.loop = closed_loop
+    player = MagicMock(spec=AudioPlayer)
+    player.cleanup = MagicMock()
+    player.stop = MagicMock()
+    discord_worker._player = player
+
+    with caplog.at_level(logging.DEBUG):
+        discord_worker.cleanup()
+
+    assert "bot loop closed, skipping shutdown output" in caplog.text
+    assert "bot loop closed, skipping player cleanup" in caplog.text
+
+
 def test_discord_worker_reset_live_rebuilds_player(
     discord_worker: DiscordWorker,
     monkeypatch: pytest.MonkeyPatch,
@@ -299,6 +439,7 @@ def test_discord_worker_update_sets_presence_when_idle(
     discord_worker: DiscordWorker,
 ) -> None:
     """Test DiscordWorker updates presence with no activity when nothing is playing."""
+    assert discord_worker._player is not None
     discord_worker._player._voice = MagicMock(spec=VoiceClient)
     discord_worker._player._voice.is_playing.return_value = False
 
@@ -315,12 +456,13 @@ def test_discord_worker_update_leaves_stale_voice(
     """Test DiscordWorker stops the audio player after repeated idle updates."""
     voice = MagicMock(spec=VoiceClient)
     voice.is_playing.return_value = False
+    assert discord_worker._player is not None
     discord_worker._player._voice = voice
     # update() counts up on the worker before it acts: one tick past
     # the timeout
     discord_worker._voice_timeout = VOICE_TIMEOUT + 1
     stop = AsyncMock()
-    discord_worker._player.stop = stop
+    discord_worker._player.stop = stop  # type: ignore[method-assign]  # the test replaces the real stop coroutine with a controlled side effect
 
     asyncio.run(discord_worker.update())
 

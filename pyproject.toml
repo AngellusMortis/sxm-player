@@ -60,7 +60,7 @@ sxm = "sxm.__main__:main"
 redis = ["redis>=8"]
 kubernetes = ["kubernetes-asyncio>=37"]
 player = ["mutagen", "psutil", "sqlalchemy"]
-discord = ["discord.py>=2.6", "PyNaCl", "humanize"]
+discord = ["discord.py[voice]>=2.6", "humanize"]
 
 [dependency-groups]
 # redis, kubernetes and discord are opt-in: they are not in default-groups, so
@@ -69,7 +69,7 @@ discord = ["discord.py>=2.6", "PyNaCl", "humanize"]
 player = ["mutagen", "psutil", "sqlalchemy"]
 redis = ["redis>=8"]
 kubernetes = ["kubernetes-asyncio>=37"]
-discord = ["discord.py>=2.6", "PyNaCl", "humanize"]
+discord = ["discord.py[voice]>=2.6", "humanize"]
 test = [
     # coverage-rich reads its config from pyproject.toml through anyconfig,
     # which needs its TOML extra to parse the file
