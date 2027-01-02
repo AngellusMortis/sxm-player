@@ -1,9 +1,8 @@
 """
 Provide the Discord audio player.
 
-Owns the voice connection and the play queue. Phase 5 of the discord-merge
-plan replaces the ffmpeg subprocess source with a PyAV `AudioSource`; the
-queue, recent/upcoming tracking, repeat and stop logic are unchanged.
+Owns the voice connection and the play queue; the AudioSource that feeds
+it is built in Phase 5 of the discord-merge plan.
 """
 
 from __future__ import annotations
@@ -256,7 +255,6 @@ class AudioPlayer:
                 log_item = self._current.audio_file.file_path
 
             self._log.info(f"playing {log_item}")
-            # Phase 5 replaces this with a PyAV AudioSource
             self._voice.play(self._make_source(), after=self._song_end)  # type: ignore[ty:invalid-argument-type]  # _make_source raises NotImplementedError until Phase 5 supplies a real AudioSource
 
             await self._player_event.wait()
@@ -272,7 +270,7 @@ class AudioPlayer:
 
     def _make_source(self) -> VoiceProtocol:
         """Build the discord.py audio source for the current item."""
-        msg = "audio source not implemented until Phase 5"
+        msg = "audio source not implemented yet"
         raise NotImplementedError(msg)
 
     def _discard(self, message: str) -> None:

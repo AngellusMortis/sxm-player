@@ -30,9 +30,13 @@ on:
 permissions:
     contents: write
 
+# One deploy at a time: concurrent runs would race on the artifact the
+# deploy step reads, and cancel-in-progress can cancel a run between the
+# artifact upload and the deploy step (the deploy then finds no artifact).
+# `cancel-in-progress: false` waits for the running deploy to finish.
 concurrency:
-    group: docs-${{ github.ref }}
-    cancel-in-progress: true
+    group: pages
+    cancel-in-progress: false
 
 jobs:
     build:
