@@ -1,5 +1,7 @@
 """Provide the Discord audio player implementation."""
 
+from __future__ import annotations
+
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, override
 
