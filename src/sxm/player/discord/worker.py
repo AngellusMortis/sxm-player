@@ -88,6 +88,11 @@ class DiscordWorker(ComboLoopedWorker):
         # channel can be resolved and presence first set
         self._bot.event(self._on_ready)
 
+        # a signal raised while the event-loop task awaits can kill it;
+        # keep a reference so asyncio does not log its exception as
+        # unretrieved when the task finishes
+        self._event_loop_task: asyncio.Task[None] | None = None
+
     async def _setup(self) -> None:
         """
         Set up the audio player and the event loop task.
@@ -101,7 +106,8 @@ class DiscordWorker(ComboLoopedWorker):
         if self._player is not None:
             return
         self._player = AudioPlayer(self.event_queue, self._bot.loop)
-        self._bot.loop.create_task(self.event_loop())
+        self._event_loop_task = self._bot.loop.create_task(self.event_loop())
+        self._event_loop_task.add_done_callback(self._event_loop_finished)
 
     async def _on_ready(self) -> None:
         """Resolve the output channel and announce readiness."""
@@ -176,7 +182,7 @@ class DiscordWorker(ComboLoopedWorker):
     def _handle_event(self, event: EventMessage) -> None:
         if event.msg_type == EventTypes.SXM_STATUS:
             self._state.sxm_running = event.msg
-        if event.msg_type == EventTypes.HLS_STREAM_STARTED:
+        elif event.msg_type == EventTypes.HLS_STREAM_STARTED:
             self._state.update_stream_data(event.msg)
             self._bot.loop.create_task(self._on_stream_started(event.msg))
         elif event.msg_type == EventTypes.UPDATE_METADATA:
@@ -292,11 +298,22 @@ class DiscordWorker(ComboLoopedWorker):
         await rebuilt.set_voice(pending[1])
         await rebuilt.add_live_stream(pending[0])
 
+    def _event_loop_finished(self, task: asyncio.Task[None]) -> None:
+        """Consume the event-loop task's exception so asyncio does not log it."""
+        exc = task.exception()
+        if isinstance(exc, (KeyboardInterrupt, TerminateInterrupt)):
+            # a deliberate stop signalled mid-loop: not an error
+            self._log.debug("discord event loop interrupted, stopping")
+
     async def event_loop(self) -> None:
         """Run the event loop, restarting on error."""
         while True:
             try:
                 await self._event_loop()
+            except (KeyboardInterrupt, TerminateInterrupt):
+                # a deliberate stop signalled mid-loop: not an error
+                self._log.debug("discord event loop interrupted, stopping")
+                return
             except Exception:  # noqa: BLE001
                 self._log.exception("Error doing event loop!")
                 await asyncio.sleep(5)

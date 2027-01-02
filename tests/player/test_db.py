@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
-from sxm.player.db import init_db, merge_db, search_db
+from sxm.player.db import _all_missing, init_db, merge_db, search_db
 from sxm.player.models import DBEpisode, DBSong
+
+if TYPE_CHECKING:
+    from sxm.api.storage import StorageBackend
 
 
 def _seed(processed: Path, rows: list[DBSong | DBEpisode]) -> None:
@@ -393,3 +397,41 @@ def test_merge_db_is_idempotent(tmp_path: Path) -> None:
     second = merge_db(str(dest), source / "songs.db")
     assert second.moved == 0
     assert second.duplicates == 0
+
+
+class _FakeBackend:
+    """A storage backend stub whose `exists` answers from a fixed set."""
+
+    def __init__(self, present: set[str]) -> None:
+        """Initialize the stub with the keys whose files exist."""
+        self._present = present
+        self.checked: list[str] = []
+
+    async def exists(self, key: str) -> bool:
+        """Record the key and answer from the present set."""
+        self.checked.append(key)
+        return key in self._present
+
+
+def test_all_missing_reports_missing_keys_for_both_tables() -> None:
+    """Test _all_missing reporting the missing file paths across songs and episodes."""
+    backend = _FakeBackend({"octane/song-1.mp3", "octane/song-2.mp3"})
+    songs = [_song("song-1"), _song("song-2")]
+    shows = [_episode("episode-1")]
+
+    missing = asyncio.run(_all_missing(cast("StorageBackend", backend), songs, shows))
+
+    assert missing == {"octane/episode-1.mp3"}
+    assert backend.checked == [
+        "octane/song-1.mp3",
+        "octane/song-2.mp3",
+        "octane/episode-1.mp3",
+    ]
+
+
+def test_all_missing_empty_inputs() -> None:
+    """Test _all_missing handling empty song and episode lists."""
+    backend = _FakeBackend(set())
+
+    assert asyncio.run(_all_missing(cast("StorageBackend", backend), [], [])) == set()
+    assert backend.checked == []

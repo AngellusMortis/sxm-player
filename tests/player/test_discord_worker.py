@@ -21,7 +21,7 @@ from sxm.models import XMChannel
 from sxm.player.discord.audio import AudioPlayer
 from sxm.player.discord.worker import VOICE_TIMEOUT, DiscordWorker
 from sxm.player.event_queue import EventMessage, EventTypes, Queue
-from sxm.player.signals import SharedFlag
+from sxm.player.signals import SharedFlag, TerminateInterrupt
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine, Iterator
@@ -187,12 +187,16 @@ def test_discord_worker_builds_state_from_kwargs(
 
 def test_discord_worker_handle_event_sxm_status(
     discord_worker: DiscordWorker,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test DiscordWorker handles an SXM_STATUS event."""
     event = EventMessage("test-src", EventTypes.SXM_STATUS, True)
-    discord_worker._handle_event(event)
+
+    with caplog.at_level(logging.WARNING):
+        discord_worker._handle_event(event)
 
     assert discord_worker._state.sxm_running is True
+    assert "Unknown event received" not in caplog.text
 
 
 def test_discord_worker_handle_event_update_channels(
@@ -372,6 +376,47 @@ def test_discord_worker_run_logs_and_raises_other_exceptions(
         discord_worker.run()
 
     assert "Discord bot run failed" in caplog.text
+
+
+def test_discord_worker_event_loop_exit_swallows_interrupt(
+    discord_worker: DiscordWorker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test DiscordWorker event loop exits quietly on an interrupt."""
+    discord_worker.shutdown_event.set()
+
+    async def raise_interrupt() -> None:
+        raise TerminateInterrupt
+
+    discord_worker._event_loop = raise_interrupt  # type: ignore[method-assign]  # the test replaces the blocking loop pass with a controlled side effect
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(discord_worker.event_loop())
+
+    assert "discord event loop interrupted, stopping" in caplog.text
+
+
+def test_discord_worker_event_loop_finished_consumes_task_exception(
+    discord_worker: DiscordWorker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test DiscordWorker consumes the event-loop task's interrupt on completion."""
+
+    async def interrupted() -> None:
+        raise TerminateInterrupt
+
+    async def run() -> None:
+        task = asyncio.create_task(interrupted())
+        # gather with return_exceptions waits for the task to complete
+        # and swallows its exception, so the task is finished when the
+        # done callback runs
+        await asyncio.gather(task, return_exceptions=True)
+        discord_worker._event_loop_finished(task)
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(run())
+
+    assert "discord event loop interrupted, stopping" in caplog.text
 
 
 def test_discord_worker_cleanup_survives_closed_loop(

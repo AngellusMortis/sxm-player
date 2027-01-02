@@ -16,7 +16,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
 from sxm.api.clients.filesystem import _validate_key
-from sxm.api.storage import get_processed_storage_backend
+from sxm.api.storage import StorageBackend, get_processed_storage_backend
 from sxm.api.storage.file import FileSystemStorageBackend
 from sxm.player.db_models import DBEpisode, DBSong
 
@@ -41,6 +41,24 @@ logger = logging.getLogger("sxm.player.db")
 def _run[T](coro: Coroutine[Any, Any, T]) -> T:
     """Drive an async backend call from sync code."""
     return asyncio.run(coro)
+
+
+async def _all_missing(
+    backend: StorageBackend,
+    songs: list[DBSong],
+    shows: list[DBEpisode],
+) -> set[str]:
+    """
+    Return the file paths whose backing file no longer exists.
+
+    Checks every path concurrently in one event loop; per-row loops cost
+    seconds of startup on a populated database.
+    """
+    keys = [cast("str", song.file_path) for song in songs] + [
+        cast("str", show.file_path) for show in shows
+    ]
+    results = await asyncio.gather(*(backend.exists(key) for key in keys))
+    return {key for key, exists in zip(keys, results, strict=True) if not exists}
 
 
 def _add_missing_columns(db_engine: Engine, metadata: MetaData) -> None:
@@ -173,15 +191,18 @@ def init_db(
     if cleanup is True:
         removed = 0
         backend = get_processed_storage_backend(base_folder)
-        for song in db_session.query(DBSong).all():
-            # cast: ty sees the declarative Column descriptor type, not the
-            # attribute's runtime value type
-            if not _run(backend.exists(cast("str", song.file_path))):
+        songs = db_session.query(DBSong).all()
+        shows = db_session.query(DBEpisode).all()
+        # check every row's file in one event loop; running one loop per
+        # row costs seconds of startup on a populated database
+        missing = _run(_all_missing(backend, songs, shows))
+        for song in songs:
+            if song.file_path in missing:
                 removed += 1
                 db_session.delete(song)
 
-        for show in db_session.query(DBEpisode).all():
-            if not _run(backend.exists(cast("str", show.file_path))):
+        for show in shows:
+            if show.file_path in missing:
                 removed += 1
                 db_session.delete(show)
 

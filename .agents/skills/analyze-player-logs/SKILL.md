@@ -48,6 +48,7 @@ State the selected files and the ignored stale files (with modification times) i
 - Verify each candidate against the code before reporting it: read the emitting function, cite `file:line`, and confirm the mechanism (what condition fires it, what it should be instead). A candidate is only a code error if the code itself is wrong or silent about which branch fired.
 - Verify it is _not_ an SXM network error. Exclude plainly upstream failures: `ConnectError`/`TLSV1_ALERT_INTERNAL_ERROR`, `ReadTimeout`, DNS/5xx/CDN errors on `live-akc-prod-device.streaming.siriusxm.com` or similar, and primary→secondary playlist failovers that recover and keep serving. A repeat for the same clip, guid, or channel, a deterministic shape (e.g. the same clip failing on every load), or a failure with no accompanying request/key error line points at code, not the network.
 - Deduplicate: the same event repeated for the same guid or clip is one finding; report the count and all timestamps.
+- Performance problems are findings too: a multi-second gap between adjacent INFO lines (e.g. a startup hang with no log lines in between), per-row work that should be batched or concurrent, or a repeated slow operation. The log line itself is an INFO, but the latency is the bug. Report the gap timestamps and the count of operations that produced it.
 - Ignore known-benign noise: ffmpeg `timestamp discontinuity` debug lines (normal for the HLS recorder), `stream file holds Ns, cut needs Ns; trying again next pass` debug lines (normal wait-for-media), and `GET /key/<guid>` → `308` → `GET /key/<guid>/` pairs (the trailing-slash redirect middleware working as designed).
 
 ## Write the Findings
@@ -63,7 +64,7 @@ Append to `plans/issues.md` under `## Open`, preserving the intro paragraph and 
 - **Fix:** the suggested direction, and a test that would cover it.
 ```
 
-Use `[High]` for wrong audio or wrong splices, `[Medium]` for wrong log levels or silent fallbacks that hide the real cause, `[Low]` for cosmetic noise. Do not invent issues: if nothing survives triage, leave `plans/issues.md` untouched and say so. If `rumdl` is installed, run `rumdl check plans/issues.md` afterwards (one line per paragraph and per list item, Title Case headings, `_emphasis_`, aligned tables, 4-space nested lists); otherwise skip it and note in the report that the markdown lint was skipped because `rumdl` is not installed.
+Use `[High]` for wrong audio or wrong splices and for performance problems — multi-second startup hangs, per-row async-loop churn, or any latency the logs show is a bug — they are major issues even though no log line is an error, and a performance bug must never be skipped for lack of a matching severity bucket. Use `[Medium]` for wrong log levels or silent fallbacks that hide the real cause, `[Low]` for cosmetic noise. Do not invent issues: if nothing survives triage, leave `plans/issues.md` untouched and say so. If `rumdl` is installed, run `rumdl check plans/issues.md` afterwards (one line per paragraph and per list item, Title Case headings, `_emphasis_`, aligned tables, 4-space nested lists); otherwise skip it and note in the report that the markdown lint was skipped because `rumdl` is not installed.
 
 ## Report
 
