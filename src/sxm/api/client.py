@@ -28,6 +28,7 @@ from . import cache, catalog, episode, linear, now_playing, playback, shows, xtr
 from .episode import EpisodePlaybackState
 from .linear import LinearPlaybackState
 from .session import SXMSession
+from .storage import current_profile
 from .xtra import XtraPlaybackState
 
 if TYPE_CHECKING:
@@ -209,6 +210,7 @@ class SXMClientAsync:
         ensure_event_loop()
 
         self._log = logging.getLogger(__name__)
+        self._log.debug(f"Auth profile: {current_profile()}")
 
         # the metronome task that tracks the server clock offset only runs
         # for directly-owned async clients; the sync wrapper turns it off

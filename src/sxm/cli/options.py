@@ -120,10 +120,11 @@ OPTION_LOG_FILE = Annotated[
         help=(
             "Log file written alongside the console log; format via "
             "--log-file-handler (json by default). Defaults to "
-            "SXM_DATA_DIR/files/logs/player.log. Pass `none` to turn the log "
-            "file off. A file left by an earlier run is renamed "
-            "NAME.previous.EXT, and the file is rotated daily to "
-            "NAME.1.EXT through NAME.5.EXT"
+            "SXM_DATA_DIR/files/logs/ and is named after the command: "
+            "player.log for `sxm player`, server.log for `sxm server`. "
+            "Pass `none` to turn the log file off. A file left by an "
+            "earlier run is renamed NAME.previous.EXT, and the file is "
+            "rotated daily to NAME.1.EXT through NAME.5.EXT"
         ),
     ),
 ]
@@ -213,12 +214,14 @@ def _resolve_log_levels(
     return verbose, file_verbose
 
 
-def resolve_log_file(log_file: Path | str | None) -> Path | None:
+def resolve_log_file(
+    log_file: Path | str | None, *, command: str = "player"
+) -> Path | None:
     """Resolve the effective log file: unset -> storage default, `none` -> off."""
     from sxm.api.storage.paths import default_log_file  # noqa: PLC0415
 
     if log_file is None:
-        return default_log_file()
+        return default_log_file(command)
     if isinstance(log_file, str):
         return None
     return log_file

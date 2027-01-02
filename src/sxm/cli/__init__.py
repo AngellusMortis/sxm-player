@@ -386,7 +386,11 @@ def _root(root: RootApp) -> Callable[[], None]:  # type: ignore[valid-type]
         # the profile is process-global: set it before any command (or the
         # library code behind it) resolves the secrets backend
         configure_profile(profile)
-        log_file = resolve_log_file(log_file)  # type: ignore[arg-type]
+        # the unset log file's default name follows the command (`sxm
+        # server` -> server.log, anything else -> player.log); hoisting
+        # moved any global options ahead of this token already
+        default_name = "server" if tokens[:1] == ("server",) else "player"
+        log_file = resolve_log_file(log_file, command=default_name)  # type: ignore[arg-type]
         context = Context(
             output=output,
             cache_dir=cache_dir,

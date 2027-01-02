@@ -116,6 +116,6 @@ def files_root() -> Path:
     return storage_root() / "files"
 
 
-def default_log_file() -> Path:
-    """Return the default player log file under the files subtree."""
-    return files_root() / "logs" / "player.log"
+def default_log_file(name: str = "player") -> Path:
+    """Return the default log file named `name` under the files subtree."""
+    return files_root() / "logs" / f"{name}.log"

@@ -23,6 +23,7 @@ from sxm.cli.options import (
     _resolve_log_levels,
 )
 from sxm.player.logging_utils import configure_root_logger, keep_previous_log
+from sxm.player.utils import path_uri
 
 server_app = App(name="server")
 
@@ -113,7 +114,7 @@ def server(
     if context.log_file is not None:
         logging.getLogger(__name__).info(
             "File logging enabled: %s (%s, %s)",
-            context.log_file,
+            path_uri(context.log_file),
             file_handler_choice.value,
             "DEBUG" if file_verbose else "INFO",
         )

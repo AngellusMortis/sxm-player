@@ -347,7 +347,9 @@ def test_log_file_defaults_to_storage_backend(
 
     configure_storage(tmp_path)
     assert resolve_log_file(None) == default_log_file()
+    assert resolve_log_file(None, command="server") == default_log_file("server")
     assert default_log_file() == tmp_path / "files" / "logs" / "player.log"
+    assert default_log_file("server") == tmp_path / "files" / "logs" / "server.log"
     assert resolve_log_file("") is None
     assert resolve_log_file(tmp_path / "custom.log") == tmp_path / "custom.log"
     configure_storage(None)

@@ -316,7 +316,7 @@ class Runner:
         if log_file is not None:
             self.log.info(
                 "File logging enabled: %s (%s, %s)",
-                log_file,
+                path_uri(log_file),
                 log_file_handler.value,
                 self.file_log_level,
             )
