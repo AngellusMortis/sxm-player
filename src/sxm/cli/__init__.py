@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import logging
+import os
 import pathlib
 import sys
 from enum import StrEnum
@@ -27,7 +28,11 @@ from sxm.cli.options import (
     OPTION_LOG_HANDLER,
     LogFileHandlerChoice,
     LogHandlerChoice,
+    _resolve_log_destinations,
+    _resolve_log_levels,
 )
+from sxm.player.logging_utils import configure_root_logger
+from sxm.player.utils import path_uri
 
 try:
     from sxm.player.command import PlayerApp
@@ -384,13 +389,49 @@ def _root(root: RootApp) -> Callable[[], None]:  # type: ignore[valid-type]
         from sxm.cli.options import resolve_log_file  # noqa: PLC0415
 
         # the profile is process-global: set it before any command (or the
-        # library code behind it) resolves the secrets backend
+        # library code behind it) resolves the secrets backend. configure_profile
+        # also exports SXM_PROFILE so spawned workers inherit the binding
         configure_profile(profile)
         # the unset log file's default name follows the command (`sxm
         # server` -> server.log, anything else -> player.log); hoisting
         # moved any global options ahead of this token already
         default_name = "server" if tokens[:1] == ("server",) else "player"
         log_file = resolve_log_file(log_file, command=default_name)  # type: ignore[arg-type]
+        # configure the root logger here, before anything logs: the runner
+        # and server log their own "File logging enabled" line right after
+        # reconfiguring, and this makes the binding line land in the file
+        # instead of being dropped before any handler exists. configure_root_logger
+        # is idempotent, so the runner and server reconfiguring is harmless
+        console_handler, file_handler_choice = _resolve_log_destinations(
+            log_file,
+            quiet=quiet,
+            log_handler=log_handler,
+            log_file_handler=log_file_handler,
+        )
+        console_verbose, file_verbose = _resolve_log_levels(
+            verbose=verbose, log_file_verbose=log_file_verbose
+        )
+        configure_root_logger(
+            "DEBUG" if console_verbose else "INFO",
+            log_file,
+            console_handler,
+            file_handler_choice,
+            "DEBUG" if file_verbose else "INFO",
+        )
+        # log the binding now that a handler exists, so the line lands in the
+        # file instead of being dropped before any handler existed
+        logging.getLogger(__name__).info(
+            "Auth profile bound: %s (env SXM_PROFILE=%s)",
+            profile,
+            os.environ.get("SXM_PROFILE", "<unset>"),
+        )
+        if log_file is not None:
+            logging.getLogger(__name__).info(
+                "File logging enabled: %s (%s, %s)",
+                path_uri(log_file),
+                file_handler_choice.value,
+                "DEBUG" if file_verbose else "INFO",
+            )
         context = Context(
             output=output,
             cache_dir=cache_dir,

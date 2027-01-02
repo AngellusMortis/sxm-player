@@ -249,6 +249,24 @@ def test_stop_workers_gracefully_shuts_down() -> None:
     assert runner.stop_queues() >= 0
 
 
+def test_stop_workers_logs_signal_stop_as_debug(
+    no_signals: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test Runner.stop_workers logging a signal-killed worker as debug, not error."""
+    # a worker the runner SIGTERMs dies on the signal (exitcode -SIGTERM):
+    # an expected stop during shutdown, so it must not log at ERROR
+    runner = Runner(None, debug=False)
+    runner.create_worker(StubbornWorker, StubbornWorker.NAME)
+
+    with caplog.at_level(logging.DEBUG, logger="sxm.player"):
+        num_failed, num_terminated = runner.stop_workers()
+
+    assert (num_failed, num_terminated) == (0, 1)
+    records = _worker_records(caplog, StubbornWorker.NAME)
+    assert not [level for level, _ in records if level == "ERROR"]
+    assert runner.stop_queues() >= 0
+
+
 def test_stop_workers_terminates_hung_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test Runner.stop_workers terminating a hung worker."""
     # bounded graceful waits keep the test quick; the escalation itself is
@@ -395,8 +413,11 @@ def test_full_stop_terminates_hung_worker(monkeypatch: pytest.MonkeyPatch) -> No
 
     assert not worker.process.is_alive()
 
+    # the worker is already dead by the time stop_workers runs: full_stop
+    # SIGKILLed it, so its exitcode is negative (a signal death), an expected
+    # stop rather than a termination failure
     num_failed, num_terminated = runner.stop_workers()
-    assert (num_failed, num_terminated) == (0, 2)
+    assert (num_failed, num_terminated) == (0, 0)
     assert runner.stop_queues() >= 0
 
 

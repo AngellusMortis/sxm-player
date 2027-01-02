@@ -87,6 +87,16 @@ def worker_wrapper(
     configure_root_logger(
         log_level, log_file, log_handler, log_file_handler, file_log_level
     )
+    # log the resolved auth identity so a worker that picks up the wrong
+    # profile's credentials is diagnosable from the logs alone
+    from sxm.api.storage import current_profile  # noqa: PLC0415
+
+    logging.getLogger(__name__).debug(
+        "worker %s started (pid %s): auth profile %s",
+        name,
+        current_process().pid,
+        current_profile(),
+    )
 
     worker = worker_class(*args, **kwargs)
     return worker.start()
@@ -393,13 +403,23 @@ class Runner:
                 running = True
         else:
             exitcode = worker.process.exitcode
-            if exitcode:  # ty: ignore[truthiness-test-of-none-union]  # exitcode 0 is a clean stop, not an error
+            # a worker the runner itself stops dies on a signal (negative
+            # exitcode: -SIGTERM from terminate(), -SIGINT when the whole
+            # tree is interrupted); either is an expected stop, not an
+            # error. Only a positive nonzero exit code is a real failure.
+            # The exitcode is logged either way so the log still says how
+            # each worker stopped
+            if exitcode is None or exitcode <= 0:
+                self.log.debug(
+                    "Process %s stopped successfully (exitcode %s)",
+                    worker.name,
+                    exitcode,
+                )
+            else:
                 self.log.error(
                     "Process %s ended with exitcode %s", worker.name, exitcode
                 )
                 terminated = 2
-            else:
-                self.log.debug("Process %s stopped successfully", worker.name)
 
         return (terminated, failed, running)
 

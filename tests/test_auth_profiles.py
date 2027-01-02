@@ -93,6 +93,21 @@ def test_current_profile_process_override_wins(
     monkeypatch.setenv("SXM_PROFILE", "fromenv")
     configure_profile("fromflag")
     assert current_profile() == "fromflag"
+    # the override is also exported, so a spawned worker (which re-imports
+    # the module and loses the override) resolves the same profile
+    assert os.environ["SXM_PROFILE"] == "fromflag"
+
+
+def test_configure_profile_exports_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test configure_profile exports SXM_PROFILE so spawned workers inherit it."""
+    monkeypatch.delenv("SXM_PROFILE", raising=False)
+    configure_profile("spawned")
+    # a spawned worker re-imports the storage modules and loses the process
+    # override, so it resolves the profile from the environment instead
+    assert os.environ["SXM_PROFILE"] == "spawned"
+    assert current_profile() == "spawned"
 
 
 def test_current_profile_invalid_env(

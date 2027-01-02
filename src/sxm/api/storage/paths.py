@@ -78,6 +78,10 @@ def configure_profile(name: str | None) -> None:
         _PROFILE_OVERRIDE = None
         return
     _PROFILE_OVERRIDE = validate_profile(name)
+    # spawned workers inherit the environment, not module globals: export
+    # the bound profile so a worker that re-imports these modules (and loses
+    # the override) resolves the same profile from the environment instead
+    os.environ[_PROFILE_ENV_VAR] = _PROFILE_OVERRIDE
 
 
 def current_profile() -> str:

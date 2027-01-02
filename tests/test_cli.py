@@ -355,6 +355,43 @@ def test_log_file_defaults_to_storage_backend(
     configure_storage(None)
 
 
+def test_profile_bound_logged_to_file(
+    app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test the bound auth profile is logged to the log file."""
+    # the binding line must land in the log file, not be dropped before
+    # any handler exists: it is the runtime proof of which profile a run used.
+    # pytest's logging plugin installs handlers on the root logger, which
+    # would make configure_root_logger skip creating the file; detach them
+    # so the launcher configures the real destinations
+    _mock_cli_client(monkeypatch)
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    root.handlers[:] = []
+    log_file = tmp_path / "logs" / "sxm.log"
+
+    try:
+        code, _output = _run(
+            app,
+            [
+                "--profile",
+                "logged",
+                "--log-file",
+                str(log_file),
+                "channels",
+            ],
+        )
+
+        assert code == 0
+        assert log_file.is_file()
+        lines = log_file.read_text().splitlines()
+        assert any("Auth profile bound: logged" in line for line in lines)
+    finally:
+        for handler in root.handlers:
+            handler.close()
+        root.handlers[:] = saved
+
+
 def test_default_logging_quiets_httpx(
     app: App, monkeypatch: pytest.MonkeyPatch
 ) -> None:

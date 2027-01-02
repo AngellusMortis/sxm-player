@@ -210,7 +210,13 @@ class SXMClientAsync:
         ensure_event_loop()
 
         self._log = logging.getLogger(__name__)
-        self._log.debug(f"Auth profile: {current_profile()}")
+        self._log.debug(
+            "client initialized (pid %s, worker %s): auth profile %s, credentials %s",
+            os.getpid(),
+            threading.current_thread().name,
+            current_profile(),
+            "passed" if credentials is not None else "loaded from store",
+        )
 
         # the metronome task that tracks the server clock offset only runs
         # for directly-owned async clients; the sync wrapper turns it off
