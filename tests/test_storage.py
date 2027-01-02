@@ -388,7 +388,7 @@ async def test_factories_return_filesystem_backends(
     assert isinstance(cache, FileSystemCacheBackend)
     assert isinstance(secrets, FileSystemSecretsBackend)
     assert cache.client.root == (tmp_path / "root").resolve()
-    assert secrets.client.root == (tmp_path / "root" / "secrets").resolve()
+    assert secrets.client.root == (tmp_path / "root" / "secrets" / "test").resolve()
 
 
 async def test_cache_meta_sidecar_persists_expiry(tmp_path: Path) -> None:

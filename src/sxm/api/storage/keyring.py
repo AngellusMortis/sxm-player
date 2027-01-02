@@ -13,11 +13,13 @@ from keyring.errors import KeyringError, PasswordDeleteError
 
 from sxm.api.storage.base import SecretsBackend
 
+DEFAULT_SERVICE = "sxm-player"
+
 
 class KeyringSecretsBackend(SecretsBackend):
     """Secrets in the OS keyring, base64-encoded under `service`."""
 
-    def __init__(self, *, service: str = "sxm-player") -> None:
+    def __init__(self, *, service: str = DEFAULT_SERVICE) -> None:
         self.service = service
 
     @override
@@ -40,7 +42,7 @@ class KeyringSecretsBackend(SecretsBackend):
             await asyncio.to_thread(keyring.delete_password, self.service, key)
 
 
-def is_keyring_supported(*, service: str = "sxm-player") -> bool:
+def is_keyring_supported(*, service: str = DEFAULT_SERVICE) -> bool:
     """Return whether the OS keyring can round-trip a sentinel entry."""
     try:
         backend = keyring.get_keyring()

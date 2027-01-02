@@ -2786,7 +2786,7 @@ def test_cli_auth_status_logged_in(app: App, monkeypatch: pytest.MonkeyPatch) ->
     _set_logged_in(monkeypatch, True)
     code, output = _run(app, ["auth", "status"])
     assert code == 0
-    assert "Logged in." in output
+    assert "Logged in (profile test)." in output
 
 
 def test_cli_auth_status_not_logged_in(

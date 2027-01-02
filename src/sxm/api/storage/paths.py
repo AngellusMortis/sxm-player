@@ -7,11 +7,17 @@ the platformdirs user data directory. `cache_root()` resolves the same
 way but with its own env var (`SXM_CACHE_DIR`) and the platformdirs
 user cache directory. `configure` is what the CLIs call when
 `--cache-dir` is set; it overrides both roots at once.
+
+`current_profile()` resolves from an explicit process override
+(`configure_profile`), the `SXM_PROFILE` environment variable, then
+`"default"`; the secrets backend names its store after the profile so
+profiles never share auth (see `sxm.api.storage.get_secrets_backend`).
 """
 
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import platformdirs
@@ -19,6 +25,26 @@ import platformdirs
 _DATA_ENV_VAR = "SXM_DATA_DIR"
 _CACHE_ENV_VAR = "SXM_CACHE_DIR"
 _PROCESS_OVERRIDE: Path | None = None
+_PROFILE_OVERRIDE: str | None = None
+
+DEFAULT_PROFILE = "default"
+_PROFILE_ENV_VAR = "SXM_PROFILE"
+_PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_PROFILE_MAX_LEN = 64
+
+
+def validate_profile(name: str) -> str:
+    """Validate a profile name, returning it unchanged or raising ValueError."""
+    if not _PROFILE_RE.match(name):
+        msg = (
+            f"invalid profile name {name!r}: use 1-{_PROFILE_MAX_LEN} characters "
+            "of letters, digits, dots, underscores, or hyphens"
+        )
+        raise ValueError(msg)
+    if len(name) > _PROFILE_MAX_LEN:
+        msg = f"profile name {name!r} is longer than {_PROFILE_MAX_LEN} characters"
+        raise ValueError(msg)
+    return name
 
 
 def _resolve_env(env_var: str) -> Path | None:
@@ -43,6 +69,25 @@ def configure(root: Path | str | None) -> None:
         _PROCESS_OVERRIDE = None
         return
     _PROCESS_OVERRIDE = Path(root).expanduser().resolve()
+
+
+def configure_profile(name: str | None) -> None:
+    """Set (or clear, with None) this process's explicit auth profile."""
+    global _PROFILE_OVERRIDE  # noqa: PLW0603
+    if name is None:
+        _PROFILE_OVERRIDE = None
+        return
+    _PROFILE_OVERRIDE = validate_profile(name)
+
+
+def current_profile() -> str:
+    """Resolve the auth profile for this process."""
+    if _PROFILE_OVERRIDE is not None:
+        return _PROFILE_OVERRIDE
+    env = os.environ.get(_PROFILE_ENV_VAR, "")
+    if env:
+        return validate_profile(env)
+    return DEFAULT_PROFILE
 
 
 def storage_root() -> Path:

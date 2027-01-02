@@ -13,7 +13,14 @@ from sxm.api.storage.file import (
     FileSystemSecretsBackend,
     FileSystemStorageBackend,
 )
-from sxm.api.storage.paths import cache_root, configure, files_root, secrets_root
+from sxm.api.storage.paths import (
+    cache_root,
+    configure,
+    configure_profile,
+    current_profile,
+    files_root,
+    secrets_root,
+)
 
 if TYPE_CHECKING:
     from sxm.api.storage.keyring import KeyringSecretsBackend
@@ -32,6 +39,8 @@ __all__ = [
     "SecretsBackend",
     "StorageBackend",
     "configure",
+    "configure_profile",
+    "current_profile",
     "get_cache_backend",
     "get_filesystem_storage_backend",
     "get_processed_storage_backend",
@@ -58,8 +67,28 @@ def get_cache_backend() -> CacheBackend:
     raise ValueError(msg)
 
 
-def get_secrets_backend() -> SecretsBackend:
-    """Return the secrets backend selected by `SXM_SECRETS_BACKEND`."""
+def _keyring_service(profile: str) -> str:
+    """Return the keyring service name for `profile`."""
+    from sxm.api.storage.keyring import DEFAULT_SERVICE  # noqa: PLC0415
+
+    if profile == "default":
+        return DEFAULT_SERVICE
+    return f"{DEFAULT_SERVICE}:{profile}"
+
+
+def get_secrets_backend(profile: str | None = None) -> SecretsBackend:
+    """
+    Return the secrets backend selected by `SXM_SECRETS_BACKEND`.
+
+    `profile` (or the process/env profile when None) isolates the auth
+    store: filesystem secrets live under `<secrets_root>/<profile>/` and
+    keyring secrets under the `sxm-player:<profile>` service; the default
+    profile keeps the historical layout (`<secrets_root>/`, service
+    `sxm-player`).
+    """
+    from sxm.api.storage.paths import validate_profile  # noqa: PLC0415
+
+    name = validate_profile(profile if profile is not None else current_profile())
     backend = os.environ.get("SXM_SECRETS_BACKEND")
     if backend is None:
         from sxm.api.storage.keyring import (  # noqa: PLC0415
@@ -67,8 +96,9 @@ def get_secrets_backend() -> SecretsBackend:
             is_keyring_supported,
         )
 
-        if is_keyring_supported():
-            return KeyringSecretsBackend()
+        service = _keyring_service(name)
+        if is_keyring_supported(service=service):
+            return KeyringSecretsBackend(service=service)
         backend = "filesystem"
     if backend == "filesystem":
         if "SXM_SECRETS_QUIET" not in os.environ:
@@ -79,18 +109,20 @@ def get_secrets_backend() -> SecretsBackend:
                 "(see https://angellusmortis.github.io/sxm-player/storage/secrets/keyring/) "  # noqa: E501
                 "so secrets use the system keyring instead"
             )
+        root = secrets_root() if name == "default" else secrets_root() / name
         return FileSystemSecretsBackend(
-            FileSystemClient(secrets_root(), dir_mode=0o700, file_mode=0o600)
+            FileSystemClient(root, dir_mode=0o700, file_mode=0o600)
         )
     if backend == "keyring":
         from sxm.api.storage.keyring import KeyringSecretsBackend  # noqa: PLC0415
 
-        return KeyringSecretsBackend()
+        return KeyringSecretsBackend(service=_keyring_service(name))
     if backend == "kubernetes":
         from sxm.api.storage.kubernetes import KubernetesSecretsBackend  # noqa: PLC0415
 
         namespace = os.environ.get("SXM_SECRETS_NAMESPACE", "default")
-        return KubernetesSecretsBackend(namespace=namespace)
+        secret_name = "sxm-player" if name == "default" else f"sxm-player-{name}"
+        return KubernetesSecretsBackend(namespace=namespace, name=secret_name)
     msg = (
         f"unknown secrets backend {backend!r} (valid: filesystem, keyring, kubernetes)"
     )

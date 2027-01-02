@@ -20,10 +20,12 @@ auth_app = App(name="auth")
 @auth_app.command
 def status() -> None:
     """Verify stored credentials still refresh against SXM."""
+    from sxm.api.storage import current_profile  # noqa: PLC0415
+
     if _verify_logged_in():
-        print("Logged in.")  # noqa: T201
+        print(f"Logged in (profile {current_profile()}).")  # noqa: T201
     else:
-        _error(NOT_LOGGED_IN)
+        _error(f"{NOT_LOGGED_IN} (profile {current_profile()})")
 
 
 @auth_app.command

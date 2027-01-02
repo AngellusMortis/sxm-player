@@ -45,7 +45,7 @@ from sxm.player.utils import (
     from_fs_datetime,
 )
 from sxm.player.workers.processor import ProcessorWorker
-from tests.player.test_metronome_baseline import _find_credentials
+from tests.player.test_metronome_baseline import E2E_PROFILE, _find_credentials
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -101,8 +101,9 @@ class _PlayerRun:
         self.log_path = self.output_folder.parent / "player.log"
 
         env = os.environ.copy()
-        # live runs need `sxm auth login` done first; env presence only
-        # gates the skip, the subprocess reads the secrets backend
+        # the e2e store holds the test credentials; the player subprocess
+        # reads them through this profile, never the default auth store
+        env["SXM_PROFILE"] = E2E_PROFILE
 
         # the handle lives as long as the child's stdout; every read reopens
         # by path so appended log lines are always visible

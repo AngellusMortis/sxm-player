@@ -24,6 +24,12 @@
 # stored credentials, so live (credential-gated) tests skip instead
 # of picking up local credentials.
 #
+# Auth isolation contract: every test run must NEVER touch the default
+# profile's auth store. The autouse _hermetic_storage fixture pins
+# SXM_PROFILE=test and tmp storage roots for all non-live tests; live
+# tests read credentials only from the isolated `e2e` profile store via
+# the profile-scoped backend (see plans/auth-profiles.md).
+#
 # * --e2e exports SXM_E2E=1, which opts in to the live E2E pipeline tests
 #   in tests/player/test_e2e_pipeline.py (they take ~15s each and hit the
 #   real SXM API). Credentials are still required; without them the tests

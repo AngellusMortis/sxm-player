@@ -33,6 +33,9 @@ def _reset_storage_override_fixture() -> Iterator[None]:
 # Tests must never touch the real secrets/cache/files roots: default the
 # storage roots to a per-test tmp dir and force the filesystem secrets
 # backend, unless the test is marked live (real SXM API + real store).
+# No test may read or write the default profile's auth store, live
+# included: live tests read credentials only from the isolated `e2e`
+# profile under a tmp storage root (see `live_credentials_fixture`).
 @pytest.fixture(name="_hermetic_storage", autouse=True)
 def _hermetic_storage_fixture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
@@ -46,6 +49,7 @@ def _hermetic_storage_fixture(
     monkeypatch.setenv("SXM_CACHE_DIR", str(tmp_path / "storage"))
     monkeypatch.setenv("SXM_SECRETS_BACKEND", "filesystem")
     monkeypatch.setenv("SXM_SECRETS_QUIET", "1")
+    monkeypatch.setenv("SXM_PROFILE", "test")
     monkeypatch.delenv("SXM_CACHE_BACKEND", raising=False)
     monkeypatch.delenv("SXM_STORAGE_BACKEND", raising=False)
 

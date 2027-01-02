@@ -18,6 +18,7 @@ from cyclopts import App, Parameter
 from pydantic import BaseModel, ConfigDict
 
 from sxm import QualitySize, SXMClient, XMChannel
+from sxm.api.storage import configure_profile
 from sxm.cli import common
 from sxm.cli.options import (
     OPTION_LOG_FILE,
@@ -133,6 +134,7 @@ class Context(BaseModel):
 
     output: OutputChoice | ChannelsOutputChoice = ChannelsOutputChoice.AUTO
     cache_dir: pathlib.Path | None = None
+    profile: str = "default"
     quality: QualitySize = QualitySize.LARGE_256k
     verbose: bool = False
     quiet: bool = False
@@ -220,6 +222,29 @@ OPTION_CACHE_DIR = Annotated[
         converter=_resolve_path,
     ),
 ]
+
+
+def _validate_profile_token(type_: type, tokens: list) -> object:  # noqa: ARG001  # type: ignore[ty:missing-type-argument]
+    """Validate the --profile value; the converter protocol requires type_."""
+    from sxm.api.storage.paths import validate_profile  # noqa: PLC0415
+
+    return validate_profile(tokens[0].value) if tokens else "default"
+
+
+OPTION_PROFILE = Annotated[
+    str,
+    Parameter(
+        alias="-P",
+        env_var="SXM_PROFILE",
+        help=(
+            "Auth profile name; isolates the stored credentials from other "
+            "profiles (e.g. E2E tests). Defaults to the `default` profile"
+        ),
+        converter=_validate_profile_token,
+    ),
+]
+
+
 OPTION_DOWNLOAD_FORMAT = Annotated[
     DownloadFormat | None,
     Parameter(
@@ -259,6 +284,8 @@ _GLOBAL_OPTIONS: tuple[tuple[str, bool], ...] = (
     ("--output", True),
     ("-o", True),
     ("--cache-dir", True),
+    ("--profile", True),
+    ("-P", True),
     ("--quality", True),
     ("--verbose", False),
     ("-v", False),
@@ -344,6 +371,7 @@ def _root(root: RootApp) -> Callable[[], None]:  # type: ignore[valid-type]
         *tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)],
         output: OPTION_CHANNELS_OUTPUT = ChannelsOutputChoice.AUTO,
         cache_dir: OPTION_CACHE_DIR = None,
+        profile: OPTION_PROFILE = "default",
         quality: OPTION_QUALITY = QualitySize.LARGE_256k,
         verbose: OPTION_VERBOSE = False,
         quiet: OPTION_QUIET = False,
@@ -355,10 +383,14 @@ def _root(root: RootApp) -> Callable[[], None]:  # type: ignore[valid-type]
         """Bind the universal options into CONTEXT, then dispatch."""
         from sxm.cli.options import resolve_log_file  # noqa: PLC0415
 
+        # the profile is process-global: set it before any command (or the
+        # library code behind it) resolves the secrets backend
+        configure_profile(profile)
         log_file = resolve_log_file(log_file)  # type: ignore[arg-type]
         context = Context(
             output=output,
             cache_dir=cache_dir,
+            profile=profile,
             quality=quality,
             verbose=verbose,
             quiet=quiet,
@@ -370,6 +402,7 @@ def _root(root: RootApp) -> Callable[[], None]:  # type: ignore[valid-type]
         # keep the module singleton in sync for direct (non-meta) calls
         CONTEXT.output = context.output
         CONTEXT.cache_dir = context.cache_dir
+        CONTEXT.profile = context.profile
         CONTEXT.quality = context.quality
         CONTEXT.verbose = context.verbose
         CONTEXT.quiet = context.quiet

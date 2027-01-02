@@ -4,7 +4,7 @@
 
 `sxm` has six commands, and each one lists its options with `--help`:
 
-- `sxm auth` logs in, logs out, checks status, and exports or imports stored credentials (see [Credentials](#credentials)).
+- `sxm auth` logs in, logs out, checks status, and exports or imports stored credentials (see [Credentials](#credentials)). `--profile` (`-P`, or `SXM_PROFILE`) isolates the stored credentials per profile (see [Profiles](#profiles)).
 - `sxm server` runs the [HTTP proxy](#http-proxy-server) that serves channels and episodes as streams.
 - `sxm player` runs the same proxy plus a player that records and archives channels. It has its own pages, starting at [Player](player/index.md).
 - `sxm channels` prints the [channel lineup](#channels) or one channel, and reports [what is playing](#now-playing).
@@ -33,6 +33,19 @@ sxm auth import credentials.json   # restore into the local secrets store
 ```
 
 The local copy is deleted because the refresh token rotates on use: once the exported file is used, the refresh token in the local store is stale, so only one instance can use the credentials at a time. The exported JSON is a plain `Credentials` model; to use it as a Kubernetes Secret, create a `Secret` named `sxm-player` in the namespace, with a single `data` entry whose key is `credentials.json` and whose value is the exported JSON, base64-encoded (the API transport handles base64, and the [Kubernetes secrets backend](storage/secrets/kubernetes.md) reads it back as bytes). Set `SXM_SECRETS_BACKEND=kubernetes` and `SXM_SECRETS_NAMESPACE` to that namespace.
+
+### Profiles
+
+Profiles isolate the stored credentials so separate uses of `sxm` — an E2E test run, a second account — never share or clobber each other's auth. Set the profile with `--profile` (`-P`, or the `SXM_PROFILE` environment variable) before any subcommand; a profile name is 1-64 characters of letters, digits, dots, underscores, or hyphens:
+
+```bash
+sxm --profile work channels   # uses the `work` profile's credentials
+sxm auth login --profile work
+```
+
+The profile resolves from `--profile`, then the `SXM_PROFILE` environment variable, then `default`. Each profile gets its own store: with the filesystem secrets backend, credentials live under `<secrets_root>/<profile>/` (the `default` profile keeps the historical layout, `<secrets_root>/`); with the keyring backend, they are stored under the `sxm-player:<profile>` service (service `sxm-player` for `default`). `sxm auth status` prints which profile it checked.
+
+Tests must never use the `default` profile: run them with `SXM_PROFILE` (or `--profile`) set so the test suite never touches the credentials a real login wrote.
 
 ### HTTP Proxy Server
 

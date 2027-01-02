@@ -18,7 +18,10 @@ from __future__ import annotations
 import asyncio
 import os
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from sxm.api.credentials import Credentials
 
 import pytest
 
@@ -44,27 +47,44 @@ MAX_RADIO_DRIFT = timedelta(seconds=30)
 MAX_CHANNEL_PROBES = 100
 
 
+# Live tests read credentials only from this isolated store, never the
+# default profile's: tests must not touch the user's real auth.
+E2E_PROFILE = "e2e"
+
+
+def _e2e_credentials() -> Credentials | None:
+    """Load credentials from the isolated e2e profile store, or None."""
+    import asyncio  # noqa: PLC0415
+
+    from sxm.api.credentials import Credentials  # noqa: PLC0415
+    from sxm.api.storage import configure_profile, get_secrets_backend  # noqa: PLC0415
+
+    # pin the process to the e2e profile so nothing in the live-test
+    # process ever resolves the default auth store
+    configure_profile(E2E_PROFILE)
+    return asyncio.run(Credentials.load(get_secrets_backend()))
+
+
 def _find_credentials() -> bool:
     # set by .bin/test.sh --no-sxm-creds: report no credentials even when
     # stored credentials are present, so live tests skip
     if os.environ.get("SXM_NO_CREDS") is not None:
         return False
-    import asyncio  # noqa: PLC0415
-
-    from sxm.api.credentials import Credentials  # noqa: PLC0415
-
-    creds = asyncio.run(Credentials.load())
+    creds = _e2e_credentials()
     return creds is not None and bool(creds.refresh_token)
 
 
-# The real secrets backend (keyring / real SXM_DATA_DIR) is read only
-# inside this fixture, at live-test runtime — never at import/collection
-# time, and never for non-live tests.
+# The isolated e2e profile store is read only inside this fixture, at
+# live-test runtime — never at import/collection time, and never for
+# non-live tests.
 @pytest.fixture(name="live_credentials")
 def live_credentials_fixture() -> None:
-    """Skip unless stored credentials exist in the real secrets backend."""
+    """Skip unless stored credentials exist in the isolated e2e store."""
     if not _find_credentials():
-        pytest.skip("live check needs SXM credentials (env or .env)")
+        pytest.skip(
+            "live check needs SXM credentials in the e2e profile store "
+            "(run `sxm --profile e2e auth login`)"
+        )
 
 
 async def _probe_live_pair() -> tuple[
