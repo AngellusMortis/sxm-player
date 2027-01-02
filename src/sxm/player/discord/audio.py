@@ -2,7 +2,7 @@
 Provide the Discord audio player.
 
 Owns the voice connection and the play queue; the AudioSource that feeds
-it is built in Phase 5 of the discord-merge plan.
+it is built in Phase 3 (the MVP slice) of the discord-merge plan.
 """
 
 from __future__ import annotations
@@ -255,7 +255,7 @@ class AudioPlayer:
                 log_item = self._current.audio_file.file_path
 
             self._log.info(f"playing {log_item}")
-            self._voice.play(self._make_source(), after=self._song_end)  # type: ignore[ty:invalid-argument-type]  # _make_source raises NotImplementedError until Phase 5 supplies a real AudioSource
+            self._voice.play(self._make_source(), after=self._song_end)  # type: ignore[ty:invalid-argument-type]  # _make_source raises NotImplementedError until Phase 3 (the MVP slice) supplies a real AudioSource
 
             await self._player_event.wait()
 

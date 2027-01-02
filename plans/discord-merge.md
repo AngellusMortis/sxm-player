@@ -54,33 +54,49 @@ Every layer of the old bot is one API generation behind:
 3. Presence/activity update loop: `bot.change_presence` with `Activity` built from the live cut (like the old `SXMActivity`/`SongActivity`).
 4. `__unload`/`cleanup` stops the `AudioPlayer` and closes the bot loop.
 
-### Phase 3 — Slash Commands (Native `app_commands`)
+### Vertical-Slice Rule
 
-Replace the `discord-py-slash-command` cog with `discord.ext.commands.Bot` + `@bot.tree.command` / `@bot.tree.group` under a root name from `SXM_DISCORD_ROOT_COMMAND` (default `music`). Commands:
+Every phase after 2 is a full vertical slice: a feature lands only when it is implemented end to end — audio, the commands/views that drive it, and its tests — and verified by playing audio. No slice ships a command that cannot be fully tested, and no command ships that depends on machinery a later phase builds (a control command without audio is useless; a channel/show picker without its views is useless).
 
-- `playing`, `recent`, `repeat`, `reset`, `stop`, `summon`
-- `sxm channel`, `sxm channels`, `sxm playlist`, `sxm show`, `sxm shows`, `sxm song`, `sxm songs`
+### Phase 3 — MVP: Audio Playback + Bot Control, End to End
 
-Use `app_commands.describe`/`autocomplete` for channel pickers (autocompleted from `PlayerState.get_channel`), `app_commands.check`s for `require_voice` / `require_sxm` / `is_playing` / `no_pm`, and `interaction.response.send_message` (deferred where needed) instead of `send_message()`.
+The minimum playable bot: summon it into a voice channel, play an archived song/show by guid, and control playback — all in one slice, since audio without `/summon`/`/stop`/`/reset` is unplayable.
 
-### Phase 4 — Views (Kill the Emoji Carousels)
+1. Control commands first: the command group under the root name (`SXM_DISCORD_ROOT_COMMAND`, default `music`) with `@bot.tree.command` + `app_commands.describe`/`autocomplete`, the `require_voice`/`require_sxm`/`is_playing`/`no_pm` checks, and `interaction.response.send_message` (deferred where needed). `/summon` joins the bot's voice channel; `/stop` and `/reset` stop playback and leave the channel.
+2. `/play {guid}`: queues one archived song/episode by its guid — resolve the guid against the song database (the same `Song`/`Episode` rows `add_file` consumes), then `add_file` onto the queue. No browsing, searching, or querying in the MVP: the caller supplies the guid. (The old bot's `_play_file` queued a `Song`/`Episode` by file path; the guid is the durable identifier and maps to the same row.)
+3. `PyAVAudioSource(discord.AudioSource)`: a PyAV demux loop reads an archived file (m4a) from disk, decodes to PCM, and feeds Opus frames to `discord.VoiceClient`; `_make_source` in `AudioPlayer` stops raising `NotImplementedError`.
+4. FILE playback end to end: `add_file` queues the archived song/episode, the `_audio_player` task plays it, and `playing`/`recent`/`repeat` reflect the queue — no SXM streaming machinery involved, files come straight from the processed folder.
+5. Tests: command registration and behavior (mocked interaction + `AudioPlayer`), the guid lookup, an `AudioSource` consuming frames from a fake file feed, and `add_file`/`stop` against a mocked voice client.
 
-1. `discord.ui.View` subclasses: `CarouselView` (Previous/Next buttons + `timeout=30` refresh), `ChannelSelectView` (`discord.ui.Select` for channel pickers), `SongSelectView` (search results).
-2. Delete `ReactionCarousel`, `on_reaction_add`, and the `carousels` dict — the view owns its message and its own timeout.
-3. Embeds: `generate_now_playing_embed`, `generate_embed_from_cut`, `generate_embed_from_archived`, `get_recent_songs` — port to current `XMChannel`/`XMLiveChannel`/`XMCutMarker`/`XMSong`/`XMImage` (no `XMArt`, no `XMEpisode.long_title`).
+### Phase 4 — Live Audio, End to End
 
-### Phase 5 — Audio (PyAV)
+1. `AudioPlayer` LIVE playback: `add_live_stream` plays off the channel's UDP stream — if the channel is already being archived, re-use that stream; otherwise spin up the scoped pipeline (`hls_<id>` + `archiver_<id>` + `processor_<id>`, exactly as `start_archive_streams` does for `--channel-id`) and play off its UDP stream. On stop, the bot shuts down the archiver it spun up for the channel, leaving permanent `--channel-id` archives untouched (see the `--channel-id` rule).
+2. Live voice lifecycle: the voice-timeout behavior in `DiscordWorker.update` (leave the channel after `VOICE_TIMEOUT` idle ticks) and `_reset_live` on a disappeared stream, now that there is real audio.
+3. Tests: `add_live_stream`/`stop` against a mocked voice client (including the reuse vs. spin-up-vs-tear-down archiver lifecycle) and the voice-timeout/reconnect paths.
 
-1. `AudioPlayer` plays an `AudioSource` built from a PyAV demux loop (reuse `sxm.player.av.AvRecorder`'s demux/mux pattern, or a small `PyAVAudioSource(discord.AudioSource)` that reads ADTS/TS bytes and encodes Opus frames in-process).
-2. Drop `FFmpegOpusAudio` and the `before_options="-f mpegts"` plumbing.
-3. Keep `PlayType` (`FILE`/`LIVE`/`RANDOM`), the queue/`_audio_player` task, `recent`/`upcoming`/`repeat`, and `TRIGGER_HLS_STREAM` via `event_queue`.
+### Phase 5 — Browsing (Channels + Songs/Shows), End to End
+
+Browsing and querying, as its own slice on top of the MVP's `/play {guid}` and the live-audio path:
+
+1. The `sxm` command group: `sxm channels`/`sxm channel`, `sxm songs`/`sxm song`, `sxm shows`/`sxm show`, and `sxm playlist` — with `app_commands.describe`/`autocomplete` for the pickers.
+2. The browsing UI: `discord.ui.Select`/paginated views for channel, song, show, and playlist choices; embeds ported to the current models (`XMChannel`/`XMLiveChannel`/`XMCutMarker`/`XMSong`/`XMImage`; no `XMArt`, no `XMEpisode.long_title`).
+3. Channel picking plays the chosen channel through the Phase 4 live path (UDP reuse or spin-up); song/show picking plays through the existing `/play {guid}` path (guid lookup + `add_file`) — browsing never duplicates the playback machinery.
+4. Tests: command registration, the select/pagination interactions, and the browse-to-play flows (live and file) against mocked `discord.py`.
 
 ### Phase 6 — Docs, Tests, Retirement
 
 1. `docs/player/discord.md`: install (`pip install 'sxm-player[discord]'`), `sxm player DiscordPlayer`, token/env vars, command table, and a mermaid flow diagram (per the worker/player docs convention). Link it from `docs/player/index.md` and replace the `sxm-discord` repo links.
-2. Tests in `tests/player/test_discord_*.py` (mocked `discord.py` — no live gateway): slash command registration, `CarouselView` pagination, `_handle_event` dispatch, `AudioPlayer` queue order, embed builders.
+2. Tests in `tests/player/test_discord_*.py` (mocked `discord.py` — no live gateway): slash command registration, channel browsing views, `_handle_event` dispatch, `AudioPlayer` queue order, embed builders.
 3. `HISTORY.md`: entry for the merge + modernization.
 4. Archive the `sxm-discord` GitHub repo; remove the `sxm-discord` docs links from `docs/player/index.md` and `docs/player/usage.md`.
+
+## The `--channel-id` Rule
+
+`--channel-id` must keep working EXACTLY like it does for the CLI player: chaining ~10 `--channel-id` values archives those channels permanently, regardless of what the bot plays. When the bot starts playing a channel:
+
+- If the channel is already being archived in the background (a scoped `hls_<id>`/`archiver_<id>` pipeline is running for it), re-use that channel's UDP stream and play off it — do not spawn a second recorder or a second HLS pipeline for it.
+- If the channel is not being archived, spin up an archiver for it (the scoped pipeline: `hls_<id>` + `archiver_<id>` + `processor_<id>`, exactly as `start_archive_streams` does for `--channel-id`), then play off its UDP stream.
+- When the bot stops playing the channel, shut that channel's archiver down (`KILL_HLS_STREAM` scoped to the channel id) — but only if nothing else still needs it: a channel archived via `--channel-id` is permanent, so the bot's stop must not tear it down.
 
 ## Tests
 

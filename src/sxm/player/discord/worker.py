@@ -128,8 +128,8 @@ class DiscordWorker(ComboLoopedWorker):
         self._log.info(f"logged in as {user} (id: {user.id if user else None})")
         await self._bot_output("Accepting commands")
         # NOTE: the `root_command` param is parsed but unwired until
-        # Phase 3 (slash commands); the old bot announced the root command
-        # name here
+        # Phase 3 (the MVP slice: audio playback + bot control); the old
+        # bot announced the root command name here
 
         if self._state.sxm_running:
             await self._sxm_running_message()
